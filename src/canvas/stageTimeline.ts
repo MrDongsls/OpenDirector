@@ -53,6 +53,19 @@ export interface StageTimelineProjection {
   readonly tracks: readonly StageTimelineTrack[];
 }
 
+export type StageTimelineRulerTickKind = "major" | "minor";
+
+export interface StageTimelineRulerTick {
+  readonly time: number;
+  readonly kind: StageTimelineRulerTickKind;
+}
+
+export interface StageTimelineRuler {
+  readonly majorStep: number;
+  readonly minorStep: number;
+  readonly ticks: readonly StageTimelineRulerTick[];
+}
+
 export type StageTimelineTrackGroup =
   | {
       readonly id: "shots";
@@ -231,6 +244,37 @@ export function groupStageTimelineTracks(
     });
   }
   return groups;
+}
+
+const RULER_MAJOR_STEPS = [0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 30, 60] as const;
+
+export function stageTimelineRuler(duration: number): StageTimelineRuler {
+  const boundedDuration = Math.max(
+    0,
+    Number.isFinite(duration) ? duration : 0,
+  );
+  const targetMajorStep = boundedDuration / 24;
+  const majorStep =
+    RULER_MAJOR_STEPS.find((step) => step >= targetMajorStep) ??
+    RULER_MAJOR_STEPS.at(-1)!;
+  const minorStep = majorStep / 5;
+  const tickCount = Math.ceil(boundedDuration / minorStep);
+  const ticks: StageTimelineRulerTick[] = [];
+
+  for (let index = 0; index <= tickCount; index += 1) {
+    const time = Number(
+      Math.min(index * minorStep, boundedDuration).toFixed(6),
+    );
+    if (ticks.at(-1)?.time === time) continue;
+    const isMajor =
+      Math.abs(time / majorStep - Math.round(time / majorStep)) < 0.000001;
+    ticks.push({
+      time,
+      kind: isMajor || time === boundedDuration ? "major" : "minor",
+    });
+  }
+
+  return { majorStep, minorStep, ticks };
 }
 
 export function projectStageTimeline(stage: LocalStageDocument): StageTimelineProjection {

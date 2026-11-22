@@ -98,6 +98,7 @@ import type { MessageKey } from "../i18n/types.ts";
 import {
   groupStageTimelineTracks,
   projectStageTimeline,
+  stageTimelineRuler,
   snapStageTimelineTime,
   type StageTimelineChannel,
   type StageTimelineTrack,
@@ -127,7 +128,7 @@ export interface DirectorStageProps {
   resolveAssetUrl?: (asset: AssetRef) => Promise<string>;
 }
 
-const STAGE_TIMELINE_RULER_HEIGHT = 21;
+const STAGE_TIMELINE_RULER_HEIGHT = 24;
 const STAGE_TIMELINE_GROUP_ROW_HEIGHT = 23;
 const STAGE_TIMELINE_TRACK_ROW_HEIGHT = 20;
 const STAGE_TIMELINE_SURFACE_PADDING = 6;
@@ -1197,6 +1198,10 @@ export function DirectorStage({
   const timeline = useMemo(() => projectStageTimeline(stage), [stage]);
   const timelineGroups = useMemo(() => groupStageTimelineTracks(timeline), [timeline]);
   const timelineDuration = Math.max(timeline.duration, Number.EPSILON);
+  const timelineRuler = useMemo(
+    () => stageTimelineRuler(timelineDuration),
+    [timelineDuration],
+  );
   const timelineProgress = time / timelineDuration;
   const timelineTrackSurfaceHeight = useMemo(
     () =>
@@ -4893,12 +4898,32 @@ export function DirectorStage({
             }}
           >
             <div className="cw-stage-track-ruler" aria-hidden="true">
-              <span>{t("editors.stage.ui.timelineTime", { time: "0.0" })}</span>
-              <span>
-                {t("editors.stage.ui.timelineTime", {
-                  time: timeline.duration.toFixed(1),
+              <div className="cw-stage-track-ruler-scale">
+                {timelineRuler.ticks.map((tick, index) => {
+                  const isStart = index === 0;
+                  const isEnd = index === timelineRuler.ticks.length - 1;
+                  const precision =
+                    timelineRuler.majorStep < 1 || tick.time % 1 !== 0 ? 1 : 0;
+                  return (
+                    <span
+                      className={`cw-stage-track-ruler-tick is-${tick.kind}${
+                        isStart ? " is-start" : ""
+                      }${isEnd ? " is-end" : ""}`}
+                      data-tick-kind={tick.kind}
+                      key={`${tick.kind}:${tick.time}`}
+                      style={{ left: `${(tick.time / timelineDuration) * 100}%` }}
+                    >
+                      {tick.kind === "major" && (
+                        <span className="cw-stage-track-ruler-label">
+                          {t("editors.stage.ui.timelineTime", {
+                            time: tick.time.toFixed(precision),
+                          })}
+                        </span>
+                      )}
+                    </span>
+                  );
                 })}
-              </span>
+              </div>
             </div>
             {timelineGroups.map((group) => {
               const expanded = isTimelineGroupExpanded(group.id);

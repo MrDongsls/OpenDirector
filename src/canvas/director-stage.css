@@ -172,19 +172,52 @@
   user-select: none;
 }
 .cw-stage-track-ruler {
-  display: flex;
+  display: block;
   position: sticky;
   top: 0;
   z-index: 2;
-  min-height: 21px;
-  align-items: center;
-  justify-content: space-between;
-  padding-left: 132px;
-  padding-right: 8px;
+  min-height: 24px;
+  padding: 0;
   border-bottom: 1px solid #303036;
   background: #1b1b1f;
   color: #777486;
   font-size: 10px;
+}
+.cw-stage-track-ruler-scale {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 132px;
+}
+.cw-stage-track-ruler-tick {
+  position: absolute;
+  bottom: 0;
+  width: 1px;
+  height: 5px;
+  background: #3b3943;
+}
+.cw-stage-track-ruler-tick.is-major {
+  height: 10px;
+  background: #706b7b;
+}
+.cw-stage-track-ruler-label {
+  position: absolute;
+  top: 2px;
+  left: 50%;
+  color: #a6a1ae;
+  font-size: 10px;
+  line-height: 1;
+  white-space: nowrap;
+  transform: translateX(-50%);
+}
+.cw-stage-track-ruler-tick.is-start .cw-stage-track-ruler-label {
+  left: 0;
+  transform: none;
+}
+.cw-stage-track-ruler-tick.is-end .cw-stage-track-ruler-label {
+  left: 0;
+  transform: translateX(-100%);
 }
 .cw-stage-track-row {
   display: grid;

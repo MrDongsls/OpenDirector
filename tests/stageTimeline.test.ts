@@ -15,6 +15,7 @@ import {
   removeStageTimelineKeyframe,
   snapStageTimelineTime,
   stageFrameToTime,
+  stageTimelineRuler,
   stageTimeToFrame,
 } from "../src/canvas/stageTimeline.ts";
 
@@ -72,6 +73,19 @@ test("groups timeline tracks by the sources currently present in the stage", () 
     groupStageTimelineTracks(withoutObject).some((group) => group.kind === "object"),
     false,
   );
+});
+
+test("creates major and minor ruler ticks across the stage duration", () => {
+  const ruler = stageTimelineRuler(6);
+  assert.equal(ruler.majorStep, 0.5);
+  assert.equal(ruler.minorStep, 0.1);
+  assert.equal(ruler.ticks[0]!.time, 0);
+  assert.equal(ruler.ticks.at(-1)!.time, 6);
+  assert.equal(ruler.ticks.filter((tick) => tick.kind === "major").length, 13);
+  assert.equal(ruler.ticks.filter((tick) => tick.kind === "minor").length, 48);
+
+  const empty = stageTimelineRuler(Number.NaN);
+  assert.deepEqual(empty.ticks, [{ time: 0, kind: "major" }]);
 });
 
 test("maps frame and time at the document boundaries", () => {

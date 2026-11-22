@@ -388,6 +388,22 @@ try {
   await previewMode.getByRole("button", { name: L.dynamicPreview, exact: true }).click();
   await timeline.waitFor();
   assert.equal(await timeline.getAttribute("aria-label"), L.timeline);
+  const ruler = timeline.locator(".cw-stage-track-ruler");
+  const majorTicks = ruler.locator('[data-tick-kind="major"]');
+  const minorTicks = ruler.locator('[data-tick-kind="minor"]');
+  assert.ok((await majorTicks.count()) >= 2);
+  assert.ok((await minorTicks.count()) > (await majorTicks.count()));
+  assert.equal(
+    await ruler.locator(".cw-stage-track-ruler-label").count(),
+    await majorTicks.count(),
+  );
+  const rulerLane = timeline.locator(".cw-stage-track-lane").first();
+  const rulerLaneBox = await rulerLane.boundingBox();
+  const firstMajorBox = await majorTicks.first().boundingBox();
+  const lastMajorBox = await majorTicks.last().boundingBox();
+  assert.ok(rulerLaneBox && firstMajorBox && lastMajorBox);
+  assert.ok(Math.abs(firstMajorBox.x - rulerLaneBox.x) <= 1);
+  assert.ok(Math.abs(lastMajorBox.x - rulerLaneBox.x - rulerLaneBox.width) <= 1);
   const objectGroup = timeline.locator(
     `.cw-stage-track-group-row[data-track-group-kind="object"][data-source-id="${objectId}"]`,
   );
