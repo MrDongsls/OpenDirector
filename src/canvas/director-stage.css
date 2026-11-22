@@ -2484,6 +2484,34 @@
   border-color: #666666;
   transform: translateY(-50%) rotate(45deg);
 }
+.cw-stage-track-label-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cw-stage-console .cw-stage-track-add {
+  display: inline-grid;
+  flex: 0 0 auto;
+  width: 18px;
+  min-width: 18px;
+  min-height: 18px;
+  place-items: center;
+  margin-left: auto;
+  padding: 0;
+  border: 0;
+  border-radius: 2px;
+  color: #707070;
+  background: transparent;
+  font-size: 13px;
+  line-height: 1;
+}
+.cw-stage-console .cw-stage-track-add:hover:not(:disabled),
+.cw-stage-console .cw-stage-track-add:focus-visible {
+  border: 0;
+  color: #ededed;
+  background: #303030;
+}
 .cw-stage-console .cw-stage-track-lane {
   z-index: 3;
   height: 21px;

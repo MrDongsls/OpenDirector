@@ -7,6 +7,7 @@ import {
   type LocalStageDocument,
 } from "../src/canvas/stageDocument.ts";
 import {
+  addStageTimelineKeyframeAt,
   editStageCameraChannelAt,
   editStageObjectMotionAt,
   editStageObjectTransformChannelAt,
@@ -132,6 +133,39 @@ test("editing a camera or object channel preserves unrelated channels and replac
   const object = editStageObjectTransformChannelAt(value, objectId, "position", 4, { x: 9, y: 0, z: 0 });
   assert.deepEqual(object.objects[0]!.keyframes[0]!.value.rotation, value.objects[0]!.keyframes[0]!.value.rotation);
   assert.deepEqual(object.objects[0]!.keyframes[0]!.value.scale, value.objects[0]!.keyframes[0]!.value.scale);
+});
+
+test("adding a timeline keyframe samples only the requested channel", () => {
+  const value = stage();
+  const cameraId = value.activeCameraId;
+  const objectId = value.objects[0]!.id;
+  const camera = addStageTimelineKeyframeAt(value, {
+    kind: "camera",
+    sourceId: cameraId,
+    channel: "target",
+  }, 1);
+  const cameraChannels = camera.cameras[0]!.channels!;
+  assert.equal(cameraChannels.target.some((frame) => frame.time === 1), true);
+  assert.deepEqual(cameraChannels.position, value.cameras[0]!.channels!.position);
+  assert.deepEqual(cameraChannels.focalLength, value.cameras[0]!.channels!.focalLength);
+
+  const withMotion = editStageObjectAt(value, objectId, 4, {
+    position: { x: 3, y: 0, z: 0 },
+  });
+  const object = addStageTimelineKeyframeAt(withMotion, {
+    kind: "object",
+    sourceId: objectId,
+    channel: "position",
+  }, 3);
+  const objectKeyframe = object.objects[0]!.keyframes.find((frame) => frame.time === 3)!;
+  assert.equal(objectKeyframe.value.position.x, 2.25);
+  assert.deepEqual(objectKeyframe.value.rotation, withMotion.objects[0]!.keyframes[0]!.value.rotation);
+  assert.equal(
+    projectStageTimeline(object).tracks
+      .find((track) => track.id === `object:${objectId}:position`)!
+      .points.some((point) => point.time === 3),
+    true,
+  );
 });
 
 test("deleting one projected channel point preserves sibling channels", () => {

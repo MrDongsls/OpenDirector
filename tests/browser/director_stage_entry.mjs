@@ -450,6 +450,14 @@ try {
   );
 
   await page.getByLabel(L.cameraName, { exact: true }).fill("Acceptance camera");
+  await page.getByRole("slider", { name: L.playhead, exact: true }).fill("5");
+  const cameraTargetTrack = timeline.locator(
+    '.cw-stage-track-row[data-track-kind="camera-channel"]',
+  ).nth(1);
+  await cameraTargetTrack.locator(".cw-stage-track-add").click();
+  await cameraTargetTrack.getByRole("button", {
+    name: /Acceptance camera.*Target.*5\.00 seconds|Acceptance camera.*目标.*5\.00 秒/,
+  }).waitFor();
   await page
     .getByRole("slider", { name: L.playhead, exact: true })
     .press("Home");

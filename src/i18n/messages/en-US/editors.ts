@@ -516,6 +516,7 @@ export const editors = {
   "editors.stage.ui.totalDuration": "Total duration",
   "editors.stage.ui.stageDurationAria": "Stage duration",
   "editors.stage.ui.recordKeyframe": "Record a keyframe here",
+  "editors.stage.ui.addTrackKeyframe": "Add {label} keyframe at {time}s",
   "editors.stage.ui.playheadAria": "Stage playhead",
   "editors.stage.ui.timelineTitle": "Timeline",
   "editors.stage.ui.timelineCurrentTime": "Current time",

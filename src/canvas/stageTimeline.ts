@@ -2,6 +2,8 @@ import {
   editStageCameraAt,
   editStageObjectAt,
   parseLocalStageValue,
+  sampleStage,
+  sampleStageCamera,
   type LocalStageDocument,
   type StageCameraChannels,
   type StageMotionClip,
@@ -137,6 +139,18 @@ function cameraChannels(camera: LocalStageDocument["cameras"][number]): StageCam
     focalLength: camera.keyframes.map((frame) => ({ id: frame.id, time: frame.time, value: frame.value.fov })),
   };
 }
+
+export type StageTimelineKeyframeAddTarget =
+  | {
+      readonly kind: "camera";
+      readonly sourceId: string;
+      readonly channel: keyof StageCameraChannels;
+    }
+  | {
+      readonly kind: "object";
+      readonly sourceId: string;
+      readonly channel: "position" | "rotation" | "scale";
+    };
 
 function framePoints(
   frames: readonly { id: string; time: number; value: unknown }[],
@@ -393,6 +407,52 @@ export function editStageCameraChannelAt(
   return parseLocalStageValue({
     ...stage,
     cameras: stage.cameras.map((item) => item.id === cameraId ? { ...item, channels: nextChannels } : item),
+  });
+}
+
+/** Add one explicit channel keyframe without changing sibling channels. */
+export function addStageTimelineKeyframeAt(
+  stage: LocalStageDocument,
+  target: StageTimelineKeyframeAddTarget,
+  time: number,
+): LocalStageDocument {
+  const at = clampTime(stage, time);
+  if (target.kind === "camera") {
+    const camera = stage.cameras.find((item) => item.id === target.sourceId);
+    if (!camera) return stage;
+    const channels = cameraChannels(camera);
+    const sampled = sampleStageCamera(stage, target.sourceId, at);
+    const nextChannels =
+      target.channel === "position"
+        ? { ...channels, position: putFrame(channels.position, at, sampled.position) }
+        : target.channel === "target"
+          ? { ...channels, target: putFrame(channels.target, at, sampled.target) }
+          : target.channel === "up"
+            ? { ...channels, up: putFrame(channels.up, at, { x: 0, y: 1, z: 0 }) }
+            : { ...channels, focalLength: putFrame(channels.focalLength, at, sampled.fov) };
+    return parseLocalStageValue({
+      ...stage,
+      cameras: stage.cameras.map((item) =>
+        item.id === target.sourceId ? { ...item, channels: nextChannels } : item,
+      ),
+    });
+  }
+
+  const object = stage.objects.find((item) => item.id === target.sourceId);
+  if (!object || object.locked) return stage;
+  const sampled = sampleStage(stage, at).objects.find((item) => item.id === target.sourceId);
+  if (!sampled) return stage;
+  return parseLocalStageValue({
+    ...stage,
+    objects: stage.objects.map((item) =>
+      item.id === target.sourceId
+        ? { ...item, keyframes: putFrame(item.keyframes, at, {
+            position: clone(sampled.position),
+            rotation: clone(sampled.rotation),
+            scale: clone(sampled.scale),
+          }) }
+        : item,
+    ),
   });
 }
 

@@ -100,11 +100,13 @@ import {
   projectStageTimeline,
   stageTimelineRuler,
   snapStageTimelineTime,
+  addStageTimelineKeyframeAt,
   type StageTimelineChannel,
   type StageTimelineTrack,
   editStageCameraChannelAt,
   editStageObjectTransformChannelAt,
   removeStageTimelineKeyframe,
+  type StageTimelineKeyframeAddTarget,
   type StageTimelineKeyframeTarget,
 } from "./stageTimeline.ts";
 
@@ -1265,6 +1267,36 @@ export function DirectorStage({
       ...current,
       [groupId]: !(current[groupId] ?? true),
     }));
+  };
+  const addTimelineKeyframe = (track: StageTimelineTrack): void => {
+    if (!track.sourceId || !track.channel) return;
+    if (track.kind === "camera-channel") {
+      if (
+        track.channel !== "position" &&
+        track.channel !== "target" &&
+        track.channel !== "up" &&
+        track.channel !== "focalLength"
+      ) return;
+      const target: StageTimelineKeyframeAddTarget = {
+        kind: "camera",
+        sourceId: track.sourceId,
+        channel: track.channel,
+      };
+      edit((current) => addStageTimelineKeyframeAt(current, target, timeRef.current));
+      return;
+    }
+    if (track.kind !== "object-channel" || track.channel === "motion") return;
+    if (
+      track.channel !== "position" &&
+      track.channel !== "rotation" &&
+      track.channel !== "scale"
+    ) return;
+    const target: StageTimelineKeyframeAddTarget = {
+      kind: "object",
+      sourceId: track.sourceId,
+      channel: track.channel,
+    };
+    edit((current) => addStageTimelineKeyframeAt(current, target, timeRef.current));
   };
   const selectedTimelineTrack = selectedTimelinePoint
     ? timeline.tracks.find((track) => track.id === selectedTimelinePoint.trackId)
@@ -5003,12 +5035,34 @@ export function DirectorStage({
                       {...(track.sourceId ? { "data-source-id": track.sourceId } : {})}
                       key={track.id}
                     >
-                      <span
+                      <div
                         className="cw-stage-track-label"
                         title={timelineTrackLabel(track)}
                       >
-                        {timelineTrackChildLabel(track)}
-                      </span>
+                        <span className="cw-stage-track-label-text">
+                          {timelineTrackChildLabel(track)}
+                        </span>
+                        {track.kind !== "shots" && track.channel !== "motion" && (
+                          <button
+                            className="cw-stage-track-add"
+                            type="button"
+                            aria-label={t("editors.stage.ui.addTrackKeyframe", {
+                              label: timelineTrackLabel(track),
+                              time: time.toFixed(2),
+                            })}
+                            title={t("editors.stage.ui.addTrackKeyframe", {
+                              label: timelineTrackLabel(track),
+                              time: time.toFixed(2),
+                            })}
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              addTimelineKeyframe(track);
+                            }}
+                          >
+                            <span aria-hidden="true">+</span>
+                          </button>
+                        )}
+                      </div>
                       <div
                         className="cw-stage-track-lane"
                         role="presentation"

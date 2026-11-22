@@ -472,6 +472,7 @@ export const editors = {
   "editors.stage.ui.totalDuration": "总时长",
   "editors.stage.ui.stageDurationAria": "舞台总时长",
   "editors.stage.ui.recordKeyframe": "在此记录关键帧",
+  "editors.stage.ui.addTrackKeyframe": "在 {time} 秒为{label}添加关键帧",
   "editors.stage.ui.playheadAria": "舞台播放位置",
   "editors.stage.ui.timelineTitle": "时间轴",
   "editors.stage.ui.timelineCurrentTime": "当前时间",
