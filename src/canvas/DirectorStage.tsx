@@ -1191,6 +1191,7 @@ export function DirectorStage({
   const timeline = useMemo(() => projectStageTimeline(stage), [stage]);
   const timelineGroups = useMemo(() => groupStageTimelineTracks(timeline), [timeline]);
   const timelineDuration = Math.max(timeline.duration, Number.EPSILON);
+  const timelineProgress = time / timelineDuration;
   const stageEnvironment = useMemo(
     () => projectStageEnvironment(stage),
     [stage.background, stage.environment, stage.lights],
@@ -4903,6 +4904,12 @@ export function DirectorStage({
                     <span className="cw-stage-track-group-chevron" aria-hidden="true">
                       {expanded ? "⌄" : "›"}
                     </span>
+                    <span
+                      className={`cw-stage-track-group-icon is-${group.kind}`}
+                      aria-hidden="true"
+                    >
+                      {group.kind === "camera" ? "◉" : group.kind === "object" ? "●" : "▤"}
+                    </span>
                     <span className="cw-stage-track-group-label">{groupLabel}</span>
                   </button>
                   <div className="cw-stage-track-group-lane" aria-hidden="true" />
@@ -4981,7 +4988,11 @@ export function DirectorStage({
             })}
             <span
               className="cw-stage-track-playhead"
-              style={{ left: `${(time / Math.max(timeline.duration, 0.001)) * 100}%` }}
+              style={{
+                left: `calc(132px + ${timelineProgress * 100}% - ${
+                  timelineProgress * 132
+                }px)`,
+              }}
               aria-hidden="true"
             />
           </section>

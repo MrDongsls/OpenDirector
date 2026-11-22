@@ -53,9 +53,10 @@ const page = await browser.newPage({
   viewport: { width: viewportWidth, height: viewportHeight },
 });
 page.setDefaultTimeout(20000);
-await page.addInitScript(() =>
-  localStorage.setItem("opendirector.modelSetup.v1", "dismissed"),
-);
+await page.addInitScript(() => {
+  localStorage.setItem("opendirector.locale.v1", "en-US");
+  localStorage.setItem("opendirector.modelSetup.v1", "dismissed");
+});
 
 const outputDirectory = path.resolve("artifacts/director-stage/visual");
 fs.mkdirSync(outputDirectory, { recursive: true });
