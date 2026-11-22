@@ -182,6 +182,27 @@
   align-items: center;
   min-height: 14px;
 }
+.cw-stage-track-group-row {
+  display: grid;
+  grid-template-columns: 124px minmax(0, 1fr);
+  gap: 8px;
+  align-items: center;
+  min-height: 18px;
+  margin-top: 3px;
+  border-bottom: 1px solid #322a44;
+}
+.cw-stage-track-group-label {
+  overflow: hidden;
+  color: #e0d8f5;
+  font-size: 10px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cw-stage-track-group-lane {
+  height: 1px;
+  background: #322a44;
+}
 .cw-stage-track-label {
   overflow: hidden;
   color: #aaa5bb;

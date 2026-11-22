@@ -57,7 +57,7 @@ const L = {
     cameraName: "机位名称",
     playhead: "舞台播放位置",
     timeline: "导演舞台时间线轨道",
-    previewMode: "预览模式",
+    previewMode: "预演模式",
     staticPreview: "静态",
     dynamicPreview: "动态",
     addShot: "在播放头添加当前机位",
@@ -388,6 +388,15 @@ try {
   await previewMode.getByRole("button", { name: L.dynamicPreview, exact: true }).click();
   await timeline.waitFor();
   assert.equal(await timeline.getAttribute("aria-label"), L.timeline);
+  const objectGroup = timeline.locator(
+    `.cw-stage-track-group-row[data-track-group-kind="object"][data-source-id="${objectId}"]`,
+  );
+  await objectGroup.waitFor();
+  assert.equal(await objectGroup.locator(".cw-stage-track-group-label").count(), 1);
+  assert.ok(
+    (await objectGroup.locator(".cw-stage-track-group-label").innerText()).length > 0,
+    "dynamic timeline names the current scene object",
+  );
 
   await page.getByLabel(L.cameraName, { exact: true }).fill("Acceptance camera");
   await page

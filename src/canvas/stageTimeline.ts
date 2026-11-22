@@ -53,6 +53,25 @@ export interface StageTimelineProjection {
   readonly tracks: readonly StageTimelineTrack[];
 }
 
+export type StageTimelineTrackGroup =
+  | {
+      readonly id: "shots";
+      readonly kind: "shots";
+      readonly label: { readonly kind: "shots" };
+      readonly tracks: readonly StageTimelineTrack[];
+    }
+  | {
+      readonly id: string;
+      readonly kind: "camera" | "object";
+      readonly label: {
+        readonly kind: "source";
+        readonly sourceId: string;
+        readonly name: string;
+      };
+      readonly sourceId: string;
+      readonly tracks: readonly StageTimelineTrack[];
+    };
+
 export interface StageTimelineSnapOptions {
   readonly tolerance?: number;
   readonly includeFrames?: boolean;
@@ -159,6 +178,59 @@ function objectTracks(stage: LocalStageDocument): StageTimelineTrack[] {
       points: ordered(motionPoints),
     }];
   });
+}
+
+export function groupStageTimelineTracks(
+  projection: StageTimelineProjection,
+): readonly StageTimelineTrackGroup[] {
+  const groups: StageTimelineTrackGroup[] = [];
+  const sourceTracks = new Map<string, StageTimelineTrack[]>();
+  const sourceMeta = new Map<
+    string,
+    { kind: "camera" | "object"; sourceId: string; name: string }
+  >();
+
+  for (const track of projection.tracks) {
+    if (track.kind === "shots") {
+      if (!groups.some((group) => group.kind === "shots")) {
+        groups.push({
+          id: "shots",
+          kind: "shots",
+          label: { kind: "shots" },
+          tracks: [track],
+        });
+      }
+      continue;
+    }
+    if (!track.sourceId || track.label.kind === "shots") continue;
+    const sourceId = track.sourceId;
+    const key = `${track.kind}:${sourceId}`;
+    const tracks = sourceTracks.get(key) ?? [];
+    tracks.push(track);
+    sourceTracks.set(key, tracks);
+    sourceMeta.set(key, {
+      kind: track.kind === "camera-channel" ? "camera" : "object",
+      sourceId,
+      name: track.label.name,
+    });
+  }
+
+  for (const [key, tracks] of sourceTracks) {
+    const meta = sourceMeta.get(key);
+    if (!meta) continue;
+    groups.push({
+      id: `${meta.kind}:${meta.sourceId}`,
+      kind: meta.kind,
+      label: {
+        kind: "source",
+        sourceId: meta.sourceId,
+        name: meta.name,
+      },
+      sourceId: meta.sourceId,
+      tracks,
+    });
+  }
+  return groups;
 }
 
 export function projectStageTimeline(stage: LocalStageDocument): StageTimelineProjection {

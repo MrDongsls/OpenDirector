@@ -1,5 +1,6 @@
 import { useEditorCommit, type EditorApplyResult } from "./useEditorCommit";
 import {
+  Fragment,
   useEffect,
   useId,
   useMemo,
@@ -95,6 +96,7 @@ import type { LinkedMediaResult } from "./linkedResults";
 import { useI18n } from "../i18n/I18nProvider.tsx";
 import type { MessageKey } from "../i18n/types.ts";
 import {
+  groupStageTimelineTracks,
   projectStageTimeline,
   snapStageTimelineTime,
   type StageTimelineChannel,
@@ -1184,6 +1186,7 @@ export function DirectorStage({
   playingRef.current = playing;
   const sampled = sampleStage(stage, time);
   const timeline = useMemo(() => projectStageTimeline(stage), [stage]);
+  const timelineGroups = useMemo(() => groupStageTimelineTracks(timeline), [timeline]);
   const timelineDuration = Math.max(timeline.duration, Number.EPSILON);
   const stageEnvironment = useMemo(
     () => projectStageEnvironment(stage),
@@ -1219,6 +1222,14 @@ export function DirectorStage({
     track.label.kind === "shots"
       ? t("editors.stage.ui.trackShots")
       : `${track.label.name} · ${timelineChannelLabel(track.label.channel)}`;
+  const timelineTrackGroupLabel = (group: (typeof timelineGroups)[number]): string =>
+    group.label.kind === "shots"
+      ? t("editors.stage.ui.trackShots")
+      : group.label.name;
+  const timelineTrackChildLabel = (track: StageTimelineTrack): string =>
+    track.label.kind === "shots"
+      ? t("editors.stage.ui.trackShots")
+      : timelineChannelLabel(track.label.channel);
   const selectedTimelineTrack = selectedTimelinePoint
     ? timeline.tracks.find((track) => track.id === selectedTimelinePoint.trackId)
     : undefined;
@@ -4854,67 +4865,91 @@ export function DirectorStage({
                 })}
               </span>
             </div>
-            {timeline.tracks.map((track) => {
-              const boundaries = track.points.filter(
-                (point) => point.kind === "boundary",
-              );
-              return (
-                <div className="cw-stage-track-row" key={track.id}>
-                  <span className="cw-stage-track-label">
-                    {timelineTrackLabel(track)}
+            {timelineGroups.map((group) => (
+              <Fragment key={group.id}>
+                <div
+                  className="cw-stage-track-group-row"
+                  data-track-group-kind={group.kind}
+                  {...(group.kind === "shots"
+                    ? {}
+                    : { "data-source-id": group.sourceId })}
+                >
+                  <span className="cw-stage-track-group-label">
+                    {timelineTrackGroupLabel(group)}
                   </span>
-                  <div
-                    className="cw-stage-track-lane"
-                    role="presentation"
-                    onClick={(event) => {
-                      const bounds = event.currentTarget.getBoundingClientRect();
-                      setPlayhead(
-                        ((event.clientX - bounds.left) /
-                          Math.max(bounds.width, 1)) *
-                          timeline.duration,
-                      );
-                    }}
-                  >
-                    {boundaries.length > 1 &&
-                      Array.from({ length: Math.floor(boundaries.length / 2) }).map(
-                        (_, index) => {
-                          const start = boundaries[index * 2]!.time;
-                          const end = boundaries[index * 2 + 1]!.time;
-                          return (
-                            <span
-                              className="cw-stage-track-interval"
-                              key={`${track.id}:interval:${start}`}
-                              style={{
-                                left: `${(start / timelineDuration) * 100}%`,
-                                width: `${((end - start) / timelineDuration) * 100}%`,
-                              }}
-                              aria-hidden="true"
-                            />
-                          );
-                        },
-                      )}
-                    {track.points.map((point) => (
-                      <button
-                        className={`cw-stage-track-point is-${point.kind}`}
-                        key={point.id}
-                        type="button"
-                        style={{ left: `${(point.time / timelineDuration) * 100}%` }}
-                        aria-label={t("editors.stage.ui.timelinePointAria", {
-                          label: timelineTrackLabel(track),
-                          time: point.time.toFixed(2),
-                        })}
-                        aria-pressed={selectedTimelinePoint?.trackId === track.id && selectedTimelinePoint?.pointId === point.id}
-                        onClick={(event) => {
-                          event.stopPropagation();
-                          setSelectedTimelinePoint({ trackId: track.id, pointId: point.id });
-                          setPlayhead(point.time);
-                        }}
-                      />
-                    ))}
-                  </div>
+                  <div className="cw-stage-track-group-lane" aria-hidden="true" />
                 </div>
-              );
-            })}
+                {group.tracks.map((track) => {
+                  const boundaries = track.points.filter(
+                    (point) => point.kind === "boundary",
+                  );
+                  return (
+                    <div
+                      className="cw-stage-track-row"
+                      data-track-kind={track.kind}
+                      {...(track.sourceId ? { "data-source-id": track.sourceId } : {})}
+                      key={track.id}
+                    >
+                      <span
+                        className="cw-stage-track-label"
+                        title={timelineTrackLabel(track)}
+                      >
+                        {timelineTrackChildLabel(track)}
+                      </span>
+                      <div
+                        className="cw-stage-track-lane"
+                        role="presentation"
+                        onClick={(event) => {
+                          const bounds = event.currentTarget.getBoundingClientRect();
+                          setPlayhead(
+                            ((event.clientX - bounds.left) /
+                              Math.max(bounds.width, 1)) *
+                              timeline.duration,
+                          );
+                        }}
+                      >
+                        {boundaries.length > 1 &&
+                          Array.from({ length: Math.floor(boundaries.length / 2) }).map(
+                            (_, index) => {
+                              const start = boundaries[index * 2]!.time;
+                              const end = boundaries[index * 2 + 1]!.time;
+                              return (
+                                <span
+                                  className="cw-stage-track-interval"
+                                  key={`${track.id}:interval:${start}`}
+                                  style={{
+                                    left: `${(start / timelineDuration) * 100}%`,
+                                    width: `${((end - start) / timelineDuration) * 100}%`,
+                                  }}
+                                  aria-hidden="true"
+                                />
+                              );
+                            },
+                          )}
+                        {track.points.map((point) => (
+                          <button
+                            className={`cw-stage-track-point is-${point.kind}`}
+                            key={point.id}
+                            type="button"
+                            style={{ left: `${(point.time / timelineDuration) * 100}%` }}
+                            aria-label={t("editors.stage.ui.timelinePointAria", {
+                              label: timelineTrackLabel(track),
+                              time: point.time.toFixed(2),
+                            })}
+                            aria-pressed={selectedTimelinePoint?.trackId === track.id && selectedTimelinePoint?.pointId === point.id}
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              setSelectedTimelinePoint({ trackId: track.id, pointId: point.id });
+                              setPlayhead(point.time);
+                            }}
+                          />
+                        ))}
+                      </div>
+                    </div>
+                  );
+                })}
+              </Fragment>
+            ))}
             <span
               className="cw-stage-track-playhead"
               style={{ left: `${(time / Math.max(timeline.duration, 0.001)) * 100}%` }}

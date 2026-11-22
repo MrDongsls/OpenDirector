@@ -10,6 +10,7 @@ import {
   editStageCameraChannelAt,
   editStageObjectMotionAt,
   editStageObjectTransformChannelAt,
+  groupStageTimelineTracks,
   projectStageTimeline,
   removeStageTimelineKeyframe,
   snapStageTimelineTime,
@@ -48,6 +49,28 @@ test("projects shots, independent camera channels, and object transform/motion t
   assert.deepEqual(
     projection.tracks.filter((track) => track.sourceId === value.objects[0]!.id).map((track) => track.channel),
     ["position", "rotation", "scale", "motion"],
+  );
+});
+
+test("groups timeline tracks by the sources currently present in the stage", () => {
+  const value = stage();
+  const projection = projectStageTimeline(value);
+  const groups = groupStageTimelineTracks(projection);
+
+  assert.deepEqual(groups.map((group) => group.kind), ["shots", "camera", "object"]);
+  assert.equal(groups[1]!.label.kind, "source");
+  assert.equal(groups[1]!.label.name, value.cameras[0]!.name);
+  assert.equal(groups[2]!.label.kind, "source");
+  assert.equal(groups[2]!.label.name, value.objects[0]!.name);
+  assert.deepEqual(
+    groups[2]!.tracks.map((track) => track.channel),
+    ["position", "rotation", "scale", "motion"],
+  );
+
+  const withoutObject = projectStageTimeline({ ...value, objects: [] });
+  assert.equal(
+    groupStageTimelineTracks(withoutObject).some((group) => group.kind === "object"),
+    false,
   );
 });
 
