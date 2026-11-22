@@ -4,7 +4,7 @@ import re
 from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import Field, StrictBool, StrictFloat, StrictInt, StrictStr, field_validator, model_validator
+from pydantic import ConfigDict, Field, StrictBool, StrictFloat, StrictInt, StrictStr, field_validator, model_validator
 
 from opendirector.domain.rule_facts import (
     TIMELINE_FONT_LIMIT, TIMELINE_OVERLAY_LIMIT, TIMELINE_TEXT_MAX_LENGTH, TIMELINE_TEXT_TOTAL_LENGTH,
@@ -13,7 +13,7 @@ from opendirector.domain.rule_facts import (
 from .assets import AssetRef
 from .base import Contract, Identifier, NonNegative, Number, Point, Positive, PositiveInt, ProjectEntity, unique
 
-Color = Annotated[str, Field(pattern=r'^#[0-9a-fA-F]{6}$')]
+Color = Annotated[str, Field(pattern=r'^#[0-9a-fA-F]{6}$', examples=['#000000'])]
 Unit = Annotated[float, Field(strict=True, ge=0, le=1)]
 
 
@@ -430,6 +430,13 @@ class StageObject(StageTransform):
 
 
 class StageCamera(Contract):
+    model_config = ConfigDict(json_schema_extra={'examples': [{
+        'position': {'x': 0, 'y': 0, 'z': 1},
+        'target': {'x': 0, 'y': 0, 'z': 0},
+        'fov': 45,
+        'roll': 0,
+    }]})
+
     position: Vector3 = Field(description='Position in the owning canvas or stage.')
     target: Vector3 = Field(description='Camera look-at position.')
     fov: Annotated[float, Field(strict=True, gt=0, lt=180)] = Field(description='Camera vertical field of view in degrees.')
