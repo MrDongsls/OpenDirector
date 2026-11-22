@@ -22,6 +22,8 @@ const L = {
     redo: "Redo",
     previewMode: "Preview mode",
     dynamicPreview: "Dynamic",
+    selectGizmo: "Select",
+    dropGround: "Drop to ground",
     playhead: "Stage playhead",
     recordKeyframe: "Record a keyframe here",
     openStage: "Open Director Stage",
@@ -36,8 +38,10 @@ const L = {
     rotationX: "旋转 X",
     undo: "撤销",
     redo: "重做",
-    previewMode: "预览模式",
+    previewMode: "预演模式",
     dynamicPreview: "动态",
+    selectGizmo: "选择",
+    dropGround: "落到地面",
     playhead: "舞台播放位置",
     recordKeyframe: "在此记录关键帧",
     openStage: "打开导演台",
@@ -311,12 +315,14 @@ try {
   // Wait for the stage surface before checking the mutually exclusive
   // transform tool state and starting the first drag.
   await page.locator(".cw-stage-scene canvas:not(.cw-stage-pipcanvas)").waitFor();
-  const gizmoButtons = page.locator(
-    ".cw-stage-gizmo button[data-icon]",
-  );
-  const moveGizmo = gizmoButtons.nth(0);
-  const rotateGizmo = gizmoButtons.nth(1);
-  const scaleGizmo = gizmoButtons.nth(2);
+  const selectGizmo = page.locator('.cw-stage-gizmo button[data-tool="select"]');
+  const moveGizmo = page.locator('.cw-stage-gizmo button[data-tool="translate"]');
+  const rotateGizmo = page.locator('.cw-stage-gizmo button[data-tool="rotate"]');
+  const scaleGizmo = page.locator('.cw-stage-gizmo button[data-tool="scale"]');
+  const dropGround = page.locator('.cw-stage-gizmo button[data-tool="drop-ground"]');
+  assert.equal((await selectGizmo.textContent()).trim(), L.selectGizmo);
+  assert.equal((await dropGround.textContent()).trim(), L.dropGround);
+  assert.equal(await selectGizmo.getAttribute("aria-pressed"), "false");
   assert.equal(await moveGizmo.getAttribute("aria-pressed"), "true");
   assert.equal(await rotateGizmo.getAttribute("aria-pressed"), "false");
   assert.equal(await scaleGizmo.getAttribute("aria-pressed"), "false");
@@ -324,6 +330,10 @@ try {
   assert.equal(await moveGizmo.getAttribute("aria-pressed"), "false");
   assert.equal(await rotateGizmo.getAttribute("aria-pressed"), "true");
   assert.equal(await scaleGizmo.getAttribute("aria-pressed"), "false");
+  await moveGizmo.click();
+  await selectGizmo.click();
+  assert.equal(await selectGizmo.getAttribute("aria-pressed"), "true");
+  assert.equal(await moveGizmo.getAttribute("aria-pressed"), "false");
   await moveGizmo.click();
   const viewportMetrics = await page.evaluate(() => {
     const canvas = document.querySelector(
@@ -356,6 +366,11 @@ try {
     undergroundCenter,
     Math.min(stageBox.width, stageBox.height) * 0.02,
   );
+  await positionY.fill("-1");
+  await waitForFieldValue(L.positionY, -1);
+  await dropGround.click();
+  await waitForFieldValue(L.positionY, 0);
+  assert.equal(await dropGround.isDisabled(), false);
   await positionY.fill("-1");
   await waitForFieldValue(L.positionY, -1);
   await page.waitForTimeout(200);
@@ -430,7 +445,7 @@ try {
   // X axis without touching its position, and the upper-left arc carries no
   // translate arrows. It runs before the translate drag while the subject
   // still sits at the world origin, where the gizmo center is fixed.
-  await page.locator(".cw-stage-gizmo button[data-icon]").nth(1).click();
+  await rotateGizmo.click();
   const ringBox = await page.locator(".cw-stage-scene").boundingBox();
   const ringCenter = {
     x: ringBox.x + ringBox.width / 2,
@@ -458,7 +473,7 @@ try {
     "rotation left the placement position unchanged",
   );
 
-  await page.locator(".cw-stage-gizmo button[data-icon]").nth(0).click();
+  await moveGizmo.click();
   await dragXHandle();
   const draggedAgain = Number(await positionX().inputValue());
   assert.ok(

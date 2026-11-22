@@ -494,13 +494,15 @@ export const editors = {
   "editors.stage.ui.grid": "Show ground grid",
   "editors.stage.ui.orbitHint": "Left-drag orbit · right-drag pan · wheel zoom",
   "editors.stage.ui.shortcutHint":
-    "1/2/3 toggle the move, rotate and scale handles; G grounds the subject; arrow keys nudge (Shift for larger steps)",
+    "Q selects; 1/2/3 toggle the move, rotate and scale handles; G grounds the subject; arrow keys nudge (Shift for larger steps)",
   "editors.stage.ui.resetView": "Reset view",
   "editors.stage.ui.selectHint":
     "Click a subject to select it, then drag the handles in the preview or adjust its transform on the right.",
+  "editors.stage.ui.gizmoSelect": "Select",
   "editors.stage.ui.gizmoMove": "Move",
   "editors.stage.ui.gizmoRotate": "Rotate",
   "editors.stage.ui.gizmoScale": "Scale",
+  "editors.stage.ui.gizmoDropGround": "Drop to ground",
   "editors.stage.ui.gizmoModeAria": "Preview transform handles",
   "editors.stage.ui.gizmoAnimatedHint":
     "This subject has transform keyframes, so dragging records a pose keyframe at the playhead.",

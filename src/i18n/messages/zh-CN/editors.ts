@@ -450,13 +450,15 @@ export const editors = {
   "editors.stage.ui.grid": "显示地面网格",
   "editors.stage.ui.orbitHint": "左键环绕 · 右键平移 · 滚轮缩放",
   "editors.stage.ui.shortcutHint":
-    "1/2/3 切换移动、旋转、缩放操作轴；G 让主体落地；方向键微移（Shift 加大步长）",
+    "Q 选择；1/2/3 切换移动、旋转、缩放操作轴；G 让主体落地；方向键微移（Shift 加大步长）",
   "editors.stage.ui.resetView": "重置视角",
   "editors.stage.ui.selectHint":
     "点击主体选择，然后在预览中拖动操作轴，或在右侧调整变换。",
+  "editors.stage.ui.gizmoSelect": "选择",
   "editors.stage.ui.gizmoMove": "移动",
   "editors.stage.ui.gizmoRotate": "旋转",
   "editors.stage.ui.gizmoScale": "缩放",
+  "editors.stage.ui.gizmoDropGround": "落到地面",
   "editors.stage.ui.gizmoModeAria": "预览变换操作轴",
   "editors.stage.ui.gizmoAnimatedHint":
     "此主体已有变换关键帧，拖拽会在播放头记录姿势关键帧。",

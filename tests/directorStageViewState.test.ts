@@ -135,7 +135,7 @@ test("view flags, focus, panels, drawer selection, export, and gizmo mode reduce
     { type: "toggleStillSelection", stillId: "still-1" },
     { type: "toggleStillSelection", stillId: "still-2" },
     { type: "setPreviewStill", stillId: "still-1" },
-    { type: "setGizmo", gizmo: "scale" },
+    { type: "setGizmo", gizmo: "select" },
     { type: "openExport", source: "camera-1", clarity: 1920, fps: 60 },
     { type: "setExportSource", source: "storyboard" },
     { type: "setExportClarity", clarity: 1280 },
@@ -153,7 +153,7 @@ test("view flags, focus, panels, drawer selection, export, and gizmo mode reduce
   assert.equal(state.drawerOpen, true);
   assert.deepEqual(state.selectedStillIds, new Set(["still-1", "still-2"]));
   assert.equal(state.previewStillId, "still-1");
-  assert.equal(state.activeGizmo, "scale");
+  assert.equal(state.activeGizmo, "select");
   assert.deepEqual(state.exportDialog, {
     kind: "open",
     source: "storyboard",

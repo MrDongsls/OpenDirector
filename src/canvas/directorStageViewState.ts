@@ -17,7 +17,7 @@ export type DirectorStageViewFlag =
   | "aspectMask"
   | "viewIndicator";
 
-export type DirectorStageGizmo = "translate" | "rotate" | "scale";
+export type DirectorStageGizmo = "select" | "translate" | "rotate" | "scale";
 
 export type DirectorStagePreviewMode = "static" | "dynamic";
 

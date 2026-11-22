@@ -1411,8 +1411,9 @@ export function DirectorStage({
   const shortcut = useRef(navigate);
   shortcut.current = navigate;
   const selectedPose = () => {
+    const selectedObjectId = selectedRef.current;
     const group = runtime.current?.root.children.find(
-      (child) => child.userData.objectId === selected,
+      (child) => child.userData.objectId === selectedObjectId,
     );
     if (!group) return undefined;
     return {
@@ -1423,13 +1424,14 @@ export function DirectorStage({
   };
   const poseSelected = (pose: StageTransform) => {
     const current = runtime.current;
+    const selectedObjectId = selectedRef.current;
     const item = stageRef.current.objects.find(
-      (entry) => entry.id === selected,
+      (entry) => entry.id === selectedObjectId,
     );
     const group = current?.root.children.find(
-      (child) => child.userData.objectId === selected,
+      (child) => child.userData.objectId === selectedObjectId,
     );
-    if (!current || !item || !group) return;
+    if (!current || !item || item.locked || !group) return;
     group.position.set(pose.position.x, pose.position.y, pose.position.z);
     group.rotation.set(pose.rotation.x, pose.rotation.y, pose.rotation.z);
     group.scale.set(pose.scale.x, pose.scale.y, pose.scale.z);
@@ -1438,6 +1440,14 @@ export function DirectorStage({
         ? editStageObjectAt(doc, item.id, timeRef.current, pose)
         : editStageObjectPlacement(doc, item.id, pose),
     );
+  };
+  const dropSelectedToGround = () => {
+    const pose = selectedPose();
+    if (!pose) return;
+    poseSelected({
+      ...pose,
+      position: { ...pose.position, y: 0 },
+    });
   };
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -1477,10 +1487,12 @@ export function DirectorStage({
         setView({ type: "setGizmo", gizmo: "scale" });
         return;
       }
+      if (event.key.toLowerCase() === "q") {
+        setView({ type: "setGizmo", gizmo: "select" });
+        return;
+      }
       if (event.key.toLowerCase() === "g") {
-        const pose = selectedPose();
-        if (pose)
-          poseSelected({ ...pose, position: { ...pose.position, y: 0 } });
+        dropSelectedToGround();
         return;
       }
       if (!arrows) return;
@@ -2363,13 +2375,16 @@ export function DirectorStage({
   useEffect(() => {
     if (!runtime.current) return;
     const size = stageOutputSize(stage.aspectRatio);
-    runtime.current.camera.aspect = size.width / size.height;
     const width = mount.current?.clientWidth ?? size.width;
+    const height =
+      mount.current?.clientHeight ?? (width * size.height) / size.width;
     runtime.current.renderer.setSize(
       width,
-      (width * size.height) / size.width,
+      height,
       false,
     );
+    runtime.current.camera.aspect = width / height;
+    runtime.current.camera.updateProjectionMatrix();
     displayPose(runtime.current, sampleStage(stage, time));
   }, [stage, time, ready]);
   useEffect(() => {
@@ -3410,10 +3425,21 @@ export function DirectorStage({
         role="group"
         aria-label={t("editors.stage.ui.gizmoModeAria")}
       >
+        <button
+          type="button"
+          data-icon="↖"
+          data-tool="select"
+          aria-pressed={activeGizmo === "select"}
+          title="Q"
+          onClick={() => setView({ type: "setGizmo", gizmo: "select" })}
+        >
+          {t("editors.stage.ui.gizmoSelect")}
+        </button>
         {(["translate", "rotate", "scale"] as const).map((axis) => (
           <button
             key={axis}
             data-icon={axis === "translate" ? "↔" : axis === "rotate" ? "⟳" : "↗"}
+            data-tool={axis}
             aria-pressed={activeGizmo === axis}
             title={axis === "translate" ? "W" : axis === "rotate" ? "E" : "R"}
             onClick={() =>
@@ -3429,6 +3455,17 @@ export function DirectorStage({
             )}
           </button>
         ))}
+        <button
+          type="button"
+          data-icon="⇩"
+          data-tool="drop-ground"
+          title={t("editors.stage.ui.gizmoDropGround")}
+          aria-label={t("editors.stage.ui.gizmoDropGround")}
+          disabled={!selected || !object || object.locked}
+          onClick={dropSelectedToGround}
+        >
+          {t("editors.stage.ui.gizmoDropGround")}
+        </button>
         <div className="cw-stage-view-settings-anchor">
           <button
             ref={viewSettingsButtonRef}
