@@ -403,12 +403,26 @@ try {
   const objectGroupToggle = objectGroup.getByRole("button");
   assert.equal(await objectGroupToggle.getAttribute("aria-expanded"), "true");
   assert.equal(await objectTracks.count(), 4);
+  const expandedTimelineBox = await timeline.boundingBox();
+  assert.ok(expandedTimelineBox);
   await objectGroupToggle.click();
   assert.equal(await objectGroupToggle.getAttribute("aria-expanded"), "false");
   assert.equal(await objectTracks.count(), 0);
+  const collapsedTimelineBox = await timeline.boundingBox();
+  assert.ok(collapsedTimelineBox);
+  assert.ok(
+    collapsedTimelineBox.height < expandedTimelineBox.height,
+    "collapsing an object group shrinks the track area",
+  );
   await objectGroupToggle.click();
   assert.equal(await objectGroupToggle.getAttribute("aria-expanded"), "true");
   assert.equal(await objectTracks.count(), 4);
+  const restoredTimelineBox = await timeline.boundingBox();
+  assert.ok(restoredTimelineBox);
+  assert.ok(
+    Math.abs(restoredTimelineBox.height - expandedTimelineBox.height) <= 1,
+    "expanding an object group restores the track area height",
+  );
 
   await page.getByLabel(L.cameraName, { exact: true }).fill("Acceptance camera");
   await page

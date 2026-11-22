@@ -126,6 +126,12 @@ export interface DirectorStageProps {
   backgroundAssets?: readonly Asset[];
   resolveAssetUrl?: (asset: AssetRef) => Promise<string>;
 }
+
+const STAGE_TIMELINE_RULER_HEIGHT = 21;
+const STAGE_TIMELINE_GROUP_ROW_HEIGHT = 23;
+const STAGE_TIMELINE_TRACK_ROW_HEIGHT = 20;
+const STAGE_TIMELINE_SURFACE_PADDING = 6;
+
 interface LoadedStageAsset {
   scene: THREE.Object3D;
   animations: THREE.AnimationClip[];
@@ -1192,6 +1198,19 @@ export function DirectorStage({
   const timelineGroups = useMemo(() => groupStageTimelineTracks(timeline), [timeline]);
   const timelineDuration = Math.max(timeline.duration, Number.EPSILON);
   const timelineProgress = time / timelineDuration;
+  const timelineTrackSurfaceHeight = useMemo(
+    () =>
+      timelineGroups.reduce(
+        (height, group) =>
+          height +
+          STAGE_TIMELINE_GROUP_ROW_HEIGHT +
+          ((expandedTimelineGroups[group.id] ?? true)
+            ? group.tracks.length * STAGE_TIMELINE_TRACK_ROW_HEIGHT
+            : 0),
+        STAGE_TIMELINE_RULER_HEIGHT + STAGE_TIMELINE_SURFACE_PADDING,
+      ),
+    [expandedTimelineGroups, timelineGroups],
+  );
   const stageEnvironment = useMemo(
     () => projectStageEnvironment(stage),
     [stage.background, stage.environment, stage.lights],
@@ -4860,6 +4879,10 @@ export function DirectorStage({
             className="cw-stage-track-surface"
             aria-label={t("editors.stage.ui.timelineAria")}
             data-testid="director-stage-timeline"
+            style={{
+              flexBasis: timelineTrackSurfaceHeight,
+              height: timelineTrackSurfaceHeight,
+            }}
             onClick={(event) => {
               if (event.target !== event.currentTarget) return;
               const bounds = event.currentTarget.getBoundingClientRect();

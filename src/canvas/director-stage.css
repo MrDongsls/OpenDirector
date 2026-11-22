@@ -159,7 +159,7 @@
 .cw-stage-track-surface {
   position: relative;
   display: flex;
-  flex: 0 0 clamp(140px, calc(var(--stage-bottom-height) - 100px), 360px);
+  flex: 0 0 auto;
   flex-direction: column;
   gap: 0;
   min-height: 0;
