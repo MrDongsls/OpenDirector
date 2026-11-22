@@ -128,10 +128,10 @@ export interface DirectorStageProps {
   resolveAssetUrl?: (asset: AssetRef) => Promise<string>;
 }
 
-const STAGE_TIMELINE_RULER_HEIGHT = 24;
-const STAGE_TIMELINE_GROUP_ROW_HEIGHT = 23;
-const STAGE_TIMELINE_TRACK_ROW_HEIGHT = 20;
-const STAGE_TIMELINE_SURFACE_PADDING = 6;
+const STAGE_TIMELINE_RULER_HEIGHT = 27;
+const STAGE_TIMELINE_GROUP_ROW_HEIGHT = 24;
+const STAGE_TIMELINE_TRACK_ROW_HEIGHT = 22;
+const STAGE_TIMELINE_SURFACE_PADDING = 0;
 
 interface LoadedStageAsset {
   scene: THREE.Object3D;
@@ -4831,18 +4831,24 @@ export function DirectorStage({
             onPointerCancel={endLayoutResize}
             onKeyDown={(event) => nudgeLayoutResize("timeline", event)}
           />
+          <div className="cw-stage-timeline-shell">
           <div className="cw-stage-transport">
+            <strong className="cw-stage-timeline-title">
+              <span aria-hidden="true">▦</span>
+              {t("editors.stage.ui.timelineTitle")}
+            </strong>
             <button
+              className="cw-stage-transport-play"
               disabled={!ready}
+              aria-label={playing ? t("editors.stage.ui.pause") : t("editors.stage.ui.playAction")}
+              title={playing ? t("editors.stage.ui.pause") : t("editors.stage.ui.playAction")}
               onClick={() => {
                 setView({ type: "setPreviewMode", mode: "dynamic" });
                 if (time >= stage.duration) setTime(0);
                 setPlaying((current) => !current);
               }}
             >
-              {playing
-                ? t("editors.stage.ui.pause")
-                : t("editors.stage.ui.playAction")}
+              <span aria-hidden="true">{playing ? "Ⅱ" : "▶"}</span>
             </button>
             <output>
               {t("editors.stage.ui.time", {
@@ -4850,7 +4856,11 @@ export function DirectorStage({
                 duration: stage.duration.toFixed(2),
               })}
             </output>
-            <label>
+            <span className="cw-stage-transport-spacer" />
+            <span className="cw-stage-transport-meta">
+              {t("timeline.player.fps")} <b>{stage.fps}</b>
+            </span>
+            <label className="cw-stage-duration-control">
               {t("editors.stage.ui.totalDuration")}
               <input
                 aria-label={t("editors.stage.ui.stageDurationAria")}
@@ -4866,11 +4876,18 @@ export function DirectorStage({
                 }
               />
             </label>
-            <button onClick={captureKeyframe} disabled={!ready}>
-              {t("editors.stage.ui.recordKeyframe")}
+            <button
+              className="cw-stage-record-keyframe"
+              onClick={captureKeyframe}
+              disabled={!ready}
+              aria-label={t("editors.stage.ui.recordKeyframe")}
+              title={t("editors.stage.ui.recordKeyframe")}
+            >
+              <span aria-hidden="true">◆</span>
             </button>
           </div>
           <ControlSlider
+            className="cw-stage-playhead-slider"
             aria-label={t("editors.stage.ui.playheadAria")}
             min={0}
             max={stage.duration}
@@ -4898,6 +4915,9 @@ export function DirectorStage({
             }}
           >
             <div className="cw-stage-track-ruler" aria-hidden="true">
+              <span className="cw-stage-track-ruler-caption">
+                {t("editors.stage.ui.timelineCurrentTime")}
+              </span>
               <div className="cw-stage-track-ruler-scale">
                 {timelineRuler.ticks.map((tick, index) => {
                   const isStart = index === 0;
@@ -4924,6 +4944,16 @@ export function DirectorStage({
                   );
                 })}
               </div>
+            </div>
+            <div className="cw-stage-track-grid" aria-hidden="true">
+              {timelineRuler.ticks.map((tick) => (
+                <span
+                  className={`cw-stage-track-grid-line is-${tick.kind}`}
+                  data-grid-kind={tick.kind}
+                  key={`grid:${tick.kind}:${tick.time}`}
+                  style={{ left: `${(tick.time / timelineDuration) * 100}%` }}
+                />
+              ))}
             </div>
             {timelineGroups.map((group) => {
               const expanded = isTimelineGroupExpanded(group.id);
@@ -5034,16 +5064,14 @@ export function DirectorStage({
               </Fragment>
               );
             })}
-            <span
-              className="cw-stage-track-playhead"
-              style={{
-                left: `calc(132px + ${timelineProgress * 100}% - ${
-                  timelineProgress * 132
-                }px)`,
-              }}
-              aria-hidden="true"
-            />
+            <span className="cw-stage-track-playhead-lane" aria-hidden="true">
+              <span
+                className="cw-stage-track-playhead"
+                style={{ left: `${timelineProgress * 100}%` }}
+              />
+            </span>
           </section>
+          </div>
           <output className="cw-stage-active-state" data-testid="director-stage-active-state">
             {activeStateText}
           </output>

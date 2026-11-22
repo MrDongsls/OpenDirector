@@ -517,6 +517,8 @@ export const editors = {
   "editors.stage.ui.stageDurationAria": "Stage duration",
   "editors.stage.ui.recordKeyframe": "Record a keyframe here",
   "editors.stage.ui.playheadAria": "Stage playhead",
+  "editors.stage.ui.timelineTitle": "Timeline",
+  "editors.stage.ui.timelineCurrentTime": "Current time",
   "editors.stage.ui.timelineAria": "Director Stage timeline tracks",
   "editors.stage.ui.timelineTime": "{time}s",
   "editors.stage.ui.timelinePointAria": "{label} at {time} seconds",

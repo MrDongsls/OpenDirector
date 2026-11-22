@@ -404,6 +404,15 @@ try {
   assert.ok(rulerLaneBox && firstMajorBox && lastMajorBox);
   assert.ok(Math.abs(firstMajorBox.x - rulerLaneBox.x) <= 1);
   assert.ok(Math.abs(lastMajorBox.x - rulerLaneBox.x - rulerLaneBox.width) <= 1);
+  const majorGridLines = timeline.locator('[data-grid-kind="major"]');
+  const minorGridLines = timeline.locator('[data-grid-kind="minor"]');
+  assert.equal(await majorGridLines.count(), await majorTicks.count());
+  assert.equal(await minorGridLines.count(), await minorTicks.count());
+  const firstGridBox = await majorGridLines.first().boundingBox();
+  const lastGridBox = await majorGridLines.last().boundingBox();
+  assert.ok(firstGridBox && lastGridBox);
+  assert.ok(Math.abs(firstGridBox.x - rulerLaneBox.x) <= 1);
+  assert.ok(Math.abs(lastGridBox.x - rulerLaneBox.x - rulerLaneBox.width) <= 1);
   const objectGroup = timeline.locator(
     `.cw-stage-track-group-row[data-track-group-kind="object"][data-source-id="${objectId}"]`,
   );

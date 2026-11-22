@@ -2227,3 +2227,335 @@
 .cw-stage-console .cw-stage-inspector-section .cw-stage-vector {
   margin: 16px 0;
 }
+
+/* Director Stage timeline: compact neutral hierarchy shared by the ruler,
+ * tree rows and grid. Geometry here mirrors the row constants in
+ * DirectorStage.tsx; the ruler/grid/playhead all use the same 144px lane. */
+.cw-stage-console .cw-stage-bottom {
+  gap: 0;
+  padding: 0;
+  background: #151515;
+  scrollbar-color: #4a4a4a #171717;
+}
+.cw-stage-timeline-shell {
+  position: relative;
+  flex: 0 0 auto;
+  min-width: 0;
+  border-bottom: 1px solid #303030;
+  background: #171717;
+}
+.cw-stage-console .cw-stage-transport {
+  min-height: 32px;
+  flex-wrap: nowrap;
+  gap: 4px;
+  margin: 0;
+  padding: 0 8px;
+  border-bottom: 1px solid #292929;
+  background: #191919;
+  color: #a9a9a9;
+}
+.cw-stage-timeline-title {
+  display: inline-flex;
+  min-width: 76px;
+  align-items: center;
+  gap: 5px;
+  color: #e2e2e2;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.cw-stage-timeline-title > span {
+  color: #bdbdbd;
+  font-size: 12px;
+}
+.cw-stage-console .cw-stage-transport .cw-stage-transport-play,
+.cw-stage-console .cw-stage-transport .cw-stage-record-keyframe {
+  display: inline-grid;
+  width: 26px;
+  min-width: 26px;
+  min-height: 26px;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 2px;
+  color: #a9a9a9;
+  background: transparent;
+  font-size: 12px;
+}
+.cw-stage-console .cw-stage-transport .cw-stage-transport-play:hover:not(:disabled),
+.cw-stage-console .cw-stage-transport .cw-stage-record-keyframe:hover:not(:disabled) {
+  border: 0;
+  color: #ffffff;
+  background: #2a2a2a;
+}
+.cw-stage-console .cw-stage-transport output {
+  min-width: 98px;
+  color: #a7a7a7;
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.cw-stage-transport-spacer {
+  flex: 1 1 auto;
+}
+.cw-stage-transport-meta,
+.cw-stage-console .cw-stage-transport .cw-stage-duration-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: #909090;
+  font-size: 10px;
+  white-space: nowrap;
+}
+.cw-stage-transport-meta b {
+  color: #dedede;
+  font-weight: 600;
+}
+.cw-stage-console .cw-stage-transport .cw-stage-duration-control input {
+  width: 46px !important;
+  min-height: 22px;
+  padding: 2px 4px !important;
+  border-color: transparent;
+  border-radius: 2px;
+  color: #dedede;
+  background: #202020;
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
+.cw-stage-console .cw-stage-transport .cw-stage-record-keyframe {
+  color: #8d8d8d;
+  font-size: 8px;
+}
+.cw-stage-console .cw-stage-playhead-slider {
+  position: absolute;
+  top: 32px;
+  right: 0;
+  left: 144px;
+  z-index: 10;
+  width: calc(100% - 144px);
+  height: 27px;
+  margin: 0;
+  opacity: 0;
+  cursor: ew-resize;
+}
+.cw-stage-console .cw-stage-playhead-slider:focus-visible {
+  opacity: 0.14;
+  outline: 1px solid #bdbdbd;
+  outline-offset: -1px;
+}
+.cw-stage-console .cw-stage-track-surface {
+  padding: 0;
+  border: 0;
+  background: #161616;
+  cursor: default;
+  overflow-x: hidden;
+}
+.cw-stage-console .cw-stage-track-ruler {
+  z-index: 6;
+  min-height: 27px;
+  border-bottom: 1px solid #303030;
+  background: #1b1b1b;
+  color: #777777;
+}
+.cw-stage-console .cw-stage-track-ruler::before {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 143px;
+  border-right: 1px solid #3b3b3b;
+  background: #191919;
+  content: "";
+}
+.cw-stage-track-ruler-caption {
+  position: absolute;
+  top: 7px;
+  left: 8px;
+  z-index: 1;
+  color: #777777;
+  font-size: 9px;
+  line-height: 1;
+}
+.cw-stage-console .cw-stage-track-ruler-scale {
+  left: 144px;
+}
+.cw-stage-console .cw-stage-track-ruler-tick {
+  height: 6px;
+  background: #393939;
+}
+.cw-stage-console .cw-stage-track-ruler-tick.is-major {
+  height: 11px;
+  background: #555555;
+}
+.cw-stage-console .cw-stage-track-ruler-label {
+  top: 3px;
+  color: #8f8f8f;
+  font-size: 9px;
+  font-variant-numeric: tabular-nums;
+}
+.cw-stage-track-grid {
+  position: absolute;
+  top: 27px;
+  right: 0;
+  bottom: 0;
+  left: 144px;
+  z-index: 2;
+  overflow: hidden;
+  pointer-events: none;
+}
+.cw-stage-track-grid-line {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: #242424;
+}
+.cw-stage-track-grid-line.is-major {
+  background: #303030;
+}
+.cw-stage-console .cw-stage-track-group-row,
+.cw-stage-console .cw-stage-track-row {
+  position: relative;
+  z-index: 1;
+  grid-template-columns: 144px minmax(0, 1fr);
+  gap: 0;
+  align-items: stretch;
+  background: transparent;
+}
+.cw-stage-console .cw-stage-track-group-row {
+  min-height: 24px;
+  border-top: 0;
+  border-bottom: 1px solid #303030;
+}
+.cw-stage-console .cw-stage-track-row {
+  min-height: 22px;
+  border-bottom: 1px solid #292929;
+}
+.cw-stage-console .cw-stage-bottom .cw-stage-track-group-toggle {
+  z-index: 3;
+  height: 24px;
+  min-height: 24px;
+  gap: 4px;
+  padding: 0 8px;
+  border-right: 1px solid #3b3b3b;
+  color: #d2d2d2;
+  background: #242424;
+}
+.cw-stage-console .cw-stage-bottom .cw-stage-track-group-toggle:hover:not(:disabled),
+.cw-stage-console .cw-stage-bottom .cw-stage-track-group-toggle:focus-visible {
+  color: #ffffff;
+  background: #2b2b2b;
+}
+.cw-stage-console .cw-stage-track-group-label {
+  color: inherit;
+  font-size: 10px;
+  font-weight: 600;
+}
+.cw-stage-console .cw-stage-track-group-chevron {
+  width: 9px;
+  color: #929292;
+  font-size: 11px;
+}
+.cw-stage-console .cw-stage-track-group-icon,
+.cw-stage-console .cw-stage-track-group-icon.is-camera,
+.cw-stage-console .cw-stage-track-group-icon.is-object {
+  width: 11px;
+  color: #9a9a9a;
+  font-size: 8px;
+}
+.cw-stage-console .cw-stage-track-group-lane {
+  background: #232323d9;
+}
+.cw-stage-console .cw-stage-track-label {
+  z-index: 3;
+  display: flex;
+  height: 22px;
+  align-items: center;
+  padding: 0 8px 0 34px;
+  border-right: 1px solid #353535;
+  color: #a5a5a5;
+  background: #181818;
+  font-size: 10px;
+}
+.cw-stage-console .cw-stage-track-label::before {
+  left: 21px;
+  width: 5px;
+  height: 5px;
+  border-color: #666666;
+  transform: translateY(-50%) rotate(45deg);
+}
+.cw-stage-console .cw-stage-track-lane {
+  z-index: 3;
+  height: 21px;
+  border-left: 0;
+  background: transparent;
+  cursor: crosshair;
+}
+.cw-stage-console .cw-stage-track-interval {
+  top: 7px;
+  height: 6px;
+  border-radius: 1px;
+  background: #4a4a4a;
+}
+.cw-stage-console .cw-stage-bottom .cw-stage-track-point {
+  position: absolute;
+  z-index: 5;
+  top: 7px;
+  width: 7px;
+  min-width: 7px;
+  height: 7px;
+  min-height: 7px;
+  padding: 0;
+  border: 0;
+  border-radius: 1px;
+  background: #747474;
+  transform: translateX(-50%) rotate(45deg);
+}
+.cw-stage-console .cw-stage-bottom .cw-stage-track-point.is-boundary {
+  border-radius: 1px;
+  background: #858585;
+  transform: translateX(-50%) rotate(45deg);
+}
+.cw-stage-console .cw-stage-bottom .cw-stage-track-point[aria-pressed="true"] {
+  background: #e5e5e5;
+}
+.cw-stage-console .cw-stage-bottom .cw-stage-track-point:hover,
+.cw-stage-console .cw-stage-bottom .cw-stage-track-point:focus-visible {
+  outline: 1px solid #ffffff;
+  outline-offset: 2px;
+}
+.cw-stage-track-playhead-lane {
+  position: absolute;
+  top: 27px;
+  right: 0;
+  bottom: 0;
+  left: 144px;
+  z-index: 5;
+  overflow: hidden;
+  pointer-events: none;
+}
+.cw-stage-console .cw-stage-track-playhead {
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: #d9d9d9;
+  transform: translateX(-0.5px);
+}
+.cw-stage-console .cw-stage-track-playhead::before {
+  position: absolute;
+  top: 0;
+  left: -3px;
+  width: 7px;
+  height: 5px;
+  background: #d9d9d9;
+  clip-path: polygon(0 0, 100% 0, 50% 100%);
+  content: "";
+}
+.cw-stage-console .cw-stage-active-state,
+.cw-stage-console .cw-stage-keyframe-editor,
+.cw-stage-console .cw-stage-keyframes,
+.cw-stage-console .cw-stage-bottom > h3,
+.cw-stage-console .cw-stage-bottom > .cw-domain-note {
+  margin-right: 12px;
+  margin-left: 12px;
+}

@@ -473,6 +473,8 @@ export const editors = {
   "editors.stage.ui.stageDurationAria": "舞台总时长",
   "editors.stage.ui.recordKeyframe": "在此记录关键帧",
   "editors.stage.ui.playheadAria": "舞台播放位置",
+  "editors.stage.ui.timelineTitle": "时间轴",
+  "editors.stage.ui.timelineCurrentTime": "当前时间",
   "editors.stage.ui.timelineAria": "导演舞台时间线轨道",
   "editors.stage.ui.timelineTime": "{time} 秒",
   "editors.stage.ui.timelinePointAria": "{label}，{time} 秒",
