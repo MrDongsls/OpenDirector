@@ -477,6 +477,8 @@ export const editors = {
   "editors.stage.ui.timelineTime": "{time} 秒",
   "editors.stage.ui.timelinePointAria": "{label}，{time} 秒",
   "editors.stage.ui.trackShots": "分镜",
+  "editors.stage.ui.timelineCollapseGroup": "收起{label}",
+  "editors.stage.ui.timelineExpandGroup": "展开{label}",
   "editors.stage.ui.trackPosition": "位置",
   "editors.stage.ui.trackRotation": "旋转",
   "editors.stage.ui.trackScale": "缩放",

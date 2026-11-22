@@ -954,6 +954,9 @@ export function DirectorStage({
     trackId: string;
     pointId: string;
   } | null>(null);
+  const [expandedTimelineGroups, setExpandedTimelineGroups] = useState<
+    Record<string, boolean>
+  >({});
   const [confirmingClose, setConfirmingClose] = useState(false);
   const loadedStage = useRef(historyState.present);
   const consoleRef = useRef<HTMLDivElement>(null);
@@ -1230,6 +1233,14 @@ export function DirectorStage({
     track.label.kind === "shots"
       ? t("editors.stage.ui.trackShots")
       : timelineChannelLabel(track.label.channel);
+  const isTimelineGroupExpanded = (groupId: string): boolean =>
+    expandedTimelineGroups[groupId] ?? true;
+  const toggleTimelineGroup = (groupId: string): void => {
+    setExpandedTimelineGroups((current) => ({
+      ...current,
+      [groupId]: !(current[groupId] ?? true),
+    }));
+  };
   const selectedTimelineTrack = selectedTimelinePoint
     ? timeline.tracks.find((track) => track.id === selectedTimelinePoint.trackId)
     : undefined;
@@ -4865,8 +4876,11 @@ export function DirectorStage({
                 })}
               </span>
             </div>
-            {timelineGroups.map((group) => (
-              <Fragment key={group.id}>
+            {timelineGroups.map((group) => {
+              const expanded = isTimelineGroupExpanded(group.id);
+              const groupLabel = timelineTrackGroupLabel(group);
+              return (
+                <Fragment key={group.id}>
                 <div
                   className="cw-stage-track-group-row"
                   data-track-group-kind={group.kind}
@@ -4874,12 +4888,26 @@ export function DirectorStage({
                     ? {}
                     : { "data-source-id": group.sourceId })}
                 >
-                  <span className="cw-stage-track-group-label">
-                    {timelineTrackGroupLabel(group)}
-                  </span>
+                  <button
+                    className="cw-stage-track-group-toggle"
+                    type="button"
+                    aria-expanded={expanded}
+                    aria-label={t(
+                      expanded
+                        ? "editors.stage.ui.timelineCollapseGroup"
+                        : "editors.stage.ui.timelineExpandGroup",
+                      { label: groupLabel },
+                    )}
+                    onClick={() => toggleTimelineGroup(group.id)}
+                  >
+                    <span className="cw-stage-track-group-chevron" aria-hidden="true">
+                      {expanded ? "⌄" : "›"}
+                    </span>
+                    <span className="cw-stage-track-group-label">{groupLabel}</span>
+                  </button>
                   <div className="cw-stage-track-group-lane" aria-hidden="true" />
                 </div>
-                {group.tracks.map((track) => {
+                {expanded && group.tracks.map((track) => {
                   const boundaries = track.points.filter(
                     (point) => point.kind === "boundary",
                   );
@@ -4949,7 +4977,8 @@ export function DirectorStage({
                   );
                 })}
               </Fragment>
-            ))}
+              );
+            })}
             <span
               className="cw-stage-track-playhead"
               style={{ left: `${(time / Math.max(timeline.duration, 0.001)) * 100}%` }}

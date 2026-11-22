@@ -521,6 +521,8 @@ export const editors = {
   "editors.stage.ui.timelineTime": "{time}s",
   "editors.stage.ui.timelinePointAria": "{label} at {time} seconds",
   "editors.stage.ui.trackShots": "Shots",
+  "editors.stage.ui.timelineCollapseGroup": "Collapse {label}",
+  "editors.stage.ui.timelineExpandGroup": "Expand {label}",
   "editors.stage.ui.trackPosition": "Position",
   "editors.stage.ui.trackRotation": "Rotation",
   "editors.stage.ui.trackScale": "Scale",

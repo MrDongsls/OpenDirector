@@ -397,6 +397,18 @@ try {
     (await objectGroup.locator(".cw-stage-track-group-label").innerText()).length > 0,
     "dynamic timeline names the current scene object",
   );
+  const objectTracks = timeline.locator(
+    `.cw-stage-track-row[data-source-id="${objectId}"]`,
+  );
+  const objectGroupToggle = objectGroup.getByRole("button");
+  assert.equal(await objectGroupToggle.getAttribute("aria-expanded"), "true");
+  assert.equal(await objectTracks.count(), 4);
+  await objectGroupToggle.click();
+  assert.equal(await objectGroupToggle.getAttribute("aria-expanded"), "false");
+  assert.equal(await objectTracks.count(), 0);
+  await objectGroupToggle.click();
+  assert.equal(await objectGroupToggle.getAttribute("aria-expanded"), "true");
+  assert.equal(await objectTracks.count(), 4);
 
   await page.getByLabel(L.cameraName, { exact: true }).fill("Acceptance camera");
   await page

@@ -199,6 +199,28 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.cw-stage-track-group-toggle {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 3px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+}
+.cw-stage-track-group-toggle:hover,
+.cw-stage-track-group-toggle:focus-visible {
+  color: #ffffff;
+}
+.cw-stage-track-group-chevron {
+  width: 9px;
+  color: #aaa5bb;
+  font-size: 12px;
+  line-height: 1;
+  text-align: center;
+}
 .cw-stage-track-group-lane {
   height: 1px;
   background: #322a44;
