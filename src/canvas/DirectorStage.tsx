@@ -62,6 +62,7 @@ import {
 import type {
   DirectorStageLeftTab,
   DirectorStageInteractionMode,
+  DirectorStageResizeTarget,
   DirectorStageViewAction,
 } from "./directorStageViewState";
 import {
@@ -911,6 +912,7 @@ export function DirectorStage({
   const exportClarity = viewState.exportDialog.clarity;
   const exportFps = viewState.exportDialog.fps;
   const activeGizmo = viewState.activeGizmo;
+  const stageLayout = viewState.layout;
   const setView = (action: DirectorStageViewAction) => dispatchView(action);
   const setSelected = (objectId: string | null) =>
     setView({ type: "selectObject", objectId });
@@ -1108,6 +1110,75 @@ export function DirectorStage({
     assetInput = useRef<HTMLInputElement>(null),
     ownedAssetUrls = useRef(new Set<string>()),
     active = useRef(true);
+  const layoutDrag = useRef<{
+    target: DirectorStageResizeTarget;
+    pointerId: number;
+  } | null>(null);
+  const setLayoutSize = (target: DirectorStageResizeTarget, value: number) =>
+    setView({ type: "setLayoutSize", target, value });
+  const beginLayoutResize = (
+    target: DirectorStageResizeTarget,
+    event: React.PointerEvent<HTMLDivElement>,
+  ) => {
+    layoutDrag.current = { target, pointerId: event.pointerId };
+    event.currentTarget.setPointerCapture(event.pointerId);
+  };
+  const updateLayoutResize = (
+    target: DirectorStageResizeTarget,
+    event: React.PointerEvent<HTMLDivElement>,
+  ) => {
+    const drag = layoutDrag.current;
+    if (!drag || drag.target !== target || drag.pointerId !== event.pointerId)
+      return;
+    const bounds = consoleRef.current?.getBoundingClientRect();
+    if (!bounds) return;
+    const value =
+      target === "left"
+        ? event.clientX - bounds.left - 14
+        : target === "right"
+          ? bounds.right - event.clientX - 14
+          : bounds.bottom - event.clientY;
+    setLayoutSize(target, value);
+  };
+  const endLayoutResize = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (layoutDrag.current?.pointerId !== event.pointerId) return;
+    if (event.currentTarget.hasPointerCapture(event.pointerId))
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    layoutDrag.current = null;
+  };
+  const nudgeLayoutResize = (
+    target: DirectorStageResizeTarget,
+    event: React.KeyboardEvent<HTMLDivElement>,
+  ) => {
+    const direction =
+      target === "left"
+        ? event.key === "ArrowRight"
+          ? 1
+          : event.key === "ArrowLeft"
+            ? -1
+            : 0
+        : target === "right"
+          ? event.key === "ArrowLeft"
+            ? 1
+            : event.key === "ArrowRight"
+              ? -1
+              : 0
+          : event.key === "ArrowUp"
+            ? 1
+            : event.key === "ArrowDown"
+              ? -1
+              : 0;
+    if (!direction) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const current =
+      target === "left"
+        ? stageLayout.leftWidth
+        : target === "right"
+          ? stageLayout.rightWidth
+          : stageLayout.timelineHeight;
+    setLayoutSize(target, current + direction * (event.shiftKey ? 32 : 8));
+  };
   stageRef.current = stage;
   timeRef.current = time;
   playingRef.current = playing;
@@ -3273,6 +3344,9 @@ export function DirectorStage({
         style={
           {
             "--stage-aspect": String(outputSize.width / outputSize.height),
+            "--stage-left-width": `${stageLayout.leftWidth}px`,
+            "--stage-right-width": `${stageLayout.rightWidth}px`,
+            "--stage-bottom-height": `${stageLayout.timelineHeight}px`,
           } as React.CSSProperties
         }
         onPointerDown={(event) => {
@@ -4251,6 +4325,22 @@ export function DirectorStage({
             </>
           )}
         </aside>
+        <div
+          className="cw-stage-layout-resizer is-left"
+          role="separator"
+          aria-orientation="vertical"
+          aria-label={t("editors.stage.ui.leftPanelWidthAria")}
+          aria-valuemin={180}
+          aria-valuemax={420}
+          aria-valuenow={Math.round(stageLayout.leftWidth)}
+          data-testid="director-stage-left-resizer"
+          tabIndex={0}
+          onPointerDown={(event) => beginLayoutResize("left", event)}
+          onPointerMove={(event) => updateLayoutResize("left", event)}
+          onPointerUp={endLayoutResize}
+          onPointerCancel={endLayoutResize}
+          onKeyDown={(event) => nudgeLayoutResize("left", event)}
+        />
         <aside className="cw-stage-right">
               {sceneTree}
               <section className="cw-stage-inspector">
@@ -4623,8 +4713,40 @@ export function DirectorStage({
             </div>
           </section>
         </aside>
+        <div
+          className="cw-stage-layout-resizer is-right"
+          role="separator"
+          aria-orientation="vertical"
+          aria-label={t("editors.stage.ui.rightPanelWidthAria")}
+          aria-valuemin={220}
+          aria-valuemax={460}
+          aria-valuenow={Math.round(stageLayout.rightWidth)}
+          data-testid="director-stage-right-resizer"
+          tabIndex={0}
+          onPointerDown={(event) => beginLayoutResize("right", event)}
+          onPointerMove={(event) => updateLayoutResize("right", event)}
+          onPointerUp={endLayoutResize}
+          onPointerCancel={endLayoutResize}
+          onKeyDown={(event) => nudgeLayoutResize("right", event)}
+        />
         {previewMode === "dynamic" && (
           <footer className="cw-stage-bottom">
+          <div
+            className="cw-stage-timeline-resizer"
+            role="separator"
+            aria-orientation="horizontal"
+            aria-label={t("editors.stage.ui.timelineHeightAria")}
+            aria-valuemin={140}
+            aria-valuemax={460}
+            aria-valuenow={Math.round(stageLayout.timelineHeight)}
+            data-testid="director-stage-timeline-resizer"
+            tabIndex={0}
+            onPointerDown={(event) => beginLayoutResize("timeline", event)}
+            onPointerMove={(event) => updateLayoutResize("timeline", event)}
+            onPointerUp={endLayoutResize}
+            onPointerCancel={endLayoutResize}
+            onKeyDown={(event) => nudgeLayoutResize("timeline", event)}
+          />
           <div className="cw-stage-transport">
             <button
               disabled={!ready}

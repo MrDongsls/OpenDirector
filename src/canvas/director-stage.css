@@ -1152,6 +1152,62 @@
   border-top: 1px solid var(--stage-border);
   background: var(--stage-surface);
 }
+.cw-stage-layout-resizer {
+  position: absolute;
+  top: var(--stage-topbar-height);
+  bottom: 0;
+  z-index: 16;
+  width: 12px;
+  cursor: col-resize;
+  touch-action: none;
+}
+.cw-stage-console[data-preview-mode="dynamic"] .cw-stage-layout-resizer {
+  bottom: var(--stage-bottom-height);
+}
+.cw-stage-layout-resizer.is-left {
+  left: var(--stage-left-width);
+  transform: translateX(-50%);
+}
+.cw-stage-layout-resizer.is-right {
+  right: var(--stage-right-width);
+  transform: translateX(50%);
+}
+.cw-stage-layout-resizer::after {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 5px;
+  width: 2px;
+  background: transparent;
+  content: "";
+}
+.cw-stage-layout-resizer:hover::after,
+.cw-stage-layout-resizer:focus-visible::after {
+  background: var(--stage-focus);
+}
+.cw-stage-timeline-resizer {
+  position: absolute;
+  top: -6px;
+  right: 0;
+  left: 0;
+  z-index: 16;
+  height: 12px;
+  cursor: row-resize;
+  touch-action: none;
+}
+.cw-stage-timeline-resizer::after {
+  position: absolute;
+  top: 5px;
+  right: 0;
+  left: 0;
+  height: 2px;
+  background: transparent;
+  content: "";
+}
+.cw-stage-timeline-resizer:hover::after,
+.cw-stage-timeline-resizer:focus-visible::after {
+  background: var(--stage-focus);
+}
 .cw-stage-console .cw-stage-topbar button,
 .cw-stage-console .cw-stage-left button,
 .cw-stage-console .cw-stage-right button,
@@ -1820,6 +1876,8 @@
 .cw-stage-console.is-viewfinder .cw-stage-left,
 .cw-stage-console.is-viewfinder .cw-stage-right,
 .cw-stage-console.is-viewfinder .cw-stage-bottom,
+.cw-stage-console.is-viewfinder .cw-stage-layout-resizer,
+.cw-stage-console.is-viewfinder .cw-stage-timeline-resizer,
 .cw-stage-console.is-viewfinder .cw-stage-gizmo,
 .cw-stage-console.is-viewfinder .cw-stage-actionbar,
 .cw-stage-console.is-viewfinder .cw-stage-pipcanvas,

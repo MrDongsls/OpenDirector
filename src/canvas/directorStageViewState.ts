@@ -21,6 +21,14 @@ export type DirectorStageGizmo = "translate" | "rotate" | "scale";
 
 export type DirectorStagePreviewMode = "static" | "dynamic";
 
+export type DirectorStageResizeTarget = "left" | "right" | "timeline";
+
+export interface DirectorStageLayout {
+  leftWidth: number;
+  rightWidth: number;
+  timelineHeight: number;
+}
+
 export type DirectorStageFocusedSurface =
   | "console"
   | "viewport"
@@ -90,6 +98,7 @@ export interface DirectorStageViewState {
   previewStillId: string | null;
   exportDialog: DirectorStageExportDialog;
   activeGizmo: DirectorStageGizmo;
+  layout: DirectorStageLayout;
 }
 
 export type DirectorStageViewAction =
@@ -144,7 +153,12 @@ export type DirectorStageViewAction =
   | { type: "setExportSource"; source: string }
   | { type: "setExportClarity"; clarity: number }
   | { type: "setExportFps"; fps: number }
-  | { type: "setGizmo"; gizmo: DirectorStageGizmo };
+  | { type: "setGizmo"; gizmo: DirectorStageGizmo }
+  | {
+      type: "setLayoutSize";
+      target: DirectorStageResizeTarget;
+      value: number;
+    };
 
 const DEFAULT_VIEW_FLAGS: DirectorStageViewFlags = {
   ground: true,
@@ -161,6 +175,34 @@ const DEFAULT_TREE_GROUPS: Record<DirectorStageTreeGroup, boolean> = {
   objects: true,
   cameras: true,
 };
+
+const LAYOUT_LIMITS: Record<
+  DirectorStageResizeTarget,
+  { readonly min: number; readonly max: number; readonly fallback: number }
+> = {
+  left: { min: 180, max: 420, fallback: 248 },
+  right: { min: 220, max: 460, fallback: 300 },
+  timeline: { min: 140, max: 460, fallback: 280 },
+};
+
+const LAYOUT_KEYS: Record<
+  DirectorStageResizeTarget,
+  keyof DirectorStageLayout
+> = {
+  left: "leftWidth",
+  right: "rightWidth",
+  timeline: "timelineHeight",
+};
+
+function clampLayoutSize(
+  target: DirectorStageResizeTarget,
+  value: number,
+  fallback = LAYOUT_LIMITS[target].fallback,
+): number {
+  const limits = LAYOUT_LIMITS[target];
+  if (!Number.isFinite(value)) return fallback;
+  return Math.min(limits.max, Math.max(limits.min, value));
+}
 
 export function createDirectorStageViewState(
   selectedObjectId: string | null,
@@ -183,6 +225,11 @@ export function createDirectorStageViewState(
     previewStillId: null,
     exportDialog: { kind: "closed", source: "", clarity: 1280, fps: 30 },
     activeGizmo: "translate",
+    layout: {
+      leftWidth: LAYOUT_LIMITS.left.fallback,
+      rightWidth: LAYOUT_LIMITS.right.fallback,
+      timelineHeight: LAYOUT_LIMITS.timeline.fallback,
+    },
   };
 }
 
@@ -372,6 +419,16 @@ export function directorStageViewReducer(
       };
     case "setGizmo":
       return { ...state, activeGizmo: action.gizmo };
+    case "setLayoutSize": {
+      const key = LAYOUT_KEYS[action.target];
+      return {
+        ...state,
+        layout: {
+          ...state.layout,
+          [key]: clampLayoutSize(action.target, action.value),
+        },
+      };
+    }
     default: {
       const exhaustive: never = action;
       return exhaustive;

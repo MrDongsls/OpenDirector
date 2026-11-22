@@ -225,6 +225,13 @@
       "note": "Second-phase Director Stage acceptance: create, import GLB, edit, reopen, undo and redo. DIRECTOR_STAGE_LOCALE reruns the flow in another UI language."
     },
     {
+      "file": "director_stage_layout.mjs",
+      "lanes": [
+        "manual"
+      ],
+      "note": "First-phase Director Stage acceptance: left and right panel separators plus the dynamic timeline top edge resize by pointer and keyboard, with session-only layout state."
+    },
+    {
       "file": "director_stage_fixture.mjs",
       "helper": true,
       "note": "GLB and animated-GLB fixture builders for the Director Stage browser checks."

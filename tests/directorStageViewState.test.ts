@@ -29,6 +29,11 @@ test("initial view state contains only ephemeral stage-session concerns", () => 
     clarity: 1280,
     fps: 30,
   });
+  assert.deepEqual(state.layout, {
+    leftWidth: 248,
+    rightWidth: 300,
+    timelineHeight: 280,
+  });
   assert.equal("objects" in state, false);
   assert.equal("cameras" in state, false);
   assert.equal("duration" in state, false);
@@ -202,4 +207,25 @@ test("preview mode is ephemeral and preserves the current selection", () => {
 
   assert.equal(dynamic.previewMode, "dynamic");
   assert.equal(dynamic.selectedObjectId, "object-1");
+});
+
+test("layout resizing clamps each surface without changing the others", () => {
+  const initial = createDirectorStageViewState(null);
+  const resized = reduce(
+    initial,
+    { type: "setLayoutSize", target: "left", value: 999 },
+    { type: "setLayoutSize", target: "right", value: 1 },
+    { type: "setLayoutSize", target: "timeline", value: Number.NaN },
+  );
+
+  assert.deepEqual(resized.layout, {
+    leftWidth: 420,
+    rightWidth: 220,
+    timelineHeight: 280,
+  });
+  assert.deepEqual(initial.layout, {
+    leftWidth: 248,
+    rightWidth: 300,
+    timelineHeight: 280,
+  });
 });
