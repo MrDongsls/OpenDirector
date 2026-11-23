@@ -826,27 +826,218 @@ const focalLength = (fov: number) =>
 const fovFromFocal = (focal: number) =>
   THREE.MathUtils.radToDeg(2 * Math.atan(35 / (16 / 9) / (2 * focal)));
 
+function InspectorSection({
+  title,
+  children,
+  defaultExpanded = true,
+}: {
+  title: string;
+  children: React.ReactNode;
+  defaultExpanded?: boolean;
+}) {
+  const [expanded, setExpanded] = useState(defaultExpanded);
+  const contentId = useId();
+
+  return (
+    <section className="cw-stage-inspector-collapsible">
+      <button
+        type="button"
+        className="cw-stage-inspector-toggle"
+        aria-expanded={expanded}
+        aria-controls={contentId}
+        onClick={() => setExpanded((current) => !current)}
+      >
+        <span
+          className="cw-stage-inspector-chevron"
+          data-expanded={expanded}
+          aria-hidden="true"
+        />
+        <span>{title}</span>
+      </button>
+      {expanded && (
+        <div className="cw-stage-inspector-collapsible-content" id={contentId}>
+          {children}
+        </div>
+      )}
+    </section>
+  );
+}
+
+function StageDragNumber({
+  label,
+  value,
+  ariaLabel,
+  step,
+  min,
+  max,
+  formatValue = (next) => String(next),
+  onDragStart,
+  onDragCancel,
+  onPreview,
+  onCommit,
+}: {
+  label: string;
+  value: number;
+  ariaLabel: string;
+  step: number;
+  min?: number;
+  max?: number;
+  formatValue?: (value: number) => string;
+  onDragStart?: () => void;
+  onDragCancel?: () => void;
+  onPreview?: (value: number) => void;
+  onCommit: (value: number) => void;
+}) {
+  const [draft, setDraft] = useState(value);
+  const draftRef = useRef(value);
+  const dragRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startValue: number;
+    changed: boolean;
+  } | null>(null);
+
+  useEffect(() => {
+    if (dragRef.current) return;
+    draftRef.current = value;
+    setDraft(value);
+  }, [value]);
+
+  const clamp = (next: number): number => {
+    if (!Number.isFinite(next)) return draftRef.current;
+    if (min !== undefined) next = Math.max(min, next);
+    if (max !== undefined) next = Math.min(max, next);
+    return next;
+  };
+  const snap = (next: number): number => {
+    const precision = Math.max(
+      0,
+      step.toString().split(".")[1]?.length ?? 0,
+    );
+    return Number((Math.round(clamp(next) / step) * step).toFixed(precision));
+  };
+  const setDraftValue = (next: number) => {
+    draftRef.current = next;
+    setDraft(next);
+  };
+  const emitPreview = (next: number) => {
+    setDraftValue(next);
+    (onPreview ?? onCommit)(next);
+  };
+  const finishDrag = (
+    event: React.PointerEvent<HTMLDivElement>,
+    commit: boolean,
+  ) => {
+    const drag = dragRef.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    if (event.currentTarget.hasPointerCapture(event.pointerId))
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    dragRef.current = null;
+    if (commit && drag.changed) onCommit(draftRef.current);
+    else onDragCancel?.();
+  };
+  const handlePointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0) return;
+    dragRef.current = {
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      startValue: draftRef.current,
+      changed: false,
+    };
+    event.currentTarget.setPointerCapture(event.pointerId);
+    onDragStart?.();
+    if (!(event.target instanceof HTMLInputElement)) event.currentTarget.focus();
+  };
+  const handlePointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
+    const drag = dragRef.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    const next = snap(
+      drag.startValue + ((event.clientX - drag.startX) * step) / 8,
+    );
+    if (next === draftRef.current) return;
+    event.preventDefault();
+    drag.changed = true;
+    emitPreview(next);
+  };
+  const handleInputChange = (event: React.ChangeEvent<HTMLInputElement>) => {
+    const next = clamp(Number(event.target.value));
+    if (!Number.isFinite(next)) return;
+    setDraftValue(next);
+    onCommit(next);
+  };
+  const handleKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (event.target !== event.currentTarget) return;
+    const direction =
+      event.key === "ArrowRight" || event.key === "ArrowUp"
+        ? 1
+        : event.key === "ArrowLeft" || event.key === "ArrowDown"
+          ? -1
+          : 0;
+    if (!direction && event.key !== "Home" && event.key !== "End") return;
+    event.preventDefault();
+    const next =
+      event.key === "Home"
+        ? min ?? draftRef.current
+        : event.key === "End"
+          ? max ?? draftRef.current
+          : draftRef.current + direction * step * (event.shiftKey ? 10 : 1);
+    const normalized = snap(next);
+    setDraftValue(normalized);
+    onCommit(normalized);
+  };
+
+  return (
+    <div
+      className="cw-stage-drag-value"
+      data-stage-drag-value={ariaLabel}
+      role="slider"
+      tabIndex={0}
+      aria-label={ariaLabel + " slider"}
+      aria-valuenow={draft}
+      aria-valuemin={min}
+      aria-valuemax={max}
+      aria-valuetext={formatValue(draft)}
+      onPointerDown={handlePointerDown}
+      onPointerMove={handlePointerMove}
+      onPointerUp={(event) => finishDrag(event, true)}
+      onPointerCancel={(event) => finishDrag(event, false)}
+      onKeyDown={handleKeyDown}
+    >
+      <span className="cw-stage-drag-value-label">{label}</span>
+      <input
+        aria-label={ariaLabel}
+        type="number"
+        inputMode="decimal"
+        step={step}
+        min={min}
+        max={max}
+        value={formatValue(draft)}
+        onChange={handleInputChange}
+      />
+    </div>
+  );
+}
+
 function VectorFields({
   label,
   value,
   onChange,
+  onPreviewChange,
+  onDragStart,
+  onDragCancel,
   rotation = false,
   min,
 }: {
   label: string;
   value: Vector3Value;
   onChange: (value: Vector3Value) => void;
+  onPreviewChange?: (value: Vector3Value) => void;
+  onDragStart?: () => void;
+  onDragCancel?: () => void;
   rotation?: boolean;
   min?: number;
 }) {
   const { t } = useI18n();
-  // Sliders trade range for immediacy: the number input stays for exact
-  // values outside the drag band.
-  const [sliderMin, sliderMax] = rotation
-    ? ([-180, 180] as const)
-    : min !== undefined
-      ? ([min, 4] as const)
-      : ([-20, 20] as const);
   const display = (axis: keyof Vector3Value) =>
     Number(
       (rotation ? THREE.MathUtils.radToDeg(value[axis]) : value[axis]).toFixed(
@@ -854,49 +1045,36 @@ function VectorFields({
       ),
     );
   return (
-    <fieldset className="cw-stage-vector">
-      <legend>
-        {label}
-        {rotation ? t("editors.stage.ui.degreesSuffix") : ""}
-      </legend>
-      {axes.map((axis) => (
-        <div className="cw-stage-axis" key={axis}>
-          <span aria-hidden="true">{axis.toUpperCase()}</span>
-          <ControlSlider
-            aria-label={`${label} ${axis.toUpperCase()} ${t(
-              "editors.stage.ui.sliderSuffix",
-            )}`}
-            min={sliderMin}
-            max={sliderMax}
-            step={rotation ? 1 : 0.1}
-            value={Math.min(sliderMax, Math.max(sliderMin, display(axis)))}
-            onChange={(event) => {
-              const raw = Number(event.target.value);
-              if (Number.isFinite(raw))
-                onChange({
-                  ...value,
-                  [axis]: rotation ? THREE.MathUtils.degToRad(raw) : raw,
-                });
-            }}
-          />
-          <input
-            aria-label={`${label} ${axis.toUpperCase()}`}
-            type="number"
-            step={rotation ? 5 : 0.1}
-            min={min}
-            value={display(axis)}
-            onChange={(event) => {
-              const raw = Number(event.target.value);
-              if (Number.isFinite(raw) && (min === undefined || raw >= min))
-                onChange({
-                  ...value,
-                  [axis]: rotation ? THREE.MathUtils.degToRad(raw) : raw,
-                });
-            }}
-          />
-        </div>
-      ))}
-    </fieldset>
+    <InspectorSection
+      title={label + (rotation ? t("editors.stage.ui.degreesSuffix") : "")}
+    >
+      <div className="cw-stage-vector">
+        {axes.map((axis) => {
+          const update = (raw: number, preview: boolean) => {
+            const next = {
+              ...value,
+              [axis]: rotation ? THREE.MathUtils.degToRad(raw) : raw,
+            };
+            if (preview) (onPreviewChange ?? onChange)(next);
+            else onChange(next);
+          };
+          return (
+            <StageDragNumber
+              key={axis}
+              label={axis.toUpperCase()}
+              value={display(axis)}
+              ariaLabel={label + " " + axis.toUpperCase()}
+              step={rotation ? 1 : 0.1}
+              min={min}
+              onDragStart={onDragStart}
+              onDragCancel={onDragCancel}
+              onPreview={(next) => update(next, true)}
+              onCommit={(next) => update(next, false)}
+            />
+          );
+        })}
+      </div>
+    </InspectorSection>
   );
 }
 
@@ -1176,6 +1354,7 @@ export function DirectorStage({
     target: DirectorStageResizeTarget;
     pointerId: number;
   } | null>(null);
+  const valueDragBase = useRef<StageHistory | null>(null);
   const timelineRulerDrag = useRef<number | null>(null);
   const setLayoutSize = (target: DirectorStageResizeTarget, value: number) =>
     setView({ type: "setLayoutSize", target, value });
@@ -1429,6 +1608,70 @@ export function DirectorStage({
       );
     }
   };
+  const beginValueDrag = () => {
+    valueDragBase.current ??= history.current;
+  };
+  const previewValueEdit = (
+    operation: (value: LocalStageDocument) => LocalStageDocument,
+  ) => {
+    if (!valueDragBase.current) {
+      edit(operation);
+      return;
+    }
+    try {
+      const present = operation(stageRef.current);
+      if (sameLocalStage(stageRef.current, present)) return;
+      stageRef.current = present;
+      setHistoryState((current) => ({ ...current, present, future: [] }));
+      setPlaying(false);
+      playingRef.current = false;
+      setRendered(null);
+      setInserted(false);
+      setError("");
+      setAssetNotice("");
+    } catch (reason) {
+      setError(
+        reason instanceof Error
+          ? reason.message
+          : t("editors.stage.ui.editFailed"),
+      );
+    }
+  };
+  const commitValueEdit = (
+    operation: (value: LocalStageDocument) => LocalStageDocument,
+  ) => {
+    const base = valueDragBase.current;
+    if (!base) {
+      edit(operation);
+      return;
+    }
+    try {
+      const present = operation(stageRef.current);
+      valueDragBase.current = null;
+      installHistory(commitStageHistory(base, present));
+    } catch (reason) {
+      valueDragBase.current = null;
+      setError(
+        reason instanceof Error
+          ? reason.message
+          : t("editors.stage.ui.editFailed"),
+      );
+    }
+  };
+  const cancelValueDrag = () => {
+    const base = valueDragBase.current;
+    valueDragBase.current = null;
+    if (!base || sameLocalStage(stageRef.current, base.present)) return;
+    stageRef.current = base.present;
+    setHistoryState(base);
+    setTime((current) => Math.min(current, base.present.duration));
+    setPlaying(false);
+    playingRef.current = false;
+    setRendered(null);
+    setInserted(false);
+    setError("");
+    setAssetNotice("");
+  };
   const setSelectedTransition = (value: StageTransition) => {
     if (!selectedIntervalTarget) return;
     edit((current) => setStageTimelineIntervalTransition(current, selectedIntervalTarget, value));
@@ -1465,6 +1708,18 @@ export function DirectorStage({
         editStageObjectAt(current, selected, timeRef.current, patch),
       );
   };
+  const previewObject = (patch: Partial<StageObject>) => {
+    if (selected)
+      previewValueEdit((current) =>
+        editStageObjectAt(current, selected, timeRef.current, patch),
+      );
+  };
+  const commitObject = (patch: Partial<StageObject>) => {
+    if (selected)
+      commitValueEdit((current) =>
+        editStageObjectAt(current, selected, timeRef.current, patch),
+      );
+  };
   const editCamera = (patch: Partial<StageCamera>) => {
     if (!selectedCameraId) return;
     edit((current) =>
@@ -1476,9 +1731,47 @@ export function DirectorStage({
       ),
     );
   };
+  const previewCamera = (patch: Partial<StageCamera>) => {
+    if (!selectedCameraId) return;
+    previewValueEdit((current) =>
+      editStageCameraAt(
+        current,
+        selectedCameraId,
+        timeRef.current,
+        patch,
+      ),
+    );
+  };
+  const commitCamera = (patch: Partial<StageCamera>) => {
+    if (!selectedCameraId) return;
+    commitValueEdit((current) =>
+      editStageCameraAt(
+        current,
+        selectedCameraId,
+        timeRef.current,
+        patch,
+      ),
+    );
+  };
   const updateClip = (id: string, patch: Partial<StageMotionClip>) => {
     if (object)
       editObject({
+        motionClips: object.motionClips.map((clip) =>
+          clip.id === id ? { ...clip, ...patch } : clip,
+        ),
+      });
+  };
+  const previewClip = (id: string, patch: Partial<StageMotionClip>) => {
+    if (object)
+      previewObject({
+        motionClips: object.motionClips.map((clip) =>
+          clip.id === id ? { ...clip, ...patch } : clip,
+        ),
+      });
+  };
+  const commitClip = (id: string, patch: Partial<StageMotionClip>) => {
+    if (object)
+      commitObject({
         motionClips: object.motionClips.map((clip) =>
           clip.id === id ? { ...clip, ...patch } : clip,
         ),
@@ -4555,7 +4848,7 @@ export function DirectorStage({
                 <div className="cw-stage-inspector-scroll">
               {object && (
                 <section className="cw-stage-inspector-section">
-                  <h4>{t("editors.stage.ui.transform")}</h4>
+                  <InspectorSection title={t("editors.stage.ui.transform")}>
                   <label className="cw-domain-field">
                     {t("editors.stage.ui.name")}
                     <input
@@ -4597,176 +4890,204 @@ export function DirectorStage({
                     (object.kind === "gltf" &&
                       object.role === "character" &&
                       object.hasAnimation)) && (
-                    <section className="cw-stage-clips">
-                      <h4>{t("editors.stage.ui.motionClips")}</h4>
-                      <button onClick={addMotionClip}>
-                        {t("editors.stage.ui.addMotion")}
-                      </button>
-                      <p className="cw-domain-note">
-                        {t("editors.stage.ui.motionHint")}
-                      </p>
-                      {object.motionClips.map((clip, index) => (
-                        <div className="cw-stage-clip" key={clip.id}>
-                          <label>
-                            {t("editors.stage.ui.motion", {
+                    <InspectorSection
+                      title={t("editors.stage.ui.motionClips")}
+                    >
+                      <div className="cw-stage-clips">
+                        <button onClick={addMotionClip}>
+                          {t("editors.stage.ui.addMotion")}
+                        </button>
+                        <p className="cw-domain-note">
+                          {t("editors.stage.ui.motionHint")}
+                        </p>
+                        {object.motionClips.map((clip, index) => (
+                          <InspectorSection
+                            key={clip.id}
+                            title={t("editors.stage.ui.motion", {
                               number: index + 1,
                             })}
-                            <select
-                              aria-label={t("editors.stage.ui.motionAria", {
-                                number: index + 1,
-                              })}
-                              value={clip.motion.preset}
-                              onChange={(event) =>
-                                updateClip(clip.id, {
-                                  motion: {
-                                    ...clip.motion,
-                                    preset: event.target
-                                      .value as keyof typeof STAGE_MOTIONS,
-                                  },
-                                })
-                              }
-                            >
-                              {Object.entries(STAGE_MOTIONS).map(
-                                ([id, label]) => (
-                                  <option key={id} value={id}>
-                                    {t(label)}
-                                  </option>
-                                ),
-                              )}
-                            </select>
-                          </label>
-                          <label>
-                            {t("editors.stage.ui.startSeconds")}
-                            <input
-                              aria-label={t(
-                                "editors.stage.ui.motionStartAria",
-                                { number: index + 1 },
-                              )}
-                              type="number"
-                              min={0}
-                              step={0.1}
-                              value={clip.start}
-                              onChange={(event) =>
-                                updateClip(clip.id, {
-                                  start: Number(event.target.value),
-                                })
-                              }
-                            />
-                          </label>
-                          <label>
-                            {t("editors.stage.ui.durationSeconds")}
-                            <input
-                              aria-label={t(
-                                "editors.stage.ui.motionDurationAria",
-                                { number: index + 1 },
-                              )}
-                              type="number"
-                              min={0.1}
-                              step={0.1}
-                              value={clip.duration}
-                              onChange={(event) =>
-                                updateClip(clip.id, {
-                                  duration: Number(event.target.value),
-                                })
-                              }
-                            />
-                          </label>
-                          <label>
-                            {t("editors.stage.ui.speed")}
-                            <input
-                              aria-label={t(
-                                "editors.stage.ui.motionSpeedAria",
-                                { number: index + 1 },
-                              )}
-                              type="number"
-                              min={0.1}
-                              step={0.1}
-                              value={clip.motion.speed}
-                              onChange={(event) =>
-                                updateClip(clip.id, {
-                                  motion: {
-                                    ...clip.motion,
-                                    speed: Number(event.target.value),
-                                  },
-                                })
-                              }
-                            />
-                          </label>
-                          <label>
-                            {t("editors.stage.ui.amplitude")}
-                            <input
-                              aria-label={t(
-                                "editors.stage.ui.motionAmplitudeAria",
-                                { number: index + 1 },
-                              )}
-                              type="range"
-                              min={0}
-                              max={1}
-                              step={0.05}
-                              value={clip.motion.amount}
-                              onChange={(event) =>
-                                updateClip(clip.id, {
-                                  motion: {
-                                    ...clip.motion,
-                                    amount: Number(event.target.value),
-                                  },
-                                })
-                              }
-                            />
-                          </label>
-                          <button
-                            onClick={() => {
-                              setPlaying(false);
-                              setTime(clip.start);
-                            }}
                           >
-                             {t("editors.stage.ui.locate")}
-                          </button>
-                          <button
-                            onClick={() =>
-                              editObject({
-                                motionClips: object.motionClips.filter(
-                                  (item) => item.id !== clip.id,
-                                ),
-                              })
-                            }
-                          >
-                            {t("editors.stage.ui.deleteMotion", {
-                        number: index + 1,
-                      })}
-                          </button>
-                        </div>
-                      ))}
-                    </section>
+                            <div className="cw-stage-clip">
+                              <label>
+                                {t("editors.stage.ui.motion", {
+                                  number: index + 1,
+                                })}
+                                <select
+                                  aria-label={t(
+                                    "editors.stage.ui.motionAria",
+                                    { number: index + 1 },
+                                  )}
+                                  value={clip.motion.preset}
+                                  onChange={(event) =>
+                                    updateClip(clip.id, {
+                                      motion: {
+                                        ...clip.motion,
+                                        preset: event.target
+                                          .value as keyof typeof STAGE_MOTIONS,
+                                      },
+                                    })
+                                  }
+                                >
+                                  {Object.entries(STAGE_MOTIONS).map(
+                                    ([id, label]) => (
+                                      <option key={id} value={id}>
+                                        {t(label)}
+                                      </option>
+                                    ),
+                                  )}
+                                </select>
+                              </label>
+                              <StageDragNumber
+                                label={t("editors.stage.ui.startSeconds")}
+                                ariaLabel={t(
+                                  "editors.stage.ui.motionStartAria",
+                                  { number: index + 1 },
+                                )}
+                                value={clip.start}
+                                min={0}
+                                step={0.1}
+                                formatValue={(value) => value.toFixed(1)}
+                                onDragStart={beginValueDrag}
+                                onDragCancel={cancelValueDrag}
+                                onPreview={(start) =>
+                                  previewClip(clip.id, { start })
+                                }
+                                onCommit={(start) =>
+                                  commitClip(clip.id, { start })
+                                }
+                              />
+                              <StageDragNumber
+                                label={t("editors.stage.ui.durationSeconds")}
+                                ariaLabel={t(
+                                  "editors.stage.ui.motionDurationAria",
+                                  { number: index + 1 },
+                                )}
+                                value={clip.duration}
+                                min={0.1}
+                                step={0.1}
+                                formatValue={(value) => value.toFixed(1)}
+                                onDragStart={beginValueDrag}
+                                onDragCancel={cancelValueDrag}
+                                onPreview={(duration) =>
+                                  previewClip(clip.id, { duration })
+                                }
+                                onCommit={(duration) =>
+                                  commitClip(clip.id, { duration })
+                                }
+                              />
+                              <StageDragNumber
+                                label={t("editors.stage.ui.speed")}
+                                ariaLabel={t(
+                                  "editors.stage.ui.motionSpeedAria",
+                                  { number: index + 1 },
+                                )}
+                                value={clip.motion.speed}
+                                min={0.1}
+                                step={0.1}
+                                formatValue={(value) => value.toFixed(1)}
+                                onDragStart={beginValueDrag}
+                                onDragCancel={cancelValueDrag}
+                                onPreview={(speed) =>
+                                  previewClip(clip.id, {
+                                    motion: { ...clip.motion, speed },
+                                  })
+                                }
+                                onCommit={(speed) =>
+                                  commitClip(clip.id, {
+                                    motion: { ...clip.motion, speed },
+                                  })
+                                }
+                              />
+                              <StageDragNumber
+                                label={t("editors.stage.ui.amplitude")}
+                                ariaLabel={t(
+                                  "editors.stage.ui.motionAmplitudeAria",
+                                  { number: index + 1 },
+                                )}
+                                value={clip.motion.amount}
+                                min={0}
+                                max={1}
+                                step={0.05}
+                                formatValue={(value) => value.toFixed(2)}
+                                onDragStart={beginValueDrag}
+                                onDragCancel={cancelValueDrag}
+                                onPreview={(amount) =>
+                                  previewClip(clip.id, {
+                                    motion: { ...clip.motion, amount },
+                                  })
+                                }
+                                onCommit={(amount) =>
+                                  commitClip(clip.id, {
+                                    motion: { ...clip.motion, amount },
+                                  })
+                                }
+                              />
+                              <button
+                                onClick={() => {
+                                  setPlaying(false);
+                                  setTime(clip.start);
+                                }}
+                              >
+                                {t("editors.stage.ui.locate")}
+                              </button>
+                              <button
+                                onClick={() =>
+                                  editObject({
+                                    motionClips: object.motionClips.filter(
+                                      (item) => item.id !== clip.id,
+                                    ),
+                                  })
+                                }
+                              >
+                                {t("editors.stage.ui.deleteMotion", {
+                                  number: index + 1,
+                                })}
+                              </button>
+                            </div>
+                          </InspectorSection>
+                        ))}
+                      </div>
+                    </InspectorSection>
                   )}
                   <VectorFields
                     label={t("editors.stage.ui.position")}
                     value={object.position}
                     onChange={(position) => editObject({ position })}
+                    onPreviewChange={(position) => previewObject({ position })}
+                    onDragStart={beginValueDrag}
+                    onDragCancel={cancelValueDrag}
                   />
                   <VectorFields
                     label={t("editors.stage.ui.rotation")}
                     value={object.rotation}
                     rotation
                     onChange={(rotation) => editObject({ rotation })}
+                    onPreviewChange={(rotation) => previewObject({ rotation })}
+                    onDragStart={beginValueDrag}
+                    onDragCancel={cancelValueDrag}
                   />
                   <VectorFields
                     label={t("editors.stage.ui.scale")}
                     value={object.scale}
                     min={0.01}
                     onChange={(scale) => editObject({ scale })}
+                    onPreviewChange={(scale) => previewObject({ scale })}
+                    onDragStart={beginValueDrag}
+                    onDragCancel={cancelValueDrag}
                   />
                   <button onClick={removeObject}>
                     {t("editors.stage.ui.deleteObject")}
                   </button>
+                  </InspectorSection>
                 </section>
               )}
               {selectedCamera && cameraValue && (
               <section className="cw-stage-inspector-section">
-              <h4>
-                {t("editors.stage.ui.cameraLabel")}{" "}
-                {selectedCamera.name}
-              </h4>
+              <InspectorSection
+                title={
+                  t("editors.stage.ui.cameraLabel") + " " + selectedCamera.name
+                }
+              >
               <label className="cw-domain-field">
                 {t("editors.stage.ui.editCamera")}
                 <select
@@ -4865,40 +5186,59 @@ export function DirectorStage({
                 label={t("editors.stage.ui.cameraShort")}
                 value={cameraValue.position}
                 onChange={(position) => editCamera({ position })}
+                onPreviewChange={(position) => previewCamera({ position })}
+                onDragStart={beginValueDrag}
+                onDragCancel={cancelValueDrag}
               />
               <VectorFields
                 label={t("editors.stage.ui.target")}
                 value={cameraValue.target}
                 onChange={(target) => editCamera({ target })}
+                onPreviewChange={(target) => previewCamera({ target })}
+                onDragStart={beginValueDrag}
+                onDragCancel={cancelValueDrag}
               />
-              <label className="cw-domain-field">
-                {t("editors.stage.ui.focal")}
-                <input
-                  type="number"
-                  min={1}
-                  step={1}
+              <InspectorSection title={t("editors.stage.ui.focal")}>
+                <StageDragNumber
+                  label={t("editors.stage.ui.focal")}
+                  ariaLabel={t("editors.stage.ui.focal")}
                   value={Number(focalLength(cameraValue.fov).toFixed(1))}
-                  onChange={(event) => {
-                    const focal = Number(event.target.value);
-                    if (focal > 0) editCamera({ fov: fovFromFocal(focal) });
-                  }}
+                  step={1}
+                  min={1}
+                  formatValue={(value) => value.toFixed(1)}
+                  onDragStart={beginValueDrag}
+                  onDragCancel={cancelValueDrag}
+                  onPreview={(focal) =>
+                    previewCamera({ fov: fovFromFocal(focal) })
+                  }
+                  onCommit={(focal) =>
+                    commitCamera({ fov: fovFromFocal(focal) })
+                  }
                 />
-              </label>
-              <label className="cw-domain-field">
-                {t("editors.stage.ui.verticalFov", {
-                   value: cameraValue.fov.toFixed(1),
-                 })}
-                <input
-                  type="range"
+              </InspectorSection>
+              <InspectorSection
+                title={t("editors.stage.ui.verticalFov", {
+                  value: cameraValue.fov.toFixed(1),
+                })}
+              >
+                <StageDragNumber
+                  label={t("editors.stage.ui.verticalFov", {
+                    value: cameraValue.fov.toFixed(1),
+                  })}
+                  ariaLabel={t("editors.stage.ui.verticalFov", {
+                    value: cameraValue.fov.toFixed(1),
+                  })}
+                  value={cameraValue.fov}
                   min={10}
                   max={120}
                   step={0.1}
-                  value={cameraValue.fov}
-                  onChange={(event) =>
-                    editCamera({ fov: Number(event.target.value) })
-                  }
+                  formatValue={(value) => value.toFixed(1)}
+                  onDragStart={beginValueDrag}
+                  onDragCancel={cancelValueDrag}
+                  onPreview={(fov) => previewCamera({ fov })}
+                  onCommit={(fov) => commitCamera({ fov })}
                 />
-              </label>
+              </InspectorSection>
               <button
                 onClick={() => {
                   editCamera(defaultStageCamera());
@@ -4906,6 +5246,7 @@ export function DirectorStage({
               >
                 {t("editors.stage.ui.resetCamera")}
               </button>
+              </InspectorSection>
               </section>
               )}
             </div>

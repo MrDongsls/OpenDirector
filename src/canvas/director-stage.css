@@ -2160,6 +2160,103 @@
 .cw-stage-console .cw-stage-inspector-section .cw-stage-vector {
   margin: 16px 0;
 }
+.cw-stage-console .cw-stage-inspector-collapsible {
+  min-width: 0;
+  margin: 12px 0;
+}
+.cw-stage-console .cw-stage-inspector-toggle {
+  display: flex;
+  width: 100%;
+  min-height: 28px;
+  align-items: center;
+  gap: 8px;
+  padding: 0 2px;
+  border: 0;
+  border-radius: 3px;
+  color: var(--stage-text);
+  background: transparent;
+  font-size: 11px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+.cw-stage-console .cw-stage-inspector-toggle:hover,
+.cw-stage-console .cw-stage-inspector-toggle:focus-visible {
+  background: #252525;
+}
+.cw-stage-inspector-chevron {
+  width: 7px;
+  height: 7px;
+  flex: none;
+  border-right: 1px solid #a9a9a9;
+  border-bottom: 1px solid #a9a9a9;
+  transform: rotate(-45deg) translate(-1px, 1px);
+  transition: transform 120ms ease;
+}
+.cw-stage-inspector-chevron[data-expanded="true"] {
+  transform: rotate(45deg) translate(-1px, -1px);
+}
+.cw-stage-inspector-collapsible-content {
+  min-width: 0;
+}
+.cw-stage-console .cw-stage-vector {
+  display: grid;
+  gap: 6px;
+  margin: 3px 0 12px;
+}
+.cw-stage-drag-value {
+  display: flex;
+  min-height: 30px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  box-sizing: border-box;
+  padding: 0 8px;
+  border: 1px solid #303030;
+  border-radius: 5px;
+  color: #bdbdbd;
+  background: #1d1d1d;
+  cursor: ew-resize;
+  touch-action: none;
+  user-select: none;
+}
+.cw-stage-drag-value:hover,
+.cw-stage-drag-value:focus-visible,
+.cw-stage-drag-value:focus-within {
+  border-color: #575757;
+  color: #eeeeee;
+  background: #252525;
+  outline: none;
+}
+.cw-stage-drag-value-label {
+  min-width: 0;
+  overflow: hidden;
+  color: #a5a5a5;
+  font-size: 10px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cw-stage-console .cw-stage-drag-value input[type="number"] {
+  width: 72px !important;
+  min-width: 0;
+  margin: 0;
+  padding: 0 !important;
+  border: 0 !important;
+  color: #e2e2e2;
+  background: transparent !important;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  cursor: ew-resize;
+}
+.cw-stage-drag-value input[type="number"]::-webkit-inner-spin-button,
+.cw-stage-drag-value input[type="number"]::-webkit-outer-spin-button {
+  margin: 0;
+  appearance: none;
+}
+.cw-stage-drag-value input[type="number"] {
+  appearance: textfield;
+}
 
 /* Director Stage timeline: compact neutral hierarchy shared by the ruler,
  * tree rows and grid. Geometry here mirrors the row constants in

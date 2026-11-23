@@ -492,9 +492,9 @@ try {
   await page
     .getByRole("button", { name: L.recordKeyframe, exact: true })
     .click();
-  await page.getByRole("button", { name: "0.00s", exact: true }).waitFor();
-  // The keyframe-hint row appearing above the viewport shifts it down, so
-  // read the base transform fresh and project it to the moved gizmo.
+  await page.locator(".cw-stage-track-point.is-keyframe").first().waitFor();
+  // Read the base transform fresh after recording and project it to the
+  // moved gizmo; the timeline itself is the source of the keyframe state.
   const posedPosition = {
     x: await fieldNumber(L.positionX),
     y: await fieldNumber(L.positionY),

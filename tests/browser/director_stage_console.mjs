@@ -139,18 +139,55 @@ try {
     "the editor itself stays open",
   );
 
-  // Transform sliders pair with the exact inputs and drive the stage.
+  // Transform values use the compact Jiemeng-style drag rows and pair with
+  // exact inputs. Groups can collapse without losing their current values.
   await page
     .locator('.cw-stage-object-grid button[data-stage-placement-kind="person"]')
     .first()
     .click();
-  const positionSlider = page.getByLabel("Position X slider", { exact: true });
-  await positionSlider.waitFor();
-  await positionSlider.fill("5");
+  const positionGroup = page.getByRole("button", {
+    name: "Position",
+    exact: true,
+  });
+  await positionGroup.waitFor();
   assert.equal(
-    await page.getByLabel("Position X", { exact: true }).inputValue(),
-    "5",
-    "dragging the slider updates the exact input immediately",
+    await positionGroup.getAttribute("aria-expanded"),
+    "true",
+    "position group starts expanded",
+  );
+  await positionGroup.click();
+  assert.equal(
+    await page.getByLabel("Position X", { exact: true }).count(),
+    0,
+    "position group collapses its controls",
+  );
+  await positionGroup.click();
+
+  const positionSlider = page.getByRole("slider", {
+    name: "Position X slider",
+    exact: true,
+  });
+  await positionSlider.waitFor();
+  assert.equal(
+    await positionSlider.evaluate((element) => getComputedStyle(element).cursor),
+    "ew-resize",
+    "position value uses a horizontal drag cursor",
+  );
+  const positionInput = page.getByLabel("Position X", { exact: true });
+  const initialPositionX = Number(await positionInput.inputValue());
+  const sliderBox = await positionSlider.boundingBox();
+  assert.ok(sliderBox, "position drag row is visible");
+  const dragY = sliderBox.y + sliderBox.height / 2;
+  await page.mouse.move(sliderBox.x + sliderBox.width / 2, dragY);
+  await page.mouse.down();
+  await page.mouse.move(sliderBox.x + sliderBox.width / 2 + 48, dragY, {
+    steps: 8,
+  });
+  await page.mouse.up();
+  const draggedPositionX = Number(await positionInput.inputValue());
+  assert.ok(
+    draggedPositionX > initialPositionX,
+    "dragging the value row updates the exact input immediately",
   );
   await page
     .getByRole("button", { name: "Apply edits", exact: true })
@@ -161,16 +198,19 @@ try {
   const saved = await until(
     (snapshot) =>
       stageDoc(snapshot)?.data.objects.some(
-        (object) => Math.abs(object.position.x - 5) < 1e-6,
+        (object) => Math.abs(object.position.x - draggedPositionX) < 1e-6,
       ),
     "slider-driven position persists",
   );
   const movedId = saved.editorDocuments
     .find((doc) => doc.kind === "director")
-    .data.objects.find((object) => Math.abs(object.position.x - 5) < 1e-6).id;
+    .data.objects.find(
+      (object) => Math.abs(object.position.x - draggedPositionX) < 1e-6,
+    ).id;
 
-  // Each camera can be selected in the independent preview frame after a
-  // camera is duplicated from the right-side inspector.
+  // Select a camera in the object tree before editing its inspector. The
+  // property panel follows the selected scene object rather than the asset
+  // library tab.
   await page.locator(`.react-flow__node[data-id="${itemId}"]`).click();
   await page
     .getByRole("button", { name: "Open Director Stage", exact: true })
@@ -182,16 +222,18 @@ try {
     .getByRole("tab", { name: "Cameras", exact: true })
     .click();
   await page
+    .getByRole("treeitem")
+    .getByRole("button", { name: "Camera 1", exact: true })
+    .click();
+  await page
     .getByRole("button", { name: "Duplicate as new camera", exact: true })
     .click();
-  const cameraPreviewSelect = page.getByLabel("Preview camera", { exact: true });
-  await cameraPreviewSelect.waitFor();
-  await cameraPreviewSelect.selectOption({ label: "Camera 2" });
   assert.equal(
-    await cameraPreviewSelect.locator("option:checked").innerText(),
+    await page.getByLabel("Camera name", { exact: true }).inputValue(),
     "Camera 2",
-    "the independent preview follows the selected camera",
+    "duplicating a camera selects the new camera in the inspector",
   );
+  await page.getByRole("button", { name: "Camera preview", exact: true }).click();
   assert.equal(await page.locator(".cw-stage-pipframe").count(), 1);
 
   // The preview selection is editor-local: the moved object stays as saved.
