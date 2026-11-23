@@ -840,7 +840,8 @@
                     "x": 0.0,
                     "y": 1.0,
                     "z": 5.0
-                  }
+                  },
+                  "transition": null
                 }
               ],
               "target": [
@@ -851,7 +852,8 @@
                     "x": 0.0,
                     "y": 0.0,
                     "z": 0.0
-                  }
+                  },
+                  "transition": null
                 }
               ],
               "up": [
@@ -862,14 +864,16 @@
                     "x": 0.0,
                     "y": 1.0,
                     "z": 0.0
-                  }
+                  },
+                  "transition": null
                 }
               ],
               "focalLength": [
                 {
                   "id": "key",
                   "time": 0.0,
-                  "value": 50.0
+                  "value": 50.0,
+                  "transition": null
                 }
               ]
             },

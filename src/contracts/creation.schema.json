@@ -1690,6 +1690,18 @@
             "exclusiveMinimum": 0,
             "title": "Value",
             "type": "number"
+          },
+          "transition": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/StageBezierTransition"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Interpolation for the outgoing segment."
           }
         },
         "required": [
@@ -1777,6 +1789,18 @@
           "value": {
             "$ref": "#/$defs/Vector3",
             "description": "Keyframed camera vector."
+          },
+          "transition": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/StageBezierTransition"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Interpolation for the outgoing segment."
           }
         },
         "required": [
@@ -4427,6 +4451,9 @@
         "properties": {
           "background": {
             "description": "Composition background color.",
+            "examples": [
+              "#000000"
+            ],
             "pattern": "^#[0-9a-fA-F]{6}$",
             "title": "Background",
             "type": "string"
@@ -10331,6 +10358,9 @@
           },
           "color": {
             "description": "Serialized display color.",
+            "examples": [
+              "#000000"
+            ],
             "pattern": "^#[0-9a-fA-F]{6}$",
             "title": "Color",
             "type": "string"
@@ -11732,8 +11762,70 @@
         "title": "StackDocument",
         "type": "object"
       },
+      "StageBezierTransition": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "const": "bezier",
+            "description": "Cubic Bezier interpolation for the outgoing segment.",
+            "title": "Kind",
+            "type": "string"
+          },
+          "controlPoints": {
+            "description": "Normalized x1, y1, x2 and y2 control points.",
+            "maxItems": 4,
+            "minItems": 4,
+            "prefixItems": [
+              {
+                "maximum": 1,
+                "minimum": 0,
+                "type": "number"
+              },
+              {
+                "maximum": 1,
+                "minimum": 0,
+                "type": "number"
+              },
+              {
+                "maximum": 1,
+                "minimum": 0,
+                "type": "number"
+              },
+              {
+                "maximum": 1,
+                "minimum": 0,
+                "type": "number"
+              }
+            ],
+            "title": "Controlpoints",
+            "type": "array"
+          }
+        },
+        "required": [
+          "kind",
+          "controlPoints"
+        ],
+        "title": "StageBezierTransition",
+        "type": "object"
+      },
       "StageCamera": {
         "additionalProperties": false,
+        "examples": [
+          {
+            "fov": 45,
+            "position": {
+              "x": 0,
+              "y": 0,
+              "z": 1
+            },
+            "roll": 0,
+            "target": {
+              "x": 0,
+              "y": 0,
+              "z": 0
+            }
+          }
+        ],
         "properties": {
           "position": {
             "$ref": "#/$defs/Vector3",
@@ -11785,6 +11877,9 @@
           "groundColor": {
             "default": "#181818",
             "description": "Ground plane color. 地面颜色。",
+            "examples": [
+              "#000000"
+            ],
             "pattern": "^#[0-9a-fA-F]{6}$",
             "title": "Groundcolor",
             "type": "string"
@@ -11834,6 +11929,9 @@
           },
           "color": {
             "description": "Light color in #RRGGBB format. 灯光颜色。",
+            "examples": [
+              "#000000"
+            ],
             "pattern": "^#[0-9a-fA-F]{6}$",
             "title": "Color",
             "type": "string"
@@ -11952,6 +12050,9 @@
           },
           "color": {
             "description": "Serialized display color.",
+            "examples": [
+              "#000000"
+            ],
             "pattern": "^#[0-9a-fA-F]{6}$",
             "title": "Color",
             "type": "string"
@@ -12143,6 +12244,49 @@
           "scale"
         ],
         "title": "StageTransform",
+        "type": "object"
+      },
+      "StageTransformTransitions": {
+        "additionalProperties": false,
+        "properties": {
+          "position": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/StageBezierTransition"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Outgoing position interpolation."
+          },
+          "rotation": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/StageBezierTransition"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Outgoing rotation interpolation."
+          },
+          "scale": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/StageBezierTransition"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Outgoing scale interpolation."
+          }
+        },
+        "title": "StageTransformTransitions",
         "type": "object"
       },
       "SubjectCanvasItem": {
@@ -12734,6 +12878,9 @@
           },
           "color": {
             "description": "Serialized display color.",
+            "examples": [
+              "#000000"
+            ],
             "pattern": "^#[0-9a-fA-F]{6}$",
             "title": "Color",
             "type": "string"
@@ -13609,6 +13756,9 @@
         "properties": {
           "color": {
             "description": "Background color in #RRGGBB format.",
+            "examples": [
+              "#000000"
+            ],
             "pattern": "^#[0-9a-fA-F]{6}$",
             "title": "Color",
             "type": "string"
@@ -13731,6 +13881,9 @@
         "properties": {
           "color": {
             "description": "Stroke color in #RRGGBB format.",
+            "examples": [
+              "#000000"
+            ],
             "pattern": "^#[0-9a-fA-F]{6}$",
             "title": "Color",
             "type": "string"
@@ -13762,6 +13915,9 @@
           },
           "color": {
             "description": "Text color in #RRGGBB format.",
+            "examples": [
+              "#000000"
+            ],
             "pattern": "^#[0-9a-fA-F]{6}$",
             "title": "Color",
             "type": "string"
@@ -14222,6 +14378,39 @@
           "value": {
             "$ref": "#/$defs/StageTransform",
             "description": "Keyframed transform or camera pose."
+          },
+          "keyedChannels": {
+            "anyOf": [
+              {
+                "items": {
+                  "enum": [
+                    "position",
+                    "rotation",
+                    "scale"
+                  ],
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Transform properties explicitly keyed at this frame.",
+            "title": "Keyedchannels"
+          },
+          "transitions": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/StageTransformTransitions"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Per-property interpolation for the outgoing segment."
           }
         },
         "required": [
@@ -17519,12 +17708,25 @@
             "exclusiveMinimum": 0,
             "title": "Value",
             "type": "number"
+          },
+          "transition": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/StageBezierTransition"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Interpolation for the outgoing segment."
           }
         },
         "required": [
           "id",
           "time",
-          "value"
+          "value",
+          "transition"
         ],
         "title": "CameraNumberFrame",
         "type": "object"
@@ -17609,12 +17811,25 @@
           "value": {
             "$ref": "#/$defs/Vector3",
             "description": "Keyframed camera vector."
+          },
+          "transition": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/StageBezierTransition"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Interpolation for the outgoing segment."
           }
         },
         "required": [
           "id",
           "time",
-          "value"
+          "value",
+          "transition"
         ],
         "title": "CameraVectorFrame",
         "type": "object"
@@ -20324,6 +20539,9 @@
         "properties": {
           "background": {
             "description": "Composition background color.",
+            "examples": [
+              "#000000"
+            ],
             "pattern": "^#[0-9a-fA-F]{6}$",
             "title": "Background",
             "type": "string"
@@ -26474,6 +26692,9 @@
           },
           "color": {
             "description": "Serialized display color.",
+            "examples": [
+              "#000000"
+            ],
             "pattern": "^#[0-9a-fA-F]{6}$",
             "title": "Color",
             "type": "string"
@@ -27923,8 +28144,70 @@
         "title": "StackDocument",
         "type": "object"
       },
+      "StageBezierTransition": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "const": "bezier",
+            "description": "Cubic Bezier interpolation for the outgoing segment.",
+            "title": "Kind",
+            "type": "string"
+          },
+          "controlPoints": {
+            "description": "Normalized x1, y1, x2 and y2 control points.",
+            "maxItems": 4,
+            "minItems": 4,
+            "prefixItems": [
+              {
+                "maximum": 1,
+                "minimum": 0,
+                "type": "number"
+              },
+              {
+                "maximum": 1,
+                "minimum": 0,
+                "type": "number"
+              },
+              {
+                "maximum": 1,
+                "minimum": 0,
+                "type": "number"
+              },
+              {
+                "maximum": 1,
+                "minimum": 0,
+                "type": "number"
+              }
+            ],
+            "title": "Controlpoints",
+            "type": "array"
+          }
+        },
+        "required": [
+          "kind",
+          "controlPoints"
+        ],
+        "title": "StageBezierTransition",
+        "type": "object"
+      },
       "StageCamera": {
         "additionalProperties": false,
+        "examples": [
+          {
+            "fov": 45,
+            "position": {
+              "x": 0,
+              "y": 0,
+              "z": 1
+            },
+            "roll": 0,
+            "target": {
+              "x": 0,
+              "y": 0,
+              "z": 0
+            }
+          }
+        ],
         "properties": {
           "position": {
             "$ref": "#/$defs/Vector3",
@@ -27977,6 +28260,9 @@
           "groundColor": {
             "default": "#181818",
             "description": "Ground plane color. 地面颜色。",
+            "examples": [
+              "#000000"
+            ],
             "pattern": "^#[0-9a-fA-F]{6}$",
             "title": "Groundcolor",
             "type": "string"
@@ -28033,6 +28319,9 @@
           },
           "color": {
             "description": "Light color in #RRGGBB format. 灯光颜色。",
+            "examples": [
+              "#000000"
+            ],
             "pattern": "^#[0-9a-fA-F]{6}$",
             "title": "Color",
             "type": "string"
@@ -28152,6 +28441,9 @@
           },
           "color": {
             "description": "Serialized display color.",
+            "examples": [
+              "#000000"
+            ],
             "pattern": "^#[0-9a-fA-F]{6}$",
             "title": "Color",
             "type": "string"
@@ -28354,6 +28646,54 @@
           "scale"
         ],
         "title": "StageTransform",
+        "type": "object"
+      },
+      "StageTransformTransitions": {
+        "additionalProperties": false,
+        "properties": {
+          "position": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/StageBezierTransition"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Outgoing position interpolation."
+          },
+          "rotation": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/StageBezierTransition"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Outgoing rotation interpolation."
+          },
+          "scale": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/StageBezierTransition"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Outgoing scale interpolation."
+          }
+        },
+        "required": [
+          "position",
+          "rotation",
+          "scale"
+        ],
+        "title": "StageTransformTransitions",
         "type": "object"
       },
       "SubjectCanvasItem": {
@@ -28986,6 +29326,9 @@
           },
           "color": {
             "description": "Serialized display color.",
+            "examples": [
+              "#000000"
+            ],
             "pattern": "^#[0-9a-fA-F]{6}$",
             "title": "Color",
             "type": "string"
@@ -29898,6 +30241,9 @@
         "properties": {
           "color": {
             "description": "Background color in #RRGGBB format.",
+            "examples": [
+              "#000000"
+            ],
             "pattern": "^#[0-9a-fA-F]{6}$",
             "title": "Color",
             "type": "string"
@@ -30021,6 +30367,9 @@
         "properties": {
           "color": {
             "description": "Stroke color in #RRGGBB format.",
+            "examples": [
+              "#000000"
+            ],
             "pattern": "^#[0-9a-fA-F]{6}$",
             "title": "Color",
             "type": "string"
@@ -30052,6 +30401,9 @@
           },
           "color": {
             "description": "Text color in #RRGGBB format.",
+            "examples": [
+              "#000000"
+            ],
             "pattern": "^#[0-9a-fA-F]{6}$",
             "title": "Color",
             "type": "string"
@@ -30534,12 +30886,47 @@
           "value": {
             "$ref": "#/$defs/StageTransform",
             "description": "Keyframed transform or camera pose."
+          },
+          "keyedChannels": {
+            "anyOf": [
+              {
+                "items": {
+                  "enum": [
+                    "position",
+                    "rotation",
+                    "scale"
+                  ],
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Transform properties explicitly keyed at this frame.",
+            "title": "Keyedchannels"
+          },
+          "transitions": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/StageTransformTransitions"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Per-property interpolation for the outgoing segment."
           }
         },
         "required": [
           "id",
           "time",
-          "value"
+          "value",
+          "keyedChannels",
+          "transitions"
         ],
         "title": "TransformFrame",
         "type": "object"

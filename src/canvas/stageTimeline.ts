@@ -5,9 +5,11 @@ import {
   sampleStage,
   sampleStageCamera,
   type LocalStageDocument,
+  type StageBezierTransition,
   type StageCameraChannels,
   type StageMotionClip,
   type StageTransform,
+  type StageTransition,
   type Vector3Value,
 } from "./stageDocument.ts";
 import type { StageMotion } from "./stageMotion.ts";
@@ -114,6 +116,22 @@ export type StageTimelineKeyframeTarget =
       readonly pointId: string;
     };
 
+export type StageTimelineIntervalTarget =
+  | {
+      readonly kind: "camera";
+      readonly sourceId: string;
+      readonly channel: keyof StageCameraChannels;
+      readonly startPointId: string;
+      readonly endPointId: string;
+    }
+  | {
+      readonly kind: "object";
+      readonly sourceId: string;
+      readonly channel: "position" | "rotation" | "scale";
+      readonly startPointId: string;
+      readonly endPointId: string;
+    };
+
 const clone = <T>(value: T): T => structuredClone(value);
 const sameVector = (left: Vector3Value, right: Vector3Value) =>
   left.x === right.x && left.y === right.y && left.z === right.z;
@@ -180,24 +198,24 @@ function cameraTracks(stage: LocalStageDocument): StageTimelineTrack[] {
 
 function objectTracks(stage: LocalStageDocument): StageTimelineTrack[] {
   return stage.objects.flatMap((object) => {
-    const transformChannels = (["position", "rotation", "scale"] as const).map((channel) => ({
-      id: `object:${object.id}:${channel}`,
-      kind: "object-channel" as const,
-      label: { kind: "source" as const, name: object.name, channel },
-      sourceId: object.id,
-      channel,
-      points: ordered(
-        framePoints(
-          object.keyframes
-            .map((frame) => ({
-              id: frame.id,
-              time: frame.time,
-              value: frame.value[channel],
-            }))
-            .filter((frame) => !sameVector(frame.value, object[channel])),
-        ),
-      ),
-    }));
+    const transformChannels = (["position", "rotation", "scale"] as const).map((channel) => {
+      const explicitChannels = object.keyframes.some((frame) => frame.keyedChannels);
+      const frames = object.keyframes
+        .filter((frame) => explicitChannels ? frame.keyedChannels?.includes(channel) : true)
+        .map((frame) => ({ id: frame.id, time: frame.time, value: frame.value[channel] }));
+      return {
+        id: `object:${object.id}:${channel}`,
+        kind: "object-channel" as const,
+        label: { kind: "source" as const, name: object.name, channel },
+        sourceId: object.id,
+        channel,
+        points: ordered(framePoints(
+          explicitChannels || frames.some((frame) => !sameVector(frame.value, object[channel]))
+            ? frames
+            : [],
+        )),
+      };
+    });
     const motionPoints = object.motionClips.flatMap((clip) => [
       point(`${clip.id}:start`, clip.start, "boundary", clip.motion),
       point(`${clip.id}:end`, clip.start + clip.duration, "boundary"),
@@ -408,10 +426,82 @@ function putFrame<T extends { id: string; time: number; value: T["value"] }>(
 ): T[] {
   const existing = frames.find((frame) => frame.time === time);
   return [...frames.filter((frame) => frame.time !== time), {
+    ...existing,
     id: existing?.id ?? crypto.randomUUID(),
     time,
     value: clone(value),
   } as T].sort((a, b) => a.time - b.time);
+}
+
+const linearTransition = (): StageTransition => ({ kind: "linear" });
+
+function intervalTrack(stage: LocalStageDocument, target: StageTimelineIntervalTarget): StageTimelineTrack | undefined {
+  const trackId = `${target.kind}:${target.sourceId}:${target.channel}`;
+  const track = projectStageTimeline(stage).tracks.find((item) => item.id === trackId);
+  const interval = track && stageTimelineIntervals(track).find(
+    (item) => item.start.id === target.startPointId && item.end.id === target.endPointId,
+  );
+  return interval ? track : undefined;
+}
+
+export function stageTimelineIntervalTransition(
+  stage: LocalStageDocument,
+  target: StageTimelineIntervalTarget,
+): StageTransition {
+  if (!intervalTrack(stage, target)) return linearTransition();
+  if (target.kind === "camera") {
+    const camera = stage.cameras.find((item) => item.id === target.sourceId);
+    const frame = camera && cameraChannels(camera)[target.channel].find(
+      (item) => item.id === target.startPointId,
+    );
+    return frame?.transition ? clone(frame.transition) : linearTransition();
+  }
+  const object = stage.objects.find((item) => item.id === target.sourceId);
+  const frame = object?.keyframes.find((item) => item.id === target.startPointId);
+  const transition = frame?.transitions?.[target.channel];
+  return transition ? clone(transition) : linearTransition();
+}
+
+export function setStageTimelineIntervalTransition(
+  stage: LocalStageDocument,
+  target: StageTimelineIntervalTarget,
+  value: StageTransition,
+): LocalStageDocument {
+  if (!intervalTrack(stage, target)) return stage;
+  const transition: StageBezierTransition | undefined = value.kind === "bezier" ? clone(value) : undefined;
+  if (target.kind === "camera") {
+    return parseLocalStageValue({
+      ...stage,
+      cameras: stage.cameras.map((camera) => {
+        if (camera.id !== target.sourceId) return camera;
+        const channels = cameraChannels(camera);
+        return {
+          ...camera,
+          channels: {
+            ...channels,
+            [target.channel]: channels[target.channel].map((frame) =>
+              frame.id === target.startPointId ? { ...frame, transition } : frame,
+            ),
+          },
+        };
+      }),
+    });
+  }
+  return parseLocalStageValue({
+    ...stage,
+    objects: stage.objects.map((object) => {
+      if (object.id !== target.sourceId) return object;
+      return {
+        ...object,
+        keyframes: object.keyframes.map((frame) => {
+          if (frame.id !== target.startPointId) return frame;
+          const transitions = { ...frame.transitions, [target.channel]: transition };
+          if (!transition) delete transitions[target.channel];
+          return { ...frame, transitions: Object.keys(transitions).length ? transitions : undefined };
+        }),
+      };
+    }),
+  });
 }
 
 function authorChannel<T extends { id: string; time: number; value: unknown }>(
@@ -483,15 +573,23 @@ export function addStageTimelineKeyframeAt(
   if (!object || object.locked) return stage;
   const sampled = sampleStage(stage, at).objects.find((item) => item.id === target.sourceId);
   if (!sampled) return stage;
+  const keyedFrames = object.keyframes.some((frame) => frame.keyedChannels)
+    ? object.keyframes
+    : object.keyframes.map((frame) => ({
+        ...frame,
+        keyedChannels: ["position", "rotation", "scale"] as ("position" | "rotation" | "scale")[],
+      }));
   return parseLocalStageValue({
     ...stage,
     objects: stage.objects.map((item) =>
       item.id === target.sourceId
-        ? { ...item, keyframes: putFrame(item.keyframes, at, {
+        ? { ...item, keyframes: putFrame(keyedFrames, at, {
             position: clone(sampled.position),
             rotation: clone(sampled.rotation),
             scale: clone(sampled.scale),
-          }) }
+          }).map((frame) => frame.time === at
+            ? { ...frame, keyedChannels: [...new Set([...(frame.keyedChannels ?? []), target.channel])] }
+            : frame) }
         : item,
     ),
   });
@@ -572,12 +670,25 @@ export function removeStageTimelineKeyframe(
     objects: stage.objects.map((object) => {
       if (object.id !== target.sourceId) return object;
       const base = object[target.channel];
+      const keyedFrames = object.keyframes.some((frame) => frame.keyedChannels)
+        ? object.keyframes
+        : object.keyframes.map((frame) => ({
+            ...frame,
+            keyedChannels: ["position", "rotation", "scale"] as ("position" | "rotation" | "scale")[],
+          }));
       return {
         ...object,
-        keyframes: object.keyframes.map((frame) =>
+        keyframes: keyedFrames.map((frame) =>
           frame.id !== target.pointId
             ? frame
-            : { ...frame, value: { ...frame.value, [target.channel]: clone(base) } },
+            : {
+                ...frame,
+                value: { ...frame.value, [target.channel]: clone(base) },
+                keyedChannels: frame.keyedChannels?.filter((channel) => channel !== target.channel),
+                transitions: frame.transitions
+                  ? Object.fromEntries(Object.entries(frame.transitions).filter(([channel]) => channel !== target.channel))
+                  : undefined,
+              },
         ),
       };
     }),

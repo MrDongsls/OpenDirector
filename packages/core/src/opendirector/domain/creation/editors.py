@@ -358,10 +358,23 @@ class StageTransform(Contract):
         return self
 
 
+class StageBezierTransition(Contract):
+    kind: Literal['bezier'] = Field(description='Cubic Bezier interpolation for the outgoing segment.')
+    controlPoints: tuple[Unit, Unit, Unit, Unit] = Field(description='Normalized x1, y1, x2 and y2 control points.')
+
+
+class StageTransformTransitions(Contract):
+    position: StageBezierTransition | None = Field(default=None, description='Outgoing position interpolation.')
+    rotation: StageBezierTransition | None = Field(default=None, description='Outgoing rotation interpolation.')
+    scale: StageBezierTransition | None = Field(default=None, description='Outgoing scale interpolation.')
+
+
 class TransformFrame(Contract):
     id: Identifier = Field(description='Stable object ID.')
     time: NonNegative = Field(description='Keyframe time in seconds.')
     value: StageTransform = Field(description='Keyframed transform or camera pose.')
+    keyedChannels: tuple[Literal['position', 'rotation', 'scale'], ...] | None = Field(default=None, description='Transform properties explicitly keyed at this frame.')
+    transitions: StageTransformTransitions | None = Field(default=None, description='Per-property interpolation for the outgoing segment.')
 
 
 class StageMotion(Contract):
@@ -459,12 +472,14 @@ class CameraVectorFrame(Contract):
     id: Identifier = Field(description='Stable channel keyframe ID.')
     time: NonNegative = Field(description='Keyframe time in seconds.')
     value: Vector3 = Field(description='Keyframed camera vector.')
+    transition: StageBezierTransition | None = Field(default=None, description='Interpolation for the outgoing segment.')
 
 
 class CameraNumberFrame(Contract):
     id: Identifier = Field(description='Stable channel keyframe ID.')
     time: NonNegative = Field(description='Keyframe time in seconds.')
     value: Annotated[float, Field(strict=True, gt=0)] = Field(description='Keyframed camera focal length.')
+    transition: StageBezierTransition | None = Field(default=None, description='Interpolation for the outgoing segment.')
 
 
 class CameraChannels(Contract):

@@ -167,6 +167,7 @@ export interface CameraNumberFrameInput extends ContractInput {
   readonly id: string;
   readonly time: number;
   readonly value: number;
+  readonly transition?: StageBezierTransitionInput | null;
 }
 
 export interface CameraRigInput extends ContractInput {
@@ -182,6 +183,7 @@ export interface CameraVectorFrameInput extends ContractInput {
   readonly id: string;
   readonly time: number;
   readonly value: Vector3Input;
+  readonly transition?: StageBezierTransitionInput | null;
 }
 
 export interface CanvasApplyEditInput extends ContractInput {
@@ -1234,6 +1236,11 @@ export interface StackDocumentInput extends EditorDocumentBaseInput {
   readonly data: StackDataInput;
 }
 
+export interface StageBezierTransitionInput extends ContractInput {
+  readonly kind: "bezier";
+  readonly controlPoints: readonly [number, number, number, number];
+}
+
 export interface StageCameraInput extends ContractInput {
   readonly position: Vector3Input;
   readonly target: Vector3Input;
@@ -1292,6 +1299,12 @@ export interface StageTransformInput extends ContractInput {
   readonly position: Vector3Input;
   readonly rotation: Vector3Input;
   readonly scale: Vector3Input;
+}
+
+export interface StageTransformTransitionsInput extends ContractInput {
+  readonly position?: StageBezierTransitionInput | null;
+  readonly rotation?: StageBezierTransitionInput | null;
+  readonly scale?: StageBezierTransitionInput | null;
 }
 
 export interface SubjectCanvasItemInput extends EditorCanvasItemInput {
@@ -1529,6 +1542,8 @@ export interface TransformFrameInput extends ContractInput {
   readonly id: string;
   readonly time: number;
   readonly value: StageTransformInput;
+  readonly keyedChannels?: ReadonlyArray<"position" | "rotation" | "scale"> | null;
+  readonly transitions?: StageTransformTransitionsInput | null;
 }
 
 export interface UploadInfoInput extends ContractInput {
@@ -1824,6 +1839,7 @@ export interface CameraNumberFrame extends Contract {
   readonly id: string;
   readonly time: number;
   readonly value: number;
+  readonly transition: StageBezierTransition | null;
 }
 
 export interface CameraRig extends Contract {
@@ -1839,6 +1855,7 @@ export interface CameraVectorFrame extends Contract {
   readonly id: string;
   readonly time: number;
   readonly value: Vector3;
+  readonly transition: StageBezierTransition | null;
 }
 
 export interface CanvasApplyEdit extends Contract {
@@ -2890,6 +2907,11 @@ export interface StackDocument extends EditorDocumentBase {
   readonly data: StackData;
 }
 
+export interface StageBezierTransition extends Contract {
+  readonly kind: "bezier";
+  readonly controlPoints: readonly [number, number, number, number];
+}
+
 export interface StageCamera extends Contract {
   readonly position: Vector3;
   readonly target: Vector3;
@@ -2948,6 +2970,12 @@ export interface StageTransform extends Contract {
   readonly position: Vector3;
   readonly rotation: Vector3;
   readonly scale: Vector3;
+}
+
+export interface StageTransformTransitions extends Contract {
+  readonly position: StageBezierTransition | null;
+  readonly rotation: StageBezierTransition | null;
+  readonly scale: StageBezierTransition | null;
 }
 
 export interface SubjectCanvasItem extends EditorCanvasItem {
@@ -3185,6 +3213,8 @@ export interface TransformFrame extends Contract {
   readonly id: string;
   readonly time: number;
   readonly value: StageTransform;
+  readonly keyedChannels: ReadonlyArray<"position" | "rotation" | "scale"> | null;
+  readonly transitions: StageTransformTransitions | null;
 }
 
 export interface UploadInfo extends Contract {

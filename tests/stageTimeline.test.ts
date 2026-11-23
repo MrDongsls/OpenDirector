@@ -4,6 +4,10 @@ import {
   createLocalStage,
   editStageCameraAt,
   editStageObjectAt,
+  parseLocalStageValue,
+  sampleStage,
+  sampleStageCamera,
+  transitionProgress,
   type LocalStageDocument,
 } from "../src/canvas/stageDocument.ts";
 import {
@@ -17,8 +21,10 @@ import {
   snapStageTimelineTime,
   stageFrameToTime,
   stageTimelineIntervals,
+  stageTimelineIntervalTransition,
   stageTimelineRuler,
   stageTimeToFrame,
+  setStageTimelineIntervalTransition,
 } from "../src/canvas/stageTimeline.ts";
 
 function stage(): LocalStageDocument {
@@ -91,6 +97,13 @@ test("projects intervals between adjacent keyframes and motion boundaries", () =
     stageTimelineIntervals(cameraPosition).map((interval) => [interval.start.time, interval.end.time]),
     [[0, 2], [2, 4]],
   );
+  const objectPosition = projectStageTimeline(value).tracks.find(
+    (track) => track.id === `object:${value.objects[0]!.id}:position`,
+  )!;
+  assert.deepEqual(
+    stageTimelineIntervals(objectPosition).map((interval) => [interval.start.time, interval.end.time]),
+    [[0, 4]],
+  );
 
   const objectId = value.objects[0]!.id;
   const withMotion = editStageObjectMotionAt(value, objectId, 1, {
@@ -110,6 +123,58 @@ test("projects intervals between adjacent keyframes and motion boundaries", () =
     stageTimelineIntervals(motion).map((interval) => [interval.start.time, interval.end.time]),
     [[1, 3], [4, 6]],
   );
+});
+
+test("persists and samples outgoing camera and object interpolation per property", () => {
+  const value = stage();
+  const cameraTrack = projectStageTimeline(value).tracks.find(
+    (track) => track.id === `camera:${value.activeCameraId}:position`,
+  )!;
+  const cameraInterval = stageTimelineIntervals(cameraTrack)[0]!;
+  const cameraTarget = {
+    kind: "camera" as const,
+    sourceId: value.activeCameraId,
+    channel: "position" as const,
+    startPointId: cameraInterval.start.id,
+    endPointId: cameraInterval.end.id,
+  };
+  const easing = {
+    kind: "bezier" as const,
+    controlPoints: [0.8, 0, 1, 1] as [number, number, number, number],
+  };
+  const curvedCamera = setStageTimelineIntervalTransition(value, cameraTarget, easing);
+  assert.deepEqual(stageTimelineIntervalTransition(curvedCamera, cameraTarget), easing);
+  assert.ok(sampleStageCamera(curvedCamera, value.activeCameraId, 1).position.x < 6.5);
+  assert.deepEqual(
+    stageTimelineIntervalTransition(parseLocalStageValue(structuredClone(curvedCamera)), cameraTarget),
+    easing,
+  );
+
+  const objectTrack = projectStageTimeline(value).tracks.find(
+    (track) => track.id === `object:${value.objects[0]!.id}:position`,
+  )!;
+  const objectInterval = stageTimelineIntervals(objectTrack)[0]!;
+  const objectTarget = {
+    kind: "object" as const,
+    sourceId: value.objects[0]!.id,
+    channel: "position" as const,
+    startPointId: objectInterval.start.id,
+    endPointId: objectInterval.end.id,
+  };
+  const curvedObject = setStageTimelineIntervalTransition(value, objectTarget, easing);
+  const midpoint = sampleStage(curvedObject, 2).objects[0]!;
+  assert.ok(midpoint.position.x < 1.5);
+  assert.equal(midpoint.rotation.x, 0);
+  assert.equal(midpoint.scale.x, 1);
+  assert.deepEqual(stageTimelineIntervalTransition(curvedObject, objectTarget), easing);
+  assert.deepEqual(
+    stageTimelineIntervalTransition(
+      setStageTimelineIntervalTransition(curvedObject, objectTarget, { kind: "linear" }),
+      objectTarget,
+    ),
+    { kind: "linear" },
+  );
+  assert.ok(transitionProgress(easing, 0.5) < 0.5);
 });
 
 test("creates major and minor ruler ticks across the stage duration", () => {

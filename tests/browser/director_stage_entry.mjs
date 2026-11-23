@@ -25,6 +25,10 @@ const L = {
     editKeyframe: "Edit selected keyframe",
     deleteSelectedKeyframe: "Delete selected keyframe",
     closeEditor: "Close editor",
+    transitionEditor: "Acceptance camera · Target interval transition editor",
+    transition: "Transition",
+    bezier: "Bezier",
+    controlX1: "Control point x1",
     undo: "Undo",
     redo: "Redo",
     openStage: "Open Director Stage",
@@ -67,6 +71,10 @@ const L = {
     editKeyframe: "编辑所选关键帧",
     deleteSelectedKeyframe: "删除所选关键帧",
     closeEditor: "关闭编辑器",
+    transitionEditor: "Acceptance camera · 目标区间变化编辑器",
+    transition: "过渡",
+    bezier: "贝塞尔",
+    controlX1: "控制点 x1",
     undo: "撤销",
     redo: "重做",
     openStage: "打开导演台",
@@ -569,10 +577,41 @@ try {
   assert.equal(await cameraTargetInterval.getAttribute("aria-pressed"), "false");
   await cameraTargetInterval.click();
   assert.equal(await cameraTargetInterval.getAttribute("aria-pressed"), "true");
+  await page.waitForTimeout(180);
   assert.equal(
     await cameraTargetInterval.evaluate((element) => getComputedStyle(element).backgroundColor),
     "rgb(217, 217, 217)",
   );
+  const transitionEditor = page.getByRole("dialog", {
+    name: L.transitionEditor,
+    exact: true,
+  });
+  await transitionEditor.waitFor();
+  const transitionEditorBox = await transitionEditor.boundingBox();
+  assert.ok(transitionEditorBox);
+  assert.ok(
+    transitionEditorBox.y + transitionEditorBox.height < intervalBox.y,
+    "transition editor is anchored above its selected interval",
+  );
+  assert.equal(
+    await transitionEditor.evaluate((element) => getComputedStyle(element).backgroundColor),
+    "rgb(41, 41, 41)",
+  );
+  const transitionSelect = transitionEditor.getByLabel(L.transition, { exact: true });
+  assert.equal(await transitionSelect.inputValue(), "linear");
+  const linearPath = await transitionEditor.locator(".cw-stage-transition-curve").getAttribute("d");
+  await transitionSelect.selectOption("bezier");
+  assert.equal(await transitionSelect.inputValue(), "bezier");
+  await transitionEditor.getByLabel(L.controlX1, { exact: true }).fill("0.8");
+  assert.equal(await transitionEditor.getByLabel(L.controlX1, { exact: true }).inputValue(), "0.8");
+  assert.notEqual(
+    await transitionEditor.locator(".cw-stage-transition-curve").getAttribute("d"),
+    linearPath,
+  );
+  assert.equal(await cameraTargetInterval.locator(".cw-stage-track-interval-curve").count(), 1);
+  if (process.env.DIRECTOR_STAGE_SCREENSHOT) {
+    await page.screenshot({ path: process.env.DIRECTOR_STAGE_SCREENSHOT });
+  }
   await page.getByRole("slider", { name: L.playhead, exact: true }).fill("5");
   assert.equal(await cameraTargetAdd.getAttribute("aria-pressed"), "true");
   await page
@@ -631,7 +670,11 @@ try {
       result.document.data.cameras[0].name === "Acceptance camera" &&
       keyframeCount(result.document) >= 2 &&
       result.document.data.cameras[0].channels.position.every((frame) => frame.time !== 6) &&
-      result.document.data.cameras[0].channels.target.some((frame) => frame.time === 6)
+      result.document.data.cameras[0].channels.target.some((frame) => frame.time === 6) &&
+      result.document.data.cameras[0].channels.target.some(
+        (frame) => frame.time === 3 && frame.transition?.kind === "bezier" &&
+          frame.transition.controlPoints[0] === 0.8,
+      )
     );
   }, "edited director document with keyframes");
   const committedRefs = director(committed, itemId);
@@ -723,6 +766,23 @@ try {
     .waitFor();
   await previewMode.getByRole("button", { name: L.dynamicPreview, exact: true }).click();
   await timeline.waitFor();
+  const reopenedTargetTrack = timeline.locator(
+    '.cw-stage-track-row[data-track-kind="camera-channel"]',
+  ).nth(1);
+  await reopenedTargetTrack.locator('[data-testid="director-stage-track-interval"]').first().click();
+  const reopenedTransitionEditor = page.getByRole("dialog", {
+    name: L.transitionEditor,
+    exact: true,
+  });
+  await reopenedTransitionEditor.waitFor();
+  assert.equal(
+    await reopenedTransitionEditor.getByLabel(L.transition, { exact: true }).inputValue(),
+    "bezier",
+  );
+  assert.equal(
+    await reopenedTransitionEditor.getByLabel(L.controlX1, { exact: true }).inputValue(),
+    "0.8",
+  );
   await page.getByRole("button", { name: "6.00s", exact: true }).waitFor();
   assert.deepEqual(director(await state(), itemId).document, director(redone, itemId).document);
   await page
@@ -750,6 +810,7 @@ try {
         "imported asset identity survives undo, redo, and reopen",
         "keyframes persist and reopen",
         "timeline tracks are visible, localized, and locate the playhead",
+        "interval transition curves persist and reopen",
         "undo preserves node and document identities",
         "redo restores the edited document and keyframes",
         "no page errors",

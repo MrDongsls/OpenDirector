@@ -54,6 +54,7 @@ import type {
   StageObject,
   StageTransform,
   StageAssetRole,
+  StageTransition,
   Vector3Value,
 } from "./stageDocument";
 import {
@@ -99,6 +100,7 @@ import {
   groupStageTimelineTracks,
   projectStageTimeline,
   stageTimelineIntervals,
+  stageTimelineIntervalTransition,
   stageTimelineRuler,
   stageTimeToFrame,
   snapStageTimelineTime,
@@ -108,6 +110,8 @@ import {
   editStageCameraChannelAt,
   editStageObjectTransformChannelAt,
   removeStageTimelineKeyframe,
+  setStageTimelineIntervalTransition,
+  type StageTimelineIntervalTarget,
   type StageTimelineKeyframeAddTarget,
   type StageTimelineKeyframeTarget,
 } from "./stageTimeline.ts";
@@ -136,6 +140,43 @@ const STAGE_TIMELINE_RULER_HEIGHT = 27;
 const STAGE_TIMELINE_GROUP_ROW_HEIGHT = 24;
 const STAGE_TIMELINE_TRACK_ROW_HEIGHT = 22;
 const STAGE_TIMELINE_SURFACE_PADDING = 0;
+const DEFAULT_BEZIER_CONTROL_POINTS: [number, number, number, number] = [
+  0.333, 0.333, 0.667, 0.667,
+];
+
+function StageTransitionGraph({ transition }: { transition: StageTransition }) {
+  const [x1, y1, x2, y2] = transition.kind === "bezier"
+    ? transition.controlPoints
+    : DEFAULT_BEZIER_CONTROL_POINTS;
+  const size = 248;
+  const inset = 8;
+  const span = size - inset * 2;
+  const point = (x: number, y: number) =>
+    `${inset + x * span},${inset + (1 - y) * span}`;
+  return (
+    <svg className="cw-stage-transition-graph" viewBox={`0 0 ${size} ${size}`} aria-hidden="true">
+      {[0, 0.25, 0.5, 0.75, 1].map((value) => (
+        <Fragment key={value}>
+          <line x1={inset + value * span} y1={inset} x2={inset + value * span} y2={size - inset} />
+          <line x1={inset} y1={inset + value * span} x2={size - inset} y2={inset + value * span} />
+        </Fragment>
+      ))}
+      {transition.kind === "bezier" && (
+        <g className="cw-stage-transition-handles">
+          <line x1={inset} y1={size - inset} x2={inset + x1 * span} y2={inset + (1 - y1) * span} />
+          <line x1={size - inset} y1={inset} x2={inset + x2 * span} y2={inset + (1 - y2) * span} />
+          <circle cx={inset + x1 * span} cy={inset + (1 - y1) * span} r="3" />
+          <circle cx={inset + x2 * span} cy={inset + (1 - y2) * span} r="3" />
+        </g>
+      )}
+      <path className="cw-stage-transition-curve" d={`M ${point(0, 0)} C ${point(x1, y1)} ${point(x2, y2)} ${point(1, 1)}`} />
+      <circle className="cw-stage-transition-endpoint" cx={inset} cy={size - inset} r="3" />
+      <circle className="cw-stage-transition-endpoint" cx={size - inset} cy={inset} r="3" />
+      <text x="4" y={size - 2}>0.00</text>
+      <text x="3" y="10">1.00</text>
+    </svg>
+  );
+}
 
 interface LoadedStageAsset {
   scene: THREE.Object3D;
@@ -970,6 +1011,8 @@ export function DirectorStage({
     trackId: string;
     startPointId: string;
     endPointId: string;
+    anchorLeft: number;
+    anchorBottom: number;
   } | null>(null);
   const [expandedTimelineGroups, setExpandedTimelineGroups] = useState<
     Record<string, boolean>
@@ -1319,6 +1362,51 @@ export function DirectorStage({
   const selectedTimelineValue = selectedTimelineTrack && selectedTimelinePoint
     ? selectedTimelineTrack.points.find((point) => point.id === selectedTimelinePoint.pointId)
     : undefined;
+  const selectedIntervalTrack = selectedTimelineInterval
+    ? timeline.tracks.find((track) => track.id === selectedTimelineInterval.trackId)
+    : undefined;
+  const selectedInterval = selectedIntervalTrack && selectedTimelineInterval
+    ? stageTimelineIntervals(selectedIntervalTrack).find(
+        (interval) => interval.id === selectedTimelineInterval.id &&
+          interval.start.id === selectedTimelineInterval.startPointId &&
+          interval.end.id === selectedTimelineInterval.endPointId,
+      )
+    : undefined;
+  const selectedIntervalTarget: StageTimelineIntervalTarget | undefined = (() => {
+    if (!selectedIntervalTrack?.sourceId || !selectedIntervalTrack.channel || !selectedInterval)
+      return undefined;
+    if (selectedIntervalTrack.kind === "camera-channel") {
+      if (
+        selectedIntervalTrack.channel !== "position" &&
+        selectedIntervalTrack.channel !== "target" &&
+        selectedIntervalTrack.channel !== "up" &&
+        selectedIntervalTrack.channel !== "focalLength"
+      ) return undefined;
+      return {
+        kind: "camera",
+        sourceId: selectedIntervalTrack.sourceId,
+        channel: selectedIntervalTrack.channel,
+        startPointId: selectedInterval.start.id,
+        endPointId: selectedInterval.end.id,
+      };
+    }
+    if (
+      selectedIntervalTrack.kind !== "object-channel" ||
+      (selectedIntervalTrack.channel !== "position" &&
+        selectedIntervalTrack.channel !== "rotation" &&
+        selectedIntervalTrack.channel !== "scale")
+    ) return undefined;
+    return {
+      kind: "object",
+      sourceId: selectedIntervalTrack.sourceId,
+      channel: selectedIntervalTrack.channel,
+      startPointId: selectedInterval.start.id,
+      endPointId: selectedInterval.end.id,
+    };
+  })();
+  const selectedTransition = selectedIntervalTarget
+    ? stageTimelineIntervalTransition(stage, selectedIntervalTarget)
+    : undefined;
   const isVector = (value: unknown): value is Vector3Value =>
     typeof value === "object" && value !== null &&
     "x" in value && typeof value.x === "number" &&
@@ -1366,6 +1454,10 @@ export function DirectorStage({
           : t("editors.stage.ui.editFailed"),
       );
     }
+  };
+  const setSelectedTransition = (value: StageTransition) => {
+    if (!selectedIntervalTarget) return;
+    edit((current) => setStageTimelineIntervalTransition(current, selectedIntervalTarget, value));
   };
   const applyEnvironmentPreset = (presetId: (typeof STAGE_ENVIRONMENT_PRESETS)[number]["preset"]) => {
     const preset = STAGE_ENVIRONMENT_PRESETS.find((candidate) => candidate.preset === presetId);
@@ -5156,15 +5248,25 @@ export function DirectorStage({
                             aria-pressed={selectedTimelineInterval?.id === interval.id}
                             onClick={(event) => {
                               event.stopPropagation();
+                              const intervalBounds = event.currentTarget.getBoundingClientRect();
                               setSelectedTimelinePoint(null);
                               setSelectedTimelineInterval({
                                 id: interval.id,
                                 trackId: track.id,
                                 startPointId: interval.start.id,
                                 endPointId: interval.end.id,
+                                anchorLeft: Math.max(
+                                  164,
+                                  Math.min(window.innerWidth - 164, intervalBounds.left + intervalBounds.width / 2),
+                                ),
+                                anchorBottom: window.innerHeight - intervalBounds.top + 8,
                               });
                             }}
-                          />
+                          >
+                            {selectedTimelineInterval?.id === interval.id && (
+                              <span className="cw-stage-track-interval-curve" aria-hidden="true">⌁</span>
+                            )}
+                          </button>
                         ))}
                         {track.points.map((point) => (
                           <button
@@ -5199,6 +5301,66 @@ export function DirectorStage({
               />
             </span>
           </section>
+          {selectedTimelineInterval && selectedIntervalTarget && selectedIntervalTrack && selectedInterval && selectedTransition && (
+            <section
+              className="cw-stage-transition-editor"
+              data-testid="director-stage-transition-editor"
+              role="dialog"
+              aria-label={t("editors.stage.ui.transitionEditorAria", { label: timelineTrackLabel(selectedIntervalTrack) })}
+              style={{ left: selectedTimelineInterval.anchorLeft, bottom: selectedTimelineInterval.anchorBottom }}
+            >
+              <header>
+                <div>
+                  <strong>{t("editors.stage.ui.transitionEditorTitle", {
+                    label: timelineTrackLabel(selectedIntervalTrack),
+                    start: stageTimeToFrame(stage, selectedInterval.start.time),
+                    end: stageTimeToFrame(stage, selectedInterval.end.time),
+                  })}</strong>
+                  <small>{t("editors.stage.ui.transitionFormula")}</small>
+                </div>
+                <button type="button" aria-label={t("editors.stage.ui.transitionClose")} onClick={() => setSelectedTimelineInterval(null)}>×</button>
+              </header>
+              <label className="cw-stage-transition-select">
+                <span>{t("editors.stage.ui.transitionLabel")}</span>
+                <select
+                  aria-label={t("editors.stage.ui.transitionLabel")}
+                  value={selectedTransition.kind}
+                  onChange={(event) => setSelectedTransition(
+                    event.target.value === "bezier"
+                      ? { kind: "bezier", controlPoints: [...DEFAULT_BEZIER_CONTROL_POINTS] }
+                      : { kind: "linear" },
+                  )}
+                >
+                  <option value="linear">{t("editors.stage.ui.transitionLinear")}</option>
+                  <option value="bezier">{t("editors.stage.ui.transitionBezier")}</option>
+                </select>
+              </label>
+              <StageTransitionGraph transition={selectedTransition} />
+              <fieldset className="cw-stage-transition-controls" disabled={selectedTransition.kind !== "bezier"}>
+                <legend>{t("editors.stage.ui.transitionControlPoints")}</legend>
+                {(selectedTransition.kind === "bezier" ? selectedTransition.controlPoints : DEFAULT_BEZIER_CONTROL_POINTS)
+                  .map((value, index) => (
+                    <input
+                      key={index}
+                      type="number"
+                      min="0"
+                      max="1"
+                      step="0.001"
+                      aria-label={t("editors.stage.ui.transitionControlPoint", {
+                        point: ["x1", "y1", "x2", "y2"][index],
+                      })}
+                      value={value}
+                      onChange={(event) => {
+                        if (selectedTransition.kind !== "bezier") return;
+                        const controlPoints = [...selectedTransition.controlPoints] as [number, number, number, number];
+                        controlPoints[index] = Math.max(0, Math.min(1, Number(event.target.value) || 0));
+                        setSelectedTransition({ kind: "bezier", controlPoints });
+                      }}
+                    />
+                  ))}
+              </fieldset>
+            </section>
+          )}
           </div>
           <output className="cw-stage-active-state" data-testid="director-stage-active-state">
             {activeStateText}
