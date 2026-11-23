@@ -463,6 +463,30 @@ try {
       (element) => getComputedStyle(element).backgroundColor,
     ),
   );
+  const addBox = await cameraTargetAdd.boundingBox();
+  const glyphBox = await cameraTargetGlyph.boundingBox();
+  assert.ok(addBox);
+  assert.ok(glyphBox);
+  assert.equal(addBox.width, 18);
+  assert.equal(addBox.height, 18);
+  assert.ok(
+    Math.abs(addBox.x + addBox.width / 2 - glyphBox.x - glyphBox.width / 2) <= 0.5,
+    "keyframe diamond is horizontally centered in its button",
+  );
+  assert.ok(
+    Math.abs(addBox.y + addBox.height / 2 - glyphBox.y - glyphBox.height / 2) <= 0.5,
+    "keyframe diamond is vertically centered in its button",
+  );
+  assert.equal(
+    await cameraTargetAdd.evaluate((element) => getComputedStyle(element).backgroundColor),
+    "rgba(0, 0, 0, 0)",
+  );
+  await cameraTargetAdd.hover();
+  await page.waitForTimeout(180);
+  assert.equal(
+    await cameraTargetAdd.evaluate((element) => getComputedStyle(element).backgroundColor),
+    "rgb(48, 48, 48)",
+  );
   assert.equal(
     await timeline.getByTestId("director-stage-ruler-playhead").evaluate(
       (element) => getComputedStyle(element).cursor,
