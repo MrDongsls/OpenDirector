@@ -3421,9 +3421,11 @@ export function DirectorStage({
                 aria-expanded={treeGroups[group]}
                 onClick={() => setView({ type: "toggleTreeGroup", group })}
               >
-                <span className="cw-stage-tree-chevron" aria-hidden="true">
-                  {treeGroups[group] ? "⌄" : "›"}
-                </span>
+                <span
+                  className="cw-stage-tree-chevron"
+                  data-expanded={treeGroups[group]}
+                  aria-hidden="true"
+                />
                 {t(
                   `editors.stage.ui.tab${group[0]!.toUpperCase()}${group.slice(1)}` as never,
                 )}
@@ -3460,9 +3462,11 @@ export function DirectorStage({
               aria-expanded={treeGroups.cameras}
               onClick={() => setView({ type: "toggleTreeGroup", group: "cameras" })}
             >
-              <span className="cw-stage-tree-chevron" aria-hidden="true">
-                {treeGroups.cameras ? "⌄" : "›"}
-              </span>
+              <span
+                className="cw-stage-tree-chevron"
+                data-expanded={treeGroups.cameras}
+                aria-hidden="true"
+              />
               {t("editors.stage.ui.tabCameras")}
               {` (${stage.cameras.length})`}
             </button>
@@ -5118,9 +5122,11 @@ export function DirectorStage({
                     )}
                     onClick={() => toggleTimelineGroup(group.id)}
                   >
-                    <span className="cw-stage-track-group-chevron" aria-hidden="true">
-                      {expanded ? "⌄" : "›"}
-                    </span>
+                    <span
+                      className="cw-stage-track-group-chevron"
+                      data-expanded={expanded}
+                      aria-hidden="true"
+                    />
                     <span
                       className={`cw-stage-track-group-icon is-${group.kind}`}
                       aria-hidden="true"

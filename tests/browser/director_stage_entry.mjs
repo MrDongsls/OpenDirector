@@ -432,6 +432,20 @@ try {
     `.cw-stage-track-row[data-source-id="${objectId}"]`,
   );
   const objectGroupToggle = objectGroup.getByRole("button");
+  const timelineChevron = objectGroup.locator(".cw-stage-track-group-chevron");
+  const treeChevron = page.locator(".cw-stage-tree-chevron").first();
+  for (const chevron of [timelineChevron, treeChevron]) {
+    await chevron.waitFor();
+    const style = await chevron.evaluate((element) => {
+      const pseudo = getComputedStyle(element, "::before");
+      return {
+        borderRightWidth: pseudo.borderRightWidth,
+        borderBottomWidth: pseudo.borderBottomWidth,
+      };
+    });
+    assert.notEqual(style.borderRightWidth, "0px");
+    assert.notEqual(style.borderBottomWidth, "0px");
+  }
   assert.equal(await objectGroupToggle.getAttribute("aria-expanded"), "true");
   assert.equal(await objectTracks.count(), 4);
   const expandedTimelineBox = await timeline.boundingBox();
