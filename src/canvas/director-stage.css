@@ -2206,6 +2206,9 @@
 }
 .cw-stage-drag-value {
   display: flex;
+  width: 100%;
+  min-width: 0;
+  height: 32px;
   min-height: 30px;
   align-items: center;
   justify-content: space-between;
@@ -2229,16 +2232,19 @@
   outline: none;
 }
 .cw-stage-drag-value-label {
-  min-width: 0;
-  overflow: hidden;
+  flex: 0 0 auto;
+  min-width: max-content;
+  overflow: visible;
   color: #a5a5a5;
   font-size: 10px;
-  text-overflow: ellipsis;
   white-space: nowrap;
 }
 .cw-stage-console .cw-stage-drag-value input[type="number"] {
   width: 72px !important;
-  min-width: 0;
+  min-width: 72px;
+  height: 100%;
+  box-sizing: border-box;
+  flex: 0 0 72px;
   margin: 0;
   padding: 0 !important;
   border: 0 !important;

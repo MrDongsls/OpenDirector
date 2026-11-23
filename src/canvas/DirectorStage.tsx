@@ -825,6 +825,11 @@ const focalLength = (fov: number) =>
   35 / (16 / 9) / (2 * Math.tan(THREE.MathUtils.degToRad(fov) / 2));
 const fovFromFocal = (focal: number) =>
   THREE.MathUtils.radToDeg(2 * Math.atan(35 / (16 / 9) / (2 * focal)));
+const stageNumberStep = 0.01;
+const formatStageNumber = (value: number) => {
+  const rounded = Number(value.toFixed(2));
+  return Object.is(rounded, -0) ? "0" : String(rounded);
+};
 
 function InspectorSection({
   title,
@@ -910,11 +915,8 @@ function StageDragNumber({
     return next;
   };
   const snap = (next: number): number => {
-    const precision = Math.max(
-      0,
-      step.toString().split(".")[1]?.length ?? 0,
-    );
-    return Number((Math.round(clamp(next) / step) * step).toFixed(precision));
+    const snapped = Math.round(clamp(next) / step) * step;
+    return clamp(Number(snapped.toFixed(2)));
   };
   const setDraftValue = (next: number) => {
     draftRef.current = next;
@@ -938,6 +940,10 @@ function StageDragNumber({
   };
   const handlePointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
     if (event.button !== 0) return;
+    // The input is intentionally part of the drag surface. Preventing the
+    // browser's native input/text drag keeps it from rendering a second,
+    // differently sized drag ghost on top of the real value row.
+    event.preventDefault();
     dragRef.current = {
       pointerId: event.pointerId,
       startX: event.clientX,
@@ -946,7 +952,9 @@ function StageDragNumber({
     };
     event.currentTarget.setPointerCapture(event.pointerId);
     onDragStart?.();
-    if (!(event.target instanceof HTMLInputElement)) event.currentTarget.focus();
+    if (event.target instanceof HTMLInputElement)
+      event.target.focus({ preventScroll: true });
+    else event.currentTarget.focus({ preventScroll: true });
   };
   const handlePointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
     const drag = dragRef.current;
@@ -960,7 +968,7 @@ function StageDragNumber({
     emitPreview(next);
   };
   const handleInputChange = (event: React.ChangeEvent<HTMLInputElement>) => {
-    const next = clamp(Number(event.target.value));
+    const next = snap(Number(event.target.value));
     if (!Number.isFinite(next)) return;
     setDraftValue(next);
     onCommit(next);
@@ -990,6 +998,7 @@ function StageDragNumber({
     <div
       className="cw-stage-drag-value"
       data-stage-drag-value={ariaLabel}
+      draggable={false}
       role="slider"
       tabIndex={0}
       aria-label={ariaLabel + " slider"}
@@ -1003,16 +1012,20 @@ function StageDragNumber({
       onPointerCancel={(event) => finishDrag(event, false)}
       onKeyDown={handleKeyDown}
     >
-      <span className="cw-stage-drag-value-label">{label}</span>
+      <span className="cw-stage-drag-value-label" title={ariaLabel}>
+        {label}
+      </span>
       <input
         aria-label={ariaLabel}
         type="number"
         inputMode="decimal"
+        draggable={false}
         step={step}
         min={min}
         max={max}
         value={formatValue(draft)}
         onChange={handleInputChange}
+        onDragStart={(event) => event.preventDefault()}
       />
     </div>
   );
@@ -1040,9 +1053,7 @@ function VectorFields({
   const { t } = useI18n();
   const display = (axis: keyof Vector3Value) =>
     Number(
-      (rotation ? THREE.MathUtils.radToDeg(value[axis]) : value[axis]).toFixed(
-        3,
-      ),
+      (rotation ? THREE.MathUtils.radToDeg(value[axis]) : value[axis]).toFixed(2),
     );
   return (
     <InspectorSection
@@ -1064,7 +1075,8 @@ function VectorFields({
               label={axis.toUpperCase()}
               value={display(axis)}
               ariaLabel={label + " " + axis.toUpperCase()}
-              step={rotation ? 1 : 0.1}
+              step={stageNumberStep}
+              formatValue={formatStageNumber}
               min={min}
               onDragStart={onDragStart}
               onDragCancel={onDragCancel}
@@ -4945,8 +4957,8 @@ export function DirectorStage({
                                 )}
                                 value={clip.start}
                                 min={0}
-                                step={0.1}
-                                formatValue={(value) => value.toFixed(1)}
+                                step={stageNumberStep}
+                                formatValue={formatStageNumber}
                                 onDragStart={beginValueDrag}
                                 onDragCancel={cancelValueDrag}
                                 onPreview={(start) =>
@@ -4964,8 +4976,8 @@ export function DirectorStage({
                                 )}
                                 value={clip.duration}
                                 min={0.1}
-                                step={0.1}
-                                formatValue={(value) => value.toFixed(1)}
+                                step={stageNumberStep}
+                                formatValue={formatStageNumber}
                                 onDragStart={beginValueDrag}
                                 onDragCancel={cancelValueDrag}
                                 onPreview={(duration) =>
@@ -4983,8 +4995,8 @@ export function DirectorStage({
                                 )}
                                 value={clip.motion.speed}
                                 min={0.1}
-                                step={0.1}
-                                formatValue={(value) => value.toFixed(1)}
+                                step={stageNumberStep}
+                                formatValue={formatStageNumber}
                                 onDragStart={beginValueDrag}
                                 onDragCancel={cancelValueDrag}
                                 onPreview={(speed) =>
@@ -5007,8 +5019,8 @@ export function DirectorStage({
                                 value={clip.motion.amount}
                                 min={0}
                                 max={1}
-                                step={0.05}
-                                formatValue={(value) => value.toFixed(2)}
+                                step={stageNumberStep}
+                                formatValue={formatStageNumber}
                                 onDragStart={beginValueDrag}
                                 onDragCancel={cancelValueDrag}
                                 onPreview={(amount) =>
@@ -5202,10 +5214,10 @@ export function DirectorStage({
                 <StageDragNumber
                   label={t("editors.stage.ui.focal")}
                   ariaLabel={t("editors.stage.ui.focal")}
-                  value={Number(focalLength(cameraValue.fov).toFixed(1))}
-                  step={1}
+                  value={Number(focalLength(cameraValue.fov).toFixed(2))}
+                  step={stageNumberStep}
                   min={1}
-                  formatValue={(value) => value.toFixed(1)}
+                  formatValue={formatStageNumber}
                   onDragStart={beginValueDrag}
                   onDragCancel={cancelValueDrag}
                   onPreview={(focal) =>
@@ -5218,21 +5230,21 @@ export function DirectorStage({
               </InspectorSection>
               <InspectorSection
                 title={t("editors.stage.ui.verticalFov", {
-                  value: cameraValue.fov.toFixed(1),
+                  value: formatStageNumber(cameraValue.fov),
                 })}
               >
                 <StageDragNumber
                   label={t("editors.stage.ui.verticalFov", {
-                    value: cameraValue.fov.toFixed(1),
+                    value: formatStageNumber(cameraValue.fov),
                   })}
                   ariaLabel={t("editors.stage.ui.verticalFov", {
-                    value: cameraValue.fov.toFixed(1),
+                    value: formatStageNumber(cameraValue.fov),
                   })}
                   value={cameraValue.fov}
                   min={10}
                   max={120}
-                  step={0.1}
-                  formatValue={(value) => value.toFixed(1)}
+                  step={stageNumberStep}
+                  formatValue={formatStageNumber}
                   onDragStart={beginValueDrag}
                   onDragCancel={cancelValueDrag}
                   onPreview={(fov) => previewCamera({ fov })}

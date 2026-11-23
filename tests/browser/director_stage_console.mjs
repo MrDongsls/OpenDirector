@@ -174,13 +174,48 @@ try {
     "position value uses a horizontal drag cursor",
   );
   const positionInput = page.getByLabel("Position X", { exact: true });
+  assert.equal(
+    await positionInput.getAttribute("step"),
+    "0.01",
+    "drag values expose hundredth precision",
+  );
+  assert.equal(
+    await positionSlider
+      .locator(".cw-stage-drag-value-label")
+      .getAttribute("title"),
+    "Position X",
+    "the compact axis label keeps the complete field name available",
+  );
+  await positionInput.fill("0.01");
+  assert.equal(
+    await positionInput.inputValue(),
+    "0.01",
+    "exact input accepts two decimal places",
+  );
   const initialPositionX = Number(await positionInput.inputValue());
   const sliderBox = await positionSlider.boundingBox();
+  const inputBox = await positionInput.boundingBox();
   assert.ok(sliderBox, "position drag row is visible");
-  const dragY = sliderBox.y + sliderBox.height / 2;
-  await page.mouse.move(sliderBox.x + sliderBox.width / 2, dragY);
+  assert.ok(inputBox, "position exact input is visible");
+  assert.ok(
+    sliderBox.height - inputBox.height >= 0 &&
+      sliderBox.height - inputBox.height <= 2,
+    `the exact input stays aligned with the drag row instead of producing a second-sized box: ${JSON.stringify({ inputBox, sliderBox })}`,
+  );
+  await page.evaluate(() => {
+    window.__stageNativeDragStarts = 0;
+    document.addEventListener(
+      "dragstart",
+      () => {
+        window.__stageNativeDragStarts += 1;
+      },
+      true,
+    );
+  });
+  const dragY = inputBox.y + inputBox.height / 2;
+  await page.mouse.move(inputBox.x + inputBox.width / 2, dragY);
   await page.mouse.down();
-  await page.mouse.move(sliderBox.x + sliderBox.width / 2 + 48, dragY, {
+  await page.mouse.move(inputBox.x + inputBox.width / 2 + 48, dragY, {
     steps: 8,
   });
   await page.mouse.up();
@@ -188,6 +223,16 @@ try {
   assert.ok(
     draggedPositionX > initialPositionX,
     "dragging the value row updates the exact input immediately",
+  );
+  assert.equal(
+    await page.evaluate(() => window.__stageNativeDragStarts),
+    0,
+    "dragging the input does not create a native duplicate drag box",
+  );
+  assert.equal(
+    draggedPositionX,
+    Number((initialPositionX + 0.06).toFixed(2)),
+    "dragging uses hundredth increments",
   );
   await page
     .getByRole("button", { name: "Apply edits", exact: true })
