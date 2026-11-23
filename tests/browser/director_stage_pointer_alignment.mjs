@@ -69,7 +69,7 @@ const normalize3 = (a) => {
   return { x: a.x / length, y: a.y / length, z: a.z / length };
 };
 const camera = {
-  eye: { x: 8, y: 6, z: 10 },
+  eye: { x: 5, y: 3.5, z: 7 },
   target: { x: 0, y: 1, z: 0 },
   fov: 45,
 };

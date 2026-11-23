@@ -1822,12 +1822,24 @@ export function DirectorStage({
     runtime.current = current;
     applyStageEnvironment(scene, stageEnvironmentRef.current, undefined, renderer);
     setCamera(current, sampleStage(stageRef.current, timeRef.current).camera);
+    let viewportSize: { width: number; height: number } | null = null;
     const resize = () => {
-      // The viewport fills its panel; the stage aspect shows up in the
-      // captured still and the MP4, not in the free-form preview frame.
-      const width = container.clientWidth,
-        height = container.clientHeight;
-      if (!width || !height) return;
+      // Use the rendered CSS box as the source of truth. clientHeight can
+      // briefly describe the pre-layout dialog box while the fullscreen
+      // console is settling, leaving the WebGL projection narrower than the
+      // visible canvas and moving every pointer-driven object interaction.
+      const rect = container.getBoundingClientRect();
+      const width = Math.max(1, rect.width);
+      const height = Math.max(1, rect.height);
+      const pixelRatio = Math.min(window.devicePixelRatio, 2);
+      const unchanged =
+        viewportSize &&
+        Math.abs(viewportSize.width - width) < 0.01 &&
+        Math.abs(viewportSize.height - height) < 0.01 &&
+        Math.abs(renderer.getPixelRatio() - pixelRatio) < 0.001;
+      if (unchanged) return;
+      viewportSize = { width, height };
+      renderer.setPixelRatio(pixelRatio);
       renderer.setSize(width, height, false);
       camera.aspect = width / height;
       camera.updateProjectionMatrix();
@@ -1884,9 +1896,19 @@ export function DirectorStage({
         }
     };
     const nameAnchor = new THREE.Vector3();
+    const projectToContainer = (point: THREE.Vector3) => {
+      const canvasRect = renderer.domElement.getBoundingClientRect();
+      const containerRect = container.getBoundingClientRect();
+      return {
+        x:
+          canvasRect.left - containerRect.left +
+          ((point.x + 1) / 2) * canvasRect.width,
+        y:
+          canvasRect.top - containerRect.top +
+          ((1 - point.y) / 2) * canvasRect.height,
+      };
+    };
     const projectNameTags = () => {
-      const width = renderer.domElement.width,
-        height = renderer.domElement.height;
       for (const [id, tag] of nameTags) {
         const child = root.children.find(
           (candidate) => candidate.userData.objectId === id,
@@ -1907,8 +1929,9 @@ export function DirectorStage({
           nameAnchor.y > -1 &&
           nameAnchor.y < 1;
         tag.style.display = inside ? "" : "none";
-        tag.style.left = `${((nameAnchor.x + 1) / 2) * width}px`;
-        tag.style.top = `${((1 - nameAnchor.y) / 2) * height}px`;
+        const position = projectToContainer(nameAnchor);
+        tag.style.left = `${position.x}px`;
+        tag.style.top = `${position.y}px`;
       }
     };
     let lastReadout = "";
@@ -2099,6 +2122,10 @@ export function DirectorStage({
       return pipCamera;
     };
     const render = () => {
+      // The fullscreen overlay can finish its flex/layout pass after the
+      // effect's first measurement. Reconcile before drawing so the camera,
+      // gizmo and pointer projection always use the same visible CSS box.
+      resize();
       pipCanvas.style.display = "none";
       if (walkRef.current && walkKeys.size) {
         const speed = walkKeys.has("shift") ? 0.15 : 0.05;
@@ -2144,18 +2171,22 @@ export function DirectorStage({
             nameAnchor.z > -1 && nameAnchor.z < 1 && nameAnchor.x > -1 &&
             nameAnchor.x < 1 && nameAnchor.y > -1 && nameAnchor.y < 1;
           bar.style.display = onscreen ? "" : "none";
-          bar.style.left = `${((nameAnchor.x + 1) / 2) * renderer.domElement.width}px`;
-          bar.style.top = `${((1 - nameAnchor.y) / 2) * renderer.domElement.height}px`;
+          const position = projectToContainer(nameAnchor);
+          bar.style.left = `${position.x}px`;
+          bar.style.top = `${position.y}px`;
         } else bar.style.display = "none";
       }
-      renderer.setViewport(0, 0, renderer.domElement.width, renderer.domElement.height);
+      renderer.getSize(renderSize);
+      const logicalWidth = renderSize.x;
+      const logicalHeight = renderSize.y;
+      renderer.setViewport(0, 0, logicalWidth, logicalHeight);
       if (splitRef.current.open) {
         // Split view: the working orbit keeps the left share, the chosen
         // rig (storyboard falls back to the active sample) fills the
         // right pane at the pane's own aspect.
         const { ratio, cameraId } = splitRef.current;
-        const width = renderer.domElement.width;
-        const height = renderer.domElement.height;
+        const width = logicalWidth;
+        const height = logicalHeight;
         const splitWidth = Math.round(width * ratio);
         const paneAspect = (width - splitWidth) / height;
         renderer.setScissorTest(true);
@@ -2188,14 +2219,14 @@ export function DirectorStage({
       if (cameraPreviewRef.current && !viewfinderRef.current) {
         setStageGroundReveal(ground, false);
         const previewCamera = poseCameraFor();
-        const cssWidth = renderer.domElement.clientWidth || renderer.domElement.width;
-        const pixelRatio = renderer.domElement.width / Math.max(cssWidth, 1);
-        const inspectorWidth = (cssWidth >= 1100 ? 300 : 260) * pixelRatio;
-        const inset = 16 * pixelRatio;
-        const width = Math.min(320 * pixelRatio, renderer.domElement.width * 0.25);
+        const cssWidth = logicalWidth;
+        const pixelRatio = renderer.getPixelRatio();
+        const inspectorWidth = cssWidth >= 1100 ? 300 : 260;
+        const inset = 16;
+        const width = Math.min(320, logicalWidth * 0.25);
         const height = width / (previewCamera.aspect || 16 / 9);
-        const x = renderer.domElement.width - inspectorWidth - inset - width;
-        const y = renderer.domElement.height - 68 * pixelRatio - height;
+        const x = logicalWidth - inspectorWidth - inset - width;
+        const y = logicalHeight - 68 - height;
         renderer.setScissorTest(true);
         renderer.setViewport(x, y, width, height);
         renderer.setScissor(x, y, width, height);
@@ -2204,19 +2235,19 @@ export function DirectorStage({
         renderer.clearDepth();
         renderer.render(scene, previewCamera);
         if (pipContext) {
-          const sourceX = Math.round(x);
+          const sourceX = Math.round(x * pixelRatio);
           const sourceY = Math.round(
-            renderer.domElement.height - y - height,
+            (logicalHeight - y - height) * pixelRatio,
           );
-          const sourceWidth = Math.round(width);
-          const sourceHeight = Math.round(height);
+          const sourceWidth = Math.round(width * pixelRatio);
+          const sourceHeight = Math.round(height * pixelRatio);
           pipCanvas.width = sourceWidth;
           pipCanvas.height = sourceHeight;
           pipCanvas.style.display = "block";
-          pipCanvas.style.right = `${inspectorWidth / pixelRatio + inset / pixelRatio}px`;
+          pipCanvas.style.right = `${inspectorWidth + inset}px`;
           pipCanvas.style.top = "68px";
-          pipCanvas.style.width = `${width / pixelRatio}px`;
-          pipCanvas.style.height = `${height / pixelRatio}px`;
+          pipCanvas.style.width = `${width}px`;
+          pipCanvas.style.height = `${height}px`;
           pipContext.clearRect(0, 0, sourceWidth, sourceHeight);
           pipContext.drawImage(
             renderer.domElement,
@@ -2255,7 +2286,9 @@ export function DirectorStage({
       exporting.current?.abort();
       setReady(false);
       cancelAnimationFrame(frame);
+      cancelAnimationFrame(resizeFrame);
       observer.disconnect();
+      window.removeEventListener("resize", resize);
       controls.removeEventListener("start", orbitStart);
       controls.removeEventListener("end", orbitEnd);
       translate.removeEventListener("dragging-changed", translateDragChanged);
@@ -2560,17 +2593,9 @@ export function DirectorStage({
   }, [selected, stage.objects, ready, renderProgress, activeGizmo]);
   useEffect(() => {
     if (!runtime.current) return;
-    const size = stageOutputSize(stage.aspectRatio);
-    const width = mount.current?.clientWidth ?? size.width;
-    const height =
-      mount.current?.clientHeight ?? (width * size.height) / size.width;
-    runtime.current.renderer.setSize(
-      width,
-      height,
-      false,
-    );
-    runtime.current.camera.aspect = width / height;
-    runtime.current.camera.updateProjectionMatrix();
+    // The preview renderer stays in the visible fullscreen viewport. Output
+    // dimensions belong to captureStageFrame/export, not to stage edits;
+    // changing the document or playhead must not stretch the pointer surface.
     displayPose(runtime.current, sampleStage(stage, time));
   }, [stage, time, ready]);
   useEffect(() => {
