@@ -1,5 +1,6 @@
 /** Batch-5 acceptance: view settings, scene tree, two-step placement,
- * roam view and the anchored action bar over the fullscreen console. */
+ * default keyboard camera movement and the anchored action bar over the
+ * fullscreen console. */
 import assert from "node:assert/strict";
 const { chromium } = await import(
   process.env.PLAYWRIGHT_MODULE ?? "playwright-core"
@@ -235,7 +236,7 @@ try {
 
   // View settings toggle the indicator and the name labels.
   await page
-    .getByRole("button", { name: "View settings", exact: true })
+    .getByRole("button", { name: "View settings overlay", exact: true })
     .click();
   const menu = page.locator(".cw-stage-viewmenu");
   await menu.waitFor();
@@ -250,18 +251,22 @@ try {
   await menu.getByLabel("Object names", { exact: true }).check();
   await page.keyboard.press("Escape");
 
-  // Roam view: drag-look changes the live readout; leaving restores orbit.
-  const readout = page.locator(".cw-stage-viewinfo span");
-  const before = await readout.innerText();
-  await page.getByRole("button", { name: "Roam view", exact: true }).click();
+  // Keyboard camera movement is always available; the old mode toggle is
+  // intentionally gone. Holding a movement key changes the rendered view.
+  assert.equal(
+    await page.getByRole("button", { name: "Roam view", exact: true }).count(),
+    0,
+    "camera movement does not require a roam-mode button",
+  );
   const scene = await sceneBox();
-  await page.mouse.move(scene.x + scene.width / 2, scene.y + scene.height / 2);
-  await page.mouse.down();
-  await page.mouse.move(scene.x + scene.width / 2 + 180, scene.y + scene.height / 2 - 60, { steps: 6 });
-  await page.mouse.up();
-  const after = await readout.innerText();
-  assert.notEqual(after, before, "drag-look turns the roaming eye");
-  await page.getByRole("button", { name: "Roam view", exact: true }).click();
+  const canvas = page.locator(".cw-stage-scene canvas").first();
+  const before = await canvas.evaluate((element) => element.toDataURL());
+  await page.mouse.click(scene.x + scene.width / 2, scene.y + scene.height / 2);
+  await page.keyboard.down("d");
+  await page.waitForTimeout(250);
+  await page.keyboard.up("d");
+  const after = await canvas.evaluate((element) => element.toDataURL());
+  assert.notEqual(after, before, "holding D moves the default viewport camera");
   assert.deepEqual(errors, []);
 } catch (error) {
   console.error((await page.locator("body").innerText()).slice(-2500));
@@ -282,7 +287,7 @@ console.log(
       "tree focus selects without dirtying the camera",
       "the anchored action bar duplicates and deletes",
       "view settings toggle the indicator and name labels",
-      "roam drag-look moves the eye and orbit returns on exit",
+      "WASD/QE move the default viewport camera without a roam toggle",
       "no page errors",
     ],
   }),

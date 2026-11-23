@@ -1150,7 +1150,6 @@ export function DirectorStage({
   const viewFlags = viewState.viewFlags;
   const viewMenu = viewState.viewMenuOpen;
   const viewfinder = viewState.interactionMode.kind === "viewfinder";
-  const walkMode = viewState.interactionMode.kind === "roam";
   const pendingPlacement =
     viewState.interactionMode.kind === "placement"
       ? viewState.interactionMode
@@ -1334,9 +1333,6 @@ export function DirectorStage({
   cameraPreviewRef.current = cameraPreview;
   const viewfinderRef = useRef(false);
   viewfinderRef.current = viewfinder;
-  const walkRef = useRef(false);
-  walkRef.current = walkMode;
-  const prevWalk = useRef(false);
   /** One-time first-add help: survives reloads and sibling editors. */
   const helpSeen = useRef(
     (() => {
@@ -1945,10 +1941,6 @@ export function DirectorStage({
         setView({ type: "setGizmo", gizmo: "scale" });
         return;
       }
-      if (event.key.toLowerCase() === "q") {
-        setView({ type: "setGizmo", gizmo: "select" });
-        return;
-      }
       if (event.key.toLowerCase() === "g") {
         dropSelectedToGround();
         return;
@@ -2325,54 +2317,33 @@ export function DirectorStage({
     window.addEventListener("blur", pointerCancel);
     renderer.domElement.addEventListener("pointerdown", pointerDown);
     renderer.domElement.addEventListener("pointerup", pointerUp);
-    // Walk mode: WASD/QE stride, Shift sprints, drag looks, Alt+wheel
-    // zooms the eye. Native listeners keep React out of the frame loop
-    // and the pose stays viewport-local (no gesture commit fires).
-    const walkKeys = new Set<string>();
+    // WASD/QE is the default viewport navigation. Native listeners keep
+    // React out of the frame loop and the pose stays viewport-local (no
+    // gesture commit fires).
+    const movementKeys = new Set<string>();
     const strideKeys = new Set(["w", "a", "s", "d", "q", "e", "shift"]);
-    const walkDown = (event: KeyboardEvent) => {
-      if (!walkRef.current) return;
+    const cameraKeyDown = (event: KeyboardEvent) => {
+      const target = event.target;
+      if (
+        !(target instanceof HTMLElement) ||
+        !target.closest(".cw-stage-console") ||
+        target.closest(
+          "button,input,textarea,select,[contenteditable=true],[role=slider]",
+        )
+      )
+        return;
       const key = event.key.toLowerCase();
       if (strideKeys.has(key)) {
-        walkKeys.add(key);
+        movementKeys.add(key);
         event.preventDefault();
       }
     };
-    const walkUp = (event: KeyboardEvent) =>
-      walkKeys.delete(event.key.toLowerCase());
-    let lookDrag: { x: number; y: number } | null = null;
-    const lookDown = (event: PointerEvent) => {
-      if (walkRef.current && event.button === 0 && event.isPrimary)
-        lookDrag = { x: event.clientX, y: event.clientY };
-    };
-    const lookMove = (event: PointerEvent) => {
-      if (!lookDrag) return;
-      const dx = event.clientX - lookDrag.x,
-        dy = event.clientY - lookDrag.y;
-      lookDrag = { x: event.clientX, y: event.clientY };
-      const euler = new THREE.Euler().setFromQuaternion(
-        camera.quaternion,
-        "YXZ",
-      );
-      euler.y -= dx * 0.004;
-      euler.x = THREE.MathUtils.clamp(euler.x - dy * 0.004, -1.5, 1.5);
-      camera.quaternion.setFromEuler(euler);
-    };
-    const lookUp = () => {
-      lookDrag = null;
-    };
-    const walkWheel = (event: WheelEvent) => {
-      if (!walkRef.current || !event.altKey) return;
-      event.preventDefault();
-      camera.fov = THREE.MathUtils.clamp(camera.fov - event.deltaY * 0.05, 10, 120);
-      camera.updateProjectionMatrix();
-    };
-    window.addEventListener("keydown", walkDown);
-    window.addEventListener("keyup", walkUp);
-    renderer.domElement.addEventListener("pointerdown", lookDown);
-    window.addEventListener("pointermove", lookMove);
-    window.addEventListener("pointerup", lookUp);
-    renderer.domElement.addEventListener("wheel", walkWheel, { passive: false });
+    const cameraKeyUp = (event: KeyboardEvent) =>
+      movementKeys.delete(event.key.toLowerCase());
+    const clearCameraKeys = () => movementKeys.clear();
+    window.addEventListener("keydown", cameraKeyDown, true);
+    window.addEventListener("keyup", cameraKeyUp, true);
+    window.addEventListener("blur", clearCameraKeys);
     const contextLost = (event: Event) => {
       event.preventDefault();
       setPlaying(false);
@@ -2399,19 +2370,19 @@ export function DirectorStage({
       // gizmo and pointer projection always use the same visible CSS box.
       resize();
       pipCanvas.style.display = "none";
-      if (walkRef.current && walkKeys.size) {
-        const speed = walkKeys.has("shift") ? 0.15 : 0.05;
+      if (!viewfinderRef.current && movementKeys.size) {
+        const speed = movementKeys.has("shift") ? 0.15 : 0.05;
         const forward = new THREE.Vector3();
         camera.getWorldDirection(forward);
         const right = new THREE.Vector3()
           .crossVectors(forward, camera.up)
           .normalize();
-        if (walkKeys.has("w")) camera.position.addScaledVector(forward, speed);
-        if (walkKeys.has("s")) camera.position.addScaledVector(forward, -speed);
-        if (walkKeys.has("a")) camera.position.addScaledVector(right, -speed);
-        if (walkKeys.has("d")) camera.position.addScaledVector(right, speed);
-        if (walkKeys.has("e")) camera.position.y += speed;
-        if (walkKeys.has("q")) camera.position.y -= speed;
+        if (movementKeys.has("w")) camera.position.addScaledVector(forward, speed);
+        if (movementKeys.has("s")) camera.position.addScaledVector(forward, -speed);
+        if (movementKeys.has("a")) camera.position.addScaledVector(right, -speed);
+        if (movementKeys.has("d")) camera.position.addScaledVector(right, speed);
+        if (movementKeys.has("e")) camera.position.y += speed;
+        if (movementKeys.has("q")) camera.position.y -= speed;
       }
       // Viewport-local flags apply every frame: the document keeps its own
       // grid default, helpers never reach captures, and DOM labels follow
@@ -2535,11 +2506,7 @@ export function DirectorStage({
         }
         renderer.setScissorTest(false);
       }
-      // The readout tracks where the eye actually looks, which in roam
-      // mode diverges from the parked orbit target.
-      const offset = walkRef.current
-        ? camera.getWorldDirection(new THREE.Vector3())
-        : camera.position.clone().sub(controls.target);
+      const offset = camera.position.clone().sub(controls.target);
       const pitch = THREE.MathUtils.radToDeg(
         THREE.MathUtils.clamp(offset.y / (offset.length() || 1), -1, 1),
       );
@@ -2572,12 +2539,9 @@ export function DirectorStage({
       window.removeEventListener("blur", pointerCancel);
       renderer.domElement.removeEventListener("pointerdown", pointerDown);
       renderer.domElement.removeEventListener("pointerup", pointerUp);
-      window.removeEventListener("keydown", walkDown);
-      window.removeEventListener("keyup", walkUp);
-      renderer.domElement.removeEventListener("pointerdown", lookDown);
-      window.removeEventListener("pointermove", lookMove);
-      window.removeEventListener("pointerup", lookUp);
-      renderer.domElement.removeEventListener("wheel", walkWheel);
+      window.removeEventListener("keydown", cameraKeyDown, true);
+      window.removeEventListener("keyup", cameraKeyUp, true);
+      window.removeEventListener("blur", clearCameraKeys);
       renderer.domElement.removeEventListener("webglcontextlost", contextLost);
       pipCanvas.remove();
       translate.detach();
@@ -2834,17 +2798,8 @@ export function DirectorStage({
   useEffect(() => {
     if (!runtime.current) return;
     runtime.current.controls.enabled =
-      renderProgress === null && !viewfinder && !walkMode;
-    // Leaving the walk mode needs a fresh orbit target ahead of the eye.
-    if (prevWalk.current && !walkMode && runtime.current) {
-      const forward = new THREE.Vector3();
-      runtime.current.camera.getWorldDirection(forward);
-      runtime.current.controls.target
-        .copy(runtime.current.camera.position)
-        .addScaledVector(forward, 5);
-    }
-    prevWalk.current = walkMode;
-  }, [renderProgress, ready, viewfinder, walkMode]);
+      renderProgress === null && !viewfinder;
+  }, [renderProgress, ready, viewfinder]);
   useEffect(() => {
     const current = runtime.current;
     if (!current || !ready) return;
@@ -3918,7 +3873,6 @@ export function DirectorStage({
           data-icon="↖"
           data-tool="select"
           aria-pressed={activeGizmo === "select"}
-          title="Q"
           onClick={() => setView({ type: "setGizmo", gizmo: "select" })}
         >
           {t("editors.stage.ui.gizmoSelect")}
@@ -3929,7 +3883,6 @@ export function DirectorStage({
             data-icon={axis === "translate" ? "↔" : axis === "rotate" ? "⟳" : "↗"}
             data-tool={axis}
             aria-pressed={activeGizmo === axis}
-            title={axis === "translate" ? "W" : axis === "rotate" ? "E" : "R"}
             onClick={() =>
               setView({ type: "setGizmo", gizmo: axis })
             }
@@ -4408,12 +4361,6 @@ export function DirectorStage({
             }
           >
             {t("editors.stage.ui.aspectMask")}
-          </button>
-          <button
-            aria-pressed={walkMode}
-            onClick={() => setView({ type: "toggleRoam" })}
-          >
-            {t("editors.stage.ui.walkMode")}
           </button>
           <div className="cw-stage-topactions">
             <button onClick={requestClose}>{t("common.cancel")}</button>
@@ -5770,6 +5717,7 @@ export function DirectorStage({
                 <li>{t("editors.stage.ui.helpOrbit")}</li>
                 <li>{t("editors.stage.ui.helpPan")}</li>
                 <li>{t("editors.stage.ui.helpZoom")}</li>
+                <li>{t("editors.stage.ui.helpMove")}</li>
               </ul>
               <h5>{t("editors.stage.ui.helpEditor")}</h5>
               <ul>

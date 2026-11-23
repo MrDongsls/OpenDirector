@@ -49,7 +49,6 @@ export type DirectorStageFocusedSurface =
 export type DirectorStageInteractionMode =
   | { kind: "edit" }
   | { kind: "viewfinder" }
-  | { kind: "roam" }
   | {
       kind: "placement";
       objectKind: StageObject["kind"];
@@ -114,7 +113,6 @@ export type DirectorStageViewAction =
   | { type: "setCameraPreview"; enabled: boolean }
   | { type: "setPreviewMode"; mode: DirectorStagePreviewMode }
   | { type: "toggleViewfinder" }
-  | { type: "toggleRoam" }
   | {
       type: "armPlacement";
       objectKind: StageObject["kind"];
@@ -285,18 +283,6 @@ export function directorStageViewReducer(
         interactionMode: { kind: "viewfinder" },
         cameraPreview: true,
         viewFlags: { ...state.viewFlags, aspectMask: true },
-      };
-    case "toggleRoam":
-      if (state.interactionMode.kind === "roam") {
-        return {
-          ...state,
-          interactionMode: { kind: "edit" },
-        };
-      }
-      return {
-        ...state,
-        interactionMode: { kind: "roam" },
-        cameraPreview: false,
       };
     case "armPlacement":
       return {

@@ -39,21 +39,17 @@ test("initial view state contains only ephemeral stage-session concerns", () => 
   assert.equal("duration" in state, false);
 });
 
-test("viewfinder and roam transitions keep interaction modes exclusive", () => {
+test("viewfinder remains an exclusive interaction mode", () => {
   const initial = createDirectorStageViewState(null);
   const viewfinder = reduce(initial, { type: "toggleViewfinder" });
 
   assert.deepEqual(viewfinder.interactionMode, { kind: "viewfinder" });
   assert.equal(viewfinder.cameraPreview, true);
   assert.equal(viewfinder.viewFlags.aspectMask, true);
-
-  const roam = reduce(viewfinder, { type: "toggleRoam" });
-  assert.deepEqual(roam.interactionMode, { kind: "roam" });
-  assert.equal(roam.cameraPreview, false);
-  assert.notEqual(roam.interactionMode.kind, "viewfinder");
-
-  const edit = reduce(roam, { type: "toggleRoam" });
-  assert.deepEqual(edit.interactionMode, { kind: "edit" });
+  assert.deepEqual(
+    reduce(viewfinder, { type: "toggleViewfinder" }).interactionMode,
+    { kind: "edit" },
+  );
 });
 
 test("placement is a cancellable two-step interaction mode", () => {

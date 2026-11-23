@@ -283,7 +283,7 @@
       "lanes": [
         "manual"
       ],
-      "note": "Batch-5 acceptance: view-settings toggles, the grouped scene tree with focus and collapse, two-step ground placement with the first-time help, the anchored action bar, and the roam view."
+      "note": "Batch-5 acceptance: view-settings toggles, the grouped scene tree with focus and collapse, two-step ground placement with the first-time help, the anchored action bar, and default WASD/QE camera movement."
     },
     {
       "file": "director_stage_delivery.mjs",
