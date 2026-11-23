@@ -33,8 +33,6 @@ import {
   editStageObjectPlacement,
   editStageCameraAt,
   captureStageFrame,
-  stageFrameTimes,
-  removeStageFrame,
   stageOutputSize,
   stageExportPlan,
   unregisteredStageAssets,
@@ -46,11 +44,9 @@ import {
 import type {
   LocalStageDocument,
   StageCamera,
-  StageCameraChannels,
   StageSample,
   StageSampleObject,
   StageMotionClip,
-  StageShot,
   StageObject,
   StageTransform,
   StageAssetRole,
@@ -107,13 +103,9 @@ import {
   addStageTimelineKeyframeAt,
   type StageTimelineChannel,
   type StageTimelineTrack,
-  editStageCameraChannelAt,
-  editStageObjectTransformChannelAt,
-  removeStageTimelineKeyframe,
   setStageTimelineIntervalTransition,
   type StageTimelineIntervalTarget,
   type StageTimelineKeyframeAddTarget,
-  type StageTimelineKeyframeTarget,
 } from "./stageTimeline.ts";
 
 export interface DirectorStageProps {
@@ -1281,9 +1273,8 @@ export function DirectorStage({
   const outputSize = stageOutputSize(stage.aspectRatio);
   const exportSize = stageOutputSize(stage.aspectRatio, exportClarity);
   // The frame sits centered at a comfortable size (a 16:9 stage is 900px
-  // wide) and the timeline track, transport and storyboard match its width.
+  // wide) and the timeline track and transport match its width.
   const stageStackWidth = `min(100%, calc(min(60vh, 506px) * ${outputSize.width / outputSize.height}))`;
-  const frameTimes = stageFrameTimes(stage);
   const setPlayhead = (value: number) => {
     setPlaying(false);
     setTime(snapStageTimelineTime(stageRef.current, value));
@@ -1356,12 +1347,6 @@ export function DirectorStage({
     };
     edit((current) => addStageTimelineKeyframeAt(current, target, timeRef.current));
   };
-  const selectedTimelineTrack = selectedTimelinePoint
-    ? timeline.tracks.find((track) => track.id === selectedTimelinePoint.trackId)
-    : undefined;
-  const selectedTimelineValue = selectedTimelineTrack && selectedTimelinePoint
-    ? selectedTimelineTrack.points.find((point) => point.id === selectedTimelinePoint.pointId)
-    : undefined;
   const selectedIntervalTrack = selectedTimelineInterval
     ? timeline.tracks.find((track) => track.id === selectedTimelineInterval.trackId)
     : undefined;
@@ -1407,27 +1392,6 @@ export function DirectorStage({
   const selectedTransition = selectedIntervalTarget
     ? stageTimelineIntervalTransition(stage, selectedIntervalTarget)
     : undefined;
-  const isVector = (value: unknown): value is Vector3Value =>
-    typeof value === "object" && value !== null &&
-    "x" in value && typeof value.x === "number" &&
-    "y" in value && typeof value.y === "number" &&
-    "z" in value && typeof value.z === "number";
-  const selectedTimelineVector = selectedTimelineValue && isVector(selectedTimelineValue.value)
-    ? selectedTimelineValue.value
-    : undefined;
-  const activeShot = stage.shots.find(
-    (shot) =>
-      time >= shot.start &&
-      (time < shot.start + shot.duration ||
-        (time === stage.duration && time === shot.start + shot.duration)),
-  );
-  const activeCamera = stage.cameras.find((camera) => camera.id === sampled.cameraId);
-  const visibleObjectNames = sampled.objects.filter((item) => item.visible).map((item) => item.name);
-  const activeStateText = t("editors.stage.ui.activeState", {
-    shot: activeShot ? t("editors.stage.ui.shot", { number: stage.shots.indexOf(activeShot) + 1 }) : t("editors.stage.ui.noShot"),
-    camera: activeCamera?.name ?? sampled.cameraId,
-    objects: visibleObjectNames.length ? visibleObjectNames.slice(0, 3).join(", ") : t("editors.stage.ui.noObjects"),
-  });
   const installHistory = (next: StageHistory) => {
     if (next === history.current) return;
     history.current = next;
@@ -1535,33 +1499,6 @@ export function DirectorStage({
       ],
     });
   };
-  const updateShot = (id: string, patch: Partial<StageShot>) =>
-    edit((current) => ({
-      ...current,
-      shots: current.shots.map((shot) =>
-        shot.id === id ? { ...shot, ...patch } : shot,
-      ),
-    }));
-  const addShot = () =>
-    edit((current) => {
-      const start = timeRef.current;
-      const next =
-        current.shots.find((shot) => shot.start > start)?.start ??
-        current.duration;
-      return {
-        ...current,
-        cameraSource: "storyboard",
-        shots: [
-          ...current.shots,
-          {
-            id: crypto.randomUUID(),
-            cameraId: current.activeCameraId,
-            start,
-            duration: Math.min(2, next - start),
-          },
-        ],
-      };
-    });
   const addCamera = () =>
     edit((current) => {
       const id = crypto.randomUUID();
@@ -5387,199 +5324,6 @@ export function DirectorStage({
             </section>
           )}
           </div>
-          <output className="cw-stage-active-state" data-testid="director-stage-active-state">
-            {activeStateText}
-          </output>
-          {selectedTimelineTrack && selectedTimelineValue?.kind === "keyframe" &&
-            selectedTimelineTrack.sourceId && selectedTimelineTrack.channel && (
-            <form
-              className="cw-stage-keyframe-editor"
-              key={selectedTimelineValue.id}
-              onSubmit={(event) => {
-                event.preventDefault();
-                const form = new FormData(event.currentTarget);
-                const vector = isVector(selectedTimelineValue.value)
-                  ? {
-                      x: Number(form.get("x")),
-                      y: Number(form.get("y")),
-                      z: Number(form.get("z")),
-                    }
-                  : Number(form.get("value"));
-                const track = selectedTimelineTrack;
-                edit((current) => {
-                  if (track.kind === "camera-channel") {
-                    return editStageCameraChannelAt(
-                      current,
-                      track.sourceId!,
-                      track.channel as keyof StageCameraChannels,
-                      selectedTimelineValue.time,
-                      vector,
-                    );
-                  }
-                  if (
-                    track.channel !== "position" &&
-                    track.channel !== "rotation" &&
-                    track.channel !== "scale"
-                  ) return current;
-                  return editStageObjectTransformChannelAt(
-                    current,
-                    track.sourceId!,
-                    track.channel,
-                    selectedTimelineValue.time,
-                    vector as Vector3Value,
-                  );
-                });
-              }}
-            >
-              <span>{timelineTrackLabel(selectedTimelineTrack)} · {selectedTimelineValue.time.toFixed(2)}s</span>
-              {selectedTimelineVector ? (
-                (["x", "y", "z"] as const).map((axis) => (
-                  <label key={axis}>
-                    {axis}
-                    <input name={axis} type="number" step="0.01" defaultValue={selectedTimelineVector[axis]} />
-                  </label>
-                ))
-              ) : (
-                <label>
-                  {t("editors.stage.ui.keyframeValue")}
-                  <input name="value" type="number" step="0.01" defaultValue={String(selectedTimelineValue.value ?? "")} />
-                </label>
-              )}
-              <button type="submit">{t("editors.stage.ui.editKeyframe")}</button>
-              <button
-                type="button"
-                onClick={() => {
-                  const target: StageTimelineKeyframeTarget = selectedTimelineTrack.kind === "camera-channel"
-                    ? { kind: "camera", sourceId: selectedTimelineTrack.sourceId!, channel: selectedTimelineTrack.channel as keyof StageCameraChannels, pointId: selectedTimelineValue.id }
-                    : { kind: "object", sourceId: selectedTimelineTrack.sourceId!, channel: selectedTimelineTrack.channel as "position" | "rotation" | "scale", pointId: selectedTimelineValue.id };
-                  edit((current) => removeStageTimelineKeyframe(current, target));
-                  setSelectedTimelinePoint(null);
-                }}
-              >
-                {t("editors.stage.ui.deleteSelectedKeyframe")}
-              </button>
-            </form>
-          )}
-          <div className="cw-stage-keyframes">
-            {frameTimes.map((frame) => (
-              <div key={frame}>
-                <button
-                  onClick={() => {
-                    setPlaying(false);
-                    setTime(frame);
-                  }}
-                >
-                  {frame.toFixed(2)}s
-                </button>
-                <button
-                  aria-label={t("editors.stage.ui.deleteKeyframe", {
-                    frame,
-                  })}
-                  onClick={() =>
-                    edit((current) => removeStageFrame(current, frame))
-                  }
-                >
-                  ×
-                </button>
-              </div>
-            ))}
-            {!frameTimes.length && (
-              <p>
-                {t("editors.stage.ui.keyframeHint")}
-              </p>
-            )}
-          </div>
-          <section className="cw-stage-storyboard">
-            <h3>{t("editors.stage.ui.storyboard")}</h3>
-            <button onClick={addShot}>
-              {t("editors.stage.ui.addShot")}
-            </button>
-            <p className="cw-domain-note">
-              {t("editors.stage.ui.shotHint")}
-            </p>
-            {stage.shots.map((shot, index) => (
-              <div className="cw-stage-shot" key={shot.id}>
-                <label>
-                  {t("editors.stage.ui.shot", { number: index + 1 })}
-                  <select
-                    aria-label={t("editors.stage.ui.shotCameraAria", {
-                      number: index + 1,
-                    })}
-                    value={shot.cameraId}
-                    onChange={(event) =>
-                      updateShot(shot.id, { cameraId: event.target.value })
-                    }
-                  >
-                    {stage.cameras.map((camera) => (
-                      <option key={camera.id} value={camera.id}>
-                        {camera.name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label>
-                  {t("editors.stage.ui.startSeconds")}
-                  <input
-                    aria-label={t("editors.stage.ui.shotStartAria", {
-                      number: index + 1,
-                    })}
-                    type="number"
-                    min={0}
-                    step={0.1}
-                    value={shot.start}
-                    onChange={(event) =>
-                      updateShot(shot.id, {
-                        start: Number(event.target.value),
-                      })
-                    }
-                  />
-                </label>
-                <label>
-                  {t("editors.stage.ui.durationSeconds")}
-                  <input
-                    aria-label={t("editors.stage.ui.shotDurationAria", {
-                      number: index + 1,
-                    })}
-                    type="number"
-                    min={0.1}
-                    step={0.1}
-                    value={shot.duration}
-                    onChange={(event) =>
-                      updateShot(shot.id, {
-                        duration: Number(event.target.value),
-                      })
-                    }
-                  />
-                </label>
-                <button
-                  onClick={() => {
-                    setPlaying(false);
-                    setTime(shot.start);
-                    edit((current) => ({
-                      ...current,
-                      cameraSource: "storyboard",
-                    }));
-                  }}
-                >
-                  {t("editors.stage.ui.locate")}
-                </button>
-                <button
-                  onClick={() =>
-                    edit((current) => ({
-                      ...current,
-                      shots: current.shots.filter(
-                        (item) => item.id !== shot.id,
-                      ),
-                    }))
-                  }
-                >
-                  {t("editors.stage.ui.deleteShot", {
-                    number: index + 1,
-                  })}
-                </button>
-              </div>
-            ))}
-          </section>
           </footer>
         )}
           <input

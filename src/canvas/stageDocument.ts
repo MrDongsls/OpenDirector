@@ -1343,19 +1343,6 @@ export function captureStageFrame(
     t,
   );
 }
-export function stageFrameTimes(stage: LocalStageDocument): number[] {
-  return [
-    ...new Set([
-      ...stage.objects.flatMap((o) => o.keyframes.map((f) => f.time)),
-      ...stage.cameras.flatMap((c) => [
-        ...cameraChannelsOf(c).position,
-        ...cameraChannelsOf(c).target,
-        ...cameraChannelsOf(c).up,
-        ...cameraChannelsOf(c).focalLength,
-      ].map((f) => f.time)),
-    ]),
-  ].sort((a, b) => a - b);
-}
 export function removeStageFrame(
   stage: LocalStageDocument,
   time: number,

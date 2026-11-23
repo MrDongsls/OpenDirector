@@ -18,12 +18,8 @@ const L = {
     previewMode: "Preview mode",
     staticPreview: "Static",
     dynamicPreview: "Dynamic",
-    addShot: "Add current camera at playhead",
     positionX: "Position X",
     recordKeyframe: "Record a keyframe here",
-    activeState: "At playhead:",
-    editKeyframe: "Edit selected keyframe",
-    deleteSelectedKeyframe: "Delete selected keyframe",
     closeEditor: "Close editor",
     transitionEditor: "Acceptance camera · Target interval transition editor",
     transition: "Transition",
@@ -64,12 +60,8 @@ const L = {
     previewMode: "预演模式",
     staticPreview: "静态",
     dynamicPreview: "动态",
-    addShot: "在播放头添加当前机位",
     positionX: "位置 X",
     recordKeyframe: "在此记录关键帧",
-    activeState: "播放头状态：",
-    editKeyframe: "编辑所选关键帧",
-    deleteSelectedKeyframe: "删除所选关键帧",
     closeEditor: "关闭编辑器",
     transitionEditor: "Acceptance camera · 目标区间变化编辑器",
     transition: "过渡",
@@ -396,6 +388,12 @@ try {
   await previewMode.getByRole("button", { name: L.dynamicPreview, exact: true }).click();
   await timeline.waitFor();
   assert.equal(await timeline.getAttribute("aria-label"), L.timeline);
+  assert.equal(
+    await page.locator('[data-testid="director-stage-active-state"]').count(),
+    0,
+  );
+  assert.equal(await page.locator(".cw-stage-keyframe-editor").count(), 0);
+  assert.equal(await page.locator(".cw-stage-storyboard").count(), 0);
   const ruler = timeline.locator(".cw-stage-track-ruler");
   const majorTicks = ruler.locator('[data-tick-kind="major"]');
   const minorTicks = ruler.locator('[data-tick-kind="minor"]');
@@ -617,7 +615,6 @@ try {
   await page
     .getByRole("slider", { name: L.playhead, exact: true })
     .press("Home");
-  await page.getByRole("button", { name: L.addShot, exact: true }).click();
   await page.getByRole("slider", { name: L.playhead, exact: true }).fill("1");
   const heldTime = await page.getByRole("slider", { name: L.playhead, exact: true }).inputValue();
   await previewMode.getByRole("button", { name: L.dynamicPreview, exact: true }).click();
@@ -633,14 +630,6 @@ try {
   assert.equal(await timeline.count(), 0);
   await previewMode.getByRole("button", { name: L.dynamicPreview, exact: true }).click();
   await timeline.waitFor();
-  await timeline
-    .locator('.cw-stage-track-row[data-track-kind="shots"] .cw-stage-track-point.is-boundary')
-    .first()
-    .click();
-  assert.equal(
-    await page.getByRole("slider", { name: L.playhead, exact: true }).inputValue(),
-    "0",
-  );
   await page
     .getByRole("slider", { name: L.playhead, exact: true })
     .press("End");
@@ -648,18 +637,10 @@ try {
   await page
     .getByRole("button", { name: L.recordKeyframe, exact: true })
     .click();
-  await page.getByRole("button", { name: "6.00s", exact: true }).waitFor();
-  await page.getByTestId("director-stage-active-state").getByText(L.activeState, { exact: false }).waitFor();
   const positionPoint = timeline.getByRole("button", {
     name: /Acceptance camera.*Position.*6\.00 seconds|Acceptance camera.*位置.*6\.00 秒/,
   });
-  await positionPoint.click();
-  const keyframeEditor = page.locator(".cw-stage-keyframe-editor");
-  await keyframeEditor.waitFor();
-  await keyframeEditor.locator('input[name="x"]').fill("9");
-  await keyframeEditor.getByRole("button", { name: L.editKeyframe, exact: true }).click();
-  await positionPoint.click();
-  await keyframeEditor.getByRole("button", { name: L.deleteSelectedKeyframe, exact: true }).click();
+  await positionPoint.waitFor();
   await page.getByRole("button", { name: L.apply, exact: true }).click();
 
   const committed = await until((snapshot) => {
@@ -669,7 +650,7 @@ try {
       result.document?.id === documentId &&
       result.document.data.cameras[0].name === "Acceptance camera" &&
       keyframeCount(result.document) >= 2 &&
-      result.document.data.cameras[0].channels.position.every((frame) => frame.time !== 6) &&
+      result.document.data.cameras[0].channels.position.some((frame) => frame.time === 6) &&
       result.document.data.cameras[0].channels.target.some((frame) => frame.time === 6) &&
       result.document.data.cameras[0].channels.target.some(
         (frame) => frame.time === 3 && frame.transition?.kind === "bezier" &&
@@ -783,7 +764,7 @@ try {
     await reopenedTransitionEditor.getByLabel(L.controlX1, { exact: true }).inputValue(),
     "0.8",
   );
-  await page.getByRole("button", { name: "6.00s", exact: true }).waitFor();
+  await reopenedTargetTrack.locator(".cw-stage-track-point").first().waitFor();
   assert.deepEqual(director(await state(), itemId).document, director(redone, itemId).document);
   await page
     .getByRole("button", { name: L.closeEditor, exact: true })
