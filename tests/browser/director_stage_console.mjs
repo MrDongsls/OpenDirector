@@ -169,6 +169,18 @@ try {
   });
   await positionSlider.waitFor();
   assert.equal(
+    await page.getByRole("button", { name: "Rotation", exact: true }).count(),
+    1,
+    "rotation groups do not append a redundant degrees suffix",
+  );
+  assert.equal(
+    await page
+      .getByRole("button", { name: "Rotation (degrees)", exact: true })
+      .count(),
+    0,
+    "rotation groups omit the old degrees suffix",
+  );
+  assert.equal(
     await positionSlider.evaluate((element) => getComputedStyle(element).cursor),
     "ew-resize",
     "position value uses a horizontal drag cursor",
@@ -186,6 +198,31 @@ try {
     "Position X",
     "the compact axis label keeps the complete field name available",
   );
+  const numberBox = positionSlider.locator(".cw-stage-drag-value-number");
+  assert.equal(
+    await numberBox.evaluate((element) => getComputedStyle(element).minWidth),
+    "0px",
+    "the numeric value owns a shrinkable layout box",
+  );
+  assert.equal(
+    await positionInput.evaluate((element) => getComputedStyle(element).textAlign),
+    "right",
+    "numeric values stay right aligned",
+  );
+  const sliderBox = await positionSlider.boundingBox();
+  assert.ok(sliderBox, "position drag row is visible");
+  await positionInput.fill("-12345.67");
+  assert.equal(
+    await positionInput.inputValue(),
+    "-12345.67",
+    "long signed values keep both decimal places",
+  );
+  const longValueBox = await positionInput.boundingBox();
+  assert.ok(longValueBox, "long numeric value remains measurable");
+  assert.ok(
+    longValueBox.x + longValueBox.width <= sliderBox?.x + sliderBox?.width + 1,
+    "long numeric values stay inside the drag row",
+  );
   await positionInput.fill("0.01");
   assert.equal(
     await positionInput.inputValue(),
@@ -193,9 +230,7 @@ try {
     "exact input accepts two decimal places",
   );
   const initialPositionX = Number(await positionInput.inputValue());
-  const sliderBox = await positionSlider.boundingBox();
   const inputBox = await positionInput.boundingBox();
-  assert.ok(sliderBox, "position drag row is visible");
   assert.ok(inputBox, "position exact input is visible");
   assert.ok(
     sliderBox.height - inputBox.height >= 0 &&

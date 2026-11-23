@@ -1015,18 +1015,20 @@ function StageDragNumber({
       <span className="cw-stage-drag-value-label" title={ariaLabel}>
         {label}
       </span>
-      <input
-        aria-label={ariaLabel}
-        type="number"
-        inputMode="decimal"
-        draggable={false}
-        step={step}
-        min={min}
-        max={max}
-        value={formatValue(draft)}
-        onChange={handleInputChange}
-        onDragStart={(event) => event.preventDefault()}
-      />
+      <span className="cw-stage-drag-value-number">
+        <input
+          aria-label={ariaLabel}
+          type="number"
+          inputMode="decimal"
+          draggable={false}
+          step={step}
+          min={min}
+          max={max}
+          value={formatValue(draft)}
+          onChange={handleInputChange}
+          onDragStart={(event) => event.preventDefault()}
+        />
+      </span>
     </div>
   );
 }
@@ -1050,15 +1052,12 @@ function VectorFields({
   rotation?: boolean;
   min?: number;
 }) {
-  const { t } = useI18n();
   const display = (axis: keyof Vector3Value) =>
     Number(
       (rotation ? THREE.MathUtils.radToDeg(value[axis]) : value[axis]).toFixed(2),
     );
   return (
-    <InspectorSection
-      title={label + (rotation ? t("editors.stage.ui.degreesSuffix") : "")}
-    >
+    <InspectorSection title={label}>
       <div className="cw-stage-vector">
         {axes.map((axis) => {
           const update = (raw: number, preview: boolean) => {
