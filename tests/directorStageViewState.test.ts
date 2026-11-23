@@ -15,7 +15,7 @@ function reduce(
 test("initial view state contains only ephemeral stage-session concerns", () => {
   const state = createDirectorStageViewState("person");
 
-  assert.equal(state.selectedObjectId, "person");
+  assert.deepEqual(state.selection, { kind: "object", objectId: "person" });
   assert.equal(state.interactionMode.kind, "edit");
   assert.equal(state.cameraPreview, false);
   assert.equal(state.previewMode, "static");
@@ -103,7 +103,7 @@ test("split view owns its ratio and camera without changing selection", () => {
     cameraId: "camera-2",
     ratio: 0.8,
   });
-  assert.equal(split.selectedObjectId, "person");
+  assert.deepEqual(split.selection, { kind: "object", objectId: "person" });
   assert.deepEqual(
     reduce(split, { type: "setSplitCamera", cameraId: null }).splitView,
     { kind: "open", cameraId: null, ratio: 0.8 },
@@ -188,7 +188,7 @@ test("explicit setters cover the remaining session boundaries", () => {
     { type: "setPreviewStill", stillId: "still-1" },
   );
 
-  assert.equal(state.selectedObjectId, "object-1");
+  assert.deepEqual(state.selection, { kind: "object", objectId: "object-1" });
   assert.equal(state.focusedSurface, "inspector");
   assert.equal(state.cameraPreview, true);
   assert.equal(state.viewMenuOpen, true);
@@ -206,7 +206,38 @@ test("preview mode is ephemeral and preserves the current selection", () => {
   });
 
   assert.equal(dynamic.previewMode, "dynamic");
-  assert.equal(dynamic.selectedObjectId, "object-1");
+  assert.deepEqual(dynamic.selection, { kind: "object", objectId: "object-1" });
+});
+
+test("object and camera selection are mutually exclusive", () => {
+  const initial = createDirectorStageViewState("object-1");
+  const camera = directorStageViewReducer(initial, {
+    type: "selectCamera",
+    cameraId: "camera-1",
+  });
+
+  assert.deepEqual(camera.selection, { kind: "camera", cameraId: "camera-1" });
+  assert.deepEqual(
+    directorStageViewReducer(camera, {
+      type: "setGizmo",
+      gizmo: "rotate",
+    }).selection,
+    camera.selection,
+  );
+  assert.deepEqual(
+    directorStageViewReducer(camera, {
+      type: "selectObject",
+      objectId: "object-2",
+    }).selection,
+    { kind: "object", objectId: "object-2" },
+  );
+  assert.equal(
+    directorStageViewReducer(camera, {
+      type: "selectCamera",
+      cameraId: null,
+    }).selection,
+    null,
+  );
 });
 
 test("layout resizing clamps each surface without changing the others", () => {

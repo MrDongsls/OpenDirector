@@ -927,7 +927,10 @@ export function DirectorStage({
     directorStageViewReducer,
     createDirectorStageViewState(stage.objects[0]?.id ?? null),
   );
-  const selected = viewState.selectedObjectId;
+  const selection = viewState.selection;
+  const selected = selection?.kind === "object" ? selection.objectId : null;
+  const selectedCameraId =
+    selection?.kind === "camera" ? selection.cameraId : null;
   const cameraPreview = viewState.cameraPreview;
   const previewMode = viewState.previewMode;
   const splitView = viewState.splitView.kind === "open";
@@ -962,6 +965,8 @@ export function DirectorStage({
   const setView = (action: DirectorStageViewAction) => dispatchView(action);
   const setSelected = (objectId: string | null) =>
     setView({ type: "selectObject", objectId });
+  const setSelectedCamera = (cameraId: string | null) =>
+    setView({ type: "selectCamera", cameraId });
   const setPendingKind = (
       objectKind: StageObject["kind"] | null,
       sourceObjectId: string | null = null,
@@ -1269,7 +1274,12 @@ export function DirectorStage({
   const stageEnvironmentRef = useRef(stageEnvironment);
   stageEnvironmentRef.current = stageEnvironment;
   const object = sampled.objects.find((item) => item.id === selected);
-  const cameraValue = sampled.camera;
+  const selectedCamera = selectedCameraId
+    ? stage.cameras.find((camera) => camera.id === selectedCameraId)
+    : undefined;
+  const cameraValue = selectedCamera
+    ? sampleStageCamera(stage, selectedCamera.id, time)
+    : undefined;
   const outputSize = stageOutputSize(stage.aspectRatio);
   const exportSize = stageOutputSize(stage.aspectRatio, exportClarity);
   // The frame sits centered at a comfortable size (a 16:9 stage is 900px
@@ -1455,15 +1465,17 @@ export function DirectorStage({
         editStageObjectAt(current, selected, timeRef.current, patch),
       );
   };
-  const editCamera = (patch: Partial<StageCamera>) =>
+  const editCamera = (patch: Partial<StageCamera>) => {
+    if (!selectedCameraId) return;
     edit((current) =>
       editStageCameraAt(
         current,
-        sampleStage(current, timeRef.current).cameraId,
+        selectedCameraId,
         timeRef.current,
         patch,
       ),
     );
+  };
   const updateClip = (id: string, patch: Partial<StageMotionClip>) => {
     if (object)
       editObject({
@@ -1499,26 +1511,26 @@ export function DirectorStage({
       ],
     });
   };
-  const addCamera = () =>
-    edit((current) => {
-      const id = crypto.randomUUID();
-      return {
-        ...current,
-        activeCameraId: id,
-        cameraSource: "camera",
-        cameras: [
-          ...current.cameras,
-          {
-            id,
-            name: t("editors.stage.ui.cameraName", {
-              number: current.cameras.length + 1,
-            }),
-            pose: sampleStage(current, timeRef.current).camera,
-            keyframes: [],
-          },
-        ],
-      };
-    });
+  const addCamera = () => {
+    const id = crypto.randomUUID();
+    edit((current) => ({
+      ...current,
+      activeCameraId: id,
+      cameraSource: "camera",
+      cameras: [
+        ...current.cameras,
+        {
+          id,
+          name: t("editors.stage.ui.cameraName", {
+            number: current.cameras.length + 1,
+          }),
+          pose: sampleStage(current, timeRef.current).camera,
+          keyframes: [],
+        },
+      ],
+    }));
+    setSelectedCamera(id);
+  };
   const removeCamera = () =>
     edit((current) => {
       if (current.cameras.length === 1)
@@ -3476,13 +3488,14 @@ export function DirectorStage({
                 .map((rig) => (
                   <div className="cw-stage-tree-row" key={rig.id} role="treeitem">
                     <button
-                      aria-selected={stage.activeCameraId === rig.id}
-                      onClick={() =>
+                      aria-selected={selectedCameraId === rig.id}
+                      onClick={() => {
+                        setSelectedCamera(rig.id);
                         edit((current) => ({
                           ...current,
                           activeCameraId: rig.id,
-                        }))
-                      }
+                        }));
+                      }}
                     >
                       {rig.name}
                     </button>
@@ -4748,26 +4761,26 @@ export function DirectorStage({
                   </button>
                 </section>
               )}
+              {selectedCamera && cameraValue && (
               <section className="cw-stage-inspector-section">
               <h4>
                 {t("editors.stage.ui.cameraLabel")}{" "}
-                {
-                  stage.cameras.find((camera) => camera.id === sampled.cameraId)
-                    ?.name
-                }
+                {selectedCamera.name}
               </h4>
               <label className="cw-domain-field">
                 {t("editors.stage.ui.editCamera")}
                 <select
                   aria-label={t("editors.stage.ui.editCamera")}
-                  value={sampled.cameraId}
-                  onChange={(event) =>
+                  value={selectedCamera.id}
+                  onChange={(event) => {
+                    const cameraId = event.target.value;
+                    setSelectedCamera(cameraId);
                     edit((current) => ({
                       ...current,
-                      activeCameraId: event.target.value,
+                      activeCameraId: cameraId,
                       cameraSource: "camera",
-                    }))
-                  }
+                    }));
+                  }}
                 >
                   {stage.cameras.map((camera) => (
                     <option value={camera.id} key={camera.id}>
@@ -4780,16 +4793,12 @@ export function DirectorStage({
                 {t("editors.stage.ui.cameraNameAria")}
                 <input
                   aria-label={t("editors.stage.ui.cameraNameAria")}
-                  value={
-                    stage.cameras.find(
-                      (camera) => camera.id === sampled.cameraId,
-                    )?.name ?? ""
-                  }
+                  value={selectedCamera.name}
                   onChange={(event) =>
                     edit((current) => ({
                       ...current,
                       cameras: current.cameras.map((camera) =>
-                        camera.id === sampled.cameraId
+                        camera.id === selectedCamera.id
                           ? { ...camera, name: event.target.value }
                           : camera,
                       ),
@@ -4892,13 +4901,13 @@ export function DirectorStage({
               </label>
               <button
                 onClick={() => {
-                  setSelected(null);
                   editCamera(defaultStageCamera());
                 }}
               >
                 {t("editors.stage.ui.resetCamera")}
               </button>
               </section>
+              )}
             </div>
           </section>
         </aside>

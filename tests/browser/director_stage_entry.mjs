@@ -469,6 +469,20 @@ try {
     "expanding an object group restores the track area height",
   );
 
+  const inspector = page.locator(".cw-stage-inspector");
+  await page
+    .locator(".cw-stage-right-tree")
+    .getByRole("button", { name: "acceptance", exact: true })
+    .click();
+  assert.equal(await inspector.getByLabel(L.cameraName, { exact: true }).count(), 0);
+  const cameraTreeItem = page
+    .locator(".cw-stage-right-tree [role=group]")
+    .last()
+    .locator('[role="treeitem"] button')
+    .first();
+  await cameraTreeItem.click();
+  await page.getByLabel(L.cameraName, { exact: true }).waitFor();
+
   await page.getByLabel(L.cameraName, { exact: true }).fill("Acceptance camera");
   await page.getByRole("slider", { name: L.playhead, exact: true }).fill("5");
   const cameraTargetTrack = timeline.locator(
@@ -647,6 +661,10 @@ try {
   await page
     .getByRole("slider", { name: L.playhead, exact: true })
     .press("End");
+  await page
+    .locator(".cw-stage-right-tree")
+    .getByRole("button", { name: "acceptance", exact: true })
+    .click();
   await page.getByLabel(L.positionX, { exact: true }).fill("2");
   await page
     .getByRole("button", { name: L.recordKeyframe, exact: true })
@@ -751,6 +769,12 @@ try {
   await page
     .getByRole("button", { name: L.apply, exact: true })
     .waitFor();
+  await page
+    .locator(".cw-stage-right-tree [role=group]")
+    .last()
+    .locator('[role="treeitem"] button')
+    .first()
+    .click();
   assert.equal(
     await page.getByLabel(L.cameraName, { exact: true }).inputValue(),
     "Acceptance camera",

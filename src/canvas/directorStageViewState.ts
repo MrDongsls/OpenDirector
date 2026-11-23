@@ -19,6 +19,11 @@ export type DirectorStageViewFlag =
 
 export type DirectorStageGizmo = "select" | "translate" | "rotate" | "scale";
 
+export type DirectorStageSelection =
+  | { kind: "object"; objectId: string }
+  | { kind: "camera"; cameraId: string }
+  | null;
+
 export type DirectorStagePreviewMode = "static" | "dynamic";
 
 export type DirectorStageResizeTarget = "left" | "right" | "timeline";
@@ -80,7 +85,7 @@ export type DirectorStageExportDialog =
     };
 
 export interface DirectorStageViewState {
-  selectedObjectId: string | null;
+  selection: DirectorStageSelection;
   focusedSurface: DirectorStageFocusedSurface;
   interactionMode: DirectorStageInteractionMode;
   cameraPreview: boolean;
@@ -103,6 +108,7 @@ export interface DirectorStageViewState {
 
 export type DirectorStageViewAction =
   | { type: "selectObject"; objectId: string | null }
+  | { type: "selectCamera"; cameraId: string | null }
   | { type: "focusSurface"; surface: DirectorStageFocusedSurface }
   | { type: "toggleCameraPreview" }
   | { type: "setCameraPreview"; enabled: boolean }
@@ -208,7 +214,9 @@ export function createDirectorStageViewState(
   selectedObjectId: string | null,
 ): DirectorStageViewState {
   return {
-    selectedObjectId,
+    selection: selectedObjectId
+      ? { kind: "object", objectId: selectedObjectId }
+      : null,
     focusedSurface: "console",
     interactionMode: { kind: "edit" },
     cameraPreview: false,
@@ -244,7 +252,19 @@ export function directorStageViewReducer(
 ): DirectorStageViewState {
   switch (action.type) {
     case "selectObject":
-      return { ...state, selectedObjectId: action.objectId };
+      return {
+        ...state,
+        selection: action.objectId
+          ? { kind: "object", objectId: action.objectId }
+          : null,
+      };
+    case "selectCamera":
+      return {
+        ...state,
+        selection: action.cameraId
+          ? { kind: "camera", cameraId: action.cameraId }
+          : null,
+      };
     case "focusSurface":
       return { ...state, focusedSurface: action.surface };
     case "toggleCameraPreview":
