@@ -2372,15 +2372,18 @@ export function DirectorStage({
       pipCanvas.style.display = "none";
       if (!viewfinderRef.current && movementKeys.size) {
         const speed = movementKeys.has("shift") ? 0.15 : 0.05;
-        const forward = new THREE.Vector3();
-        camera.getWorldDirection(forward);
-        const right = new THREE.Vector3()
-          .crossVectors(forward, camera.up)
-          .normalize();
-        if (movementKeys.has("w")) camera.position.addScaledVector(forward, speed);
-        if (movementKeys.has("s")) camera.position.addScaledVector(forward, -speed);
-        if (movementKeys.has("a")) camera.position.addScaledVector(right, -speed);
-        if (movementKeys.has("d")) camera.position.addScaledVector(right, speed);
+        const planarSpeed = speed * 2;
+        // WASD follows the global ground-plane axes. It intentionally does
+        // not use the camera's yaw or pitch; Q/E is the matching global Y
+        // axis movement.
+        if (movementKeys.has("w"))
+          camera.position.z -= planarSpeed;
+        if (movementKeys.has("s"))
+          camera.position.z += planarSpeed;
+        if (movementKeys.has("a"))
+          camera.position.x -= planarSpeed;
+        if (movementKeys.has("d"))
+          camera.position.x += planarSpeed;
         if (movementKeys.has("e")) camera.position.y += speed;
         if (movementKeys.has("q")) camera.position.y -= speed;
       }
