@@ -454,7 +454,43 @@ try {
   const cameraTargetTrack = timeline.locator(
     '.cw-stage-track-row[data-track-kind="camera-channel"]',
   ).nth(1);
-  await cameraTargetTrack.locator(".cw-stage-track-add").click();
+  const cameraTargetAdd = cameraTargetTrack.locator(".cw-stage-track-add");
+  assert.equal(await cameraTargetAdd.getAttribute("aria-pressed"), "false");
+  assert.equal(
+    await timeline.getByTestId("director-stage-ruler-playhead").evaluate(
+      (element) => getComputedStyle(element).cursor,
+    ),
+    "ew-resize",
+  );
+  assert.equal(
+    await cameraTargetTrack.locator(".cw-stage-track-label").evaluate(
+      (element) => getComputedStyle(element, "::before").display,
+    ),
+    "none",
+  );
+  const rulerPlayhead = timeline.getByTestId("director-stage-ruler-playhead");
+  const rulerPlayheadBox = await rulerPlayhead.boundingBox();
+  const rulerScaleBox = await timeline.locator(".cw-stage-track-ruler-scale").boundingBox();
+  assert.ok(rulerPlayheadBox);
+  assert.ok(rulerScaleBox);
+  await page.mouse.move(
+    rulerPlayheadBox.x + rulerPlayheadBox.width / 2,
+    rulerPlayheadBox.y + rulerPlayheadBox.height / 2,
+  );
+  await page.mouse.down();
+  await page.mouse.move(
+    rulerScaleBox.x + rulerScaleBox.width / 2,
+    rulerPlayheadBox.y + rulerPlayheadBox.height / 2,
+    { steps: 3 },
+  );
+  await page.mouse.up();
+  assert.equal(
+    await page.getByRole("slider", { name: L.playhead, exact: true }).inputValue(),
+    "3",
+  );
+  await page.getByRole("slider", { name: L.playhead, exact: true }).fill("5");
+  await cameraTargetAdd.click();
+  assert.equal(await cameraTargetAdd.getAttribute("aria-pressed"), "true");
   await cameraTargetTrack.getByRole("button", {
     name: /Acceptance camera.*Target.*5\.00 seconds|Acceptance camera.*目标.*5\.00 秒/,
   }).waitFor();

@@ -476,6 +476,7 @@ export const editors = {
   "editors.stage.ui.playheadAria": "舞台播放位置",
   "editors.stage.ui.timelineTitle": "时间轴",
   "editors.stage.ui.timelineCurrentTime": "当前时间",
+  "editors.stage.ui.timelinePlayheadAria": "当前时间标记，{time} 秒",
   "editors.stage.ui.timelineAria": "导演舞台时间线轨道",
   "editors.stage.ui.timelineTime": "{time} 秒",
   "editors.stage.ui.timelinePointAria": "{label}，{time} 秒",

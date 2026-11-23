@@ -1128,6 +1128,7 @@ export function DirectorStage({
     target: DirectorStageResizeTarget;
     pointerId: number;
   } | null>(null);
+  const timelineRulerDrag = useRef<number | null>(null);
   const setLayoutSize = (target: DirectorStageResizeTarget, value: number) =>
     setView({ type: "setLayoutSize", target, value });
   const beginLayoutResize = (
@@ -1235,6 +1236,12 @@ export function DirectorStage({
   const setPlayhead = (value: number) => {
     setPlaying(false);
     setTime(snapStageTimelineTime(stageRef.current, value));
+  };
+  const setPlayheadFromTimelineX = (clientX: number, scale: HTMLElement): void => {
+    const bounds = scale.getBoundingClientRect();
+    setPlayhead(
+      ((clientX - bounds.left) / Math.max(bounds.width, 1)) * timeline.duration,
+    );
   };
   const timelineChannelLabel = (channel: StageTimelineChannel): string => {
     const keys: Record<StageTimelineChannel, MessageKey> = {
@@ -4946,7 +4953,7 @@ export function DirectorStage({
               );
             }}
           >
-            <div className="cw-stage-track-ruler" aria-hidden="true">
+            <div className="cw-stage-track-ruler">
               <span className="cw-stage-track-ruler-caption">
                 {t("editors.stage.ui.timelineCurrentTime")}
               </span>
@@ -4975,6 +4982,45 @@ export function DirectorStage({
                     </span>
                   );
                 })}
+                <button
+                  className="cw-stage-track-ruler-playhead"
+                  data-testid="director-stage-ruler-playhead"
+                  type="button"
+                  aria-label={t("editors.stage.ui.timelinePlayheadAria", {
+                    time: time.toFixed(2),
+                  })}
+                  style={{ left: `${timelineProgress * 100}%` }}
+                  onPointerDown={(event) => {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    timelineRulerDrag.current = event.pointerId;
+                    event.currentTarget.setPointerCapture(event.pointerId);
+                    if (event.currentTarget.parentElement)
+                      setPlayheadFromTimelineX(
+                        event.clientX,
+                        event.currentTarget.parentElement,
+                      );
+                  }}
+                  onPointerMove={(event) => {
+                    if (
+                      timelineRulerDrag.current !== event.pointerId ||
+                      !event.currentTarget.parentElement
+                    ) return;
+                    setPlayheadFromTimelineX(
+                      event.clientX,
+                      event.currentTarget.parentElement,
+                    );
+                  }}
+                  onPointerUp={(event) => {
+                    if (timelineRulerDrag.current === event.pointerId)
+                      timelineRulerDrag.current = null;
+                    event.currentTarget.releasePointerCapture(event.pointerId);
+                  }}
+                  onPointerCancel={(event) => {
+                    if (timelineRulerDrag.current === event.pointerId)
+                      timelineRulerDrag.current = null;
+                  }}
+                />
               </div>
             </div>
             <div className="cw-stage-track-grid" aria-hidden="true">
@@ -5046,6 +5092,9 @@ export function DirectorStage({
                           <button
                             className="cw-stage-track-add"
                             type="button"
+                            aria-pressed={track.points.some(
+                              (point) => point.kind === "keyframe",
+                            )}
                             aria-label={t("editors.stage.ui.addTrackKeyframe", {
                               label: timelineTrackLabel(track),
                               time: time.toFixed(2),
@@ -5059,7 +5108,14 @@ export function DirectorStage({
                               addTimelineKeyframe(track);
                             }}
                           >
-                            <span aria-hidden="true">+</span>
+                            <span
+                              className={`cw-stage-track-add-glyph${
+                                track.points.some((point) => point.kind === "keyframe")
+                                  ? " is-set"
+                                  : ""
+                              }`}
+                              aria-hidden="true"
+                            />
                           </button>
                         )}
                       </div>
