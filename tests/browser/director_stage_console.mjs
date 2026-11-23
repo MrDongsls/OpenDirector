@@ -192,6 +192,16 @@ try {
     "drag values expose hundredth precision",
   );
   assert.equal(
+    await positionSlider.getAttribute("aria-valuemin"),
+    "-20",
+    "position values expose a lower bound",
+  );
+  assert.equal(
+    await positionSlider.getAttribute("aria-valuemax"),
+    "20",
+    "position values expose an upper bound",
+  );
+  assert.equal(
     await positionSlider
       .locator(".cw-stage-drag-value-label")
       .getAttribute("title"),
@@ -211,10 +221,10 @@ try {
   );
   const sliderBox = await positionSlider.boundingBox();
   assert.ok(sliderBox, "position drag row is visible");
-  await positionInput.fill("-12345.67");
+  await positionInput.fill("-19.99");
   assert.equal(
     await positionInput.inputValue(),
-    "-12345.67",
+    "-19.99",
     "long signed values keep both decimal places",
   );
   const longValueBox = await positionInput.boundingBox();
@@ -222,6 +232,18 @@ try {
   assert.ok(
     longValueBox.x + longValueBox.width <= sliderBox?.x + sliderBox?.width + 1,
     "long numeric values stay inside the drag row",
+  );
+  await positionInput.fill("12345.67");
+  assert.equal(
+    await positionInput.inputValue(),
+    "20",
+    "values above the upper bound are clamped",
+  );
+  await positionInput.fill("-12345.67");
+  assert.equal(
+    await positionInput.inputValue(),
+    "-20",
+    "values below the lower bound are clamped",
   );
   await positionInput.fill("0.01");
   assert.equal(
@@ -233,9 +255,16 @@ try {
   const inputBox = await positionInput.boundingBox();
   assert.ok(inputBox, "position exact input is visible");
   assert.ok(
-    sliderBox.height - inputBox.height >= 0 &&
-      sliderBox.height - inputBox.height <= 2,
-    `the exact input stays aligned with the drag row instead of producing a second-sized box: ${JSON.stringify({ inputBox, sliderBox })}`,
+    Math.abs(sliderBox.width - inputBox.width) <= 2 &&
+      Math.abs(sliderBox.height - inputBox.height) <= 2 &&
+      Math.abs(sliderBox.x - inputBox.x) <= 1 &&
+      Math.abs(sliderBox.y - inputBox.y) <= 1,
+    `the exact input covers the drag row instead of producing a second-sized box: ${JSON.stringify({ inputBox, sliderBox })}`,
+  );
+  assert.equal(
+    await positionInput.evaluate((element) => getComputedStyle(element).outlineStyle),
+    "none",
+    "dragging the exact input does not render an inner focus outline",
   );
   await page.evaluate(() => {
     window.__stageNativeDragStarts = 0;

@@ -826,6 +826,18 @@ const focalLength = (fov: number) =>
 const fovFromFocal = (focal: number) =>
   THREE.MathUtils.radToDeg(2 * Math.atan(35 / (16 / 9) / (2 * focal)));
 const stageNumberStep = 0.01;
+const stagePositionMin = -20;
+const stagePositionMax = 20;
+const stageRotationMin = -180;
+const stageRotationMax = 180;
+const stageScaleMin = 0.01;
+const stageScaleMax = 4;
+const stageFovMin = 10;
+const stageFovMax = 120;
+const stageFocalMin = focalLength(stageFovMax);
+const stageFocalMax = focalLength(stageFovMin);
+const stageMotionSpeedMin = 0.1;
+const stageMotionSpeedMax = 4;
 const formatStageNumber = (value: number) => {
   const rounded = Number(value.toFixed(2));
   return Object.is(rounded, -0) ? "0" : String(rounded);
@@ -1052,6 +1064,12 @@ function VectorFields({
   rotation?: boolean;
   min?: number;
 }) {
+  const rangeMin = rotation ? stageRotationMin : min ?? stagePositionMin;
+  const rangeMax = rotation
+    ? stageRotationMax
+    : min !== undefined
+      ? stageScaleMax
+      : stagePositionMax;
   const display = (axis: keyof Vector3Value) =>
     Number(
       (rotation ? THREE.MathUtils.radToDeg(value[axis]) : value[axis]).toFixed(2),
@@ -1072,11 +1090,12 @@ function VectorFields({
             <StageDragNumber
               key={axis}
               label={axis.toUpperCase()}
-              value={display(axis)}
+              value={Math.min(rangeMax, Math.max(rangeMin, display(axis)))}
               ariaLabel={label + " " + axis.toUpperCase()}
               step={stageNumberStep}
               formatValue={formatStageNumber}
-              min={min}
+              min={rangeMin}
+              max={rangeMax}
               onDragStart={onDragStart}
               onDragCancel={onDragCancel}
               onPreview={(next) => update(next, true)}
@@ -4956,6 +4975,7 @@ export function DirectorStage({
                                 )}
                                 value={clip.start}
                                 min={0}
+                                max={Math.max(0, stage.duration - clip.duration)}
                                 step={stageNumberStep}
                                 formatValue={formatStageNumber}
                                 onDragStart={beginValueDrag}
@@ -4975,6 +4995,7 @@ export function DirectorStage({
                                 )}
                                 value={clip.duration}
                                 min={0.1}
+                                max={Math.max(0.1, stage.duration - clip.start)}
                                 step={stageNumberStep}
                                 formatValue={formatStageNumber}
                                 onDragStart={beginValueDrag}
@@ -4993,7 +5014,8 @@ export function DirectorStage({
                                   { number: index + 1 },
                                 )}
                                 value={clip.motion.speed}
-                                min={0.1}
+                                min={stageMotionSpeedMin}
+                                max={stageMotionSpeedMax}
                                 step={stageNumberStep}
                                 formatValue={formatStageNumber}
                                 onDragStart={beginValueDrag}
@@ -5080,7 +5102,7 @@ export function DirectorStage({
                   <VectorFields
                     label={t("editors.stage.ui.scale")}
                     value={object.scale}
-                    min={0.01}
+                    min={stageScaleMin}
                     onChange={(scale) => editObject({ scale })}
                     onPreviewChange={(scale) => previewObject({ scale })}
                     onDragStart={beginValueDrag}
@@ -5215,7 +5237,8 @@ export function DirectorStage({
                   ariaLabel={t("editors.stage.ui.focal")}
                   value={Number(focalLength(cameraValue.fov).toFixed(2))}
                   step={stageNumberStep}
-                  min={1}
+                  min={stageFocalMin}
+                  max={stageFocalMax}
                   formatValue={formatStageNumber}
                   onDragStart={beginValueDrag}
                   onDragCancel={cancelValueDrag}
@@ -5240,8 +5263,8 @@ export function DirectorStage({
                     value: formatStageNumber(cameraValue.fov),
                   })}
                   value={cameraValue.fov}
-                  min={10}
-                  max={120}
+                  min={stageFovMin}
+                  max={stageFovMax}
                   step={stageNumberStep}
                   formatValue={formatStageNumber}
                   onDragStart={beginValueDrag}
