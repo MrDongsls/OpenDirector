@@ -2517,7 +2517,7 @@
 .cw-stage-console .cw-stage-track-add:focus-visible {
   border: 0;
   color: #ededed;
-  background: #303030;
+  background: transparent;
 }
 .cw-stage-console .cw-stage-track-add:hover:not(:disabled) .cw-stage-track-add-glyph,
 .cw-stage-console .cw-stage-track-add:focus-visible .cw-stage-track-add-glyph {
@@ -2565,53 +2565,36 @@
 }
 .cw-stage-track-playhead-lane {
   position: absolute;
-  top: 27px;
+  top: 0;
   right: 0;
   bottom: 0;
   left: 144px;
-  z-index: 5;
+  z-index: 7;
   overflow: hidden;
   pointer-events: none;
 }
 .cw-stage-console .cw-stage-track-playhead {
   top: 0;
   bottom: 0;
-  width: 1px;
+  width: 2px;
   background: #d9d9d9;
-  transform: translateX(-0.5px);
+  transform: translateX(-1px);
 }
-.cw-stage-console .cw-stage-track-ruler-playhead {
+.cw-stage-console .cw-stage-track-ruler-hit {
   position: absolute;
   top: 0;
   bottom: 0;
-  z-index: 7;
-  width: 11px;
-  min-width: 11px;
-  padding: 0;
-  border: 0;
-  border-radius: 0;
+  z-index: 8;
+  width: 12px;
   background: transparent;
   cursor: ew-resize;
   transform: translateX(-50%);
 }
-.cw-stage-console .cw-stage-track-ruler-playhead::before {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  left: 5px;
-  width: 1px;
-  background: #d9d9d9;
-  content: "";
-}
-.cw-stage-console .cw-stage-track-ruler-playhead:focus-visible {
-  outline: 1px solid #ffffff;
-  outline-offset: -1px;
-}
 .cw-stage-console .cw-stage-track-playhead::before {
   position: absolute;
-  top: 0;
-  left: -3px;
-  width: 7px;
+  top: 19px;
+  left: -2px;
+  width: 6px;
   height: 5px;
   background: #d9d9d9;
   clip-path: polygon(0 0, 100% 0, 50% 100%);

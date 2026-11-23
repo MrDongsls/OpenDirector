@@ -455,7 +455,14 @@ try {
     '.cw-stage-track-row[data-track-kind="camera-channel"]',
   ).nth(1);
   const cameraTargetAdd = cameraTargetTrack.locator(".cw-stage-track-add");
+  const cameraTargetGlyph = cameraTargetAdd.locator(".cw-stage-track-add-glyph");
   assert.equal(await cameraTargetAdd.getAttribute("aria-pressed"), "false");
+  assert.equal(
+    await cameraTargetGlyph.evaluate((element) => getComputedStyle(element).backgroundColor),
+    await cameraTargetTrack.locator(".cw-stage-track-label").evaluate(
+      (element) => getComputedStyle(element).backgroundColor,
+    ),
+  );
   assert.equal(
     await timeline.getByTestId("director-stage-ruler-playhead").evaluate(
       (element) => getComputedStyle(element).cursor,
@@ -469,6 +476,13 @@ try {
     "none",
   );
   const rulerPlayhead = timeline.getByTestId("director-stage-ruler-playhead");
+  assert.equal(await rulerPlayhead.evaluate((element) => element.tagName), "SPAN");
+  assert.equal(
+    await timeline.locator(".cw-stage-track-playhead").evaluate(
+      (element) => getComputedStyle(element).width,
+    ),
+    "2px",
+  );
   const rulerPlayheadBox = await rulerPlayhead.boundingBox();
   const rulerScaleBox = await timeline.locator(".cw-stage-track-ruler-scale").boundingBox();
   assert.ok(rulerPlayheadBox);
@@ -491,9 +505,17 @@ try {
   await page.getByRole("slider", { name: L.playhead, exact: true }).fill("5");
   await cameraTargetAdd.click();
   assert.equal(await cameraTargetAdd.getAttribute("aria-pressed"), "true");
+  assert.equal(
+    await cameraTargetGlyph.evaluate((element) => getComputedStyle(element).backgroundColor),
+    "rgb(217, 217, 217)",
+  );
   await cameraTargetTrack.getByRole("button", {
     name: /Acceptance camera.*Target.*5\.00 seconds|Acceptance camera.*目标.*5\.00 秒/,
   }).waitFor();
+  await page.getByRole("slider", { name: L.playhead, exact: true }).fill("3");
+  assert.equal(await cameraTargetAdd.getAttribute("aria-pressed"), "false");
+  await page.getByRole("slider", { name: L.playhead, exact: true }).fill("5");
+  assert.equal(await cameraTargetAdd.getAttribute("aria-pressed"), "true");
   await page
     .getByRole("slider", { name: L.playhead, exact: true })
     .press("Home");

@@ -99,6 +99,7 @@ import {
   groupStageTimelineTracks,
   projectStageTimeline,
   stageTimelineRuler,
+  stageTimeToFrame,
   snapStageTimelineTime,
   addStageTimelineKeyframeAt,
   type StageTimelineChannel,
@@ -4982,11 +4983,10 @@ export function DirectorStage({
                     </span>
                   );
                 })}
-                <button
-                  className="cw-stage-track-ruler-playhead"
+                <span
+                  className="cw-stage-track-ruler-hit"
                   data-testid="director-stage-ruler-playhead"
-                  type="button"
-                  aria-label={t("editors.stage.ui.timelinePlayheadAria", {
+                  title={t("editors.stage.ui.timelinePlayheadAria", {
                     time: time.toFixed(2),
                   })}
                   style={{ left: `${timelineProgress * 100}%` }}
@@ -5074,6 +5074,12 @@ export function DirectorStage({
                   const boundaries = track.points.filter(
                     (point) => point.kind === "boundary",
                   );
+                  const hasKeyframeAtPlayhead = track.points.some(
+                    (point) =>
+                      point.kind === "keyframe" &&
+                      stageTimeToFrame(stage, point.time) ===
+                        stageTimeToFrame(stage, time),
+                  );
                   return (
                     <div
                       className="cw-stage-track-row"
@@ -5092,9 +5098,7 @@ export function DirectorStage({
                           <button
                             className="cw-stage-track-add"
                             type="button"
-                            aria-pressed={track.points.some(
-                              (point) => point.kind === "keyframe",
-                            )}
+                            aria-pressed={hasKeyframeAtPlayhead}
                             aria-label={t("editors.stage.ui.addTrackKeyframe", {
                               label: timelineTrackLabel(track),
                               time: time.toFixed(2),
@@ -5110,9 +5114,7 @@ export function DirectorStage({
                           >
                             <span
                               className={`cw-stage-track-add-glyph${
-                                track.points.some((point) => point.kind === "keyframe")
-                                  ? " is-set"
-                                  : ""
+                                hasKeyframeAtPlayhead ? " is-set" : ""
                               }`}
                               aria-hidden="true"
                             />
