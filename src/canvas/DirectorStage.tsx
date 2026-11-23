@@ -98,6 +98,7 @@ import type { MessageKey } from "../i18n/types.ts";
 import {
   groupStageTimelineTracks,
   projectStageTimeline,
+  stageTimelineIntervals,
   stageTimelineRuler,
   stageTimeToFrame,
   snapStageTimelineTime,
@@ -963,6 +964,12 @@ export function DirectorStage({
   const [selectedTimelinePoint, setSelectedTimelinePoint] = useState<{
     trackId: string;
     pointId: string;
+  } | null>(null);
+  const [selectedTimelineInterval, setSelectedTimelineInterval] = useState<{
+    id: string;
+    trackId: string;
+    startPointId: string;
+    endPointId: string;
   } | null>(null);
   const [expandedTimelineGroups, setExpandedTimelineGroups] = useState<
     Record<string, boolean>
@@ -5071,9 +5078,7 @@ export function DirectorStage({
                   <div className="cw-stage-track-group-lane" aria-hidden="true" />
                 </div>
                 {expanded && group.tracks.map((track) => {
-                  const boundaries = track.points.filter(
-                    (point) => point.kind === "boundary",
-                  );
+                  const intervals = stageTimelineIntervals(track);
                   const hasKeyframeAtPlayhead = track.points.some(
                     (point) =>
                       point.kind === "keyframe" &&
@@ -5133,24 +5138,34 @@ export function DirectorStage({
                           );
                         }}
                       >
-                        {boundaries.length > 1 &&
-                          Array.from({ length: Math.floor(boundaries.length / 2) }).map(
-                            (_, index) => {
-                              const start = boundaries[index * 2]!.time;
-                              const end = boundaries[index * 2 + 1]!.time;
-                              return (
-                                <span
-                                  className="cw-stage-track-interval"
-                                  key={`${track.id}:interval:${start}`}
-                                  style={{
-                                    left: `${(start / timelineDuration) * 100}%`,
-                                    width: `${((end - start) / timelineDuration) * 100}%`,
-                                  }}
-                                  aria-hidden="true"
-                                />
-                              );
-                            },
-                          )}
+                        {intervals.map((interval) => (
+                          <button
+                            className="cw-stage-track-interval"
+                            data-testid="director-stage-track-interval"
+                            key={interval.id}
+                            type="button"
+                            style={{
+                              left: `${(interval.start.time / timelineDuration) * 100}%`,
+                              width: `${((interval.end.time - interval.start.time) / timelineDuration) * 100}%`,
+                            }}
+                            aria-label={t("editors.stage.ui.timelineIntervalAria", {
+                              label: timelineTrackLabel(track),
+                              start: interval.start.time.toFixed(2),
+                              end: interval.end.time.toFixed(2),
+                            })}
+                            aria-pressed={selectedTimelineInterval?.id === interval.id}
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              setSelectedTimelinePoint(null);
+                              setSelectedTimelineInterval({
+                                id: interval.id,
+                                trackId: track.id,
+                                startPointId: interval.start.id,
+                                endPointId: interval.end.id,
+                              });
+                            }}
+                          />
+                        ))}
                         {track.points.map((point) => (
                           <button
                             className={`cw-stage-track-point is-${point.kind}`}
@@ -5164,6 +5179,7 @@ export function DirectorStage({
                             aria-pressed={selectedTimelinePoint?.trackId === track.id && selectedTimelinePoint?.pointId === point.id}
                             onClick={(event) => {
                               event.stopPropagation();
+                              setSelectedTimelineInterval(null);
                               setSelectedTimelinePoint({ trackId: track.id, pointId: point.id });
                               setPlayhead(point.time);
                             }}

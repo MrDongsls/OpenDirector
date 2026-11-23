@@ -16,6 +16,7 @@ import {
   removeStageTimelineKeyframe,
   snapStageTimelineTime,
   stageFrameToTime,
+  stageTimelineIntervals,
   stageTimelineRuler,
   stageTimeToFrame,
 } from "../src/canvas/stageTimeline.ts";
@@ -73,6 +74,41 @@ test("groups timeline tracks by the sources currently present in the stage", () 
   assert.equal(
     groupStageTimelineTracks(withoutObject).some((group) => group.kind === "object"),
     false,
+  );
+});
+
+test("projects intervals between adjacent keyframes and motion boundaries", () => {
+  const value = stage();
+  const camera = editStageCameraChannelAt(value, value.activeCameraId, "position", 4, {
+    x: 10,
+    y: 3.5,
+    z: 7,
+  });
+  const cameraPosition = projectStageTimeline(camera).tracks.find(
+    (track) => track.id === `camera:${value.activeCameraId}:position`,
+  )!;
+  assert.deepEqual(
+    stageTimelineIntervals(cameraPosition).map((interval) => [interval.start.time, interval.end.time]),
+    [[0, 2], [2, 4]],
+  );
+
+  const objectId = value.objects[0]!.id;
+  const withMotion = editStageObjectMotionAt(value, objectId, 1, {
+    preset: "walk",
+    speed: 1,
+    amount: 1,
+  });
+  const withSecondMotion = editStageObjectMotionAt(withMotion, objectId, 4, {
+    preset: "run",
+    speed: 1,
+    amount: 1,
+  });
+  const motion = projectStageTimeline(withSecondMotion).tracks.find(
+    (track) => track.id === `object:${objectId}:motion`,
+  )!;
+  assert.deepEqual(
+    stageTimelineIntervals(motion).map((interval) => [interval.start.time, interval.end.time]),
+    [[1, 3], [4, 6]],
   );
 });
 

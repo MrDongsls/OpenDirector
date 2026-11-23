@@ -524,6 +524,8 @@ export const editors = {
   "editors.stage.ui.timelineAria": "Director Stage timeline tracks",
   "editors.stage.ui.timelineTime": "{time}s",
   "editors.stage.ui.timelinePointAria": "{label} at {time} seconds",
+  "editors.stage.ui.timelineIntervalAria":
+    "{label} interval from {start} to {end} seconds",
   "editors.stage.ui.trackShots": "Shots",
   "editors.stage.ui.timelineCollapseGroup": "Collapse {label}",
   "editors.stage.ui.timelineExpandGroup": "Expand {label}",

@@ -2542,11 +2542,27 @@
   background: transparent;
   cursor: crosshair;
 }
-.cw-stage-console .cw-stage-track-interval {
+.cw-stage-console .cw-stage-bottom .cw-stage-track-interval {
+  position: absolute;
   top: 7px;
   height: 6px;
+  min-width: 2px;
+  margin: 0;
+  padding: 0;
+  border: 0;
   border-radius: 1px;
   background: #4a4a4a;
+  appearance: none;
+  cursor: pointer;
+}
+.cw-stage-console .cw-stage-bottom .cw-stage-track-interval:hover,
+.cw-stage-console .cw-stage-bottom .cw-stage-track-interval:focus-visible {
+  background: #777777;
+  outline: 1px solid #cfcfcf;
+  outline-offset: 1px;
+}
+.cw-stage-console .cw-stage-bottom .cw-stage-track-interval[aria-pressed="true"] {
+  background: #d9d9d9;
 }
 .cw-stage-console .cw-stage-bottom .cw-stage-track-point {
   position: absolute;

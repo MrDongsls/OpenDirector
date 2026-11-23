@@ -49,6 +49,12 @@ export interface StageTimelineTrack {
   readonly points: readonly StageTimelinePoint[];
 }
 
+export interface StageTimelineInterval {
+  readonly id: string;
+  readonly start: StageTimelinePoint;
+  readonly end: StageTimelinePoint;
+}
+
 export interface StageTimelineProjection {
   readonly duration: number;
   readonly fps: LocalStageDocument["fps"];
@@ -258,6 +264,41 @@ export function groupStageTimelineTracks(
     });
   }
   return groups;
+}
+
+/**
+ * Projects the directly interpolated spans in a track. Keyframe tracks use
+ * adjacent keyframes; interval-only tracks such as motion and shots use
+ * boundary pairs.
+ */
+export function stageTimelineIntervals(
+  track: StageTimelineTrack,
+): readonly StageTimelineInterval[] {
+  const keyframes = track.points.filter((point) => point.kind === "keyframe");
+  if (keyframes.length >= 2) {
+    return keyframes.flatMap((start, index) => {
+      const end = keyframes[index + 1];
+      return end
+        ? [{
+            id: `${track.id}:interval:${start.id}:${end.id}`,
+            start,
+            end,
+          }]
+        : [];
+    });
+  }
+  const boundaries = track.points.filter((point) => point.kind === "boundary");
+  return boundaries.flatMap((start, index) => {
+    if (index % 2 !== 0) return [];
+    const end = boundaries[index + 1];
+    return end
+      ? [{
+          id: `${track.id}:interval:${start.id}:${end.id}`,
+          start,
+          end,
+        }]
+      : [];
+  });
 }
 
 const RULER_MAJOR_STEPS = [0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 30, 60] as const;

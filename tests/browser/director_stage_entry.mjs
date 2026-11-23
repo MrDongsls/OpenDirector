@@ -538,6 +538,25 @@ try {
   }).waitFor();
   await page.getByRole("slider", { name: L.playhead, exact: true }).fill("3");
   assert.equal(await cameraTargetAdd.getAttribute("aria-pressed"), "false");
+  await cameraTargetAdd.click();
+  assert.equal(await cameraTargetAdd.getAttribute("aria-pressed"), "true");
+  const cameraTargetIntervals = cameraTargetTrack.locator(
+    '[data-testid="director-stage-track-interval"]',
+  );
+  await cameraTargetIntervals.first().waitFor();
+  assert.equal(await cameraTargetIntervals.count(), 1);
+  const cameraTargetInterval = cameraTargetIntervals.first();
+  const intervalBox = await cameraTargetInterval.boundingBox();
+  assert.ok(intervalBox);
+  assert.ok(intervalBox.width > 0, "keyframe interval is visible");
+  assert.equal(await cameraTargetInterval.evaluate((element) => element.tagName), "BUTTON");
+  assert.equal(await cameraTargetInterval.getAttribute("aria-pressed"), "false");
+  await cameraTargetInterval.click();
+  assert.equal(await cameraTargetInterval.getAttribute("aria-pressed"), "true");
+  assert.equal(
+    await cameraTargetInterval.evaluate((element) => getComputedStyle(element).backgroundColor),
+    "rgb(217, 217, 217)",
+  );
   await page.getByRole("slider", { name: L.playhead, exact: true }).fill("5");
   assert.equal(await cameraTargetAdd.getAttribute("aria-pressed"), "true");
   await page
@@ -559,7 +578,10 @@ try {
   assert.equal(await timeline.count(), 0);
   await previewMode.getByRole("button", { name: L.dynamicPreview, exact: true }).click();
   await timeline.waitFor();
-  await timeline.getByRole("button", { name: /Shots.*0\.00 seconds|分镜.*0\.00 秒/ }).click();
+  await timeline
+    .locator('.cw-stage-track-row[data-track-kind="shots"] .cw-stage-track-point.is-boundary')
+    .first()
+    .click();
   assert.equal(
     await page.getByRole("slider", { name: L.playhead, exact: true }).inputValue(),
     "0",
