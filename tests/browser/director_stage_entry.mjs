@@ -549,6 +549,22 @@ try {
   const intervalBox = await cameraTargetInterval.boundingBox();
   assert.ok(intervalBox);
   assert.ok(intervalBox.width > 0, "keyframe interval is visible");
+  assert.ok(
+    Math.abs(
+      Number.parseFloat(
+        await cameraTargetInterval.evaluate((element) => getComputedStyle(element).height),
+      ) - 3,
+    ) <= 0.1,
+    "keyframe interval is three pixels thick",
+  );
+  assert.ok(
+    Math.abs(
+      Number.parseFloat(
+        await cameraTargetInterval.evaluate((element) => getComputedStyle(element).top),
+      ) - 9,
+    ) <= 0.1,
+    "keyframe interval is centered in its track",
+  );
   assert.equal(await cameraTargetInterval.evaluate((element) => element.tagName), "BUTTON");
   assert.equal(await cameraTargetInterval.getAttribute("aria-pressed"), "false");
   await cameraTargetInterval.click();

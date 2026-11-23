@@ -2544,9 +2544,10 @@
 }
 .cw-stage-console .cw-stage-bottom .cw-stage-track-interval {
   position: absolute;
-  top: 7px;
-  height: 6px;
+  top: 9px;
+  height: 3px;
   min-width: 2px;
+  min-height: 0;
   margin: 0;
   padding: 0;
   border: 0;
