@@ -2373,17 +2373,24 @@ export function DirectorStage({
       if (!viewfinderRef.current && movementKeys.size) {
         const speed = movementKeys.has("shift") ? 0.15 : 0.05;
         const planarSpeed = speed * 2;
-        // WASD follows the global ground-plane axes. It intentionally does
-        // not use the camera's yaw or pitch; Q/E is the matching global Y
-        // axis movement.
+        const forward = new THREE.Vector3();
+        camera.getWorldDirection(forward);
+        // WASD follows the current director view on the XZ plane. Removing
+        // the pitch component keeps it horizontal while preserving the view
+        // direction's yaw; Q/E remains the dedicated global Y movement.
+        forward.y = 0;
+        forward.normalize();
+        const right = new THREE.Vector3()
+          .crossVectors(forward, camera.up)
+          .normalize();
         if (movementKeys.has("w"))
-          camera.position.z -= planarSpeed;
+          camera.position.addScaledVector(forward, planarSpeed);
         if (movementKeys.has("s"))
-          camera.position.z += planarSpeed;
+          camera.position.addScaledVector(forward, -planarSpeed);
         if (movementKeys.has("a"))
-          camera.position.x -= planarSpeed;
+          camera.position.addScaledVector(right, -planarSpeed);
         if (movementKeys.has("d"))
-          camera.position.x += planarSpeed;
+          camera.position.addScaledVector(right, planarSpeed);
         if (movementKeys.has("e")) camera.position.y += speed;
         if (movementKeys.has("q")) camera.position.y -= speed;
       }
