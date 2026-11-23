@@ -102,6 +102,41 @@ try {
       .count(),
     0,
   );
+  const objectHeading = page.locator(
+    ".cw-stage-right-tree-panel > .cw-stage-panel-heading",
+  );
+  const propertiesHeading = page.locator(
+    ".cw-stage-inspector > .cw-stage-panel-heading",
+  );
+  const objectHeadingBox = await objectHeading.boundingBox();
+  const propertiesHeadingBox = await propertiesHeading.boundingBox();
+  assert.ok(objectHeadingBox && propertiesHeadingBox);
+  assert.ok(
+    Math.abs(objectHeadingBox.x - propertiesHeadingBox.x) <= 1,
+    `object and properties headings share the same left edge: ${JSON.stringify({ objectHeadingBox, propertiesHeadingBox })}`,
+  );
+  const objectIconBox = await objectHeading
+    .locator(".cw-stage-panel-icon")
+    .boundingBox();
+  const propertiesIconBox = await propertiesHeading
+    .locator(".cw-stage-panel-icon")
+    .boundingBox();
+  assert.ok(objectIconBox && propertiesIconBox);
+  assert.ok(
+    Math.abs(
+      objectIconBox.x -
+        objectHeadingBox.x -
+        (propertiesIconBox.x - propertiesHeadingBox.x),
+    ) <= 1 &&
+      Math.abs(objectIconBox.width - propertiesIconBox.width) <= 1 &&
+      Math.abs(objectIconBox.height - propertiesIconBox.height) <= 1 &&
+      Math.abs(
+        objectIconBox.y -
+          objectHeadingBox.y -
+          (propertiesIconBox.y - propertiesHeadingBox.y),
+      ) <= 1,
+    `object and properties icons align: ${JSON.stringify({ objectIconBox, propertiesIconBox })}`,
+  );
   // A second placement does not reopen it: the marker is one-shot.
   await page
     .locator('.cw-stage-object-grid button[data-stage-placement-kind="person"]')

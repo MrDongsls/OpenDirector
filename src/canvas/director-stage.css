@@ -2009,6 +2009,10 @@
   font-size: 15px;
   line-height: 1;
 }
+.cw-stage-console .cw-stage-inspector > .cw-stage-panel-heading {
+  margin: 0;
+  padding: 0 12px;
+}
 .cw-stage-console .cw-stage-tree-search {
   position: relative;
   display: block;
