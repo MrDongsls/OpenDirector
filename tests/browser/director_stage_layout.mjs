@@ -139,10 +139,27 @@ try {
   const rightPanel = page.locator(".cw-stage-right");
   const footer = page.locator(".cw-stage-bottom");
   const consoleBox = await page.locator(".cw-stage-console").boundingBox();
+  const leftPanelBox = await leftPanel.boundingBox();
+  const rightPanelBox = await rightPanel.boundingBox();
   const leftResizerBox = await left.boundingBox();
   const rightResizerBox = await right.boundingBox();
   const footerBox = await footer.boundingBox();
-  assert.ok(consoleBox && leftResizerBox && rightResizerBox && footerBox);
+  assert.ok(
+    consoleBox &&
+      leftPanelBox &&
+      rightPanelBox &&
+      leftResizerBox &&
+      rightResizerBox &&
+      footerBox,
+  );
+  assert.ok(
+    Math.abs(leftPanelBox.y + leftPanelBox.height - footerBox.y) < 2,
+    "left panel ends at the dynamic timeline",
+  );
+  assert.ok(
+    Math.abs(rightPanelBox.y + rightPanelBox.height - footerBox.y) < 2,
+    "right panel ends at the dynamic timeline",
+  );
   assert.ok(
     Math.abs(leftResizerBox.y + leftResizerBox.height - footerBox.y) < 2,
     "left separator highlight ends at the dynamic timeline",

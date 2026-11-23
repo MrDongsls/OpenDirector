@@ -1282,6 +1282,10 @@
 .cw-stage-console[data-preview-mode="dynamic"] .cw-stage-layout-resizer {
   bottom: var(--stage-bottom-height);
 }
+.cw-stage-console[data-preview-mode="dynamic"] .cw-stage-left,
+.cw-stage-console[data-preview-mode="dynamic"] .cw-stage-right {
+  bottom: var(--stage-bottom-height);
+}
 .cw-stage-layout-resizer.is-left {
   left: var(--stage-left-width);
   transform: translateX(-50%);
