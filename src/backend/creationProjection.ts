@@ -26,6 +26,7 @@ import {
   type GenerationSettings,
 } from "../canvas/model.ts";
 import { tNow } from "../i18n/messages.ts";
+import { translateNow } from "../canvas/assistantTranslate.ts";
 import {
   createLocalStage,
   parseLocalStageValue,
@@ -452,12 +453,15 @@ export class CreationProjection {
         );
         return {
           external: { externalType: "director-stage" },
-          localStage: parseLocalStageValue({
-            format: "opendirector-local-stage",
-            version: 2,
-            ...doc.data,
-            objects,
-          }),
+          localStage: parseLocalStageValue(
+            {
+              format: "opendirector-local-stage",
+              version: 2,
+              ...doc.data,
+              objects,
+            },
+            translateNow,
+          ),
           stills,
           // The newest still is the canvas poster when its preview URL is usable.
           ...(stills.at(-1)?.src ? { src: stills.at(-1)!.src } : {}),
@@ -1304,6 +1308,7 @@ export class CreationProjection {
       case "director": {
         const stage = parseLocalStageValue(
           node.data.localStage ?? createLocalStage(),
+          translateNow,
         );
         const objects = await Promise.all(
           stage.objects.map(async (object) => {
@@ -1324,7 +1329,7 @@ export class CreationProjection {
               (thumbnailCapture
                 ? await this.importResource({
                     kind: "image",
-                    title: `${node.data.title ?? "director-stage"}-${object.name}-thumbnail`,
+                    title: `${node.data.title ?? tNow("errors.backend.directorStageTitle")}-${object.name}-thumbnail`,
                     src: thumbnailCapture,
                   })
                 : undefined);

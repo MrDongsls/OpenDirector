@@ -180,7 +180,7 @@ const DEFAULT_TREE_GROUPS: Record<DirectorStageTreeGroup, boolean> = {
   cameras: true,
 };
 
-const LAYOUT_LIMITS: Record<
+export const LAYOUT_LIMITS: Record<
   DirectorStageResizeTarget,
   { readonly min: number; readonly max: number; readonly fallback: number }
 > = {

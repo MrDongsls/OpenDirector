@@ -328,7 +328,6 @@ export const editors = {
   "editors.stage.ui.assetImportedStatic": "Imported {name} · no animation data",
   "editors.stage.ui.thumbnailFailed":
     "{name} was imported, but its preview thumbnail could not be generated.",
-  "editors.stage.ui.degreesSuffix": " (degrees)",
   "editors.stage.ui.editFailed": "The stage change failed.",
   "editors.stage.ui.cameraName": "Camera {number}",
   "editors.stage.ui.keepCamera": "Keep at least one camera.",
@@ -369,7 +368,7 @@ export const editors = {
   "editors.stage.ui.leftPanelWidthAria": "Left Director Stage panel width",
   "editors.stage.ui.rightPanelWidthAria": "Right Director Stage panel width",
   "editors.stage.ui.timelineHeightAria": "Director Stage timeline height",
-  "editors.stage.ui.sliderSuffix": "slider",
+  "editors.stage.ui.sliderAria": "{name} slider",
   "editors.stage.ui.viewSettings": "View settings",
   "editors.stage.ui.viewSettingsRail": "View settings overlay",
   "editors.stage.ui.viewGround": "Ground",
@@ -394,8 +393,15 @@ export const editors = {
   "editors.stage.ui.closeHelp": "Close help",
   "editors.stage.ui.closeDrawer": "Collapse shot materials",
   "editors.stage.ui.selectAllStills": "Select all",
-  "editors.stage.ui.selectedStillsCount": "{count} selected",
+  "editors.stage.ui.selectedStillsCount": {
+    one: "{count} selected",
+    other: "{count} selected",
+  },
   "editors.stage.ui.stillName": "Capture_{number}",
+  "editors.stage.ui.duplicateSuffix": "{name} copy",
+  "editors.stage.ui.objectLocked": "The stage object is locked. Unlock it before editing or removing it.",
+  "editors.stage.ui.outputSection": "Output",
+  "editors.stage.ui.deleteTrackKeyframe": "Delete the {label} keyframe at {time} seconds",
   "editors.stage.ui.stillEmpty":
     "No shot materials yet; captures land here automatically.",
   "editors.stage.ui.stillMissing": "Media unavailable",
@@ -583,8 +589,6 @@ export const editors = {
   "editors.stage.ui.focal": "Focal length (35mm film, 16:9 equivalent)",
   "editors.stage.ui.verticalFov": "Vertical field of view {value}°",
   "editors.stage.ui.resetCamera": "Reset camera",
-  "editors.stage.ui.footerHint":
-    "Editing the camera or a subject writes a keyframe at the current time; preview, stills, and MP4 share the aspect and sampling. GLB and self-contained GLTF characters or scene assets are registered in the project and follow camera, storyboard, and transform keyframes. FBX and external GLTF resources are not supported yet.",
   "editors.stage.ui.importAria": "Import director stage",
   "editors.stage.ui.startSeconds": "Start (s)",
   "editors.stage.ui.durationSeconds": "Duration (s)",

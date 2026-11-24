@@ -669,6 +669,9 @@ export function removeStageTimelineKeyframe(
     ...stage,
     objects: stage.objects.map((object) => {
       if (object.id !== target.sourceId) return object;
+      // Locked subjects refuse keyframe edits on every other authoring path;
+      // removing a channel keyframe is the same class of mutation.
+      if (object.locked) return object;
       const base = object[target.channel];
       const keyedFrames = object.keyframes.some((frame) => frame.keyedChannels)
         ? object.keyframes

@@ -156,9 +156,9 @@ class DirectorOutputPlan(Contract):
     @model_validator(mode='after')
     def camera_selection(self):
         if self.cameraSource == 'camera' and self.cameraId is None:
-            raise ValueError('Camera renders require a camera ID')
+            raise ValueError('Camera renders require a camera ID. 相机渲染需要相机 ID。')
         if self.cameraSource == 'storyboard' and self.cameraId is not None:
-            raise ValueError('Storyboard renders cannot select a camera ID')
+            raise ValueError('Storyboard renders cannot select a camera ID. 分镜渲染不能选择相机 ID。')
         return self
 
 
@@ -180,9 +180,9 @@ class CanvasPublishMedia(Contract):
             output.asset.kind == 'video' for output in self.outputs
         )
         if has_director_video and self.directorPlan is None:
-            raise ValueError('Director video publications require a frozen output plan')
+            raise ValueError('Director video publications require a frozen output plan. 导演视频发布需要冻结的输出计划。')
         if self.document.kind != 'director' and self.directorPlan is not None:
-            raise ValueError('Only Director publications can carry an output plan')
+            raise ValueError('Only Director publications can carry an output plan. 只有导演发布才能携带输出计划。')
         return self
 
 

@@ -800,3 +800,28 @@ test("export plans pin one camera for the whole document and validate the source
     /shot|分镜/,
   );
 });
+
+test("capturing a keyframe normalizes legacy unkeyed frames instead of dropping them", () => {
+  const stage = parseLocalStageValue(oldStage());
+  const frames = stage.objects[0]!.keyframes;
+  assert.ok(frames.length >= 2, "the migrated document keeps legacy frames");
+  assert.ok(frames.every((frame) => !frame.keyedChannels));
+  const captured = captureStageFrame(stage, 3);
+  const mixed = captured.objects[0]!.keyframes;
+  assert.equal(mixed.length, frames.length + 1);
+  assert.ok(
+    mixed.every(
+      (frame) =>
+        frame.keyedChannels?.includes("position") &&
+        frame.keyedChannels?.includes("rotation") &&
+        frame.keyedChannels?.includes("scale"),
+    ),
+    "mixed legacy frames are stamped fully keyed",
+  );
+  // The legacy end frame must still drive sampling after the capture; a
+  // dropped legacy frame would collapse the animation to the capture pose.
+  assert.deepEqual(
+    sampleStage(captured, 6).objects[0]!.position,
+    sampleStage(stage, 6).objects[0]!.position,
+  );
+});

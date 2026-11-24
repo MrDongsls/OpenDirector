@@ -228,6 +228,7 @@ export const errors = {
   "errors.backend.mediaReadFailed": "Could not read the media.",
   "errors.backend.directorAssetMissing":
     "The director stage contains an imported asset without a registered project asset.",
+  "errors.backend.directorStageTitle": "Director stage",
   "errors.backend.unsupportedGeneration":
     "This node does not support generation settings.",
   "errors.backend.assemblyMissing":

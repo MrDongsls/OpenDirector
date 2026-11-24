@@ -1104,6 +1104,25 @@ export function sampleStageCamera(
     ...(c.pose.roll ? { roll: c.pose.roll } : {}),
   };
 }
+/**
+ * Sample the authored up channel for a camera at a time. The up channel is
+ * the editable camera orientation input alongside roll; renderers apply it
+ * as the camera up vector before lookAt.
+ */
+export function sampleStageCameraUp(
+  stage: LocalStageDocument,
+  id: string,
+  time: number,
+): Vector3Value {
+  const c = stage.cameras.find((c) => c.id === id);
+  if (!c) return defaultCameraUp();
+  return channelAt(
+    defaultCameraUp(),
+    cameraChannelsOf(c).up,
+    time,
+    mixVector,
+  );
+}
 /** Same global timeline and half-open cut boundaries for editor, screenshots and MP4. */
 export function sampleStage(
   stage: LocalStageDocument,
@@ -1322,9 +1341,15 @@ export function captureStageFrame(
               o.keyframes,
               time,
               parseTransform(pose.objects.find((p) => p.id === o.id)!, t),
-            ).map((frame) => frame.time === time
-              ? { ...frame, keyedChannels: ["position", "rotation", "scale"] }
-              : frame),
+            ).map((frame) =>
+              // The captured frame keys every channel; pre-channel frames
+              // also keyed every channel, so once per-channel keying enters
+              // the list they must carry the full set or the sampler drops
+              // them as unkeyed.
+              frame.time === time || !frame.keyedChannels
+                ? { ...frame, keyedChannels: ["position", "rotation", "scale"] }
+                : frame,
+            ),
       })),
       cameras: stage.cameras.map((c) =>
         c.id === pose.cameraId

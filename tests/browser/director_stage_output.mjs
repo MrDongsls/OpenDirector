@@ -116,6 +116,11 @@ try {
     "created director document",
   );
   itemId = created.canvasItems.find((item) => item.kind === "external").id;
+  // The console opens in static mode; the timeline transport with the stage
+  // duration lives in dynamic mode.
+  await page
+    .getByRole("button", { name: "Dynamic", exact: true })
+    .click();
   await page.getByLabel("Stage duration", { exact: true }).fill("1");
 
   const capture = page.getByRole("button", {
@@ -290,25 +295,21 @@ try {
   assert.equal(videoAsset.metadata.mimeType, "video/mp4");
   assert.ok(videoAsset.metadata.durationSeconds >= 0.9);
 
-  // A shot turns the storyboard into the default source and links the
-  // duration read-out to the shot list rather than the document.
-  await page
-    .getByRole("button", { name: "Add current camera at playhead", exact: true })
-    .click();
-  await page.getByLabel("Shot 1 duration", { exact: true }).fill("0.5");
+  // A second export from the same session must render and publish again:
+  // the drawer keeps preparing fresh documents instead of reusing the
+  // previous render's frozen state. (Storyboard-shot authoring has no UI in
+  // this build, so the source stays per-camera.)
   await page
     .getByRole("button", { name: "Render preview MP4", exact: true })
     .click();
-  const storyboardDialog = page.getByRole("dialog", { name: "Export video" });
-  await storyboardDialog.getByLabel("Camera source").waitFor();
+  const secondDialog = page.getByRole("dialog", { name: "Export video" });
+  await secondDialog.getByText("00:01.0").waitFor();
   assert.equal(
-    await storyboardDialog.getByLabel("Camera source").inputValue(),
-    "storyboard",
+    await secondDialog.getByRole("option", { name: "Storyboard" }).count(),
+    0,
   );
-  await storyboardDialog.getByText("00:00.5").waitFor();
-  // Storyboard exports concatenate the shot list: the rendered video is
-  // shorter than the document and must still publish.
-  await storyboardDialog
+  await secondDialog.getByLabel("Frame rate").selectOption("25");
+  await secondDialog
     .getByRole("button", { name: "Export", exact: true })
     .click();
   await page
@@ -322,7 +323,7 @@ try {
       snapshot.canvasItems.filter(
         (item) => item.kind === "video" && item.binding.role === "material",
       ).length === 2,
-    "the storyboard export publishes a second output node",
+    "the second export publishes another output node",
   );
 
   // Captures made after a render must still publish: the drawer always
@@ -473,8 +474,7 @@ console.log(
       "a drawer deletion removes only the selected pin",
       "the export dialog offers per-camera sources and a linked duration",
       "the export dialog renders at the chosen frame rate",
-      "a shot makes the storyboard the default source with shot-list duration",
-      "the shortened storyboard export still publishes a second output node",
+      "a second export from the same session renders and publishes again",
       "captures made after a render still publish through a fresh prepare",
       "preview MP4 publishes an output node with a real video asset",
       "timeline clip references the published assetId",

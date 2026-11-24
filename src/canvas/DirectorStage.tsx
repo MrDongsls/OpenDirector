@@ -29,6 +29,7 @@ import {
   probeStageAsset,
   sampleStage,
   sampleStageCamera,
+  sampleStageCameraUp,
   editStageObjectAt,
   editStageObjectPlacement,
   editStageCameraAt,
@@ -56,6 +57,7 @@ import type {
 import {
   createDirectorStageViewState,
   directorStageViewReducer,
+  LAYOUT_LIMITS,
 } from "./directorStageViewState";
 import type {
   DirectorStageLeftTab,
@@ -108,11 +110,13 @@ import {
   stageTimeToFrame,
   snapStageTimelineTime,
   addStageTimelineKeyframeAt,
+  removeStageTimelineKeyframe,
   type StageTimelineChannel,
   type StageTimelineTrack,
   setStageTimelineIntervalTransition,
   type StageTimelineIntervalTarget,
   type StageTimelineKeyframeAddTarget,
+  type StageTimelineKeyframeTarget,
 } from "./stageTimeline.ts";
 
 export interface DirectorStageProps {
@@ -1106,6 +1110,7 @@ function StageDragNumber({
   onPreview?: (value: number) => void;
   onCommit: (value: number) => void;
 }) {
+  const { t } = useI18n();
   const [draft, setDraft] = useState(value);
   const draftRef = useRef(value);
   const dragRef = useRef<{
@@ -1214,7 +1219,7 @@ function StageDragNumber({
       draggable={false}
       role="slider"
       tabIndex={0}
-      aria-label={ariaLabel + " slider"}
+      aria-label={t("editors.stage.ui.sliderAria", { name: ariaLabel })}
       aria-valuenow={draft}
       aria-valuemin={min}
       aria-valuemax={max}
@@ -1291,7 +1296,10 @@ function VectorFields({
             <StageDragNumber
               key={axis}
               label={axis.toUpperCase()}
-              value={Math.min(rangeMax, Math.max(rangeMin, display(axis)))}
+              // Show the persisted value even when it sits outside the
+              // input range: pre-clamping here displays a value the object
+              // does not hold and the first drag would commit the clamp.
+              value={display(axis)}
               ariaLabel={label + " " + axis.toUpperCase()}
               step={stageNumberStep}
               formatValue={formatStageNumber}
@@ -1763,6 +1771,44 @@ export function DirectorStage({
     };
     edit((current) => addStageTimelineKeyframeAt(current, target, timeRef.current));
   };
+  const removeTimelineKeyframe = (
+    track: StageTimelineTrack,
+    pointId: string,
+  ): void => {
+    if (!track.sourceId || !track.channel) return;
+    let target: StageTimelineKeyframeTarget | undefined;
+    if (track.kind === "camera-channel") {
+      if (
+        track.channel !== "position" &&
+        track.channel !== "target" &&
+        track.channel !== "up" &&
+        track.channel !== "focalLength"
+      )
+        return;
+      target = {
+        kind: "camera",
+        sourceId: track.sourceId,
+        channel: track.channel,
+        pointId,
+      };
+    } else if (
+      track.kind === "object-channel" &&
+      track.channel !== "motion" &&
+      (track.channel === "position" ||
+        track.channel === "rotation" ||
+        track.channel === "scale")
+    ) {
+      target = {
+        kind: "object",
+        sourceId: track.sourceId,
+        channel: track.channel,
+        pointId,
+      };
+    }
+    if (!target) return;
+    edit((current) => removeStageTimelineKeyframe(current, target));
+    setSelectedTimelinePoint(null);
+  };
   const selectedIntervalTrack = selectedTimelineInterval
     ? timeline.tracks.find((track) => track.id === selectedTimelineInterval.trackId)
     : undefined;
@@ -2051,16 +2097,28 @@ export function DirectorStage({
     }));
     setSelectedCamera(id);
   };
-  const removeCamera = () =>
-    edit((current) => {
-      if (current.cameras.length === 1)
-        throw new Error(t("editors.stage.ui.keepCamera"));
-      const id = current.activeCameraId;
-      if (current.shots.some((shot) => shot.cameraId === id))
-        throw new Error(t("editors.stage.ui.cameraInUse"));
-      const cameras = current.cameras.filter((camera) => camera.id !== id);
-      return { ...current, cameras, activeCameraId: cameras[0]!.id };
-    });
+  const removeCamera = () => {
+    // The inspector presents the selected camera, so the delete action must
+    // target it — not the active camera — and re-point selection afterwards.
+    const current = stageRef.current;
+    if (current.cameras.length === 1) {
+      setError(t("editors.stage.ui.keepCamera"));
+      return;
+    }
+    const id = selectedCameraId ?? current.activeCameraId;
+    if (current.shots.some((shot) => shot.cameraId === id)) {
+      setError(t("editors.stage.ui.cameraInUse"));
+      return;
+    }
+    const remaining = current.cameras.filter((camera) => camera.id !== id);
+    edit((doc) => ({
+      ...doc,
+      cameras: doc.cameras.filter((camera) => camera.id !== id),
+      activeCameraId:
+        doc.activeCameraId === id ? remaining[0]!.id : doc.activeCameraId,
+    }));
+    setSelectedCamera(remaining[0]!.id);
+  };
   const gestureEdit = useRef(edit);
   gestureEdit.current = edit;
   const shortcut = useRef(navigate);
@@ -2544,6 +2602,9 @@ export function DirectorStage({
       )
         return;
       const key = event.key.toLowerCase();
+      // Modifier chords stay with the browser/OS (Ctrl+S must save, not
+      // strafe); only bare stride keys drive the camera.
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
       if (strideKeys.has(key)) {
         movementKeys.add(key);
         event.preventDefault();
@@ -2564,12 +2625,28 @@ export function DirectorStage({
     let frame = 0;
     const poseCameraFor = (cameraId?: string, aspect?: number) => {
       const size = stageOutputSize(stageRef.current.aspectRatio);
-      const pose = cameraId
-        ? sampleStageCamera(stageRef.current, cameraId, timeRef.current, t)
+      const liveCameraId =
+        cameraId && stageRef.current.cameras.some((c) => c.id === cameraId)
+          ? cameraId
+          : undefined;
+      const pose = liveCameraId
+        ? sampleStageCamera(stageRef.current, liveCameraId, timeRef.current, t)
         : sampleStage(stageRef.current, timeRef.current).camera;
       pipCamera.aspect = aspect ?? size.width / size.height;
       pipCamera.fov = liveFovRef.current ?? pose.fov;
       pipCamera.position.set(pose.position.x, pose.position.y, pose.position.z);
+      // The authored up channel is the camera's editable orientation input;
+      // apply it before lookAt so roll composes on the authored frame.
+      if (liveCameraId) {
+        const up = sampleStageCameraUp(
+          stageRef.current,
+          liveCameraId,
+          timeRef.current,
+        );
+        pipCamera.up.set(up.x, up.y, up.z);
+      } else {
+        pipCamera.up.set(0, 1, 0);
+      }
       applyRoll(pipCamera, pose);
       pipCamera.updateProjectionMatrix();
       pipCamera.updateMatrixWorld(true);
@@ -2590,20 +2667,25 @@ export function DirectorStage({
         // the pitch component keeps it horizontal while preserving the view
         // direction's yaw; Q/E remains the dedicated global Y movement.
         forward.y = 0;
+        // A straight-down/up view leaves no horizontal component; fall back
+        // to the world axes so movement never silently no-ops.
+        if (forward.lengthSq() < 1e-6) forward.set(0, 0, -1);
         forward.normalize();
         const right = new THREE.Vector3()
           .crossVectors(forward, camera.up)
           .normalize();
-        if (movementKeys.has("w"))
-          camera.position.addScaledVector(forward, planarSpeed);
+        const stride = new THREE.Vector3();
+        if (movementKeys.has("w")) stride.addScaledVector(forward, planarSpeed);
         if (movementKeys.has("s"))
-          camera.position.addScaledVector(forward, -planarSpeed);
-        if (movementKeys.has("a"))
-          camera.position.addScaledVector(right, -planarSpeed);
-        if (movementKeys.has("d"))
-          camera.position.addScaledVector(right, planarSpeed);
-        if (movementKeys.has("e")) camera.position.y += speed;
-        if (movementKeys.has("q")) camera.position.y -= speed;
+          stride.addScaledVector(forward, -planarSpeed);
+        if (movementKeys.has("a")) stride.addScaledVector(right, -planarSpeed);
+        if (movementKeys.has("d")) stride.addScaledVector(right, planarSpeed);
+        if (movementKeys.has("e")) stride.y += speed;
+        if (movementKeys.has("q")) stride.y -= speed;
+        // Carry the orbit pivot with the eye: the readout and the next orbit
+        // gesture then track where the eye actually looks after the move.
+        camera.position.add(stride);
+        controls.target.add(stride);
       }
       // Viewport-local flags apply every frame: the document keeps its own
       // grid default, helpers never reach captures, and DOM labels follow
@@ -2663,9 +2745,9 @@ export function DirectorStage({
         renderer.setViewport(splitWidth, 0, width - splitWidth, height);
         renderer.setScissor(splitWidth, 0, width - splitWidth, height);
         setStageGroundReveal(ground, false);
-        const splitCamera = viewfinderRef.current
-          ? camera
-          : poseCameraFor(cameraId ?? undefined, paneAspect);
+        // The right pane always shows the chosen rig (or the storyboard
+        // sample); duplicating the orbit camera there would waste the pane.
+        const splitCamera = poseCameraFor(cameraId ?? undefined, paneAspect);
         updateStageInfiniteGrid(grid, splitCamera);
         renderer.render(scene, splitCamera);
         renderer.setScissorTest(false);
@@ -3177,30 +3259,42 @@ export function DirectorStage({
       (thumbnailObject.thumbnailSource
         ? undefined
         : renderStageObjectThumbnailNow(thumbnailObject));
-    edit((current) => ({
-      ...current,
-      objects: [
-        ...current.objects,
-        {
-          ...thumbnailObject,
-          name: `${templateName} ${current.objects.length + 1}`,
-          position: at
-            ? { x: at.x, y: 0, z: at.z }
-            : { x: current.objects.length * 1.3, y: 0, z: 0 },
-          rotation: { x: 0, y: 0, z: 0 },
-          scale: { x: 1, y: 1, z: 1 },
-          visible: true,
-          locked: false,
-          opacity: 1,
-          keyframes: [],
-          motionClips: [],
-          ...(thumbnailCapture ? { thumbnailCapture } : {}),
-        },
-      ],
-    }));
-    if (!thumbnailCapture)
+    let placedName = thumbnailObject.name;
+    edit((current) => {
+      placedName = `${templateName} ${current.objects.length + 1}`;
+      return {
+        ...current,
+        objects: [
+          ...current.objects,
+          {
+            ...thumbnailObject,
+            name: placedName,
+            position: at
+              ? { x: at.x, y: 0, z: at.z }
+              : { x: current.objects.length * 1.3, y: 0, z: 0 },
+            rotation: { x: 0, y: 0, z: 0 },
+            scale: { x: 1, y: 1, z: 1 },
+            visible: true,
+            locked: false,
+            opacity: 1,
+            keyframes: [],
+            motionClips: [],
+            ...(thumbnailCapture ? { thumbnailCapture } : {}),
+          },
+        ],
+      };
+    });
+    // A projected template deliberately carries no capture (its preview
+    // resolves from the registered asset); only a real thumbnail miss
+    // deserves the failure notice.
+    if (
+      !thumbnailCapture &&
+      !thumbnailObject.thumbnailCapture &&
+      !thumbnailObject.thumbnailSource &&
+      !thumbnailObject.thumbnailAsset
+    )
       setAssetNotice(
-        t("editors.stage.ui.thumbnailFailed", { name: thumbnailObject.name }),
+        t("editors.stage.ui.thumbnailFailed", { name: placedName }),
       );
     setSelected(id);
   }
@@ -3273,7 +3367,7 @@ export function DirectorStage({
     const copy: StageObject = {
       ...source,
       id: crypto.randomUUID(),
-      name: `${source.name} 2`,
+      name: t("editors.stage.ui.duplicateSuffix", { name: source.name }),
       position: { ...source.position, x: source.position.x + 1.3 },
       keyframes: [],
     };
@@ -3282,6 +3376,15 @@ export function DirectorStage({
   };
   const removeObject = () => {
     if (!selected) return;
+    // The backend refuses to remove locked stage objects; refusing here
+    // keeps the local draft and the persisted document in step.
+    const source = stageRef.current.objects.find(
+      (item) => item.id === selected,
+    );
+    if (source?.locked) {
+      setError(t("editors.stage.ui.objectLocked"));
+      return;
+    }
     edit((current) => ({
       ...current,
       objects: current.objects.filter((item) => item.id !== selected),
@@ -4030,8 +4133,14 @@ export function DirectorStage({
         style={
           {
             "--stage-aspect": String(outputSize.width / outputSize.height),
-            "--stage-left-width": `${stageLayout.leftWidth}px`,
-            "--stage-right-width": `${stageLayout.rightWidth}px`,
+            // Inline width vars only after the user resizes; the stylesheet
+            // defaults and the compact media query must stay reachable.
+            ...(stageLayout.leftWidth !== LAYOUT_LIMITS.left.fallback
+              ? { "--stage-left-width": `${stageLayout.leftWidth}px` }
+              : {}),
+            ...(stageLayout.rightWidth !== LAYOUT_LIMITS.right.fallback
+              ? { "--stage-right-width": `${stageLayout.rightWidth}px` }
+              : {}),
             "--stage-bottom-height": `${stageLayout.timelineHeight}px`,
           } as React.CSSProperties
         }
@@ -4227,7 +4336,10 @@ export function DirectorStage({
           <button onClick={duplicateObject}>
             {t("editors.stage.ui.duplicateObject")}
           </button>
-          <button onClick={removeObject}>
+          <button
+            disabled={stage.objects.find((item) => item.id === selected)?.locked}
+            onClick={removeObject}
+          >
             {t("editors.stage.ui.deleteObject")}
           </button>
         </div>
@@ -4409,6 +4521,19 @@ export function DirectorStage({
             </button>
           </footer>
         </section>
+      )}
+      {renderProgress !== null && (
+        <div className="cw-render-status" role="status">
+          <progress value={renderProgress} max={1} />
+          <span>
+            {t("editors.stage.ui.renderProgress", {
+              percent: Math.round(renderProgress * 100),
+            })}
+          </span>
+          <button onClick={() => exporting.current?.abort()}>
+            {t("editors.stage.ui.cancelRender")}
+          </button>
+        </div>
       )}
       <fieldset className="cw-stage-panels" disabled={renderProgress !== null}>
         <header className="cw-stage-topbar">
@@ -4611,19 +4736,6 @@ export function DirectorStage({
           <p className="cw-stage-error" role="alert">
             {commit.error || error}
           </p>
-        )}
-        {renderProgress !== null && (
-          <div className="cw-render-status" role="status">
-            <progress value={renderProgress} max={1} />
-            <span>
-              {t("editors.stage.ui.renderProgress", {
-                percent: Math.round(renderProgress * 100),
-              })}
-            </span>
-            <button onClick={() => exporting.current?.abort()}>
-              {t("editors.stage.ui.cancelRender")}
-            </button>
-          </div>
         )}
         {rendered && (
           <div className="cw-render-status" role="status">
@@ -4966,7 +5078,13 @@ export function DirectorStage({
                         value={light.intensity}
                         onChange={(event) => {
                           const value = Number(event.target.value);
-                          if (Number.isFinite(value) && value >= 0)
+                          // Same bound as the environment inspector's light
+                          // rows; HTML max alone does not stop typed input.
+                          if (
+                            Number.isFinite(value) &&
+                            value >= 0 &&
+                            value <= 10
+                          )
                             updateLight({ intensity: value });
                         }}
                       />
@@ -5292,12 +5410,57 @@ export function DirectorStage({
                     onDragStart={beginValueDrag}
                     onDragCancel={cancelValueDrag}
                   />
-                  <button onClick={removeObject}>
+                  <button disabled={object.locked} onClick={removeObject}>
                     {t("editors.stage.ui.deleteObject")}
                   </button>
                   </InspectorSection>
                 </section>
               )}
+              <section className="cw-stage-inspector-section">
+              <InspectorSection title={t("editors.stage.ui.outputSection")}>
+              <label className="cw-domain-field">
+                {t("editors.stage.ui.outputAspect")}
+                <select
+                  aria-label={t("editors.stage.ui.outputAspectAria")}
+                  value={stage.aspectRatio}
+                  onChange={(event) =>
+                    edit((current) => ({
+                      ...current,
+                      aspectRatio: event.target
+                        .value as LocalStageDocument["aspectRatio"],
+                    }))
+                  }
+                >
+                  {STAGE_RATIOS.map((ratio) => (
+                    <option key={ratio} value={ratio}>
+                      {ratio}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="cw-domain-field">
+                {t("editors.stage.ui.source")}
+                <select
+                  aria-label={t("editors.stage.ui.sourceAria")}
+                  value={stage.cameraSource}
+                  onChange={(event) =>
+                    edit((current) => ({
+                      ...current,
+                      cameraSource: event.target
+                        .value as LocalStageDocument["cameraSource"],
+                    }))
+                  }
+                >
+                  <option value="camera">
+                    {t("editors.stage.ui.currentCamera")}
+                  </option>
+                  <option value="storyboard">
+                    {t("editors.stage.ui.storyboardCut")}
+                  </option>
+                </select>
+              </label>
+              </InspectorSection>
+              </section>
               {selectedCamera && cameraValue && (
               <section className="cw-stage-inspector-section">
               <InspectorSection
@@ -5358,47 +5521,6 @@ export function DirectorStage({
                   {t("editors.stage.ui.deleteCamera")}
                 </button>
               </div>
-              <label className="cw-domain-field">
-                {t("editors.stage.ui.outputAspect")}
-                <select
-                  aria-label={t("editors.stage.ui.outputAspectAria")}
-                  value={stage.aspectRatio}
-                  onChange={(event) =>
-                    edit((current) => ({
-                      ...current,
-                      aspectRatio: event.target
-                        .value as LocalStageDocument["aspectRatio"],
-                    }))
-                  }
-                >
-                  {STAGE_RATIOS.map((ratio) => (
-                    <option key={ratio} value={ratio}>
-                      {ratio}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="cw-domain-field">
-                {t("editors.stage.ui.source")}
-                <select
-                  aria-label={t("editors.stage.ui.sourceAria")}
-                  value={stage.cameraSource}
-                  onChange={(event) =>
-                    edit((current) => ({
-                      ...current,
-                      cameraSource: event.target
-                        .value as LocalStageDocument["cameraSource"],
-                    }))
-                  }
-                >
-                  <option value="camera">
-                    {t("editors.stage.ui.currentCamera")}
-                  </option>
-                  <option value="storyboard">
-                    {t("editors.stage.ui.storyboardCut")}
-                  </option>
-                </select>
-              </label>
               <VectorFields
                 label={t("editors.stage.ui.cameraShort")}
                 value={cameraValue.position}
@@ -5820,9 +5942,9 @@ export function DirectorStage({
                           </button>
                         ))}
                         {track.points.map((point) => (
+                          <Fragment key={point.id}>
                           <button
                             className={`cw-stage-track-point is-${point.kind}`}
-                            key={point.id}
                             type="button"
                             style={{ left: `${(point.time / timelineDuration) * 100}%` }}
                             aria-label={t("editors.stage.ui.timelinePointAria", {
@@ -5837,6 +5959,24 @@ export function DirectorStage({
                               setPlayhead(point.time);
                             }}
                           />
+                          {selectedTimelinePoint?.trackId === track.id && selectedTimelinePoint?.pointId === point.id && (
+                            <button
+                              className="cw-stage-track-point-delete"
+                              type="button"
+                              style={{ left: `calc(${(point.time / timelineDuration) * 100}% + 9px)` }}
+                              aria-label={t("editors.stage.ui.deleteTrackKeyframe", {
+                                label: timelineTrackLabel(track),
+                                time: point.time.toFixed(2),
+                              })}
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                removeTimelineKeyframe(track, point.id);
+                              }}
+                            >
+                              ×
+                            </button>
+                          )}
+                          </Fragment>
                         ))}
                       </div>
                     </div>
