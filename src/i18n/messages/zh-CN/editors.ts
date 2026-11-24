@@ -429,6 +429,7 @@ export const editors = {
   "editors.stage.ui.unsavedChip": "未保存",
   "editors.stage.ui.background": "背景颜色",
   "editors.stage.ui.environmentPreset": "环境预设",
+  "editors.stage.ui.environmentPreset.custom": "自定义",
   "editors.stage.ui.environmentPreset.studio": "摄影棚",
   "editors.stage.ui.environmentPreset.warm-sunset": "暖色夕阳",
   "editors.stage.ui.environmentPreset.moonlit": "月夜",

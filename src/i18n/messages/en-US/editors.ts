@@ -473,6 +473,7 @@ export const editors = {
   "editors.stage.ui.unsavedChip": "Unsaved",
   "editors.stage.ui.background": "Background color",
   "editors.stage.ui.environmentPreset": "Environment preset",
+  "editors.stage.ui.environmentPreset.custom": "Custom",
   "editors.stage.ui.environmentPreset.studio": "Studio",
   "editors.stage.ui.environmentPreset.warm-sunset": "Warm sunset",
   "editors.stage.ui.environmentPreset.moonlit": "Moonlit",

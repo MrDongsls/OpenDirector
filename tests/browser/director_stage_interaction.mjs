@@ -213,6 +213,49 @@ try {
     1,
     "empty viewport selection exposes environment properties",
   );
+  const environmentPreset = environmentInspector.getByLabel(
+    "Environment preset",
+    { exact: true },
+  );
+  await environmentPreset.selectOption("studio");
+  assert.equal(
+    await environmentInspector
+      .getByLabel("Background color", { exact: true })
+      .inputValue(),
+    "#0d0d0d",
+    "environment inspector exposes the current background color",
+  );
+  await environmentInspector
+    .getByLabel("Ground color", { exact: true })
+    .fill("#405060");
+  assert.equal(
+    await environmentPreset.inputValue(),
+    "custom",
+    "manual environment edits are labeled as custom rather than a stale preset",
+  );
+  await environmentInspector
+    .getByLabel("Show ground", { exact: true })
+    .uncheck();
+  await environmentInspector
+    .getByLabel("Key light intensity", { exact: true })
+    .fill("4.2");
+  await environmentInspector
+    .getByLabel("Show ground grid", { exact: true })
+    .uncheck();
+  assert.equal(
+    await environmentInspector
+      .getByLabel("Show ground", { exact: true })
+      .isChecked(),
+    false,
+    "the no-selection inspector updates the persisted ground visibility",
+  );
+  assert.equal(
+    await environmentInspector
+      .getByLabel("Key light intensity", { exact: true })
+      .inputValue(),
+    "4.2",
+    "the no-selection inspector updates stage lights",
+  );
   await tree.getByRole("group").filter({ hasText: "Characters (2)" }).waitFor();
   await tree
     .getByRole("treeitem", { name: "Person 2", exact: false })

@@ -892,6 +892,159 @@ function InspectorSection({
   );
 }
 
+type StageEdit = (operation: (current: LocalStageDocument) => LocalStageDocument) => void;
+type StageEnvironmentSelectValue = (typeof STAGE_ENVIRONMENT_PRESETS)[number]["preset"] | "custom";
+
+function currentEnvironmentPreset(stage: LocalStageDocument): StageEnvironmentSelectValue {
+  if (stage.environment.backgroundAsset) return "custom";
+  const preset = STAGE_ENVIRONMENT_PRESETS.find((candidate) =>
+    stage.background === candidate.background &&
+    stage.environment.groundColor === candidate.groundColor &&
+    stage.environment.groundVisible === candidate.groundVisible &&
+    stage.environment.exposure === candidate.exposure &&
+    stage.lights.every((light) => {
+      const expected = candidate.lights[light.id];
+      return light.color === expected.color &&
+        light.intensity === expected.intensity &&
+        light.castShadow === expected.castShadow &&
+        light.position.x === expected.position.x &&
+        light.position.y === expected.position.y &&
+        light.position.z === expected.position.z;
+    }),
+  );
+  return preset?.preset ?? "custom";
+}
+
+function StageEnvironmentControls({
+  stage,
+  backgroundAssets,
+  includeBackgroundAsset = false,
+  onApplyPreset,
+  onEdit,
+}: {
+  stage: LocalStageDocument;
+  backgroundAssets?: readonly Asset[];
+  includeBackgroundAsset?: boolean;
+  onApplyPreset: (preset: (typeof STAGE_ENVIRONMENT_PRESETS)[number]["preset"]) => void;
+  onEdit: StageEdit;
+}) {
+  const { t } = useI18n();
+  const activePreset = currentEnvironmentPreset(stage);
+  const editEnvironment = (patch: Partial<LocalStageDocument["environment"]>) =>
+    onEdit((current) => ({
+      ...current,
+      environment: { ...current.environment, ...patch },
+    }));
+  return (
+    <>
+      <label className="cw-domain-field">
+        {t("editors.stage.ui.environmentPreset")}
+        <select aria-label={t("editors.stage.ui.environmentPreset")} value={activePreset}
+          onChange={(event) => {
+            const preset = STAGE_ENVIRONMENT_PRESETS.find((candidate) => candidate.preset === event.target.value);
+            if (preset) onApplyPreset(preset.preset);
+          }}>
+          <option value="custom" disabled>{t("editors.stage.ui.environmentPreset.custom")}</option>
+          {STAGE_ENVIRONMENT_PRESETS.map((preset) => (
+            <option key={preset.preset} value={preset.preset}>
+              {t(`editors.stage.ui.environmentPreset.${preset.preset}` as never)}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label className="cw-domain-field">
+        {t("editors.stage.ui.background")}
+        <input aria-label={t("editors.stage.ui.background")} type="color" value={stage.background}
+          onChange={(event) => onEdit((current) => ({ ...current, background: event.target.value }))} />
+      </label>
+      {includeBackgroundAsset && (
+        <label className="cw-domain-field">
+          {t("editors.stage.ui.backgroundAsset")}
+          <select aria-label={t("editors.stage.ui.backgroundAsset")}
+            value={stage.environment.backgroundAsset?.assetId ?? ""}
+            onChange={(event) => {
+              const selected = backgroundAssets?.find((asset) => asset.id === event.target.value);
+              editEnvironment({ backgroundAsset: selected ? assetReference(selected) : null });
+            }}>
+            <option value="">{t("editors.stage.ui.backgroundAssetFallback")}</option>
+            {(backgroundAssets ?? []).map((asset) => <option key={asset.id} value={asset.id}>{asset.name}</option>)}
+          </select>
+        </label>
+      )}
+      <label className="cw-domain-field">
+        {t("editors.stage.ui.groundColor")}
+        <input aria-label={t("editors.stage.ui.groundColor")} type="color" value={stage.environment.groundColor}
+          onChange={(event) => editEnvironment({ groundColor: event.target.value })} />
+      </label>
+      <label className="cw-domain-checkbox">
+        <input aria-label={t("editors.stage.ui.groundVisible")} type="checkbox" checked={stage.environment.groundVisible}
+          onChange={(event) => editEnvironment({ groundVisible: event.target.checked })} />
+        {t("editors.stage.ui.groundVisible")}
+      </label>
+      <label className="cw-domain-field">
+        {t("editors.stage.ui.exposure")}
+        <input aria-label={t("editors.stage.ui.exposure")} type="number" min="0" max="4" step="0.1" value={stage.environment.exposure}
+          onChange={(event) => {
+            const value = Number(event.target.value);
+            if (Number.isFinite(value) && value >= 0 && value <= 4) editEnvironment({ exposure: value });
+          }} />
+      </label>
+      <h4>{t("editors.stage.ui.lights")}</h4>
+      {stage.lights.map((light) => {
+        const roleLabel = t(`editors.stage.ui.light.${light.id}` as never);
+        const updateLight = (patch: Partial<typeof light>) => onEdit((current) => ({
+          ...current,
+          lights: current.lights.map((candidate) => candidate.id === light.id ? { ...candidate, ...patch } : candidate),
+        }));
+        const updateLightPosition = (axis: keyof Vector3Value, value: number) =>
+          updateLight({ position: { ...light.position, [axis]: value } });
+        return (
+          <fieldset className="cw-domain-field" key={light.id}>
+            <legend>{roleLabel}</legend>
+            <label>
+              {t("editors.stage.ui.lightColor", { role: roleLabel })}
+              <input aria-label={t("editors.stage.ui.lightColor", { role: roleLabel })} type="color" value={light.color}
+                onChange={(event) => updateLight({ color: event.target.value })} />
+            </label>
+            <label>
+              {t("editors.stage.ui.lightIntensity", { role: roleLabel })}
+              <input aria-label={t("editors.stage.ui.lightIntensity", { role: roleLabel })} type="number" min="0" max="10" step="0.1" value={light.intensity}
+                onChange={(event) => {
+                  const value = Number(event.target.value);
+                  if (Number.isFinite(value) && value >= 0 && value <= 10) updateLight({ intensity: value });
+                }} />
+            </label>
+            <span>{t("editors.stage.ui.lightPosition", { role: roleLabel })}</span>
+            <div>
+              {(["x", "y", "z"] as const).map((axis) => (
+                <label key={axis}>
+                  {axis.toUpperCase()}
+                  <input aria-label={t("editors.stage.ui.lightPositionAxis", { role: roleLabel, axis: axis.toUpperCase() })}
+                    type="number" step="0.1" value={light.position[axis]} onChange={(event) => {
+                      const value = Number(event.target.value);
+                      if (Number.isFinite(value)) updateLightPosition(axis, value);
+                    }} />
+                </label>
+              ))}
+            </div>
+            <label className="cw-domain-checkbox">
+              <input aria-label={t("editors.stage.ui.lightCastShadow", { role: roleLabel })} type="checkbox"
+                checked={light.castShadow} disabled={light.id === "hemisphere"}
+                onChange={(event) => updateLight({ castShadow: event.target.checked })} />
+              {t("editors.stage.ui.lightCastShadow", { role: roleLabel })}
+            </label>
+          </fieldset>
+        );
+      })}
+      <label className="cw-domain-checkbox">
+        <input aria-label={t("editors.stage.ui.grid")} type="checkbox" checked={stage.grid}
+          onChange={(event) => onEdit((current) => ({ ...current, grid: event.target.checked }))} />
+        {t("editors.stage.ui.grid")}
+      </label>
+    </>
+  );
+}
+
 function StageDragNumber({
   label,
   value,
@@ -4617,9 +4770,17 @@ export function DirectorStage({
                 {t("editors.stage.ui.environmentPreset")}
                 <select
                   aria-label={t("editors.stage.ui.environmentPreset")}
-                  value={stage.environment.preset}
-                  onChange={(event) => applyEnvironmentPreset(event.target.value as (typeof STAGE_ENVIRONMENT_PRESETS)[number]["preset"])}
+                  value={currentEnvironmentPreset(stage)}
+                  onChange={(event) => {
+                    const preset = STAGE_ENVIRONMENT_PRESETS.find(
+                      (candidate) => candidate.preset === event.target.value,
+                    );
+                    if (preset) applyEnvironmentPreset(preset.preset);
+                  }}
                 >
+                  <option value="custom" disabled>
+                    {t("editors.stage.ui.environmentPreset.custom")}
+                  </option>
                   {STAGE_ENVIRONMENT_PRESETS.map((preset) => (
                     <option key={preset.preset} value={preset.preset}>
                       {t(`editors.stage.ui.environmentPreset.${preset.preset}` as never)}
@@ -4764,6 +4925,7 @@ export function DirectorStage({
                         })}
                         type="number"
                         min="0"
+                        max="10"
                         step="0.1"
                         value={light.intensity}
                         onChange={(event) => {
@@ -5274,30 +5436,11 @@ export function DirectorStage({
                   className="cw-stage-inspector-section"
                   data-testid="director-stage-environment-inspector"
                 >
-                  <InspectorSection
-                    title={t("editors.stage.ui.environmentPreset")}
-                  >
-                    <label className="cw-domain-field">
-                      {t("editors.stage.ui.environmentPreset")}
-                      <select
-                        aria-label={t("editors.stage.ui.environmentPreset")}
-                        value={stage.environment.preset}
-                        onChange={(event) =>
-                          applyEnvironmentPreset(
-                            event.target.value as (typeof STAGE_ENVIRONMENT_PRESETS)[number]["preset"],
-                          )
-                        }
-                      >
-                        {STAGE_ENVIRONMENT_PRESETS.map((preset) => (
-                          <option key={preset.preset} value={preset.preset}>
-                            {t(
-                              `editors.stage.ui.environmentPreset.${preset.preset}` as never,
-                            )}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                  </InspectorSection>
+                  <StageEnvironmentControls
+                    stage={stage}
+                    onApplyPreset={applyEnvironmentPreset}
+                    onEdit={edit}
+                  />
                 </section>
               )}
             </div>
