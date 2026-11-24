@@ -196,7 +196,34 @@ try {
     .getByRole("button", { name: "Apply edits", exact: true })
     .waitFor();
   const tree = page.locator(".cw-stage-tree");
+  const environmentInspector = page.getByTestId(
+    "director-stage-environment-inspector",
+  );
+  const environmentScene = await sceneBox();
+  await page.mouse.click(
+    environmentScene.x + environmentScene.width * 0.5,
+    environmentScene.y + environmentScene.height * 0.15,
+  );
+  await environmentInspector.waitFor();
+  await page
+    .getByLabel("Environment preset", { exact: true })
+    .waitFor();
+  assert.equal(
+    await environmentInspector.getByRole("combobox").count(),
+    1,
+    "empty viewport selection exposes environment properties",
+  );
   await tree.getByRole("group").filter({ hasText: "Characters (2)" }).waitFor();
+  await tree
+    .getByRole("treeitem", { name: "Person 2", exact: false })
+    .getByRole("button")
+    .first()
+    .click();
+  assert.equal(
+    await environmentInspector.count(),
+    0,
+    "selecting an object restores object properties",
+  );
   await tree
     .getByRole("treeitem", { name: "Person 2", exact: false })
     .getByRole("button", { name: "Focus Person 2", exact: true })
@@ -284,6 +311,8 @@ console.log(
       "preview cards place characters and built-in objects",
       "a viewport click lands the object and opens the first-time help",
       "the scene tree groups subjects and collapses",
+      "empty viewport selection exposes environment properties",
+      "object selection restores object properties",
       "tree focus selects without dirtying the camera",
       "the anchored action bar duplicates and deletes",
       "view settings toggle the indicator and name labels",

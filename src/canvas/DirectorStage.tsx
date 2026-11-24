@@ -85,6 +85,7 @@ import {
   STAGE_ENVIRONMENT_PRESETS,
   type StageEnvironmentDescriptor,
 } from "./stageEnvironment.ts";
+import { updateStageGroundFade } from "./stageGroundFade.ts";
 import { downloadFile, downloadFilename } from "./assets";
 import { assetReference } from "../backend/creationClient.ts";
 import { withMediaDuration } from "./editorMedia";
@@ -256,6 +257,11 @@ function applyStageEnvironment(
   const ground = scene.getObjectByName(STAGE_GROUND_NAME);
   if (ground instanceof THREE.Mesh && ground.material instanceof THREE.MeshStandardMaterial) {
     ground.material.color.set(descriptor.ground.color);
+    updateStageGroundFade(
+      ground.material,
+      descriptor.backgroundColor,
+      descriptor.backgroundAsset === null,
+    );
     ground.visible = groundVisible;
   }
   for (const light of Object.values(descriptor.lights)) {
@@ -2271,15 +2277,23 @@ export function DirectorStage({
     const raycaster = new THREE.Raycaster(),
       pointer = new THREE.Vector2();
     let start: { x: number; y: number; pointerId: number } | null = null;
+    let gizmoPointerDown = false;
     const pointerDown = (event: PointerEvent) => {
+      gizmoPointerDown = false;
       start =
         event.isPrimary && event.button === 0
           ? { x: event.clientX, y: event.clientY, pointerId: event.pointerId }
           : null;
+      if (start)
+        gizmoPointerDown = Boolean(
+          translate.axis || rotate.axis || scale.axis,
+        );
     };
     const pointerUp = (event: PointerEvent) => {
       const down = start;
       start = null;
+      const wasGizmoPointer = gizmoPointerDown;
+      gizmoPointerDown = false;
       if (
         !down ||
         down.pointerId !== event.pointerId ||
@@ -2309,9 +2323,11 @@ export function DirectorStage({
       while (found && !found.userData.objectId)
         found = found.parent ?? undefined;
       if (found) setSelected(found.userData.objectId as string);
+      else if (!wasGizmoPointer) setSelected(null);
     };
     const pointerCancel = () => {
       start = null;
+      gizmoPointerDown = false;
     };
     renderer.domElement.addEventListener("pointercancel", pointerCancel);
     window.addEventListener("blur", pointerCancel);
@@ -5239,6 +5255,37 @@ export function DirectorStage({
               </button>
               </InspectorSection>
               </section>
+              )}
+              {!object && !selectedCamera && (
+                <section
+                  className="cw-stage-inspector-section"
+                  data-testid="director-stage-environment-inspector"
+                >
+                  <InspectorSection
+                    title={t("editors.stage.ui.environmentPreset")}
+                  >
+                    <label className="cw-domain-field">
+                      {t("editors.stage.ui.environmentPreset")}
+                      <select
+                        aria-label={t("editors.stage.ui.environmentPreset")}
+                        value={stage.environment.preset}
+                        onChange={(event) =>
+                          applyEnvironmentPreset(
+                            event.target.value as (typeof STAGE_ENVIRONMENT_PRESETS)[number]["preset"],
+                          )
+                        }
+                      >
+                        {STAGE_ENVIRONMENT_PRESETS.map((preset) => (
+                          <option key={preset.preset} value={preset.preset}>
+                            {t(
+                              `editors.stage.ui.environmentPreset.${preset.preset}` as never,
+                            )}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  </InspectorSection>
+                </section>
               )}
             </div>
           </section>
