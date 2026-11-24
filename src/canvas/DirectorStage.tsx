@@ -89,6 +89,7 @@ import { updateStageGroundFade } from "./stageGroundFade.ts";
 import {
   createStageInfiniteGrid,
   updateStageInfiniteGrid,
+  updateStageInfiniteGridObjects,
   type StageInfiniteGrid,
 } from "./stageInfiniteGrid.ts";
 import { downloadFile, downloadFilename } from "./assets";
@@ -2422,6 +2423,7 @@ export function DirectorStage({
       const environment = projectStageEnvironment(stageRef.current);
       ground.visible = environment.ground.visible && flags.ground;
       grid.visible = stageRef.current.grid && flags.grid;
+      if (grid.visible) updateStageInfiniteGridObjects(grid, root);
       helpers.visible = flags.motionPaths || flags.heightGuides;
       const revealUnderground =
         ground.visible && hasBelowGroundObject(root, objectBounds);
@@ -3175,6 +3177,7 @@ export function DirectorStage({
       }
       for (const { helper, visible } of helpers) helper.visible = visible;
       current.helpers.visible = helpersVisible;
+      updateStageInfiniteGridObjects(current.grid, current.root);
       updateStageInfiniteGrid(current.grid, current.camera);
       current.renderer.render(current.scene, current.camera);
     }

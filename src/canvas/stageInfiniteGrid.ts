@@ -4,11 +4,28 @@ export const STAGE_GRID_MINOR_SPACING = 1;
 export const STAGE_GRID_MAJOR_SPACING = 5;
 export const STAGE_GRID_FADE_START = 24;
 export const STAGE_GRID_FADE_END = 72;
+export const STAGE_GRID_FOCUS_MIN_RADIUS = 8;
+export const STAGE_GRID_FOCUS_MAX_RADIUS = 48;
+export const STAGE_GRID_FOCUS_FEATHER = 20;
 
 const STAGE_GRID_EXTENT = 180;
+const STAGE_GROUND_LEVEL = 0;
+const STAGE_GRID_FOCUS_FALLBACK_DISTANCE = 18;
+const STAGE_GRID_FOCUS_MAX_DISTANCE = 40;
 
 interface StageInfiniteGridState {
   readonly cameraPosition: { value: THREE.Vector3 };
+  readonly focusCenter: { value: THREE.Vector2 };
+  readonly focusRange: { value: THREE.Vector2 };
+  readonly viewProjection: THREE.Matrix4;
+  readonly frustum: THREE.Frustum;
+  readonly objectBounds: THREE.Box3[];
+  objectBoundsCount: number;
+  objectBoundsReady: boolean;
+  readonly focusBounds: THREE.Box3;
+  readonly viewDirection: THREE.Vector3;
+  readonly viewFocus: THREE.Vector3;
+  readonly focusSize: THREE.Vector3;
 }
 
 export type StageInfiniteGrid = THREE.Mesh<
@@ -33,6 +50,8 @@ const fragmentShader = /* glsl */ `
   uniform vec3 stageGridMinorColor;
   uniform vec3 stageGridMajorColor;
   uniform vec3 stageGridAxisColor;
+  uniform vec2 stageGridFocusCenter;
+  uniform vec2 stageGridFocusRange;
   varying vec3 stageGridWorldPosition;
 
   float stageGridLine(vec2 worldCoordinate, float spacing, float width) {
@@ -85,11 +104,21 @@ const fragmentShader = /* glsl */ `
       ${STAGE_GRID_FADE_END.toFixed(1)},
       distanceFromCamera
     );
+    float distanceFromFocus = distance(
+      worldCoordinate,
+      stageGridFocusCenter
+    );
+    float focusFade = 1.0 - smoothstep(
+      stageGridFocusRange.x,
+      stageGridFocusRange.y,
+      distanceFromFocus
+    );
+    float clarityFade = max(focusFade, distanceFade * 0.28);
 
     float minorAlpha = minorLine * 0.24;
     float majorAlpha = majorLine * 0.48;
     float axisAlpha = axisLine * 0.68;
-    float alpha = max(max(minorAlpha, majorAlpha), axisAlpha) * distanceFade;
+    float alpha = max(max(minorAlpha, majorAlpha), axisAlpha) * clarityFade;
     if (alpha < 0.002) discard;
 
     vec3 color = mix(stageGridMinorColor, stageGridMajorColor, majorLine);
@@ -106,6 +135,22 @@ const fragmentShader = /* glsl */ `
 export function createStageInfiniteGrid(): StageInfiniteGrid {
   const state: StageInfiniteGridState = {
     cameraPosition: { value: new THREE.Vector3() },
+    focusCenter: { value: new THREE.Vector2() },
+    focusRange: {
+      value: new THREE.Vector2(
+        STAGE_GRID_FOCUS_MIN_RADIUS,
+        STAGE_GRID_FOCUS_MIN_RADIUS + STAGE_GRID_FOCUS_FEATHER,
+      ),
+    },
+    viewProjection: new THREE.Matrix4(),
+    frustum: new THREE.Frustum(),
+    objectBounds: [],
+    objectBoundsCount: 0,
+    objectBoundsReady: false,
+    focusBounds: new THREE.Box3(),
+    viewDirection: new THREE.Vector3(),
+    viewFocus: new THREE.Vector3(),
+    focusSize: new THREE.Vector3(),
   };
   const material = new THREE.ShaderMaterial({
     uniforms: {
@@ -113,6 +158,8 @@ export function createStageInfiniteGrid(): StageInfiniteGrid {
       stageGridMinorColor: { value: new THREE.Color(0x3a3a3a) },
       stageGridMajorColor: { value: new THREE.Color(0x5a5a5a) },
       stageGridAxisColor: { value: new THREE.Color(0x7a7a7a) },
+      stageGridFocusCenter: state.focusCenter,
+      stageGridFocusRange: state.focusRange,
     },
     vertexShader,
     fragmentShader,
@@ -134,6 +181,26 @@ export function createStageInfiniteGrid(): StageInfiniteGrid {
   return grid;
 }
 
+/** Collects animated object bounds once for all camera passes in this frame. */
+export function updateStageInfiniteGridObjects(
+  grid: StageInfiniteGrid,
+  objects: THREE.Object3D,
+) {
+  const state = gridStates.get(grid);
+  if (!state) throw new Error("Unknown Director Stage infinite grid");
+  let count = 0;
+  for (const child of objects.children) {
+    if (!child.visible) continue;
+    const bounds = state.objectBounds[count] ?? new THREE.Box3();
+    bounds.setFromObject(child);
+    if (bounds.isEmpty()) continue;
+    state.objectBounds[count] = bounds;
+    count += 1;
+  }
+  state.objectBoundsCount = count;
+  state.objectBoundsReady = true;
+}
+
 /** Updates live uniforms and recenters the carrier plane without React work. */
 export function updateStageInfiniteGrid(
   grid: StageInfiniteGrid,
@@ -142,11 +209,65 @@ export function updateStageInfiniteGrid(
   const state = gridStates.get(grid);
   if (!state) throw new Error("Unknown Director Stage infinite grid");
   camera.getWorldPosition(state.cameraPosition.value);
+  state.focusCenter.value.set(
+    state.cameraPosition.value.x,
+    state.cameraPosition.value.z,
+  );
+  state.focusRange.value.set(
+    STAGE_GRID_FOCUS_MIN_RADIUS,
+    STAGE_GRID_FOCUS_MIN_RADIUS + STAGE_GRID_FOCUS_FEATHER,
+  );
+
+  if (state.objectBoundsReady) {
+    camera.updateWorldMatrix(true, false);
+    state.viewProjection.multiplyMatrices(
+      camera.projectionMatrix,
+      camera.matrixWorldInverse,
+    );
+    state.frustum.setFromProjectionMatrix(state.viewProjection);
+    camera.getWorldDirection(state.viewDirection);
+    const groundDistance =
+      Math.abs(state.viewDirection.y) > 0.0001
+        ? -state.cameraPosition.value.y / state.viewDirection.y
+        : STAGE_GRID_FOCUS_FALLBACK_DISTANCE;
+    const focusDistance = THREE.MathUtils.clamp(
+      Number.isFinite(groundDistance) && groundDistance > 0
+        ? groundDistance
+        : STAGE_GRID_FOCUS_FALLBACK_DISTANCE,
+      0,
+      STAGE_GRID_FOCUS_MAX_DISTANCE,
+    );
+    state.viewFocus
+      .copy(state.cameraPosition.value)
+      .addScaledVector(state.viewDirection, focusDistance);
+    state.viewFocus.y = STAGE_GROUND_LEVEL;
+    state.focusBounds.makeEmpty();
+    state.focusBounds.expandByPoint(state.viewFocus);
+    for (let index = 0; index < state.objectBoundsCount; index += 1) {
+      const bounds = state.objectBounds[index]!;
+      if (state.frustum.intersectsBox(bounds)) state.focusBounds.union(bounds);
+    }
+    state.focusBounds.getCenter(state.viewFocus);
+    state.focusBounds.getSize(state.focusSize);
+    state.focusCenter.value.set(state.viewFocus.x, state.viewFocus.z);
+    const focusRadius = THREE.MathUtils.clamp(
+      Math.hypot(state.focusSize.x, state.focusSize.z) * 0.5 + 3,
+      STAGE_GRID_FOCUS_MIN_RADIUS,
+      STAGE_GRID_FOCUS_MAX_RADIUS,
+    );
+    state.focusRange.value.set(
+      focusRadius,
+      focusRadius + STAGE_GRID_FOCUS_FEATHER,
+    );
+  }
+
+  const carrierX =
+    (state.cameraPosition.value.x + state.focusCenter.value.x) * 0.5;
+  const carrierZ =
+    (state.cameraPosition.value.z + state.focusCenter.value.y) * 0.5;
   grid.position.set(
-    Math.round(state.cameraPosition.value.x / STAGE_GRID_MAJOR_SPACING) *
-      STAGE_GRID_MAJOR_SPACING,
+    Math.round(carrierX / STAGE_GRID_MAJOR_SPACING) * STAGE_GRID_MAJOR_SPACING,
     0,
-    Math.round(state.cameraPosition.value.z / STAGE_GRID_MAJOR_SPACING) *
-      STAGE_GRID_MAJOR_SPACING,
+    Math.round(carrierZ / STAGE_GRID_MAJOR_SPACING) * STAGE_GRID_MAJOR_SPACING,
   );
 }
