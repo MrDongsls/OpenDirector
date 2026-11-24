@@ -213,6 +213,20 @@ try {
     1,
     "empty viewport selection exposes environment properties",
   );
+  assert.equal(
+    await environmentInspector
+      .getByRole("slider", { name: "Exposure slider", exact: true })
+      .count(),
+    1,
+    "environment scalar controls use the shared draggable value rows",
+  );
+  assert.equal(
+    await environmentInspector
+      .getByRole("slider", { name: "Key light intensity slider", exact: true })
+      .count(),
+    1,
+    "light scalar controls use the shared draggable value rows",
+  );
   const environmentPreset = environmentInspector.getByLabel(
     "Environment preset",
     { exact: true },

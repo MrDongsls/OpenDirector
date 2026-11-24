@@ -921,17 +921,28 @@ function StageEnvironmentControls({
   includeBackgroundAsset = false,
   onApplyPreset,
   onEdit,
+  onPreview,
+  onValueDragStart,
+  onValueDragCancel,
 }: {
   stage: LocalStageDocument;
   backgroundAssets?: readonly Asset[];
   includeBackgroundAsset?: boolean;
   onApplyPreset: (preset: (typeof STAGE_ENVIRONMENT_PRESETS)[number]["preset"]) => void;
   onEdit: StageEdit;
+  onPreview?: StageEdit;
+  onValueDragStart?: () => void;
+  onValueDragCancel?: () => void;
 }) {
   const { t } = useI18n();
   const activePreset = currentEnvironmentPreset(stage);
   const editEnvironment = (patch: Partial<LocalStageDocument["environment"]>) =>
     onEdit((current) => ({
+      ...current,
+      environment: { ...current.environment, ...patch },
+    }));
+  const previewEnvironment = (patch: Partial<LocalStageDocument["environment"]>) =>
+    (onPreview ?? onEdit)((current) => ({
       ...current,
       environment: { ...current.environment, ...patch },
     }));
@@ -981,23 +992,34 @@ function StageEnvironmentControls({
           onChange={(event) => editEnvironment({ groundVisible: event.target.checked })} />
         {t("editors.stage.ui.groundVisible")}
       </label>
-      <label className="cw-domain-field">
-        {t("editors.stage.ui.exposure")}
-        <input aria-label={t("editors.stage.ui.exposure")} type="number" min="0" max="4" step="0.1" value={stage.environment.exposure}
-          onChange={(event) => {
-            const value = Number(event.target.value);
-            if (Number.isFinite(value) && value >= 0 && value <= 4) editEnvironment({ exposure: value });
-          }} />
-      </label>
+      <StageDragNumber
+        label={t("editors.stage.ui.exposure")}
+        ariaLabel={t("editors.stage.ui.exposure")}
+        value={stage.environment.exposure}
+        min={0}
+        max={4}
+        step={0.1}
+        formatValue={formatStageNumber}
+        onDragStart={onValueDragStart}
+        onDragCancel={onValueDragCancel}
+        onPreview={(exposure) => previewEnvironment({ exposure })}
+        onCommit={(exposure) => editEnvironment({ exposure })}
+      />
       <h4>{t("editors.stage.ui.lights")}</h4>
       {stage.lights.map((light) => {
         const roleLabel = t(`editors.stage.ui.light.${light.id}` as never);
-        const updateLight = (patch: Partial<typeof light>) => onEdit((current) => ({
-          ...current,
-          lights: current.lights.map((candidate) => candidate.id === light.id ? { ...candidate, ...patch } : candidate),
-        }));
-        const updateLightPosition = (axis: keyof Vector3Value, value: number) =>
-          updateLight({ position: { ...light.position, [axis]: value } });
+        const updateLight = (patch: Partial<typeof light>, preview = false) =>
+          (preview ? onPreview ?? onEdit : onEdit)((current) => ({
+            ...current,
+            lights: current.lights.map((candidate) =>
+              candidate.id === light.id ? { ...candidate, ...patch } : candidate,
+            ),
+          }));
+        const updateLightPosition = (
+          axis: keyof Vector3Value,
+          value: number,
+          preview = false,
+        ) => updateLight({ position: { ...light.position, [axis]: value } }, preview);
         return (
           <fieldset className="cw-domain-field" key={light.id}>
             <legend>{roleLabel}</legend>
@@ -1006,25 +1028,39 @@ function StageEnvironmentControls({
               <input aria-label={t("editors.stage.ui.lightColor", { role: roleLabel })} type="color" value={light.color}
                 onChange={(event) => updateLight({ color: event.target.value })} />
             </label>
-            <label>
-              {t("editors.stage.ui.lightIntensity", { role: roleLabel })}
-              <input aria-label={t("editors.stage.ui.lightIntensity", { role: roleLabel })} type="number" min="0" max="10" step="0.1" value={light.intensity}
-                onChange={(event) => {
-                  const value = Number(event.target.value);
-                  if (Number.isFinite(value) && value >= 0 && value <= 10) updateLight({ intensity: value });
-                }} />
-            </label>
+            <StageDragNumber
+              label={t("editors.stage.ui.lightIntensity", { role: roleLabel })}
+              ariaLabel={t("editors.stage.ui.lightIntensity", { role: roleLabel })}
+              value={light.intensity}
+              min={0}
+              max={10}
+              step={0.1}
+              formatValue={formatStageNumber}
+              onDragStart={onValueDragStart}
+              onDragCancel={onValueDragCancel}
+              onPreview={(intensity) => updateLight({ intensity }, true)}
+              onCommit={(intensity) => updateLight({ intensity })}
+            />
             <span>{t("editors.stage.ui.lightPosition", { role: roleLabel })}</span>
-            <div>
+            <div className="cw-stage-vector">
               {(["x", "y", "z"] as const).map((axis) => (
-                <label key={axis}>
-                  {axis.toUpperCase()}
-                  <input aria-label={t("editors.stage.ui.lightPositionAxis", { role: roleLabel, axis: axis.toUpperCase() })}
-                    type="number" step="0.1" value={light.position[axis]} onChange={(event) => {
-                      const value = Number(event.target.value);
-                      if (Number.isFinite(value)) updateLightPosition(axis, value);
-                    }} />
-                </label>
+                <StageDragNumber
+                  key={axis}
+                  label={axis.toUpperCase()}
+                  ariaLabel={t("editors.stage.ui.lightPositionAxis", {
+                    role: roleLabel,
+                    axis: axis.toUpperCase(),
+                  })}
+                  value={light.position[axis]}
+                  min={stagePositionMin}
+                  max={stagePositionMax}
+                  step={stageNumberStep}
+                  formatValue={formatStageNumber}
+                  onDragStart={onValueDragStart}
+                  onDragCancel={onValueDragCancel}
+                  onPreview={(value) => updateLightPosition(axis, value, true)}
+                  onCommit={(value) => updateLightPosition(axis, value)}
+                />
               ))}
             </div>
             <label className="cw-domain-checkbox">
@@ -5439,7 +5475,10 @@ export function DirectorStage({
                   <StageEnvironmentControls
                     stage={stage}
                     onApplyPreset={applyEnvironmentPreset}
-                    onEdit={edit}
+                    onEdit={commitValueEdit}
+                    onPreview={previewValueEdit}
+                    onValueDragStart={beginValueDrag}
+                    onValueDragCancel={cancelValueDrag}
                   />
                 </section>
               )}
