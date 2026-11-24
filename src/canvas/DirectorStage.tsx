@@ -86,6 +86,11 @@ import {
   type StageEnvironmentDescriptor,
 } from "./stageEnvironment.ts";
 import { updateStageGroundFade } from "./stageGroundFade.ts";
+import {
+  createStageInfiniteGrid,
+  updateStageInfiniteGrid,
+  type StageInfiniteGrid,
+} from "./stageInfiniteGrid.ts";
 import { downloadFile, downloadFilename } from "./assets";
 import { assetReference } from "../backend/creationClient.ts";
 import { withMediaDuration } from "./editorMedia";
@@ -197,7 +202,7 @@ interface StageRuntime {
   rotate: TransformControls;
   scale: TransformControls;
   root: THREE.Group;
-  grid: THREE.GridHelper;
+  grid: StageInfiniteGrid;
   /** Viewport-local helper group (motion paths, height guides). */
   helpers: THREE.Group;
   imported: Map<string, ImportedRuntime>;
@@ -2043,7 +2048,7 @@ export function DirectorStage({
     scale.size = 0.5;
     // A never-attached helper renders undefined internals into the export
     // clone; it joins the scene only when first shown.
-    const grid = new THREE.GridHelper(30, 30, 0x5a5a5a, 0x3a3a3a);
+    const grid = createStageInfiniteGrid();
     grid.name = STAGE_GRID_NAME;
     scene.add(grid);
     const ground = new THREE.Mesh(
@@ -2462,16 +2467,16 @@ export function DirectorStage({
         renderer.setViewport(0, 0, splitWidth, height);
         renderer.setScissor(0, 0, splitWidth, height);
         setStageGroundReveal(ground, revealUnderground);
+        updateStageInfiniteGrid(grid, camera);
         renderer.render(scene, camera);
         renderer.setViewport(splitWidth, 0, width - splitWidth, height);
         renderer.setScissor(splitWidth, 0, width - splitWidth, height);
         setStageGroundReveal(ground, false);
-        renderer.render(
-          scene,
-          viewfinderRef.current
-            ? camera
-            : poseCameraFor(cameraId ?? undefined, paneAspect),
-        );
+        const splitCamera = viewfinderRef.current
+          ? camera
+          : poseCameraFor(cameraId ?? undefined, paneAspect);
+        updateStageInfiniteGrid(grid, splitCamera);
+        renderer.render(scene, splitCamera);
         renderer.setScissorTest(false);
         frame = requestAnimationFrame(render);
         return;
@@ -2480,9 +2485,12 @@ export function DirectorStage({
       // pass keeps the orbit view so the working frame is never lost.
       if (viewfinderRef.current) {
         setStageGroundReveal(ground, false);
-        renderer.render(scene, poseCameraFor());
+        const stageCamera = poseCameraFor();
+        updateStageInfiniteGrid(grid, stageCamera);
+        renderer.render(scene, stageCamera);
       } else {
         setStageGroundReveal(ground, revealUnderground);
+        updateStageInfiniteGrid(grid, camera);
         renderer.render(scene, camera);
       }
       if (cameraPreviewRef.current && !viewfinderRef.current) {
@@ -2502,6 +2510,7 @@ export function DirectorStage({
         // The main orbit pass populated the depth buffer. Clear only the
         // preview rectangle so the camera pass can draw its own scene.
         renderer.clearDepth();
+        updateStageInfiniteGrid(grid, previewCamera);
         renderer.render(scene, previewCamera);
         if (pipContext) {
           const sourceX = Math.round(x * pixelRatio);
@@ -3166,6 +3175,7 @@ export function DirectorStage({
       }
       for (const { helper, visible } of helpers) helper.visible = visible;
       current.helpers.visible = helpersVisible;
+      updateStageInfiniteGrid(current.grid, current.camera);
       current.renderer.render(current.scene, current.camera);
     }
   };
