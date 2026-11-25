@@ -938,7 +938,10 @@
   line-height: 1.2;
   color: #cbb9dc;
   background: #221c2e;
-  transition: border-color 120ms ease, color 120ms ease, background 120ms ease;
+  transition:
+    border-color 120ms ease,
+    color 120ms ease,
+    background 120ms ease;
 }
 .cw-stage-console button:hover:not(:disabled) {
   border-color: #6b4fa0;
@@ -1086,12 +1089,27 @@
   --stage-text-muted: #9a9a9a;
   --stage-accent: #ffffff;
   --stage-focus: #8c8c8c;
+  --inspector-control: #1d1d1d;
+  --inspector-control-border: #3a3a3a;
+  --inspector-divider: var(--stage-border);
+  --inspector-focus: #6e6e6e;
+  --inspector-hover: #252525;
+  --inspector-muted: #a5a5a5;
+  --inspector-text: #eeeeee;
+  --inspector-toggle-active: #e5e5e5;
+  --inspector-toggle-thumb: #202020;
   color: var(--stage-text);
   background: #0b0b0b;
   color-scheme: dark;
   font-family:
-    Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI",
-    "PingFang SC", "Microsoft YaHei", sans-serif;
+    Inter,
+    ui-sans-serif,
+    -apple-system,
+    BlinkMacSystemFont,
+    "Segoe UI",
+    "PingFang SC",
+    "Microsoft YaHei",
+    sans-serif;
 }
 .cw-stage-console,
 .cw-stage-console * {
@@ -1284,7 +1302,9 @@
   border-radius: 0;
   background: transparent;
 }
-.cw-stage-console .cw-stage-bottom .cw-stage-track-group-toggle:hover:not(:disabled),
+.cw-stage-console
+  .cw-stage-bottom
+  .cw-stage-track-group-toggle:hover:not(:disabled),
 .cw-stage-console .cw-stage-bottom .cw-stage-track-group-toggle:focus-visible {
   border: 0;
   background: transparent;
@@ -1324,7 +1344,10 @@
   border-bottom: 1px solid var(--stage-border);
 }
 .cw-stage-tabs button {
+  display: flex;
   min-height: 42px;
+  align-items: center;
+  justify-content: center;
   padding: 0 4px;
   border: 0;
   border-bottom: 2px solid transparent;
@@ -1332,6 +1355,22 @@
   color: var(--stage-text-muted);
   background: transparent;
   font-size: 11px;
+}
+.cw-stage-tab-icon {
+  display: inline-flex;
+  width: 16px;
+  height: 16px;
+  align-items: center;
+  justify-content: center;
+}
+.cw-stage-tab-icon svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.25;
 }
 .cw-stage-tabs button[aria-selected="true"] {
   border-color: var(--stage-accent);
@@ -1400,7 +1439,9 @@
 .cw-stage-drawer {
   border-radius: 4px;
   background: #242424;
-  box-shadow: inset 0 0 0 1px var(--stage-border), 0 8px 24px #00000073;
+  box-shadow:
+    inset 0 0 0 1px var(--stage-border),
+    0 8px 24px #00000073;
 }
 .cw-stage-confirm > div,
 .cw-stage-help,
@@ -1448,8 +1489,34 @@
   font-size: 14px;
 }
 .cw-stage-asset-search {
+  position: relative;
   display: block;
   margin: 12px 0 8px;
+}
+.cw-stage-asset-search::before {
+  position: absolute;
+  top: 11px;
+  left: 11px;
+  z-index: 1;
+  width: 8px;
+  height: 8px;
+  border: 1px solid #858585;
+  border-radius: 50%;
+  content: "";
+  pointer-events: none;
+}
+.cw-stage-asset-search::after {
+  position: absolute;
+  top: 20px;
+  left: 19px;
+  z-index: 1;
+  width: 5px;
+  height: 1px;
+  background: #858585;
+  content: "";
+  pointer-events: none;
+  transform: rotate(45deg);
+  transform-origin: left center;
 }
 .cw-stage-asset-search input {
   width: 100%;
@@ -1470,7 +1537,7 @@
   white-space: nowrap;
 }
 .cw-stage-left > .cw-stage-tabs {
-  margin-top: 0;
+  margin: 0 -12px;
 }
 .cw-stage-background-library {
   display: flex;
@@ -1682,8 +1749,12 @@
   flex: 0 0 58px;
   border-radius: 5px;
   overflow: hidden;
-  background:
-    radial-gradient(circle at 50% 34%, #3b3b3b 0, #222222 48%, #151515 100%);
+  background: radial-gradient(
+    circle at 50% 34%,
+    #3b3b3b 0,
+    #222222 48%,
+    #151515 100%
+  );
   box-shadow: inset 0 0 0 1px #ffffff22;
   position: relative;
 }
@@ -1697,7 +1768,13 @@
   position: absolute;
   inset: 0;
   background:
-    linear-gradient(135deg, transparent 48%, #ffffff1a 49%, #ffffff1a 51%, transparent 52%),
+    linear-gradient(
+      135deg,
+      transparent 48%,
+      #ffffff1a 49%,
+      #ffffff1a 51%,
+      transparent 52%
+    ),
     #202020;
 }
 .cw-stage-object-card-name {
@@ -2088,7 +2165,10 @@
 .cw-stage-console .cw-stage-pipframe {
   right: calc(var(--stage-right-width) + 16px);
   top: 68px;
-  width: min(320px, calc(100% - var(--stage-left-width) - var(--stage-right-width) - 32px));
+  width: min(
+    320px,
+    calc(100% - var(--stage-left-width) - var(--stage-right-width) - 32px)
+  );
   border-color: #4a4a4a;
   border-radius: 8px;
   box-shadow: 0 8px 20px #00000066;
@@ -2232,6 +2312,8 @@
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
+  margin-right: -12px;
+  padding-right: 12px;
   scrollbar-gutter: stable;
 }
 .cw-stage-console .cw-stage-tree {
@@ -2291,7 +2373,9 @@
   background: transparent;
 }
 .cw-stage-console .cw-stage-tree-row > button:first-child:hover:not(:disabled),
-.cw-stage-console .cw-stage-tree-row > button:first-child[aria-selected="true"] {
+.cw-stage-console
+  .cw-stage-tree-row
+  > button:first-child[aria-selected="true"] {
   border-color: #3d3d3d;
   background: #292929;
 }
@@ -2349,45 +2433,6 @@
 }
 .cw-stage-console .cw-stage-inspector-section .cw-stage-vector {
   margin: 16px 0;
-}
-.cw-stage-console .cw-stage-inspector-collapsible {
-  min-width: 0;
-  margin: 12px 0;
-}
-.cw-stage-console .cw-stage-inspector-toggle {
-  display: flex;
-  width: 100%;
-  min-height: 28px;
-  align-items: center;
-  gap: 8px;
-  padding: 0 2px;
-  border: 0;
-  border-radius: 3px;
-  color: var(--stage-text);
-  background: transparent;
-  font-size: 11px;
-  font-weight: 600;
-  text-align: left;
-  cursor: pointer;
-}
-.cw-stage-console .cw-stage-inspector-toggle:hover,
-.cw-stage-console .cw-stage-inspector-toggle:focus-visible {
-  background: #252525;
-}
-.cw-stage-inspector-chevron {
-  width: 7px;
-  height: 7px;
-  flex: none;
-  border-right: 1px solid #a9a9a9;
-  border-bottom: 1px solid #a9a9a9;
-  transform: rotate(-45deg) translate(-1px, 1px);
-  transition: transform 120ms ease;
-}
-.cw-stage-inspector-chevron[data-expanded="true"] {
-  transform: rotate(45deg) translate(-1px, -1px);
-}
-.cw-stage-inspector-collapsible-content {
-  min-width: 0;
 }
 .cw-stage-console .cw-stage-vector {
   display: grid;
@@ -2534,8 +2579,12 @@
   background: transparent;
   font-size: 12px;
 }
-.cw-stage-console .cw-stage-transport .cw-stage-transport-play:hover:not(:disabled),
-.cw-stage-console .cw-stage-transport .cw-stage-record-keyframe:hover:not(:disabled) {
+.cw-stage-console
+  .cw-stage-transport
+  .cw-stage-transport-play:hover:not(:disabled),
+.cw-stage-console
+  .cw-stage-transport
+  .cw-stage-record-keyframe:hover:not(:disabled) {
   border: 0;
   color: #ffffff;
   background: #2a2a2a;
@@ -2641,7 +2690,7 @@
   background: #555555;
 }
 .cw-stage-console .cw-stage-track-ruler-label {
-  top: 3px;
+  top: -8px;
   color: #8f8f8f;
   font-size: 9px;
   font-variant-numeric: tabular-nums;
@@ -2694,7 +2743,9 @@
   color: #d2d2d2;
   background: #242424;
 }
-.cw-stage-console .cw-stage-bottom .cw-stage-track-group-toggle:hover:not(:disabled),
+.cw-stage-console
+  .cw-stage-bottom
+  .cw-stage-track-group-toggle:hover:not(:disabled),
 .cw-stage-console .cw-stage-bottom .cw-stage-track-group-toggle:focus-visible {
   color: #ffffff;
   background: #2b2b2b;
@@ -2787,8 +2838,14 @@
   color: #ededed;
   background: #303030;
 }
-.cw-stage-console .cw-stage-bottom .cw-stage-track-add:hover:not(:disabled) .cw-stage-track-add-glyph,
-.cw-stage-console .cw-stage-bottom .cw-stage-track-add:focus-visible .cw-stage-track-add-glyph {
+.cw-stage-console
+  .cw-stage-bottom
+  .cw-stage-track-add:hover:not(:disabled)
+  .cw-stage-track-add-glyph,
+.cw-stage-console
+  .cw-stage-bottom
+  .cw-stage-track-add:focus-visible
+  .cw-stage-track-add-glyph {
   border-color: #ffffff;
 }
 .cw-stage-console .cw-stage-track-lane {
@@ -2818,7 +2875,9 @@
   outline: 1px solid #cfcfcf;
   outline-offset: 1px;
 }
-.cw-stage-console .cw-stage-bottom .cw-stage-track-interval[aria-pressed="true"] {
+.cw-stage-console
+  .cw-stage-bottom
+  .cw-stage-track-interval[aria-pressed="true"] {
   background: #d9d9d9;
 }
 .cw-stage-track-interval-curve {

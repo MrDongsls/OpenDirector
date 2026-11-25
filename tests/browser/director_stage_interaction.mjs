@@ -195,6 +195,42 @@ try {
   await page
     .getByRole("button", { name: "Apply edits", exact: true })
     .waitFor();
+  const tooltipPolicy = await page
+    .locator('.cw-domain-overlay[role="dialog"] button')
+    .evaluateAll((buttons) => {
+      const isIconOnly = (button) =>
+        button.hasAttribute("data-icon") ||
+        button.classList.contains("cw-stage-row-action") ||
+        button.classList.contains("cw-stage-tab") ||
+        button.classList.contains("cw-stage-transport-play") ||
+        button.classList.contains("cw-stage-record-keyframe") ||
+        button.classList.contains("cw-stage-track-add") ||
+        button.classList.contains("cw-stage-track-interval") ||
+        button.classList.contains("cw-stage-track-point");
+      return {
+        missingIconTooltips: buttons
+          .filter((button) => isIconOnly(button) && !button.title.trim())
+          .map((button) => button.outerHTML),
+        redundantTextTooltips: buttons
+          .filter(
+            (button) =>
+              !isIconOnly(button) &&
+              button.title.trim() &&
+              button.textContent?.trim(),
+          )
+          .map((button) => button.textContent.trim()),
+      };
+    });
+  assert.deepEqual(
+    tooltipPolicy.missingIconTooltips,
+    [],
+    "non-obvious icon controls expose a hover tooltip",
+  );
+  assert.deepEqual(
+    tooltipPolicy.redundantTextTooltips,
+    [],
+    "text-labelled controls do not duplicate their label as a hover tooltip",
+  );
   const tree = page.locator(".cw-stage-tree");
   const environmentInspector = page.getByTestId(
     "director-stage-environment-inspector",
@@ -205,11 +241,25 @@ try {
     environmentScene.y + environmentScene.height * 0.15,
   );
   await environmentInspector.waitFor();
-  await page
-    .getByLabel("Environment preset", { exact: true })
-    .waitFor();
+  await page.getByLabel("Environment preset", { exact: true }).waitFor();
+  const treeScroll = page.locator(".cw-stage-tree-scroll");
+  const inspectorScroll = page.locator(".cw-stage-inspector-scroll");
+  const treeScrollBox = await treeScroll.boundingBox();
+  const inspectorScrollBox = await inspectorScroll.boundingBox();
+  assert.ok(
+    treeScrollBox &&
+      inspectorScrollBox &&
+      Math.abs(
+        treeScrollBox.x +
+          treeScrollBox.width -
+          (inspectorScrollBox.x + inspectorScrollBox.width),
+      ) < 1,
+    "object and property scroll areas share the same right edge",
+  );
   assert.equal(
-    await environmentInspector.getByRole("combobox").count(),
+    await environmentInspector
+      .getByLabel("Environment preset", { exact: true })
+      .count(),
     1,
     "empty viewport selection exposes environment properties",
   );
@@ -232,12 +282,34 @@ try {
     { exact: true },
   );
   await environmentPreset.selectOption("studio");
+  const backgroundColor = environmentInspector.getByLabel("Background color", {
+    exact: true,
+  });
   assert.equal(
-    await environmentInspector
-      .getByLabel("Background color", { exact: true })
-      .inputValue(),
+    await backgroundColor.inputValue(),
     "#0d0d0d",
     "environment inspector exposes the current background color",
+  );
+  const backgroundRow = backgroundColor.locator(
+    "xpath=ancestor::label[contains(@class, 'cw-inspector-property-row')]",
+  );
+  const backgroundLabelBox = await backgroundRow
+    .locator(".cw-inspector-property-label")
+    .boundingBox();
+  const backgroundControlBox = await backgroundRow
+    .locator(".cw-inspector-color-control")
+    .boundingBox();
+  assert.ok(
+    backgroundLabelBox &&
+      backgroundControlBox &&
+      backgroundControlBox.x > backgroundLabelBox.x &&
+      Math.abs(backgroundControlBox.y - backgroundLabelBox.y) < 12,
+    "environment properties align their label and control well in one row",
+  );
+  assert.equal(
+    await backgroundRow.getByText("#0D0D0D", { exact: true }).count(),
+    1,
+    "color properties pair the swatch with a readable color value",
   );
   await environmentInspector
     .getByLabel("Ground color", { exact: true })

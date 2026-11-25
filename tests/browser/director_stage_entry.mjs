@@ -459,9 +459,33 @@ try {
   const rulerLaneBox = await rulerLane.boundingBox();
   const firstMajorBox = await majorTicks.first().boundingBox();
   const lastMajorBox = await majorTicks.last().boundingBox();
-  assert.ok(rulerLaneBox && firstMajorBox && lastMajorBox);
+  const rulerCaptionBox = await ruler.locator(".cw-stage-track-ruler-caption").boundingBox();
+  const firstLabelBox = await majorTicks
+    .first()
+    .locator(".cw-stage-track-ruler-label")
+    .boundingBox();
+  const lastLabelBox = await majorTicks
+    .last()
+    .locator(".cw-stage-track-ruler-label")
+    .boundingBox();
+  assert.ok(
+    rulerLaneBox &&
+      firstMajorBox &&
+      lastMajorBox &&
+      rulerCaptionBox &&
+      firstLabelBox &&
+      lastLabelBox,
+  );
   assert.ok(Math.abs(firstMajorBox.x - rulerLaneBox.x) <= 1);
   assert.ok(Math.abs(lastMajorBox.x - rulerLaneBox.x - rulerLaneBox.width) <= 1);
+  assert.ok(
+    Math.abs(firstLabelBox.y - rulerCaptionBox.y) < 0.5,
+    "the first time value shares the current-time row",
+  );
+  assert.ok(
+    Math.abs(lastLabelBox.y - rulerCaptionBox.y) < 0.5,
+    "the last time value shares the current-time row",
+  );
   const majorGridLines = timeline.locator('[data-grid-kind="major"]');
   const minorGridLines = timeline.locator('[data-grid-kind="minor"]');
   assert.equal(await majorGridLines.count(), await majorTicks.count());

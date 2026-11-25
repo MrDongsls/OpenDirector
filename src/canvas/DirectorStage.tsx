@@ -24,6 +24,15 @@ import type {
 } from "../contracts/generated.ts";
 import { ControlSlider } from "./ControlSlider";
 import {
+  InspectorColorProperty,
+  InspectorCompoundProperty,
+  InspectorPropertyList,
+  InspectorPropertyRow,
+  InspectorSection,
+  InspectorSubheading,
+  InspectorToggleProperty,
+} from "./inspector/InspectorPrimitives";
+import {
   createLocalStage,
   parseLocalStageValue,
   probeStageAsset,
@@ -860,40 +869,35 @@ const formatStageNumber = (value: number) => {
   return Object.is(rounded, -0) ? "0" : String(rounded);
 };
 
-function InspectorSection({
-  title,
-  children,
-  defaultExpanded = true,
-}: {
-  title: string;
-  children: React.ReactNode;
-  defaultExpanded?: boolean;
-}) {
-  const [expanded, setExpanded] = useState(defaultExpanded);
-  const contentId = useId();
-
+function StageAssetTabIcon({ tab }: { tab: DirectorStageLeftTab }) {
   return (
-    <section className="cw-stage-inspector-collapsible">
-      <button
-        type="button"
-        className="cw-stage-inspector-toggle"
-        aria-expanded={expanded}
-        aria-controls={contentId}
-        onClick={() => setExpanded((current) => !current)}
-      >
-        <span
-          className="cw-stage-inspector-chevron"
-          data-expanded={expanded}
-          aria-hidden="true"
-        />
-        <span>{title}</span>
-      </button>
-      {expanded && (
-        <div className="cw-stage-inspector-collapsible-content" id={contentId}>
-          {children}
-        </div>
+    <svg viewBox="0 0 16 16" aria-hidden="true">
+      {tab === "characters" && (
+        <>
+          <circle cx="8" cy="5" r="2.25" />
+          <path d="M3.5 14c.3-3 1.8-4.5 4.5-4.5s4.2 1.5 4.5 4.5" />
+        </>
       )}
-    </section>
+      {tab === "objects" && (
+        <>
+          <path d="m8 1.8 5 2.9v6.1L8 14l-5-3.2V4.7l5-2.9Z" />
+          <path d="m3 4.7 5 3 5-3M8 7.7V14" />
+        </>
+      )}
+      {tab === "cameras" && (
+        <>
+          <rect x="2" y="4.5" width="12" height="8" rx="1.5" />
+          <circle cx="8" cy="8.5" r="2.25" />
+          <path d="m5 4.5.8-1.5h4.4l.8 1.5" />
+        </>
+      )}
+      {tab === "background" && (
+        <>
+          <rect x="2" y="2.5" width="12" height="11" rx="1.5" />
+          <path d="m3.5 11 3-3 2.1 2 1.4-1.4 2.5 2.4M11 5.5h.01" />
+        </>
+      )}
+    </svg>
   );
 }
 
@@ -1000,8 +1004,8 @@ function StageEnvironmentControls({
     }));
   return (
     <>
-      <label className="cw-domain-field">
-        {t("editors.stage.ui.environmentPreset")}
+      <InspectorPropertyList>
+      <InspectorPropertyRow label={t("editors.stage.ui.environmentPreset")}>
         <select aria-label={t("editors.stage.ui.environmentPreset")} value={activePreset}
           onChange={(event) => {
             const preset = STAGE_ENVIRONMENT_PRESETS.find((candidate) => candidate.preset === event.target.value);
@@ -1014,15 +1018,12 @@ function StageEnvironmentControls({
             </option>
           ))}
         </select>
-      </label>
-      <label className="cw-domain-field">
-        {t("editors.stage.ui.background")}
-        <input aria-label={t("editors.stage.ui.background")} type="color" value={stage.background}
-          onChange={(event) => onEdit((current) => ({ ...current, background: event.target.value }))} />
-      </label>
+      </InspectorPropertyRow>
+      <InspectorColorProperty label={t("editors.stage.ui.background")}
+        value={stage.background}
+        onChange={(background) => onEdit((current) => ({ ...current, background }))} />
       {includeBackgroundAsset && (
-        <label className="cw-domain-field">
-          {t("editors.stage.ui.backgroundAsset")}
+        <InspectorPropertyRow label={t("editors.stage.ui.backgroundAsset")}>
           <select aria-label={t("editors.stage.ui.backgroundAsset")}
             value={stage.environment.backgroundAsset?.assetId ?? ""}
             onChange={(event) => {
@@ -1032,32 +1033,29 @@ function StageEnvironmentControls({
             <option value="">{t("editors.stage.ui.backgroundAssetFallback")}</option>
             {(backgroundAssets ?? []).map((asset) => <option key={asset.id} value={asset.id}>{asset.name}</option>)}
           </select>
-        </label>
+        </InspectorPropertyRow>
       )}
-      <label className="cw-domain-field">
-        {t("editors.stage.ui.groundColor")}
-        <input aria-label={t("editors.stage.ui.groundColor")} type="color" value={stage.environment.groundColor}
-          onChange={(event) => editEnvironment({ groundColor: event.target.value })} />
-      </label>
-      <label className="cw-domain-checkbox">
-        <input aria-label={t("editors.stage.ui.groundVisible")} type="checkbox" checked={stage.environment.groundVisible}
-          onChange={(event) => editEnvironment({ groundVisible: event.target.checked })} />
-        {t("editors.stage.ui.groundVisible")}
-      </label>
+      <InspectorColorProperty label={t("editors.stage.ui.groundColor")}
+        value={stage.environment.groundColor}
+        onChange={(groundColor) => editEnvironment({ groundColor })} />
+      <InspectorToggleProperty label={t("editors.stage.ui.groundVisible")}
+        checked={stage.environment.groundVisible}
+        onChange={(groundVisible) => editEnvironment({ groundVisible })} />
       <StageDragNumber
         label={t("editors.stage.ui.exposure")}
         ariaLabel={t("editors.stage.ui.exposure")}
         value={stage.environment.exposure}
         min={0}
         max={4}
-        step={0.1}
+        step={stageNumberStep}
         formatValue={formatStageNumber}
         onDragStart={onValueDragStart}
         onDragCancel={onValueDragCancel}
         onPreview={(exposure) => previewEnvironment({ exposure })}
         onCommit={(exposure) => editEnvironment({ exposure })}
       />
-      <h4>{t("editors.stage.ui.lights")}</h4>
+      </InspectorPropertyList>
+      <InspectorSubheading>{t("editors.stage.ui.lights")}</InspectorSubheading>
       {stage.lights.map((light) => {
         const roleLabel = t(`editors.stage.ui.light.${light.id}` as never);
         const updateLight = (patch: Partial<typeof light>, preview = false) =>
@@ -1073,13 +1071,10 @@ function StageEnvironmentControls({
           preview = false,
         ) => updateLight({ position: { ...light.position, [axis]: value } }, preview);
         return (
-          <fieldset className="cw-domain-field" key={light.id}>
-            <legend>{roleLabel}</legend>
-            <label>
-              {t("editors.stage.ui.lightColor", { role: roleLabel })}
-              <input aria-label={t("editors.stage.ui.lightColor", { role: roleLabel })} type="color" value={light.color}
-                onChange={(event) => updateLight({ color: event.target.value })} />
-            </label>
+          <InspectorSection key={light.id} title={roleLabel}>
+            <InspectorPropertyList>
+            <InspectorColorProperty label={t("editors.stage.ui.lightColor", { role: roleLabel })}
+              value={light.color} onChange={(color) => updateLight({ color })} />
             <StageDragNumber
               label={t("editors.stage.ui.lightIntensity", { role: roleLabel })}
               ariaLabel={t("editors.stage.ui.lightIntensity", { role: roleLabel })}
@@ -1093,7 +1088,7 @@ function StageEnvironmentControls({
               onPreview={(intensity) => updateLight({ intensity }, true)}
               onCommit={(intensity) => updateLight({ intensity })}
             />
-            <span>{t("editors.stage.ui.lightPosition", { role: roleLabel })}</span>
+            <InspectorCompoundProperty label={t("editors.stage.ui.lightPosition", { role: roleLabel })}>
             <div className="cw-stage-vector">
               {(["x", "y", "z"] as const).map((axis) => (
                 <StageDragNumber
@@ -1115,20 +1110,19 @@ function StageEnvironmentControls({
                 />
               ))}
             </div>
-            <label className="cw-domain-checkbox">
-              <input aria-label={t("editors.stage.ui.lightCastShadow", { role: roleLabel })} type="checkbox"
-                checked={light.castShadow} disabled={light.id === "hemisphere"}
-                onChange={(event) => updateLight({ castShadow: event.target.checked })} />
-              {t("editors.stage.ui.lightCastShadow", { role: roleLabel })}
-            </label>
-          </fieldset>
+            </InspectorCompoundProperty>
+            <InspectorToggleProperty label={t("editors.stage.ui.lightCastShadow", { role: roleLabel })}
+              checked={light.castShadow} disabled={light.id === "hemisphere"}
+              onChange={(castShadow) => updateLight({ castShadow })} />
+            </InspectorPropertyList>
+          </InspectorSection>
         );
       })}
-      <label className="cw-domain-checkbox">
-        <input aria-label={t("editors.stage.ui.grid")} type="checkbox" checked={stage.grid}
-          onChange={(event) => onEdit((current) => ({ ...current, grid: event.target.checked }))} />
-        {t("editors.stage.ui.grid")}
-      </label>
+      <InspectorPropertyList>
+        <InspectorToggleProperty label={t("editors.stage.ui.grid")}
+          checked={stage.grid}
+          onChange={(grid) => onEdit((current) => ({ ...current, grid }))} />
+      </InspectorPropertyList>
     </>
   );
 }
@@ -4166,6 +4160,9 @@ export function DirectorStage({
                         aria-label={t("editors.stage.ui.focusObject", {
                           name: item.name,
                         })}
+                        title={t("editors.stage.ui.focusObject", {
+                          name: item.name,
+                        })}
                         onClick={() => focusObject(item.id)}
                       >
                         ◎
@@ -4306,6 +4303,7 @@ export function DirectorStage({
           type="button"
           data-icon="↖"
           data-tool="select"
+          title={t("editors.stage.ui.gizmoSelect")}
           aria-pressed={activeGizmo === "select"}
           onClick={() => setView({ type: "setGizmo", gizmo: "select" })}
         >
@@ -4316,6 +4314,13 @@ export function DirectorStage({
             key={axis}
             data-icon={axis === "translate" ? "↔" : axis === "rotate" ? "⟳" : "↗"}
             data-tool={axis}
+            title={t(
+              axis === "translate"
+                ? "editors.stage.ui.gizmoMove"
+                : axis === "rotate"
+                  ? "editors.stage.ui.gizmoRotate"
+                  : "editors.stage.ui.gizmoScale",
+            )}
             aria-pressed={activeGizmo === axis}
             onClick={() =>
               setView({ type: "setGizmo", gizmo: axis })
@@ -4430,7 +4435,9 @@ export function DirectorStage({
       )}
       {selected && (
         <div className="cw-stage-actionbar" ref={actionBarRef}>
-          <button onClick={duplicateObject}>
+          <button
+            onClick={duplicateObject}
+          >
             {t("editors.stage.ui.duplicateObject")}
           </button>
           <button
@@ -4813,7 +4820,9 @@ export function DirectorStage({
             {t("editors.stage.ui.aspectMask")}
           </button>
           <div className="cw-stage-topactions">
-            <button onClick={requestClose}>{t("common.cancel")}</button>
+            <button onClick={requestClose}>
+              {t("common.cancel")}
+            </button>
             <button
               className="cw-domain-primary"
               disabled={node.locked || renderProgress !== null || commit.saving}
@@ -4875,6 +4884,33 @@ export function DirectorStage({
             </h3>
             <span aria-hidden="true">▣</span>
           </div>
+          <div className="cw-stage-tabs" role="tablist">
+            {(["characters", "objects", "cameras", "background"] as const).map(
+              (tab) => {
+                const label = t(
+                  `editors.stage.ui.tab${tab[0]!.toUpperCase()}${tab.slice(1)}` as never,
+                );
+                return (
+                <button
+                  key={tab}
+                  role="tab"
+                  aria-label={label}
+                  title={label}
+                  aria-selected={leftTab === tab}
+                  onClick={() => {
+                    setLeftTab(tab);
+                    if (tab === "background") setSelected(null);
+                  }}
+                >
+                  <span className="cw-stage-tab-icon" aria-hidden="true">
+                    <StageAssetTabIcon tab={tab} />
+                  </span>
+                  <span className="cw-stage-visually-hidden">{label}</span>
+                </button>
+                );
+              },
+            )}
+          </div>
           <label className="cw-stage-asset-search">
             <span className="cw-stage-visually-hidden">
               {t("editors.stage.ui.assetSearchAria")}
@@ -4887,20 +4923,6 @@ export function DirectorStage({
               onChange={(event) => setAssetQuery(event.target.value)}
             />
           </label>
-          <div className="cw-stage-tabs" role="tablist">
-            {(["characters", "objects", "cameras", "background"] as const).map(
-              (tab) => (
-                <button
-                  key={tab}
-                  role="tab"
-                  aria-selected={leftTab === tab}
-                  onClick={() => setLeftTab(tab)}
-                >
-                  {t(`editors.stage.ui.tab${tab[0]!.toUpperCase()}${tab.slice(1)}` as never)}
-                </button>
-              ),
-            )}
-          </div>
           {(leftTab === "characters" || leftTab === "objects") && (
             <>
               <button
@@ -4964,7 +4986,9 @@ export function DirectorStage({
           )}
           {leftTab === "cameras" && (
             <>
-              <button onClick={addCamera}>{t("editors.stage.ui.addCamera")}</button>
+              <button onClick={addCamera}>
+                {t("editors.stage.ui.addCamera")}
+              </button>
               <div className="cw-stage-object-list cw-stage-camera-list">
                 {stage.cameras.map((rig) => (
                   <div className="cw-stage-camera-row" key={rig.id}>
@@ -4982,6 +5006,9 @@ export function DirectorStage({
                     <button
                       className="cw-stage-row-action"
                       aria-label={t("editors.stage.ui.splitPreview", {
+                        name: rig.name,
+                      })}
+                      title={t("editors.stage.ui.splitPreview", {
                         name: rig.name,
                       })}
                       onClick={() => {
@@ -5121,27 +5148,21 @@ export function DirectorStage({
               {object && (
                 <section className="cw-stage-inspector-section">
                   <InspectorSection title={t("editors.stage.ui.transform")}>
-                  <label className="cw-domain-field">
-                    {t("editors.stage.ui.name")}
-                    <input
-                      value={object.name}
-                      onChange={(event) =>
-                        editObject({ name: event.target.value })
-                      }
-                    />
-                  </label>
-                  {object.kind !== "gltf" && (
-                    <label className="cw-domain-field">
-                      {t("editors.stage.ui.material")}
+                  <InspectorPropertyList>
+                    <InspectorPropertyRow label={t("editors.stage.ui.name")}>
                       <input
-                        type="color"
-                        value={object.color}
+                        value={object.name}
                         onChange={(event) =>
-                          editObject({ color: event.target.value })
+                          editObject({ name: event.target.value })
                         }
                       />
-                    </label>
-                  )}
+                    </InspectorPropertyRow>
+                    {object.kind !== "gltf" && (
+                      <InspectorColorProperty label={t("editors.stage.ui.material")}
+                        value={object.color}
+                        onChange={(color) => editObject({ color })} />
+                    )}
+                  </InspectorPropertyList>
                   {object.kind === "gltf" && (
                     <p className="cw-domain-note" role="status">
                       {object.role === "character"
@@ -5350,7 +5371,9 @@ export function DirectorStage({
                     onDragStart={beginValueDrag}
                     onDragCancel={cancelValueDrag}
                   />
-                  <button disabled={object.locked} onClick={removeObject}>
+                  <button
+                    onClick={removeObject}
+                  >
                     {t("editors.stage.ui.deleteObject")}
                   </button>
                   </InspectorSection>
@@ -5408,8 +5431,8 @@ export function DirectorStage({
                   t("editors.stage.ui.cameraLabel") + " " + selectedCamera.name
                 }
               >
-              <label className="cw-domain-field">
-                {t("editors.stage.ui.editCamera")}
+              <InspectorPropertyList>
+              <InspectorPropertyRow label={t("editors.stage.ui.editCamera")}>
                 <select
                   aria-label={t("editors.stage.ui.editCamera")}
                   value={selectedCamera.id}
@@ -5429,9 +5452,8 @@ export function DirectorStage({
                     </option>
                   ))}
                 </select>
-              </label>
-              <label className="cw-domain-field">
-                {t("editors.stage.ui.cameraNameAria")}
+              </InspectorPropertyRow>
+              <InspectorPropertyRow label={t("editors.stage.ui.cameraNameAria")}>
                 <input
                   aria-label={t("editors.stage.ui.cameraNameAria")}
                   value={selectedCamera.name}
@@ -5446,7 +5468,8 @@ export function DirectorStage({
                     }))
                   }
                 />
-              </label>
+              </InspectorPropertyRow>
+              </InspectorPropertyList>
               <div className="cw-stage-camera-actions">
                 <button onClick={addCamera}>
                   {t("editors.stage.ui.copyCamera")}
@@ -5461,6 +5484,47 @@ export function DirectorStage({
                   {t("editors.stage.ui.deleteCamera")}
                 </button>
               </div>
+              <InspectorPropertyList>
+              <InspectorPropertyRow label={t("editors.stage.ui.outputAspect")}>
+                <select
+                  aria-label={t("editors.stage.ui.outputAspectAria")}
+                  value={stage.aspectRatio}
+                  onChange={(event) =>
+                    edit((current) => ({
+                      ...current,
+                      aspectRatio: event.target
+                        .value as LocalStageDocument["aspectRatio"],
+                    }))
+                  }
+                >
+                  {STAGE_RATIOS.map((ratio) => (
+                    <option key={ratio} value={ratio}>
+                      {ratio}
+                    </option>
+                  ))}
+                </select>
+              </InspectorPropertyRow>
+              <InspectorPropertyRow label={t("editors.stage.ui.source")}>
+                <select
+                  aria-label={t("editors.stage.ui.sourceAria")}
+                  value={stage.cameraSource}
+                  onChange={(event) =>
+                    edit((current) => ({
+                      ...current,
+                      cameraSource: event.target
+                        .value as LocalStageDocument["cameraSource"],
+                    }))
+                  }
+                >
+                  <option value="camera">
+                    {t("editors.stage.ui.currentCamera")}
+                  </option>
+                  <option value="storyboard">
+                    {t("editors.stage.ui.storyboardCut")}
+                  </option>
+                </select>
+              </InspectorPropertyRow>
+              </InspectorPropertyList>
               <VectorFields
                 label={t("editors.stage.ui.cameraShort")}
                 value={cameraValue.position}
@@ -5519,8 +5583,7 @@ export function DirectorStage({
                   onCommit={(fov) => commitCamera({ fov })}
                 />
               </InspectorSection>
-              <button
-                onClick={() => {
+              <button onClick={() => {
                   editCamera(defaultStageCamera());
                 }}
               >
@@ -5855,6 +5918,11 @@ export function DirectorStage({
                               left: `${(interval.start.time / timelineDuration) * 100}%`,
                               width: `${((interval.end.time - interval.start.time) / timelineDuration) * 100}%`,
                             }}
+                            title={t("editors.stage.ui.timelineIntervalAria", {
+                              label: timelineTrackLabel(track),
+                              start: interval.start.time.toFixed(2),
+                              end: interval.end.time.toFixed(2),
+                            })}
                             aria-label={t("editors.stage.ui.timelineIntervalAria", {
                               label: timelineTrackLabel(track),
                               start: interval.start.time.toFixed(2),
@@ -5889,6 +5957,10 @@ export function DirectorStage({
                             className={`cw-stage-track-point is-${point.kind}`}
                             type="button"
                             style={{ left: `${(point.time / timelineDuration) * 100}%` }}
+                            title={t("editors.stage.ui.timelinePointAria", {
+                              label: timelineTrackLabel(track),
+                              time: point.time.toFixed(2),
+                            })}
                             aria-label={t("editors.stage.ui.timelinePointAria", {
                               label: timelineTrackLabel(track),
                               time: point.time.toFixed(2),
@@ -5951,7 +6023,13 @@ export function DirectorStage({
                   })}</strong>
                   <small>{t("editors.stage.ui.transitionFormula")}</small>
                 </div>
-                <button type="button" aria-label={t("editors.stage.ui.transitionClose")} onClick={() => setSelectedTimelineInterval(null)}>×</button>
+                <button
+                  type="button"
+                  aria-label={t("editors.stage.ui.transitionClose")}
+                  onClick={() => setSelectedTimelineInterval(null)}
+                >
+                  ×
+                </button>
               </header>
               <label className="cw-stage-transition-select">
                 <span>{t("editors.stage.ui.transitionLabel")}</span>
@@ -6254,10 +6332,14 @@ export function DirectorStage({
           >
             <div>
               <h3>{t("editors.stage.ui.unsavedTitle")}</h3>
-              <button onClick={() => setConfirmingClose(false)}>
+              <button
+                onClick={() => setConfirmingClose(false)}
+              >
                 {t("editors.stage.ui.keepEditing")}
               </button>
-              <button onClick={commit.close}>
+              <button
+                onClick={commit.close}
+              >
                 {t("editors.stage.ui.discardClose")}
               </button>
               <button
