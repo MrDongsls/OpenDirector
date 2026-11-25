@@ -137,6 +137,7 @@ export interface DirectorStageProps {
   isRegisteredAsset?: (asset: AssetRef) => boolean;
   backgroundAssets?: readonly Asset[];
   resolveAssetUrl?: (asset: AssetRef) => Promise<string>;
+  onImportBackground?: (file: File) => Promise<AssetRef>;
 }
 
 const STAGE_TIMELINE_RULER_HEIGHT = 27;
@@ -896,11 +897,58 @@ function InspectorSection({
   );
 }
 
+type StageBackgroundFilter = "all" | "panoramic" | "flat";
+
+function StageBackgroundImageIcon() {
+  return (
+    <svg viewBox="0 0 20 20" aria-hidden="true">
+      <rect x="2.5" y="3" width="15" height="14" rx="2" />
+      <circle cx="7" cy="7.5" r="1.25" />
+      <path d="m4.5 15 4-4 2.5 2.25 1.75-1.75 2.75 2.75" />
+    </svg>
+  );
+}
+
+function StageBackgroundPreview({
+  asset,
+  resolveAssetUrl,
+}: {
+  asset: Asset;
+  resolveAssetUrl?: (asset: AssetRef) => Promise<string>;
+}) {
+  const [source, setSource] = useState("");
+  useEffect(() => {
+    let active = true;
+    setSource("");
+    if (resolveAssetUrl)
+      void resolveAssetUrl(assetReference(asset))
+        .then((url) => {
+          if (active) setSource(url);
+        })
+        .catch(() => {
+          if (active) setSource("");
+        });
+    return () => {
+      active = false;
+    };
+  }, [asset, resolveAssetUrl]);
+  return (
+    <span className="cw-stage-background-card-preview">
+      {source ? (
+        <img src={source} alt="" />
+      ) : (
+        <span className="cw-stage-background-card-placeholder">
+          <StageBackgroundImageIcon />
+        </span>
+      )}
+    </span>
+  );
+}
+
 type StageEdit = (operation: (current: LocalStageDocument) => LocalStageDocument) => void;
 type StageEnvironmentSelectValue = (typeof STAGE_ENVIRONMENT_PRESETS)[number]["preset"] | "custom";
 
 function currentEnvironmentPreset(stage: LocalStageDocument): StageEnvironmentSelectValue {
-  if (stage.environment.backgroundAsset) return "custom";
   const preset = STAGE_ENVIRONMENT_PRESETS.find((candidate) =>
     stage.background === candidate.background &&
     stage.environment.groundColor === candidate.groundColor &&
@@ -1326,6 +1374,7 @@ export function DirectorStage({
   isRegisteredAsset,
   backgroundAssets,
   resolveAssetUrl,
+  onImportBackground,
 }: DirectorStageProps) {
   const { t } = useI18n();
   const [historyState, setHistoryState] = useState(() =>
@@ -1514,6 +1563,10 @@ export function DirectorStage({
   }, []);
   const [renderProgress, setRenderProgress] = useState<number | null>(null);
   const [assetQuery, setAssetQuery] = useState("");
+  const [backgroundFilter, setBackgroundFilter] =
+    useState<StageBackgroundFilter>("all");
+  const [backgroundImporting, setBackgroundImporting] = useState(false);
+  const [backgroundNotice, setBackgroundNotice] = useState("");
   const [treeQuery, setTreeQuery] = useState("");
   const selectedRef = useRef<string | null>(null);
   selectedRef.current = selected;
@@ -1583,6 +1636,7 @@ export function DirectorStage({
     playingRef = useRef(playing),
     importInput = useRef<HTMLInputElement>(null),
     assetInput = useRef<HTMLInputElement>(null),
+    backgroundInput = useRef<HTMLInputElement>(null),
     ownedAssetUrls = useRef(new Set<string>()),
     active = useRef(true);
   const layoutDrag = useRef<{
@@ -3192,6 +3246,23 @@ export function DirectorStage({
         (leftTab === "characters" ? isCharacter(item) : isProp(item)),
     ),
   ];
+  const visibleBackgroundAssets = useMemo(() => {
+    const query = assetQuery.trim().toLocaleLowerCase();
+    return (backgroundAssets ?? []).filter((asset) => {
+      const width = asset.metadata.width;
+      const height = asset.metadata.height;
+      const panoramic =
+        typeof width === "number" &&
+        typeof height === "number" &&
+        height > 0 &&
+        width / height >= 1.8;
+      return (
+        (!query || asset.name.toLocaleLowerCase().includes(query)) &&
+        (backgroundFilter === "all" ||
+          (backgroundFilter === "panoramic" ? panoramic : !panoramic))
+      );
+    });
+  }, [assetQuery, backgroundAssets, backgroundFilter]);
   /** Centers the orbit view on a subject. View-only: no camera pose is
    * committed, so focusing never dirties the document. */
   const focusObject = (id: string) => {
@@ -3760,6 +3831,32 @@ export function DirectorStage({
           ? reason.message
           : t("editors.stage.ui.assetLoadFailed", { name: file.name }),
       );
+    }
+  };
+
+  const importBackground = async (file: File) => {
+    if (!onImportBackground || backgroundImporting) return;
+    setBackgroundImporting(true);
+    setBackgroundNotice(t("editors.stage.ui.backgroundImporting"));
+    try {
+      const asset = await onImportBackground(file);
+      if (!active.current) return;
+      edit((current) => ({
+        ...current,
+        environment: { ...current.environment, backgroundAsset: asset },
+      }));
+      setBackgroundNotice(
+        t("editors.stage.ui.backgroundImported", { name: file.name }),
+      );
+    } catch (reason) {
+      if (!active.current) return;
+      setBackgroundNotice(
+        reason instanceof Error
+          ? reason.message
+          : t("editors.stage.ui.backgroundImportFailed", { name: file.name }),
+      );
+    } finally {
+      if (active.current) setBackgroundImporting(false);
     }
   };
 
@@ -4913,243 +5010,86 @@ export function DirectorStage({
             </>
           )}
           {leftTab === "background" && (
-            <>
-              <label className="cw-domain-field">
-                {t("editors.stage.ui.environmentPreset")}
-                <select
-                  aria-label={t("editors.stage.ui.environmentPreset")}
-                  value={currentEnvironmentPreset(stage)}
-                  onChange={(event) => {
-                    const preset = STAGE_ENVIRONMENT_PRESETS.find(
-                      (candidate) => candidate.preset === event.target.value,
-                    );
-                    if (preset) applyEnvironmentPreset(preset.preset);
-                  }}
+            <div className="cw-stage-background-library">
+              <div
+                className="cw-stage-background-filters"
+                role="group"
+                aria-label={t("editors.stage.ui.backgroundFilters")}
+              >
+                {(["all", "panoramic", "flat"] as const).map((filter) => (
+                  <button
+                    key={filter}
+                    type="button"
+                    aria-pressed={backgroundFilter === filter}
+                    onClick={() => setBackgroundFilter(filter)}
+                  >
+                    {t(`editors.stage.ui.backgroundFilter.${filter}` as never)}
+                  </button>
+                ))}
+              </div>
+              <section className="cw-stage-background-section">
+                <h4>{t("editors.stage.ui.backgroundMine")}</h4>
+                <button
+                  type="button"
+                  className="cw-stage-background-add"
+                  disabled={!onImportBackground || backgroundImporting}
+                  onClick={() => backgroundInput.current?.click()}
                 >
-                  <option value="custom" disabled>
-                    {t("editors.stage.ui.environmentPreset.custom")}
-                  </option>
-                  {STAGE_ENVIRONMENT_PRESETS.map((preset) => (
-                    <option key={preset.preset} value={preset.preset}>
-                      {t(`editors.stage.ui.environmentPreset.${preset.preset}` as never)}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="cw-domain-field">
-                {t("editors.stage.ui.background")}
-                <input
-                  type="color"
-                  value={stage.background}
-                  onChange={(event) =>
-                    edit((current) => ({
-                      ...current,
-                      background: event.target.value,
-                    }))
-                  }
-                />
-              </label>
-              <label className="cw-domain-field">
-                {t("editors.stage.ui.backgroundAsset")}
-                <select
-                  aria-label={t("editors.stage.ui.backgroundAsset")}
-                  value={stage.environment.backgroundAsset?.assetId ?? ""}
-                  onChange={(event) => {
-                    const selected = backgroundAssets?.find((asset) => asset.id === event.target.value);
-                    edit((current) => ({
-                      ...current,
-                      environment: {
-                        ...current.environment,
-                        backgroundAsset: selected ? assetReference(selected) : null,
-                      },
-                    }));
-                  }}
-                >
-                  <option value="">{t("editors.stage.ui.backgroundAssetFallback")}</option>
-                  {(backgroundAssets ?? []).map((asset) => (
-                    <option key={asset.id} value={asset.id}>{asset.name}</option>
-                  ))}
-                </select>
-              </label>
-              <label className="cw-domain-field">
-                {t("editors.stage.ui.groundColor")}
-                <input
-                  aria-label={t("editors.stage.ui.groundColor")}
-                  type="color"
-                  value={stage.environment.groundColor}
-                  onChange={(event) =>
-                    edit((current) => ({
-                      ...current,
-                      environment: {
-                        ...current.environment,
-                        groundColor: event.target.value,
-                      },
-                    }))
-                  }
-                />
-              </label>
-              <label className="cw-domain-checkbox">
-                <input
-                  aria-label={t("editors.stage.ui.groundVisible")}
-                  type="checkbox"
-                  checked={stage.environment.groundVisible}
-                  onChange={(event) =>
-                    edit((current) => ({
-                      ...current,
-                      environment: {
-                        ...current.environment,
-                        groundVisible: event.target.checked,
-                      },
-                    }))
-                  }
-                />
-                {t("editors.stage.ui.groundVisible")}
-              </label>
-              <label className="cw-domain-field">
-                {t("editors.stage.ui.exposure")}
-                <input
-                  aria-label={t("editors.stage.ui.exposure")}
-                  type="number"
-                  min="0"
-                  max="4"
-                  step="0.1"
-                  value={stage.environment.exposure}
-                  onChange={(event) => {
-                    const value = Number(event.target.value);
-                    if (Number.isFinite(value) && value >= 0 && value <= 4)
-                      edit((current) => ({
-                        ...current,
-                        environment: { ...current.environment, exposure: value },
-                      }));
-                  }}
-                />
-              </label>
-              <h4>{t("editors.stage.ui.lights")}</h4>
-              {stage.lights.map((light) => {
-                const roleLabel = t(
-                  `editors.stage.ui.light.${light.id}` as never,
-                );
-                const updateLight = (
-                  patch: Partial<typeof light>,
-                ) =>
-                  edit((current) => ({
-                    ...current,
-                    lights: current.lights.map((candidate) =>
-                      candidate.id === light.id
-                        ? { ...candidate, ...patch }
-                        : candidate,
-                    ),
-                  }));
-                const updateLightPosition = (
-                  axis: keyof Vector3Value,
-                  value: number,
-                ) =>
-                  updateLight({
-                    position: { ...light.position, [axis]: value },
-                  });
-                return (
-                  <fieldset className="cw-domain-field" key={light.id}>
-                    <legend>{roleLabel}</legend>
-                    <label>
-                      {t("editors.stage.ui.lightColor", { role: roleLabel })}
-                      <input
-                        aria-label={t("editors.stage.ui.lightColor", {
-                          role: roleLabel,
-                        })}
-                        type="color"
-                        value={light.color}
-                        onChange={(event) =>
-                          updateLight({ color: event.target.value })
+                  <span aria-hidden="true">＋</span>
+                  {backgroundImporting
+                    ? t("editors.stage.ui.backgroundImporting")
+                    : t("editors.stage.ui.backgroundAdd")}
+                </button>
+                {backgroundNotice && (
+                  <p className="cw-stage-background-notice" role="status">
+                    {backgroundNotice}
+                  </p>
+                )}
+              </section>
+              <section className="cw-stage-background-section is-canvas-images">
+                <h4>{t("editors.stage.ui.backgroundCanvasImages")}</h4>
+                {visibleBackgroundAssets.length ? (
+                  <div className="cw-stage-background-grid">
+                    {visibleBackgroundAssets.map((asset) => (
+                      <button
+                        key={asset.id}
+                        type="button"
+                        className="cw-stage-background-card"
+                        aria-pressed={
+                          stage.environment.backgroundAsset?.assetId === asset.id
                         }
-                      />
-                    </label>
-                    <label>
-                      {t("editors.stage.ui.lightIntensity", {
-                        role: roleLabel,
-                      })}
-                      <input
-                        aria-label={t("editors.stage.ui.lightIntensity", {
-                          role: roleLabel,
-                        })}
-                        type="number"
-                        min="0"
-                        max="10"
-                        step="0.1"
-                        value={light.intensity}
-                        onChange={(event) => {
-                          const value = Number(event.target.value);
-                          // Same bound as the environment inspector's light
-                          // rows; HTML max alone does not stop typed input.
-                          if (
-                            Number.isFinite(value) &&
-                            value >= 0 &&
-                            value <= 10
-                          )
-                            updateLight({ intensity: value });
-                        }}
-                      />
-                    </label>
-                    <span>{t("editors.stage.ui.lightPosition", { role: roleLabel })}</span>
-                    <div>
-                      {(["x", "y", "z"] as const).map((axis) => (
-                        <label key={axis}>
-                          {axis.toUpperCase()}
-                          <input
-                            aria-label={t("editors.stage.ui.lightPositionAxis", {
-                              role: roleLabel,
-                              axis: axis.toUpperCase(),
-                            })}
-                            type="number"
-                            step="0.1"
-                            value={light.position[axis]}
-                            onChange={(event) => {
-                              const value = Number(event.target.value);
-                              if (Number.isFinite(value))
-                                updateLightPosition(axis, value);
-                            }}
-                          />
-                        </label>
-                      ))}
-                    </div>
-                    <label className="cw-domain-checkbox">
-                      <input
-                        aria-label={t("editors.stage.ui.lightCastShadow", {
-                          role: roleLabel,
-                        })}
-                        type="checkbox"
-                        checked={light.castShadow}
-                        onChange={(event) =>
-                          updateLight({ castShadow: event.target.checked })
+                        onClick={() =>
+                          edit((current) => ({
+                            ...current,
+                            environment: {
+                              ...current.environment,
+                              backgroundAsset: assetReference(asset),
+                            },
+                          }))
                         }
-                      />
-                      {t("editors.stage.ui.lightCastShadow", {
-                        role: roleLabel,
-                      })}
-                    </label>
-                  </fieldset>
-                );
-              })}
-              <label className="cw-domain-checkbox">
-                <input
-                  type="checkbox"
-                  checked={stage.grid}
-                  onChange={(event) =>
-                    edit((current) => ({
-                      ...current,
-                      grid: event.target.checked,
-                    }))
-                  }
-                />
-                {t("editors.stage.ui.grid")}
-              </label>
-              <p className="cw-domain-note">
-                {t("editors.stage.ui.orbitHint")}
-                <br />
-                {t("editors.stage.ui.shortcutHint")}
-                <br />
-                {t("editors.stage.ui.selectHint")}
-              </p>
-            </>
+                      >
+                        <StageBackgroundPreview
+                          asset={asset}
+                          resolveAssetUrl={resolveAssetUrl}
+                        />
+                        <span>{asset.name}</span>
+                      </button>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="cw-stage-background-empty">
+                    <span className="cw-stage-background-empty-icon">
+                      <StageBackgroundImageIcon />
+                    </span>
+                    <p>
+                      {(backgroundAssets ?? []).length
+                        ? t("editors.stage.ui.backgroundNoMatches")
+                        : t("editors.stage.ui.backgroundEmpty")}
+                    </p>
+                  </div>
+                )}
+              </section>
+            </div>
           )}
         </aside>
         <div
@@ -5596,6 +5536,8 @@ export function DirectorStage({
                 >
                   <StageEnvironmentControls
                     stage={stage}
+                    backgroundAssets={backgroundAssets}
+                    includeBackgroundAsset
                     onApplyPreset={applyEnvironmentPreset}
                     onEdit={commitValueEdit}
                     onPreview={previewValueEdit}
@@ -6076,6 +6018,18 @@ export function DirectorStage({
             onChange={(event) => {
               const file = event.target.files?.[0];
               if (file) void importAsset(file);
+              event.target.value = "";
+            }}
+          />
+          <input
+            className="cw-domain-file-input"
+            ref={backgroundInput}
+            type="file"
+            accept="image/*,.heic,.heif"
+            aria-label={t("editors.stage.ui.backgroundAdd")}
+            onChange={(event) => {
+              const file = event.target.files?.[0];
+              if (file) void importBackground(file);
               event.target.value = "";
             }}
           />

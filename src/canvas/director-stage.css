@@ -1472,6 +1472,190 @@
 .cw-stage-left > .cw-stage-tabs {
   margin-top: 0;
 }
+.cw-stage-background-library {
+  display: flex;
+  min-height: calc(100% - 142px);
+  flex-direction: column;
+}
+.cw-stage-background-filters {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  padding: 3px 0 10px;
+  scrollbar-width: none;
+}
+.cw-stage-background-filters::-webkit-scrollbar {
+  display: none;
+}
+.cw-stage-console .cw-stage-left .cw-stage-background-filters button {
+  min-height: 28px;
+  flex: 0 0 auto;
+  padding: 4px 9px;
+  border: 0;
+  border-radius: 14px;
+  color: #858585;
+  background: transparent;
+  white-space: nowrap;
+}
+.cw-stage-console
+  .cw-stage-left
+  .cw-stage-background-filters
+  button:hover:not(:disabled) {
+  border: 0;
+  color: #d8d8d8;
+  background: #242424;
+}
+.cw-stage-console
+  .cw-stage-left
+  .cw-stage-background-filters
+  button[aria-pressed="true"] {
+  border: 0;
+  color: #f0f0f0;
+  background: #343434;
+}
+.cw-stage-background-section {
+  margin-top: 7px;
+}
+.cw-stage-background-section > h4 {
+  margin: 0 0 10px;
+  color: #828282;
+  font-size: 10px;
+  font-weight: 500;
+}
+.cw-stage-console .cw-stage-left .cw-stage-background-add {
+  display: flex;
+  width: 100%;
+  min-height: 34px;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border: 0;
+  border-radius: 9px;
+  color: #dedede;
+  background: #242424;
+  font-weight: 600;
+}
+.cw-stage-console .cw-stage-left .cw-stage-background-add:hover:not(:disabled) {
+  border: 0;
+  background: #2d2d2d;
+}
+.cw-stage-background-add > span {
+  color: #bdbdbd;
+  font-size: 15px;
+  font-weight: 400;
+  line-height: 1;
+}
+.cw-stage-background-notice {
+  margin: 8px 0 0;
+  color: #8f8f8f;
+  font-size: 10px;
+  line-height: 1.45;
+}
+.cw-stage-background-section.is-canvas-images {
+  display: flex;
+  min-height: 210px;
+  flex: 1 1 auto;
+  flex-direction: column;
+  margin-top: 22px;
+}
+.cw-stage-background-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.cw-stage-console .cw-stage-left .cw-stage-background-card {
+  display: flex;
+  min-width: 0;
+  min-height: 86px;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  padding: 5px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  color: #bdbdbd;
+  background: transparent;
+  text-align: left;
+}
+.cw-stage-console
+  .cw-stage-left
+  .cw-stage-background-card:hover:not(:disabled) {
+  border-color: #4a4a4a;
+  background: #242424;
+}
+.cw-stage-console
+  .cw-stage-left
+  .cw-stage-background-card[aria-pressed="true"] {
+  border-color: #d0d0d0;
+  background: #292929;
+}
+.cw-stage-background-card-preview {
+  display: grid;
+  width: 100%;
+  height: 58px;
+  overflow: hidden;
+  place-items: center;
+  border-radius: 5px;
+  background: #202020;
+}
+.cw-stage-background-card-preview img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.cw-stage-background-card-placeholder,
+.cw-stage-background-empty-icon {
+  display: grid;
+  color: #777777;
+  place-items: center;
+}
+.cw-stage-background-card-placeholder svg {
+  width: 20px;
+  height: 20px;
+}
+.cw-stage-background-card > span:last-child {
+  overflow: hidden;
+  font-size: 10px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cw-stage-background-empty {
+  display: flex;
+  min-height: 190px;
+  flex: 1 1 auto;
+  align-items: center;
+  flex-direction: column;
+  justify-content: flex-start;
+  padding-top: 42px;
+  color: #777777;
+  text-align: center;
+}
+.cw-stage-background-empty-icon {
+  width: 42px;
+  height: 42px;
+  border: 1px solid #353535;
+  border-radius: 13px;
+}
+.cw-stage-background-empty-icon svg {
+  width: 20px;
+  height: 20px;
+}
+.cw-stage-background-card-placeholder svg,
+.cw-stage-background-empty-icon svg {
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.15;
+}
+.cw-stage-background-empty p {
+  max-width: 174px;
+  margin: 14px 0 0;
+  font-size: 11px;
+  line-height: 1.75;
+}
 .cw-stage-object-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

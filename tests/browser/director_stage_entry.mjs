@@ -33,6 +33,14 @@ const L = {
     exportJson: "Export stage JSON",
     background: "Background",
     backgroundAsset: "Background image",
+    backgroundAll: "All",
+    backgroundPanoramic: "Panoramic background",
+    backgroundFlat: "Flat background",
+    backgroundAdd: "Add background",
+    backgroundCanvasImages: "Canvas images",
+    backgroundEmpty:
+      "No backgrounds yet. Upload an image or choose one from the canvas images.",
+    backgroundImported: "Added background “acceptance-background.png”",
     environmentPreset: "Environment preset",
     groundColor: "Ground color",
     groundVisible: "Show ground",
@@ -75,6 +83,13 @@ const L = {
     exportJson: "导出舞台 JSON",
     background: "背景",
     backgroundAsset: "背景图片",
+    backgroundAll: "全部",
+    backgroundPanoramic: "全景背景",
+    backgroundFlat: "平面背景",
+    backgroundAdd: "添加背景",
+    backgroundCanvasImages: "画布图片",
+    backgroundEmpty: "暂无背景。上传图片或从画布图片中选择。",
+    backgroundImported: "已添加背景「acceptance-background.png」",
     environmentPreset: "环境预设",
     groundColor: "地面颜色",
     groundVisible: "显示地面",
@@ -261,7 +276,41 @@ try {
   // Environment controls edit the persisted document through the same local
   // history/apply path as camera and object edits.
   await page.getByRole("tab", { name: L.background, exact: true }).click();
+  await page.getByRole("button", { name: L.backgroundAll, exact: true }).waitFor();
+  assert.equal(
+    await page.getByRole("button", { name: L.backgroundPanoramic, exact: true }).count(),
+    1,
+  );
+  assert.equal(
+    await page.getByRole("button", { name: L.backgroundFlat, exact: true }).count(),
+    1,
+  );
+  assert.equal(await page.getByText(L.backgroundCanvasImages, { exact: true }).count(), 1);
+  assert.equal(await page.getByText(L.backgroundEmpty, { exact: true }).count(), 1);
   assert.equal(await page.getByLabel(L.backgroundAsset, { exact: true }).inputValue(), "");
+  await page.getByLabel(L.backgroundAdd, { exact: true }).setInputFiles({
+    name: "acceptance-background.png",
+    mimeType: "image/png",
+    buffer: Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAIAAAB7QOjdAAAAD0lEQVR4nGPUCKhgYGAAAARuAPJNZv30AAAAAElFTkSuQmCC",
+      "base64",
+    ),
+  });
+  await page.getByText(L.backgroundImported, { exact: true }).waitFor();
+  const backgroundImported = await until(
+    (snapshot) => snapshot.assets.some(
+      (asset) => asset.name === "acceptance-background.png" && asset.kind === "image",
+    ),
+    "imported background image asset",
+  );
+  const backgroundAsset = backgroundImported.assets.find(
+    (asset) => asset.name === "acceptance-background.png" && asset.kind === "image",
+  );
+  assert.ok(backgroundAsset);
+  assert.equal(
+    await page.getByLabel(L.backgroundAsset, { exact: true }).inputValue(),
+    backgroundAsset.id,
+  );
   await page.getByLabel(L.environmentPreset, { exact: true }).selectOption("moonlit");
   assert.equal(await page.getByLabel(L.environmentPreset, { exact: true }).inputValue(), "moonlit");
   assert.equal(await page.getByLabel(L.exposure, { exact: true }).inputValue(), "0.8");
@@ -286,7 +335,7 @@ try {
   assert.equal(savedEnvironment.environment.groundVisible, false);
   assert.equal(savedEnvironment.environment.exposure, 2.25);
   assert.equal(savedEnvironment.environment.preset, "moonlit");
-  assert.equal(savedEnvironment.environment.backgroundAsset, null);
+  assert.equal(savedEnvironment.environment.backgroundAsset.assetId, backgroundAsset.id);
   assert.equal(savedEnvironment.lights.find((light) => light.id === "key").intensity, 4.2);
 
   await page.locator(`.react-flow__node[data-id="${itemId}"]`).click();
@@ -296,7 +345,10 @@ try {
   assert.equal(await page.getByLabel(L.groundColor, { exact: true }).inputValue(), "#405060");
   assert.equal(await page.getByLabel(L.groundVisible, { exact: true }).isChecked(), false);
   assert.equal(await page.getByLabel(L.exposure, { exact: true }).inputValue(), "2.25");
-  assert.equal(await page.getByLabel(L.backgroundAsset, { exact: true }).inputValue(), "");
+  assert.equal(
+    await page.getByLabel(L.backgroundAsset, { exact: true }).inputValue(),
+    backgroundAsset.id,
+  );
   assert.equal(await page.getByLabel(L.keyIntensity, { exact: true }).inputValue(), "4.2");
 
   // Corrupt GLB JSON, plain non-GLB bytes, external GLTF, and GLB with
