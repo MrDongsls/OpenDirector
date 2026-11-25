@@ -59,6 +59,15 @@ const workflows = [
     name: "director stage pointer alignment",
     script: "tests/browser/director_stage_pointer_alignment.mjs",
   },
+  {
+    name: "director stage storyboard",
+    script: "tests/browser/director_stage_storyboard.mjs",
+  },
+  {
+    name: "director stage storyboard (zh-CN)",
+    script: "tests/browser/director_stage_storyboard.mjs",
+    env: { DIRECTOR_STAGE_LOCALE: "zh-CN" },
+  },
   { name: "canvas crop", script: "tests/browser/canvas_crop.mjs" },
   { name: "canvas text Markdown", script: "tests/browser/canvas_text_markdown.mjs" },
   {
