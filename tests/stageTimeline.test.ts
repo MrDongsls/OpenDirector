@@ -84,6 +84,44 @@ test("projects shots, independent camera channels, and object transform/motion t
   );
 });
 
+test("projects each storyboard block as one identity-bearing interval", () => {
+  const value = stage();
+  const cameraId = value.activeCameraId;
+  const projection = projectStageTimeline({
+    ...value,
+    shots: [
+      { id: "z-opening", cameraId, start: 0, duration: 2 },
+      { id: "a-return", cameraId, start: 2, duration: 4 },
+    ],
+  });
+
+  assert.deepEqual(
+    stageTimelineIntervals(projection.tracks[0]!).map((interval) => ({
+      id: interval.id,
+      cameraId: interval.cameraId,
+      start: interval.start.time,
+      duration: interval.duration,
+    })),
+    [
+      { id: "z-opening", cameraId, start: 0, duration: 2 },
+      { id: "a-return", cameraId, start: 2, duration: 4 },
+    ],
+  );
+});
+
+test("orders storyboard intervals by their timeline position", () => {
+  const value = stage();
+  const projection = projectStageTimeline({
+    ...value,
+    shots: [...value.shots].reverse(),
+  });
+
+  assert.deepEqual(
+    stageTimelineIntervals(projection.tracks[0]!).map((interval) => interval.id),
+    ["opening", "close"],
+  );
+});
+
 test("groups timeline tracks by the sources currently present in the stage", () => {
   const value = stage();
   const projection = projectStageTimeline(value);
