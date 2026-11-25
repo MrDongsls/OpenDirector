@@ -981,6 +981,32 @@ test("every stable storyboard reason is explained in both interface languages", 
   }
 });
 
+/** The `storyboard_*` issue codes the generated TypeScript contract publishes. */
+function contractStoryboardIssueCodes(): string[] {
+  const source = readFileSync(
+    new URL("../src/contracts/generated.ts", import.meta.url),
+    "utf8",
+  );
+  const declaration = source.match(
+    /^export interface ContractIssue\b[^{\n]*\{[\s\S]*?^\}/m,
+  )?.[0];
+  assert.ok(declaration, "generated.ts declares the ContractIssue interface");
+  const codes = declaration.match(/\bcode: ([^;]+);/)?.[1];
+  assert.ok(codes, "ContractIssue lists its issue codes");
+  return [...codes.matchAll(/"([^"]+)"/g)]
+    .map((match) => match[1]!)
+    .filter((code) => code.startsWith("storyboard_"));
+}
+
+test("the frontend storyboard reasons are exactly the storyboard codes of the generated contract", () => {
+  // The generated contract is the source of truth. A backend code the frontend
+  // list lacks, or a list entry the backend does not know, fails here and the build.
+  assert.deepEqual(
+    [...STAGE_STORYBOARD_ISSUES].sort(),
+    contractStoryboardIssueCodes().sort(),
+  );
+});
+
 test("storyboard times and verdicts match the Python service case for case", () => {
   // The same fixture drives tests/test_creation_director.py. Expected values follow from
   // the written rule (JavaScript Math.round semantics on value * 1000); they were not

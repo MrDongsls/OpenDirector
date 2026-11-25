@@ -48,7 +48,7 @@ export interface StageStoryboardSource {
 
 /**
  * The generated contract is the source of truth. A backend code without an entry here, or
- * an entry the backend does not know, makes this type `never` and fails the build.
+ * an entry the backend does not know, makes this type `never`.
  */
 type BackendStoryboardIssue = Extract<ContractIssue["code"], `storyboard_${string}`>;
 export type StoryboardIssuesMatchTheBackend = [
@@ -57,6 +57,12 @@ export type StoryboardIssuesMatchTheBackend = [
 ] extends [never, never]
   ? true
   : never;
+
+/**
+ * Keeps the promise above: the build fails on this line when the two lists disagree.
+ * `never` accepts no value, so one code that either side has alone is a compile error.
+ */
+export const STORYBOARD_ISSUES_MATCH_BACKEND: StoryboardIssuesMatchTheBackend = true;
 
 /** Same line as the backend rule and the stored interval checks: float noise is not a gap. */
 const TIME_TOLERANCE = 1e-8;
