@@ -43,6 +43,8 @@ const L = {
       "The Storyboard must start at 0; the first block cannot begin later.",
     reasonInternalGap:
       "Storyboard blocks cannot leave gaps; start each block where the previous one ends.",
+    revisionConflict:
+      "This item changed since it was loaded. Reload it and try again.",
   },
   "zh-CN": {
     saved: "已保存到本机",
@@ -71,6 +73,9 @@ const L = {
     reasonExhausted: "主时间轴已没有可用时长，无法再添加分镜块。",
     reasonLeadingGap: "分镜必须从 0 秒开始，第一个分镜块之前不能留空。",
     reasonInternalGap: "分镜块之间不能留有空隙，请让每个分镜块从前一个分镜块结束的位置开始。",
+    // The backend raises this conflict with an English sentence as its Chinese copy
+    // (validate_command); the journey asserts what the page shows today.
+    revisionConflict: "Object changed; reread before modifying",
   },
 }[locale];
 assert.ok(L, `Unsupported DIRECTOR_STAGE_LOCALE: ${locale}`);
@@ -200,6 +205,17 @@ const storedBlocks = (document) =>
     shot.duration,
   ]);
 const storedIds = (document) => (document.data.shots ?? []).map((shot) => shot.id);
+/** The version a command must name for a stored document. */
+const version = (document) => ({
+  objectType: "editor_document",
+  id: document.id,
+  revision: document.revision,
+});
+/** A stored document as a command payload: the same content without output-only fields. */
+const payloadOf = (document) => {
+  const { schemaVersion, ...payload } = structuredClone(document);
+  return payload;
+};
 
 try {
   await page.goto(`${base}/ai-tool/ai-canvas/${projectId}?creation=unified`);
@@ -478,6 +494,53 @@ try {
   assert.equal(afterClick.data.activeCameraId, activeCameraId);
   assert.equal(afterClick.data.cameraSource, cameraSource);
 
+  // A rejection leaves the draft as it is and names the reason. While the editor is
+  // open, the same document is changed through the HTTP command endpoint, as an Agent
+  // would change it. The next add from the timeline carries the version the editor
+  // knows and is refused as a conflict instead of overwriting that change.
+  const reopenEditor = async () => {
+    await page.locator(`.react-flow__node[data-id="${itemId}"]`).click();
+    await page.getByRole("button", { name: L.openStage, exact: true }).click();
+    await apply.waitFor();
+    await dynamicPreview.click();
+    await timeline.waitFor();
+  };
+  const beforeConflict = director(await state(), itemId).document;
+  assert.equal(
+    (
+      await send(
+        "director.apply",
+        {
+          document: {
+            ...payloadOf(beforeConflict),
+            data: { ...beforeConflict.data, duration: 8 },
+          },
+        },
+        [version(beforeConflict)],
+      )
+    ).status,
+    "applied",
+  );
+  await openChooser();
+  await chooser.getByRole("button", { name: L.defaultCamera, exact: true }).click();
+  await page.locator(".cw-stage-error").filter({ hasText: L.revisionConflict }).waitFor();
+  assert.equal(await chooser.count(), 0, "the chooser closed on the choice");
+  assert.equal(await blocks.count(), 2, "the refused add leaves the draft as it is");
+  assert.equal(await add.isEnabled(), true, "`+` is usable again after the refusal");
+  const afterConflict = director(await state(), itemId).document;
+  assert.equal(afterConflict.data.duration, 8, "the external change stays");
+  assert.deepEqual(
+    storedIds(afterConflict),
+    [firstId, secondId],
+    "nothing was written by the refused add",
+  );
+  // The editor still holds the version from before that change, so it is reopened to
+  // read the document again.
+  await page.getByRole("button", { name: L.closeEditor, exact: true }).click();
+  await apply.waitFor({ state: "detached" });
+  await reopenEditor();
+  assert.equal(await blocks.count(), 2);
+
   // A draft with unsaved changes is committed before the add. The unsaved draft also
   // shortens the main timeline to leave one second, so the same add shows the tail
   // fill: the new block takes what is left instead of two seconds.
@@ -497,7 +560,7 @@ try {
     L.secondCamera,
     "the draft edit is not saved yet",
   );
-  assert.equal(unsaved.data.duration, 6);
+  assert.equal(unsaved.data.duration, 8);
   await openChooser();
   await chooser
     .getByRole("button", { name: L.renamedCamera, exact: true })
@@ -601,10 +664,7 @@ try {
   assert.deepEqual(storedBlocks(redone), storedBlocks(third));
 
   // Reopening shows the saved Storyboard exactly as it is stored.
-  await page.locator(`.react-flow__node[data-id="${itemId}"]`).click();
-  await page.getByRole("button", { name: L.openStage, exact: true }).click();
-  await apply.waitFor();
-  await dynamicPreview.click();
+  await reopenEditor();
   await blocks.nth(2).waitFor();
   const shown = (id, name, start, end) => ({
     id,
@@ -674,13 +734,8 @@ try {
   const source = director(await state(), itemId).document;
   const agentDocumentId = crypto.randomUUID();
   const agentItemId = crypto.randomUUID();
-  const version = (document) => ({
-    objectType: "editor_document",
-    id: document.id,
-    revision: document.revision,
-  });
-  const { schemaVersion, ...agentDocument } = {
-    ...source,
+  const agentDocument = {
+    ...payloadOf(source),
     id: agentDocumentId,
     revision: 1,
     inputConnections: [],
@@ -872,6 +927,7 @@ try {
     "disabled `+` names its reason",
     "new block selected, playhead at its start, camera selected, preview source untouched",
     "ordinary block click selects block and camera only",
+    "a conflicting add is refused with its reason and writes nothing",
     "a dirty draft is committed before the add",
     "one local undo step and one project history step, with redo",
     "save and reopen",

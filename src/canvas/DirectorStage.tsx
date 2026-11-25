@@ -6105,7 +6105,6 @@ export function DirectorStage({
                                   left: `${(interval.start.time / timelineDuration) * 100}%`,
                                   width: `${((interval.end.time - interval.start.time) / timelineDuration) * 100}%`,
                                 }}
-                                title={label}
                                 aria-label={label}
                                 aria-pressed={
                                   selectedStoryboardBlockId === interval.id
