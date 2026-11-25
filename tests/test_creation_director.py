@@ -287,3 +287,79 @@ def test_director_apply_is_director_only_atomic_and_idempotent(project):
     snapshot = store.snapshot(pid)
     assert next(d for d in snapshot.editorDocuments if d.id == document_id).data.cameras[0].name == 'Batch apply'
     assert next(i for i in snapshot.canvasItems if i.id == item_id).title == 'Batch Stage'
+
+
+# --- Continuous Storyboard: one edit list, validated where data enters the project ---
+
+def test_storyboard_time_normalizes_to_milliseconds_with_javascript_rounding():
+    from opendirector.domain.creation.storyboard import normalize_storyboard_time
+    # Halfway products round toward positive infinity, exactly as JavaScript's
+    # Math.round does. Python's round() would send the even ones down instead
+    # (0.0, 1.0, 3.0, 1.234, 7.0), which is why both sides pin one explicit rule.
+    values = (2, 1.2346, 1.2344, 0.0004, 0.0005, 1.0005, 3.0005, 1.2345, 7.0005, 4.0005, 0.1 + 0.2)
+    assert [normalize_storyboard_time(value) for value in values] == [
+        2.0, 1.235, 1.234, 0.0, 0.001, 1.001, 3.001, 1.235, 7.001, 4.0, 0.3]
+
+
+def shot(identity, camera, start, duration):
+    return dict(id=identity, cameraId=camera, start=start, duration=duration)
+
+
+def storyboard_code(duration, shots, cameras=('camera-1',)):
+    from opendirector.domain.creation.storyboard import storyboard_issue
+    issue = storyboard_issue(shots, duration, cameras)
+    return None if issue is None else issue.issue.code
+
+
+@pytest.mark.parametrize('duration, shots, code', [
+    # A continuous edit list: the first block starts at zero and each later block starts where
+    # the previous one ends. The same camera may be reused and the end may fall short of or
+    # exactly on the main duration.
+    (6, [], None),
+    (6, [shot('a', 'camera-1', 0, 2)], None),
+    (6, [shot('a', 'camera-1', 0, 2), shot('b', 'camera-1', 2, 1.5)], None),
+    (6, [shot('a', 'camera-1', 0, 2), shot('b', 'camera-1', 2, 2), shot('c', 'camera-1', 4, 2)], None),
+    # Sub-millisecond input is normalized before it is judged, so float noise and a
+    # sub-millisecond gap or overlap are neither; the same camera may be reused and the end
+    # may fall short of or exactly on the main duration.
+    (6.0004, [shot('a', 'camera-1', 0, 2), shot('b', 'camera-1', 2, 2), shot('c', 'camera-1', 4, 2.0004)], None),
+    (6, [shot('a', 'camera-1', 0.0004, 1.2346), shot('b', 'camera-1', 1.235, 1)], None),
+    (0.3, [shot('a', 'camera-1', 0, 0.1), shot('b', 'camera-1', 0.1, 0.2)], None),
+    (6, [shot('a', 'camera-1', 0, 0.1), shot('b', 'camera-1', 0.1004, 0.2)], None),
+    (6, [shot('a', 'camera-1', 0, 0.1004), shot('b', 'camera-1', 0.1, 0.2)], None),
+    (6, [shot('a', 'camera-1', 0, 0.1), shot('b', 'camera-1', 0.1, 0.2), shot('c', 'camera-1', 0.3, 0.2)], None),
+    # Zero start. Stored order is the edit order, so an unsorted list is not silently sorted.
+    (6, [shot('a', 'camera-1', 0.5, 2)], 'storyboard_leading_gap'),
+    (6, [shot('a', 'camera-1', 0.0006, 2)], 'storyboard_leading_gap'),
+    (6, [shot('b', 'camera-1', 2, 1), shot('a', 'camera-1', 0, 2)], 'storyboard_leading_gap'),
+    # No gaps, including one that only appears after normalization.
+    (6, [shot('a', 'camera-1', 0, 1), shot('b', 'camera-1', 2, 1)], 'storyboard_internal_gap'),
+    (6, [shot('a', 'camera-1', 0, 1), shot('b', 'camera-1', 1.0006, 1)], 'storyboard_internal_gap'),
+    # No overlap.
+    (6, [shot('a', 'camera-1', 0, 2), shot('b', 'camera-1', 1, 1)], 'storyboard_overlap'),
+    (6, [shot('a', 'camera-1', 0, 2.0006), shot('b', 'camera-1', 2, 1)], 'storyboard_overlap'),
+    # Positive duration, judged after normalization: 0.0004 s rounds down to nothing.
+    (6, [shot('a', 'camera-1', 0, 0.0004)], 'storyboard_duration_invalid'),
+    (6, [shot('a', 'camera-1', 0, 2), shot('b', 'camera-1', 2, 0.0004)], 'storyboard_duration_invalid'),
+    # The end never passes the main duration, even one with sub-millisecond precision.
+    (5, [shot('a', 'camera-1', 0, 3), shot('b', 'camera-1', 3, 3)], 'storyboard_exceeds_duration'),
+    (6, [shot('a', 'camera-1', 0, 3), shot('b', 'camera-1', 3, 3.0006)], 'storyboard_exceeds_duration'),
+    (6.0004, [shot('a', 'camera-1', 0, 3), shot('b', 'camera-1', 3, 3.0006)], 'storyboard_exceeds_duration'),
+    # Every block references an existing camera and has an identity of its own.
+    (6, [shot('a', 'camera-1', 0, 1), shot('b', 'camera-2', 1, 1)], 'storyboard_camera_unknown'),
+    (6, [shot('a', 'camera-1', 0, 1), shot('a', 'camera-1', 1, 1)], 'storyboard_block_exists'),
+])
+def test_storyboard_invariant_reports_each_violation_with_its_stable_code(duration, shots, code):
+    assert storyboard_code(duration, shots) == code
+
+
+def test_storyboard_issue_names_the_document_and_the_offending_block():
+    from opendirector.domain.storyboard_errors import STORYBOARD_MESSAGES
+    from opendirector.domain.creation.storyboard import storyboard_issue
+    document_id = uuid4()
+    issue = storyboard_issue([shot('a', 'camera-1', 0, 1), shot('b', 'camera-1', 2, 1)], 6, {'camera-1'},
+                             object_id=document_id)
+    assert (issue.issue.code, issue.issue.objectId, issue.issue.field) == (
+        'storyboard_internal_gap', document_id, 'data.shots.1')
+    # The domain raises the Chinese catalog copy; the HTTP boundary selects the language by code.
+    assert issue.issue.message == STORYBOARD_MESSAGES['storyboard_internal_gap'][0]
