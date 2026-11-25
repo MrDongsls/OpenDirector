@@ -5,10 +5,11 @@ from uuid import UUID
 from pydantic import ConfigDict, Field, TypeAdapter, create_model, model_validator
 
 from .assets import AssetRef, MediaMetadata
-from .base import Contract, Digest, GenerationKind, Identifier, MediaKind, ObjectVersion, Point, Positive, PositiveInt, Revision, digest, unique
+from .base import Contract, Digest, GenerationKind, Identifier, MediaKind, NonNegative, ObjectVersion, Point, Positive, PositiveInt, Revision, digest, unique
 from .canvas import CanvasItem
-from .editors import DirectorDocument, EditorDocument
+from .editors import DirectorDocument, DirectorDocumentWrite, EditorDocument, EditorDocumentWrite
 from opendirector.domain.rule_facts import PROMPT_MAX_LENGTH
+from opendirector.domain.storyboard_errors import StoryboardIssueCode
 from .generation import GenerationSpec, Job, PromptPart, Reference
 
 
@@ -261,11 +262,34 @@ class ResultSelect(Contract):
 
 
 class EditorWrite(Contract):
-    document: EditorDocument = Field(description='Editable document owned by this operation.')
+    document: EditorDocumentWrite = Field(description='Editable document owned by this operation.')
 
 
 class DirectorApply(Contract):
-    document: DirectorDocument = Field(description='Authoritative Director Stage document applied atomically.')
+    document: DirectorDocumentWrite = Field(description='Authoritative Director Stage document applied atomically.')
+
+
+class DirectorStoryboardAppend(Contract):
+    documentId: UUID = Field(description='Director Stage document that receives the Storyboard block.')
+    cameraId: Identifier = Field(description='Existing stage camera the new block references.')
+    blockId: Identifier = Field(description='Stable identity of the new Storyboard block; it must not be in use.')
+
+
+class DirectorStoryboardBlock(Contract):
+    id: Identifier = Field(description='Stable block identity.')
+    cameraId: Identifier = Field(description='Stage camera the block references.')
+    order: Annotated[int, Field(strict=True, ge=0)] = Field(description='Position in the stored Storyboard, starting at zero.')
+    start: NonNegative = Field(description='Block start in seconds, as stored.')
+    duration: Positive = Field(description='Block duration in seconds, as stored.')
+
+
+class DirectorStoryboardState(Contract):
+    documentId: UUID = Field(description='Director Stage document that owns the Storyboard.')
+    version: Revision = Field(description='Current revision of the Director Stage document.')
+    storyboardEnd: NonNegative = Field(description='End of the last block in seconds; zero when the Storyboard is empty.')
+    canAppend: bool = Field(description='Whether a block can be appended in the main-timeline time that remains.')
+    cannotAppendReason: StoryboardIssueCode | None = Field(default=None, description='Stable reason no block can be appended; null when one can.')
+    blocks: tuple[DirectorStoryboardBlock, ...] = Field(description='Storyboard blocks in stored order, reported as stored.')
 
 
 class HistoryReplay(Contract):
@@ -346,6 +370,8 @@ class CommandBase(Contract):
             required = [('editor_document', payload.document.id)]
         elif self.type == 'director.apply':
             required = [('editor_document', payload.document.id)]
+        elif self.type == 'director.storyboard.append':
+            required = [('editor_document', payload.documentId)]
         return required
 
 
@@ -389,6 +415,7 @@ _COMMANDS = (
     ('EditorCreateCommand', 'editor.create', EditorWrite, 'Create an editable document.'),
     ('EditorSaveCommand', 'editor.save', EditorWrite, 'Save an editable document.'),
     ('DirectorApplyCommand', 'director.apply', DirectorApply, 'Apply an authoritative Director Stage document atomically.'),
+    ('DirectorStoryboardAppendCommand', 'director.storyboard.append', DirectorStoryboardAppend, 'Append an existing camera to the end of the continuous Director Stage Storyboard.'),
     ('HistoryUndoCommand', 'history.undo', HistoryReplay, 'Undo a recorded reversible command.'),
     ('HistoryRedoCommand', 'history.redo', HistoryReplay, 'Reapply an undone command.'),
 )
@@ -433,7 +460,7 @@ def command_fingerprint(command: Command) -> str:
 
 from opendirector.domain.timeline_errors import TimelineIssueCode
 
-IssueCode = Literal[TimelineIssueCode, 'invalid_input', 'revision_conflict', 'role_restricted', 'missing_object', 'reference_invalid', 'image_quality_unsupported',
+IssueCode = Literal[TimelineIssueCode, StoryboardIssueCode, 'invalid_input', 'revision_conflict', 'role_restricted', 'missing_object', 'reference_invalid', 'image_quality_unsupported',
                     'bigmodel_video_model', 'bigmodel_video_output', 'bigmodel_video_image',
                     'bigmodel_video_frames', 'bigmodel_video_prompt', 'bigmodel_video_cancel',
                     'kling_model', 'kling_mode', 'kling_image', 'kling_frames', 'kling_prompt', 'kling_aspect', 'kling_output', 'kling_cancel',
@@ -526,8 +553,13 @@ class AssetPreviewQuery(QueryBase):
     objectId: UUID = Field(description='Asset ID.')
 
 
+class DirectorStoryboardQuery(QueryBase):
+    type: Literal['director.storyboard.get'] = Field(description='Read the stored Director Stage Storyboard and whether a block can be appended.')
+    objectId: UUID = Field(description='Director Stage document ID.')
+
+
 Query = Annotated[ProjectQuery | ObjectQuery | VersionsQuery | AssetSearchQuery | AssetUsageQuery |
-                  CanvasStatusQuery | AssetPreviewQuery, Field(discriminator='type')]
+                  CanvasStatusQuery | AssetPreviewQuery | DirectorStoryboardQuery, Field(discriminator='type')]
 
 
 class ChangedObject(Contract):

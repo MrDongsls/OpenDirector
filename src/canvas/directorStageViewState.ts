@@ -85,6 +85,9 @@ export type DirectorStageExportDialog =
 
 export interface DirectorStageViewState {
   selection: DirectorStageSelection;
+  /** The explicitly selected Storyboard block. View state only: it is never saved with the
+   * stage, and it is neither the block under the playhead nor the camera preview source. */
+  selectedStoryboardBlockId: string | null;
   focusedSurface: DirectorStageFocusedSurface;
   interactionMode: DirectorStageInteractionMode;
   cameraPreview: boolean;
@@ -108,6 +111,7 @@ export interface DirectorStageViewState {
 export type DirectorStageViewAction =
   | { type: "selectObject"; objectId: string | null }
   | { type: "selectCamera"; cameraId: string | null }
+  | { type: "selectStoryboardBlock"; blockId: string | null }
   | { type: "focusSurface"; surface: DirectorStageFocusedSurface }
   | { type: "toggleCameraPreview" }
   | { type: "setCameraPreview"; enabled: boolean }
@@ -215,6 +219,7 @@ export function createDirectorStageViewState(
     selection: selectedObjectId
       ? { kind: "object", objectId: selectedObjectId }
       : null,
+    selectedStoryboardBlockId: null,
     focusedSurface: "console",
     interactionMode: { kind: "edit" },
     cameraPreview: false,
@@ -263,6 +268,8 @@ export function directorStageViewReducer(
           ? { kind: "camera", cameraId: action.cameraId }
           : null,
       };
+    case "selectStoryboardBlock":
+      return { ...state, selectedStoryboardBlockId: action.blockId };
     case "focusSurface":
       return { ...state, focusedSurface: action.surface };
     case "toggleCameraPreview":

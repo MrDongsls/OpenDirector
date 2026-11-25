@@ -231,6 +231,27 @@ export const editors = {
   "editors.stage.error.cameraMissing": "The camera does not exist.",
   "editors.stage.error.exportStoryboardEmpty":
     "Exporting from the storyboard needs at least one shot.",
+  // Why the Storyboard is not continuous or cannot take another block. The stable codes
+  // never change; this is display copy only, worded like the backend storyboard_errors
+  // catalog so a precheck and a server rejection read the same.
+  "editors.stage.storyboard.reason.leadingGap":
+    "The Storyboard must start at 0; the first block cannot begin later.",
+  "editors.stage.storyboard.reason.internalGap":
+    "Storyboard blocks cannot leave gaps; start each block where the previous one ends.",
+  "editors.stage.storyboard.reason.overlap":
+    "Storyboard blocks cannot overlap; start each block where the previous one ends.",
+  "editors.stage.storyboard.reason.exceedsDuration":
+    "The Storyboard cannot end after the main timeline; shorten the blocks or lengthen the main timeline.",
+  "editors.stage.storyboard.reason.durationInvalid":
+    "Every Storyboard block needs a duration greater than 0; lengthen this block.",
+  "editors.stage.storyboard.reason.cameraUnknown":
+    "A Storyboard block references a camera that does not exist; choose an existing camera.",
+  "editors.stage.storyboard.reason.blockInvalid":
+    "A Storyboard block needs a non-empty identity.",
+  "editors.stage.storyboard.reason.blockExists":
+    "This Storyboard block identity is already in use; choose another one.",
+  "editors.stage.storyboard.reason.exhausted":
+    "No main-timeline time remains for another Storyboard block.",
 
   "editors.layerDocument.defaultName": "Original image",
   "editors.layerDocument.error.size":
@@ -596,6 +617,14 @@ export const editors = {
   "editors.stage.ui.sourceAria": "Director shot source",
   "editors.stage.ui.currentCamera": "Current camera, full duration",
   "editors.stage.ui.storyboardCut": "Storyboard cuts",
+  // The Storyboard track: its `+`, the camera chooser above it, and the blocks.
+  "editors.stage.ui.storyboardAdd": "Add camera to Storyboard",
+  "editors.stage.ui.storyboardAdding": "Adding a Storyboard block…",
+  "editors.stage.ui.storyboardChooser": "Choose a camera for the Storyboard",
+  "editors.stage.ui.storyboardSearch": "Search cameras",
+  "editors.stage.ui.storyboardSearchEmpty": "No camera matches this search.",
+  "editors.stage.ui.storyboardBlockAria":
+    "Storyboard block {name} from {start} to {end} seconds",
   "editors.stage.ui.cameraShort": "Camera",
   "editors.stage.ui.target": "Target",
   "editors.stage.ui.focal": "Focal length (35mm film, 16:9 equivalent)",

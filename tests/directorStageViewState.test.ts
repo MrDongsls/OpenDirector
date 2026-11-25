@@ -236,6 +236,45 @@ test("object and camera selection are mutually exclusive", () => {
   );
 });
 
+test("a Storyboard block is selected on its own, apart from the camera it references", () => {
+  const initial = createDirectorStageViewState(null);
+  assert.equal(initial.selectedStoryboardBlockId, null);
+
+  const selected = reduce(
+    initial,
+    { type: "selectCamera", cameraId: "camera-1" },
+    { type: "selectStoryboardBlock", blockId: "block-a" },
+  );
+  assert.equal(selected.selectedStoryboardBlockId, "block-a");
+  // Selecting a block is its own decision: it writes no camera, object or preview choice.
+  assert.deepEqual(selected.selection, { kind: "camera", cameraId: "camera-1" });
+  assert.equal(selected.cameraPreview, false);
+  assert.equal(selected.previewMode, "static");
+
+  // Moving between cameras, objects and preview modes leaves the selected block alone.
+  for (const action of [
+    { type: "selectCamera", cameraId: "camera-2" },
+    { type: "selectObject", objectId: "person" },
+    { type: "setPreviewMode", mode: "dynamic" },
+  ] as const) {
+    assert.equal(
+      reduce(selected, action).selectedStoryboardBlockId,
+      "block-a",
+      action.type,
+    );
+  }
+  assert.equal(
+    reduce(selected, { type: "selectStoryboardBlock", blockId: "block-b" })
+      .selectedStoryboardBlockId,
+    "block-b",
+  );
+  assert.equal(
+    reduce(selected, { type: "selectStoryboardBlock", blockId: null })
+      .selectedStoryboardBlockId,
+    null,
+  );
+});
+
 test("layout resizing clamps each surface without changing the others", () => {
   const initial = createDirectorStageViewState(null);
   const resized = reduce(

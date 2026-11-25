@@ -31,6 +31,7 @@ import {
   createLocalStage,
   parseLocalStageValue,
 } from "../canvas/stageDocument.ts";
+import { assertStageStoryboard } from "../canvas/stageStoryboard.ts";
 import { mediaBlobDataUrl } from "../canvas/localMediaRuntime.ts";
 import { generationContentPatch } from "../canvas/generationReferenceContent.ts";
 import { assemblyResource, staleAssembly } from "../canvas/editorAssembly.ts";
@@ -65,6 +66,22 @@ export function stageUploadTitle(name: string, format: string): string {
 /** Every comparison here is over a document that carries its media inline, so
  * it reads the values instead of serializing both sides to compare strings. */
 const same = sameJsonValue;
+
+/**
+ * A Director Stage enters or changes the project only with a continuous Storyboard.
+ *
+ * This is the frontend write boundary for editor.create and director.apply: a
+ * discontinuous Storyboard is refused with the localized reason before a command exists,
+ * and the backend validates the same rule again when the command is applied.
+ */
+function checkDirectorStoryboard(document: EditorDocumentInput): void {
+  if (document.kind !== "director") return;
+  // The command payload may omit the block list, which then means none.
+  assertStageStoryboard(
+    { ...document.data, shots: document.data.shots ?? [] },
+    translateNow,
+  );
+}
 
 /** Retained links are compared field by field: the snapshot keeps the original
  * relation, and the server skips a connection whose value did not change. */
@@ -1693,12 +1710,15 @@ export class CreationProjection {
           document.edges,
           [...document.nodes, ...(document.hiddenNodes ?? [])],
         );
-        if (!current)
+        // Checked here, where the write is produced: a stored stage that is merely on the
+        // canvas is not written and must not block a save of something else.
+        if (!current) {
+          checkDirectorStoryboard(doc);
           operations.push({
             type: "editor.create",
             payload: { document: doc },
           });
-        else {
+        } else {
           const previous = await this.editorInput(
             old ?? node,
             kind as EditorDocument["kind"],
@@ -1707,6 +1727,7 @@ export class CreationProjection {
             [...this.baseline.nodes, ...(this.baseline.hiddenNodes ?? [])],
           );
           if (!same(doc, previous)) {
+            checkDirectorStoryboard(doc);
             expect("editor_document", current);
             operations.push(
               doc.kind === "director"

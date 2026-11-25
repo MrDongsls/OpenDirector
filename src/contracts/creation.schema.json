@@ -3635,6 +3635,15 @@
               "timeline_font_mime",
               "timeline_bundled_font_fingerprint",
               "timeline_bundled_font_unavailable",
+              "storyboard_leading_gap",
+              "storyboard_internal_gap",
+              "storyboard_overlap",
+              "storyboard_exceeds_duration",
+              "storyboard_duration_invalid",
+              "storyboard_camera_unknown",
+              "storyboard_block_invalid",
+              "storyboard_block_exists",
+              "storyboard_exhausted",
               "invalid_input",
               "revision_conflict",
               "role_restricted",
@@ -3921,6 +3930,7 @@
                 "canvas.update": "#/$defs/CanvasUpdateCommand",
                 "creation.batch": "#/$defs/BatchCommand",
                 "director.apply": "#/$defs/DirectorApplyCommand",
+                "director.storyboard.append": "#/$defs/DirectorStoryboardAppendCommand",
                 "editor.create": "#/$defs/EditorCreateCommand",
                 "editor.save": "#/$defs/EditorSaveCommand",
                 "generation.submit": "#/$defs/GenerationSubmitCommand",
@@ -4062,6 +4072,9 @@
                 "$ref": "#/$defs/DirectorApplyCommand"
               },
               {
+                "$ref": "#/$defs/DirectorStoryboardAppendCommand"
+              },
+              {
                 "$ref": "#/$defs/HistoryUndoCommand"
               },
               {
@@ -4086,6 +4099,7 @@
                 "asset.usage": "#/$defs/AssetUsageQuery",
                 "canvas.status": "#/$defs/CanvasStatusQuery",
                 "canvas.versions": "#/$defs/VersionsQuery",
+                "director.storyboard.get": "#/$defs/DirectorStoryboardQuery",
                 "generationSpec.versions": "#/$defs/VersionsQuery",
                 "job.get": "#/$defs/ObjectQuery",
                 "object.get": "#/$defs/ObjectQuery",
@@ -4114,6 +4128,9 @@
               },
               {
                 "$ref": "#/$defs/AssetPreviewQuery"
+              },
+              {
+                "$ref": "#/$defs/DirectorStoryboardQuery"
               }
             ],
             "title": "Query"
@@ -4244,7 +4261,7 @@
         "additionalProperties": false,
         "properties": {
           "document": {
-            "$ref": "#/$defs/DirectorDocument",
+            "$ref": "#/$defs/DirectorDocumentWrite",
             "description": "Authoritative Director Stage document applied atomically."
           }
         },
@@ -4575,6 +4592,136 @@
         "title": "DirectorData",
         "type": "object"
       },
+      "DirectorDataWrite": {
+        "additionalProperties": false,
+        "description": "A Director Stage document entering the project through a command.\n\nIt has the same fields and dump as the stored ``DirectorData``. Shot relations are\nnot checked while the command is parsed: both HTTP and Agent entry points parse the\npayload before the application service runs, so checking here would reject the write\nwith a generic code before the write boundary could report the specific one. The\nstored model still validates the committed snapshot as the last line of defence.",
+        "properties": {
+          "background": {
+            "description": "Composition background color.",
+            "examples": [
+              "#000000"
+            ],
+            "pattern": "^#[0-9a-fA-F]{6}$",
+            "title": "Background",
+            "type": "string"
+          },
+          "grid": {
+            "default": true,
+            "description": "Whether to display the stage grid.",
+            "title": "Grid",
+            "type": "boolean"
+          },
+          "duration": {
+            "description": "Interval duration in seconds.",
+            "exclusiveMinimum": 0,
+            "title": "Duration",
+            "type": "number"
+          },
+          "fps": {
+            "default": 30,
+            "description": "Frames per second. 帧率。",
+            "enum": [
+              24,
+              25,
+              30,
+              50,
+              60
+            ],
+            "title": "Fps",
+            "type": "integer"
+          },
+          "aspectRatio": {
+            "default": "16:9",
+            "description": "Output width-to-height ratio.",
+            "enum": [
+              "16:9",
+              "2.39:1",
+              "9:16",
+              "1:1",
+              "4:3",
+              "3:4"
+            ],
+            "title": "Aspectratio",
+            "type": "string"
+          },
+          "cameras": {
+            "description": "Editable stage cameras.",
+            "items": {
+              "$ref": "#/$defs/CameraRig"
+            },
+            "minItems": 1,
+            "title": "Cameras",
+            "type": "array"
+          },
+          "activeCameraId": {
+            "description": "Active stage camera ID.",
+            "maxLength": 100,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Activecameraid",
+            "type": "string"
+          },
+          "cameraSource": {
+            "default": "camera",
+            "description": "Camera selection strategy.",
+            "enum": [
+              "camera",
+              "storyboard"
+            ],
+            "title": "Camerasource",
+            "type": "string"
+          },
+          "shots": {
+            "default": [],
+            "description": "Ordered camera shot intervals.",
+            "items": {
+              "$ref": "#/$defs/StageShot"
+            },
+            "title": "Shots",
+            "type": "array"
+          },
+          "objects": {
+            "default": [],
+            "description": "Editable stage objects.",
+            "items": {
+              "$ref": "#/$defs/StageObject"
+            },
+            "title": "Objects",
+            "type": "array"
+          },
+          "environment": {
+            "$ref": "#/$defs/StageEnvironment",
+            "description": "Authoritative environment reference and ground configuration. 权威环境引用和地面配置。"
+          },
+          "lights": {
+            "description": "The three retained stage lights. 舞台保留的三盏灯光。",
+            "items": {
+              "$ref": "#/$defs/StageLight"
+            },
+            "maxItems": 3,
+            "minItems": 3,
+            "title": "Lights",
+            "type": "array"
+          },
+          "stills": {
+            "default": [],
+            "description": "Captured still frames pinned as project image assets, oldest first.",
+            "items": {
+              "$ref": "#/$defs/AssetRef"
+            },
+            "title": "Stills",
+            "type": "array"
+          }
+        },
+        "required": [
+          "background",
+          "duration",
+          "cameras",
+          "activeCameraId"
+        ],
+        "title": "DirectorDataWrite",
+        "type": "object"
+      },
       "DirectorDocument": {
         "additionalProperties": false,
         "properties": {
@@ -4631,6 +4778,64 @@
           "data"
         ],
         "title": "DirectorDocument",
+        "type": "object"
+      },
+      "DirectorDocumentWrite": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "description": "Stable identity of this project-owned object.",
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "projectId": {
+            "description": "Owning project ID.",
+            "format": "uuid",
+            "title": "Projectid",
+            "type": "string"
+          },
+          "revision": {
+            "default": 1,
+            "description": "Current object revision for optimistic concurrency.",
+            "minimum": 1,
+            "title": "Revision",
+            "type": "integer"
+          },
+          "schemaVersion": {
+            "const": 1,
+            "default": 1,
+            "description": "Record schema version.",
+            "title": "Schemaversion",
+            "type": "integer"
+          },
+          "inputConnections": {
+            "default": [],
+            "description": "Persisted connections to source assets.",
+            "items": {
+              "$ref": "#/$defs/EditorInputConnection"
+            },
+            "title": "Inputconnections",
+            "type": "array"
+          },
+          "kind": {
+            "const": "director",
+            "description": "Business object or media type.",
+            "title": "Kind",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/$defs/DirectorDataWrite",
+            "description": "Typed editable document contents."
+          }
+        },
+        "required": [
+          "id",
+          "projectId",
+          "kind",
+          "data"
+        ],
+        "title": "DirectorDocumentWrite",
         "type": "object"
       },
       "DirectorOutputPlan": {
@@ -4694,6 +4899,253 @@
           "frameRate"
         ],
         "title": "DirectorOutputPlan",
+        "type": "object"
+      },
+      "DirectorStoryboardAppend": {
+        "additionalProperties": false,
+        "properties": {
+          "documentId": {
+            "description": "Director Stage document that receives the Storyboard block.",
+            "format": "uuid",
+            "title": "Documentid",
+            "type": "string"
+          },
+          "cameraId": {
+            "description": "Existing stage camera the new block references.",
+            "maxLength": 100,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Cameraid",
+            "type": "string"
+          },
+          "blockId": {
+            "description": "Stable identity of the new Storyboard block; it must not be in use.",
+            "maxLength": 100,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Blockid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "documentId",
+          "cameraId",
+          "blockId"
+        ],
+        "title": "DirectorStoryboardAppend",
+        "type": "object"
+      },
+      "DirectorStoryboardAppendCommand": {
+        "additionalProperties": false,
+        "description": "Append an existing camera to the end of the continuous Director Stage Storyboard.",
+        "properties": {
+          "commandId": {
+            "description": "Stable command ID for idempotent replay.",
+            "format": "uuid",
+            "title": "Commandid",
+            "type": "string"
+          },
+          "projectId": {
+            "description": "Owning project ID.",
+            "format": "uuid",
+            "title": "Projectid",
+            "type": "string"
+          },
+          "type": {
+            "const": "director.storyboard.append",
+            "description": "Command discriminator.",
+            "title": "Type",
+            "type": "string"
+          },
+          "expectedVersions": {
+            "default": [],
+            "description": "Current versions of mutated existing objects; payload revision fields do not replace these.",
+            "items": {
+              "$ref": "#/$defs/ObjectVersion"
+            },
+            "title": "Expectedversions",
+            "type": "array"
+          },
+          "expectedPreview": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Fingerprint of the confirmed impact preview.",
+            "title": "Expectedpreview"
+          },
+          "payload": {
+            "$ref": "#/$defs/DirectorStoryboardAppend",
+            "description": "Append an existing camera to the end of the continuous Director Stage Storyboard."
+          }
+        },
+        "required": [
+          "commandId",
+          "projectId",
+          "type",
+          "payload"
+        ],
+        "title": "DirectorStoryboardAppendCommand",
+        "type": "object"
+      },
+      "DirectorStoryboardBlock": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "description": "Stable block identity.",
+            "maxLength": 100,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Id",
+            "type": "string"
+          },
+          "cameraId": {
+            "description": "Stage camera the block references.",
+            "maxLength": 100,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Cameraid",
+            "type": "string"
+          },
+          "order": {
+            "description": "Position in the stored Storyboard, starting at zero.",
+            "minimum": 0,
+            "title": "Order",
+            "type": "integer"
+          },
+          "start": {
+            "description": "Block start in seconds, as stored.",
+            "minimum": 0,
+            "title": "Start",
+            "type": "number"
+          },
+          "duration": {
+            "description": "Block duration in seconds, as stored.",
+            "exclusiveMinimum": 0,
+            "title": "Duration",
+            "type": "number"
+          }
+        },
+        "required": [
+          "id",
+          "cameraId",
+          "order",
+          "start",
+          "duration"
+        ],
+        "title": "DirectorStoryboardBlock",
+        "type": "object"
+      },
+      "DirectorStoryboardQuery": {
+        "additionalProperties": false,
+        "properties": {
+          "queryId": {
+            "description": "Caller-supplied query ID.",
+            "format": "uuid",
+            "title": "Queryid",
+            "type": "string"
+          },
+          "projectId": {
+            "description": "Owning project ID.",
+            "format": "uuid",
+            "title": "Projectid",
+            "type": "string"
+          },
+          "type": {
+            "const": "director.storyboard.get",
+            "description": "Read the stored Director Stage Storyboard and whether a block can be appended.",
+            "title": "Type",
+            "type": "string"
+          },
+          "objectId": {
+            "description": "Director Stage document ID.",
+            "format": "uuid",
+            "title": "Objectid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "queryId",
+          "projectId",
+          "type",
+          "objectId"
+        ],
+        "title": "DirectorStoryboardQuery",
+        "type": "object"
+      },
+      "DirectorStoryboardState": {
+        "additionalProperties": false,
+        "properties": {
+          "documentId": {
+            "description": "Director Stage document that owns the Storyboard.",
+            "format": "uuid",
+            "title": "Documentid",
+            "type": "string"
+          },
+          "version": {
+            "description": "Current revision of the Director Stage document.",
+            "minimum": 1,
+            "title": "Version",
+            "type": "integer"
+          },
+          "storyboardEnd": {
+            "description": "End of the last block in seconds; zero when the Storyboard is empty.",
+            "minimum": 0,
+            "title": "Storyboardend",
+            "type": "number"
+          },
+          "canAppend": {
+            "description": "Whether a block can be appended in the main-timeline time that remains.",
+            "title": "Canappend",
+            "type": "boolean"
+          },
+          "cannotAppendReason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "storyboard_leading_gap",
+                  "storyboard_internal_gap",
+                  "storyboard_overlap",
+                  "storyboard_exceeds_duration",
+                  "storyboard_duration_invalid",
+                  "storyboard_camera_unknown",
+                  "storyboard_block_invalid",
+                  "storyboard_block_exists",
+                  "storyboard_exhausted"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Stable reason no block can be appended; null when one can.",
+            "title": "Cannotappendreason"
+          },
+          "blocks": {
+            "description": "Storyboard blocks in stored order, reported as stored.",
+            "items": {
+              "$ref": "#/$defs/DirectorStoryboardBlock"
+            },
+            "title": "Blocks",
+            "type": "array"
+          }
+        },
+        "required": [
+          "documentId",
+          "version",
+          "storyboardEnd",
+          "canAppend",
+          "blocks"
+        ],
+        "title": "DirectorStoryboardState",
         "type": "object"
       },
       "EditorBinding": {
@@ -5132,7 +5584,7 @@
             "description": "Editable document owned by this operation.",
             "discriminator": {
               "mapping": {
-                "director": "#/$defs/DirectorDocument",
+                "director": "#/$defs/DirectorDocumentWrite",
                 "image_crop": "#/$defs/ImageCropDocument",
                 "layers": "#/$defs/LayerDocument",
                 "media_edit": "#/$defs/MediaEditDocument",
@@ -5163,7 +5615,7 @@
                 "$ref": "#/$defs/ToolDocument"
               },
               {
-                "$ref": "#/$defs/DirectorDocument"
+                "$ref": "#/$defs/DirectorDocumentWrite"
               },
               {
                 "$ref": "#/$defs/MediaEditDocument"
@@ -15634,6 +16086,7 @@
             "canvas.update": "#/$defs/CanvasUpdateCommand",
             "creation.batch": "#/$defs/BatchCommand",
             "director.apply": "#/$defs/DirectorApplyCommand",
+            "director.storyboard.append": "#/$defs/DirectorStoryboardAppendCommand",
             "editor.create": "#/$defs/EditorCreateCommand",
             "editor.save": "#/$defs/EditorSaveCommand",
             "generation.submit": "#/$defs/GenerationSubmitCommand",
@@ -15775,6 +16228,9 @@
             "$ref": "#/$defs/DirectorApplyCommand"
           },
           {
+            "$ref": "#/$defs/DirectorStoryboardAppendCommand"
+          },
+          {
             "$ref": "#/$defs/HistoryUndoCommand"
           },
           {
@@ -15799,6 +16255,7 @@
             "asset.usage": "#/$defs/AssetUsageQuery",
             "canvas.status": "#/$defs/CanvasStatusQuery",
             "canvas.versions": "#/$defs/VersionsQuery",
+            "director.storyboard.get": "#/$defs/DirectorStoryboardQuery",
             "generationSpec.versions": "#/$defs/VersionsQuery",
             "job.get": "#/$defs/ObjectQuery",
             "object.get": "#/$defs/ObjectQuery",
@@ -15827,6 +16284,9 @@
           },
           {
             "$ref": "#/$defs/AssetPreviewQuery"
+          },
+          {
+            "$ref": "#/$defs/DirectorStoryboardQuery"
           }
         ],
         "title": "Query"
@@ -19709,6 +20169,15 @@
               "timeline_font_mime",
               "timeline_bundled_font_fingerprint",
               "timeline_bundled_font_unavailable",
+              "storyboard_leading_gap",
+              "storyboard_internal_gap",
+              "storyboard_overlap",
+              "storyboard_exceeds_duration",
+              "storyboard_duration_invalid",
+              "storyboard_camera_unknown",
+              "storyboard_block_invalid",
+              "storyboard_block_exists",
+              "storyboard_exhausted",
               "invalid_input",
               "revision_conflict",
               "role_restricted",
@@ -19997,6 +20466,7 @@
                 "canvas.update": "#/$defs/CanvasUpdateCommand",
                 "creation.batch": "#/$defs/BatchCommand",
                 "director.apply": "#/$defs/DirectorApplyCommand",
+                "director.storyboard.append": "#/$defs/DirectorStoryboardAppendCommand",
                 "editor.create": "#/$defs/EditorCreateCommand",
                 "editor.save": "#/$defs/EditorSaveCommand",
                 "generation.submit": "#/$defs/GenerationSubmitCommand",
@@ -20138,6 +20608,9 @@
                 "$ref": "#/$defs/DirectorApplyCommand"
               },
               {
+                "$ref": "#/$defs/DirectorStoryboardAppendCommand"
+              },
+              {
                 "$ref": "#/$defs/HistoryUndoCommand"
               },
               {
@@ -20162,6 +20635,7 @@
                 "asset.usage": "#/$defs/AssetUsageQuery",
                 "canvas.status": "#/$defs/CanvasStatusQuery",
                 "canvas.versions": "#/$defs/VersionsQuery",
+                "director.storyboard.get": "#/$defs/DirectorStoryboardQuery",
                 "generationSpec.versions": "#/$defs/VersionsQuery",
                 "job.get": "#/$defs/ObjectQuery",
                 "object.get": "#/$defs/ObjectQuery",
@@ -20190,6 +20664,9 @@
               },
               {
                 "$ref": "#/$defs/AssetPreviewQuery"
+              },
+              {
+                "$ref": "#/$defs/DirectorStoryboardQuery"
               }
             ],
             "title": "Query"
@@ -20320,7 +20797,7 @@
         "additionalProperties": false,
         "properties": {
           "document": {
-            "$ref": "#/$defs/DirectorDocument",
+            "$ref": "#/$defs/DirectorDocumentWrite",
             "description": "Authoritative Director Stage document applied atomically."
           }
         },
@@ -20672,6 +21149,145 @@
         "title": "DirectorData",
         "type": "object"
       },
+      "DirectorDataWrite": {
+        "additionalProperties": false,
+        "description": "A Director Stage document entering the project through a command.\n\nIt has the same fields and dump as the stored ``DirectorData``. Shot relations are\nnot checked while the command is parsed: both HTTP and Agent entry points parse the\npayload before the application service runs, so checking here would reject the write\nwith a generic code before the write boundary could report the specific one. The\nstored model still validates the committed snapshot as the last line of defence.",
+        "properties": {
+          "background": {
+            "description": "Composition background color.",
+            "examples": [
+              "#000000"
+            ],
+            "pattern": "^#[0-9a-fA-F]{6}$",
+            "title": "Background",
+            "type": "string"
+          },
+          "grid": {
+            "default": true,
+            "description": "Whether to display the stage grid.",
+            "title": "Grid",
+            "type": "boolean"
+          },
+          "duration": {
+            "description": "Interval duration in seconds.",
+            "exclusiveMinimum": 0,
+            "title": "Duration",
+            "type": "number"
+          },
+          "fps": {
+            "default": 30,
+            "description": "Frames per second. 帧率。",
+            "enum": [
+              24,
+              25,
+              30,
+              50,
+              60
+            ],
+            "title": "Fps",
+            "type": "integer"
+          },
+          "aspectRatio": {
+            "default": "16:9",
+            "description": "Output width-to-height ratio.",
+            "enum": [
+              "16:9",
+              "2.39:1",
+              "9:16",
+              "1:1",
+              "4:3",
+              "3:4"
+            ],
+            "title": "Aspectratio",
+            "type": "string"
+          },
+          "cameras": {
+            "description": "Editable stage cameras.",
+            "items": {
+              "$ref": "#/$defs/CameraRig"
+            },
+            "minItems": 1,
+            "title": "Cameras",
+            "type": "array"
+          },
+          "activeCameraId": {
+            "description": "Active stage camera ID.",
+            "maxLength": 100,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Activecameraid",
+            "type": "string"
+          },
+          "cameraSource": {
+            "default": "camera",
+            "description": "Camera selection strategy.",
+            "enum": [
+              "camera",
+              "storyboard"
+            ],
+            "title": "Camerasource",
+            "type": "string"
+          },
+          "shots": {
+            "default": [],
+            "description": "Ordered camera shot intervals.",
+            "items": {
+              "$ref": "#/$defs/StageShot"
+            },
+            "title": "Shots",
+            "type": "array"
+          },
+          "objects": {
+            "default": [],
+            "description": "Editable stage objects.",
+            "items": {
+              "$ref": "#/$defs/StageObject"
+            },
+            "title": "Objects",
+            "type": "array"
+          },
+          "environment": {
+            "$ref": "#/$defs/StageEnvironment",
+            "description": "Authoritative environment reference and ground configuration. 权威环境引用和地面配置。"
+          },
+          "lights": {
+            "description": "The three retained stage lights. 舞台保留的三盏灯光。",
+            "items": {
+              "$ref": "#/$defs/StageLight"
+            },
+            "maxItems": 3,
+            "minItems": 3,
+            "title": "Lights",
+            "type": "array"
+          },
+          "stills": {
+            "default": [],
+            "description": "Captured still frames pinned as project image assets, oldest first.",
+            "items": {
+              "$ref": "#/$defs/AssetRef"
+            },
+            "title": "Stills",
+            "type": "array"
+          }
+        },
+        "required": [
+          "background",
+          "grid",
+          "duration",
+          "fps",
+          "aspectRatio",
+          "cameras",
+          "activeCameraId",
+          "cameraSource",
+          "shots",
+          "objects",
+          "environment",
+          "lights",
+          "stills"
+        ],
+        "title": "DirectorDataWrite",
+        "type": "object"
+      },
       "DirectorDocument": {
         "additionalProperties": false,
         "properties": {
@@ -20731,6 +21347,67 @@
           "data"
         ],
         "title": "DirectorDocument",
+        "type": "object"
+      },
+      "DirectorDocumentWrite": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "description": "Stable identity of this project-owned object.",
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "projectId": {
+            "description": "Owning project ID.",
+            "format": "uuid",
+            "title": "Projectid",
+            "type": "string"
+          },
+          "revision": {
+            "default": 1,
+            "description": "Current object revision for optimistic concurrency.",
+            "minimum": 1,
+            "title": "Revision",
+            "type": "integer"
+          },
+          "schemaVersion": {
+            "const": 1,
+            "default": 1,
+            "description": "Record schema version.",
+            "title": "Schemaversion",
+            "type": "integer"
+          },
+          "inputConnections": {
+            "default": [],
+            "description": "Persisted connections to source assets.",
+            "items": {
+              "$ref": "#/$defs/EditorInputConnection"
+            },
+            "title": "Inputconnections",
+            "type": "array"
+          },
+          "kind": {
+            "const": "director",
+            "description": "Business object or media type.",
+            "title": "Kind",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/$defs/DirectorDataWrite",
+            "description": "Typed editable document contents."
+          }
+        },
+        "required": [
+          "id",
+          "projectId",
+          "revision",
+          "schemaVersion",
+          "inputConnections",
+          "kind",
+          "data"
+        ],
+        "title": "DirectorDocumentWrite",
         "type": "object"
       },
       "DirectorOutputPlan": {
@@ -20795,6 +21472,256 @@
           "frameRate"
         ],
         "title": "DirectorOutputPlan",
+        "type": "object"
+      },
+      "DirectorStoryboardAppend": {
+        "additionalProperties": false,
+        "properties": {
+          "documentId": {
+            "description": "Director Stage document that receives the Storyboard block.",
+            "format": "uuid",
+            "title": "Documentid",
+            "type": "string"
+          },
+          "cameraId": {
+            "description": "Existing stage camera the new block references.",
+            "maxLength": 100,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Cameraid",
+            "type": "string"
+          },
+          "blockId": {
+            "description": "Stable identity of the new Storyboard block; it must not be in use.",
+            "maxLength": 100,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Blockid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "documentId",
+          "cameraId",
+          "blockId"
+        ],
+        "title": "DirectorStoryboardAppend",
+        "type": "object"
+      },
+      "DirectorStoryboardAppendCommand": {
+        "additionalProperties": false,
+        "description": "Append an existing camera to the end of the continuous Director Stage Storyboard.",
+        "properties": {
+          "commandId": {
+            "description": "Stable command ID for idempotent replay.",
+            "format": "uuid",
+            "title": "Commandid",
+            "type": "string"
+          },
+          "projectId": {
+            "description": "Owning project ID.",
+            "format": "uuid",
+            "title": "Projectid",
+            "type": "string"
+          },
+          "type": {
+            "const": "director.storyboard.append",
+            "description": "Command discriminator.",
+            "title": "Type",
+            "type": "string"
+          },
+          "expectedVersions": {
+            "default": [],
+            "description": "Current versions of mutated existing objects; payload revision fields do not replace these.",
+            "items": {
+              "$ref": "#/$defs/ObjectVersion"
+            },
+            "title": "Expectedversions",
+            "type": "array"
+          },
+          "expectedPreview": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Fingerprint of the confirmed impact preview.",
+            "title": "Expectedpreview"
+          },
+          "payload": {
+            "$ref": "#/$defs/DirectorStoryboardAppend",
+            "description": "Append an existing camera to the end of the continuous Director Stage Storyboard."
+          }
+        },
+        "required": [
+          "commandId",
+          "projectId",
+          "type",
+          "expectedVersions",
+          "expectedPreview",
+          "payload"
+        ],
+        "title": "DirectorStoryboardAppendCommand",
+        "type": "object"
+      },
+      "DirectorStoryboardBlock": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "description": "Stable block identity.",
+            "maxLength": 100,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Id",
+            "type": "string"
+          },
+          "cameraId": {
+            "description": "Stage camera the block references.",
+            "maxLength": 100,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Cameraid",
+            "type": "string"
+          },
+          "order": {
+            "description": "Position in the stored Storyboard, starting at zero.",
+            "minimum": 0,
+            "title": "Order",
+            "type": "integer"
+          },
+          "start": {
+            "description": "Block start in seconds, as stored.",
+            "minimum": 0,
+            "title": "Start",
+            "type": "number"
+          },
+          "duration": {
+            "description": "Block duration in seconds, as stored.",
+            "exclusiveMinimum": 0,
+            "title": "Duration",
+            "type": "number"
+          }
+        },
+        "required": [
+          "id",
+          "cameraId",
+          "order",
+          "start",
+          "duration"
+        ],
+        "title": "DirectorStoryboardBlock",
+        "type": "object"
+      },
+      "DirectorStoryboardQuery": {
+        "additionalProperties": false,
+        "properties": {
+          "queryId": {
+            "description": "Caller-supplied query ID.",
+            "format": "uuid",
+            "title": "Queryid",
+            "type": "string"
+          },
+          "projectId": {
+            "description": "Owning project ID.",
+            "format": "uuid",
+            "title": "Projectid",
+            "type": "string"
+          },
+          "type": {
+            "const": "director.storyboard.get",
+            "description": "Read the stored Director Stage Storyboard and whether a block can be appended.",
+            "title": "Type",
+            "type": "string"
+          },
+          "objectId": {
+            "description": "Director Stage document ID.",
+            "format": "uuid",
+            "title": "Objectid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "queryId",
+          "projectId",
+          "type",
+          "objectId"
+        ],
+        "title": "DirectorStoryboardQuery",
+        "type": "object"
+      },
+      "DirectorStoryboardState": {
+        "additionalProperties": false,
+        "properties": {
+          "documentId": {
+            "description": "Director Stage document that owns the Storyboard.",
+            "format": "uuid",
+            "title": "Documentid",
+            "type": "string"
+          },
+          "version": {
+            "description": "Current revision of the Director Stage document.",
+            "minimum": 1,
+            "title": "Version",
+            "type": "integer"
+          },
+          "storyboardEnd": {
+            "description": "End of the last block in seconds; zero when the Storyboard is empty.",
+            "minimum": 0,
+            "title": "Storyboardend",
+            "type": "number"
+          },
+          "canAppend": {
+            "description": "Whether a block can be appended in the main-timeline time that remains.",
+            "title": "Canappend",
+            "type": "boolean"
+          },
+          "cannotAppendReason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "storyboard_leading_gap",
+                  "storyboard_internal_gap",
+                  "storyboard_overlap",
+                  "storyboard_exceeds_duration",
+                  "storyboard_duration_invalid",
+                  "storyboard_camera_unknown",
+                  "storyboard_block_invalid",
+                  "storyboard_block_exists",
+                  "storyboard_exhausted"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Stable reason no block can be appended; null when one can.",
+            "title": "Cannotappendreason"
+          },
+          "blocks": {
+            "description": "Storyboard blocks in stored order, reported as stored.",
+            "items": {
+              "$ref": "#/$defs/DirectorStoryboardBlock"
+            },
+            "title": "Blocks",
+            "type": "array"
+          }
+        },
+        "required": [
+          "documentId",
+          "version",
+          "storyboardEnd",
+          "canAppend",
+          "cannotAppendReason",
+          "blocks"
+        ],
+        "title": "DirectorStoryboardState",
         "type": "object"
       },
       "EditorBinding": {
@@ -21251,7 +22178,7 @@
             "description": "Editable document owned by this operation.",
             "discriminator": {
               "mapping": {
-                "director": "#/$defs/DirectorDocument",
+                "director": "#/$defs/DirectorDocumentWrite",
                 "image_crop": "#/$defs/ImageCropDocument",
                 "layers": "#/$defs/LayerDocument",
                 "media_edit": "#/$defs/MediaEditDocument",
@@ -21282,7 +22209,7 @@
                 "$ref": "#/$defs/ToolDocument"
               },
               {
-                "$ref": "#/$defs/DirectorDocument"
+                "$ref": "#/$defs/DirectorDocumentWrite"
               },
               {
                 "$ref": "#/$defs/MediaEditDocument"
@@ -32201,6 +33128,7 @@
             "canvas.update": "#/$defs/CanvasUpdateCommand",
             "creation.batch": "#/$defs/BatchCommand",
             "director.apply": "#/$defs/DirectorApplyCommand",
+            "director.storyboard.append": "#/$defs/DirectorStoryboardAppendCommand",
             "editor.create": "#/$defs/EditorCreateCommand",
             "editor.save": "#/$defs/EditorSaveCommand",
             "generation.submit": "#/$defs/GenerationSubmitCommand",
@@ -32342,6 +33270,9 @@
             "$ref": "#/$defs/DirectorApplyCommand"
           },
           {
+            "$ref": "#/$defs/DirectorStoryboardAppendCommand"
+          },
+          {
             "$ref": "#/$defs/HistoryUndoCommand"
           },
           {
@@ -32366,6 +33297,7 @@
             "asset.usage": "#/$defs/AssetUsageQuery",
             "canvas.status": "#/$defs/CanvasStatusQuery",
             "canvas.versions": "#/$defs/VersionsQuery",
+            "director.storyboard.get": "#/$defs/DirectorStoryboardQuery",
             "generationSpec.versions": "#/$defs/VersionsQuery",
             "job.get": "#/$defs/ObjectQuery",
             "object.get": "#/$defs/ObjectQuery",
@@ -32394,6 +33326,9 @@
           },
           {
             "$ref": "#/$defs/AssetPreviewQuery"
+          },
+          {
+            "$ref": "#/$defs/DirectorStoryboardQuery"
           }
         ],
         "title": "Query"

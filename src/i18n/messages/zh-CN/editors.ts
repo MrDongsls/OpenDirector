@@ -209,6 +209,21 @@ export const editors = {
   "editors.stage.error.shotCamera": "分镜引用了不存在的摄像机。",
   "editors.stage.error.cameraMissing": "摄像机不存在。",
   "editors.stage.error.exportStoryboardEmpty": "按分镜编排导出时至少需要一个分镜。",
+  // Why the Storyboard is not continuous or cannot take another block. The stable codes
+  // never change and are not translated; this is display copy only, worded like the
+  // backend storyboard_errors catalog so a precheck and a server rejection read the same.
+  "editors.stage.storyboard.reason.leadingGap": "分镜必须从 0 秒开始，第一个分镜块之前不能留空。",
+  "editors.stage.storyboard.reason.internalGap":
+    "分镜块之间不能留有空隙，请让每个分镜块从前一个分镜块结束的位置开始。",
+  "editors.stage.storyboard.reason.overlap":
+    "分镜块之间不能重叠，请让每个分镜块从前一个分镜块结束的位置开始。",
+  "editors.stage.storyboard.reason.exceedsDuration":
+    "分镜的结束时间不能超过主时间轴时长，请缩短分镜块或延长主时间轴。",
+  "editors.stage.storyboard.reason.durationInvalid": "每个分镜块的时长都必须大于 0，请延长该分镜块。",
+  "editors.stage.storyboard.reason.cameraUnknown": "分镜块引用的机位不存在，请选择已有机位。",
+  "editors.stage.storyboard.reason.blockInvalid": "分镜块标识不能为空。",
+  "editors.stage.storyboard.reason.blockExists": "该分镜块标识已被使用，请换一个标识。",
+  "editors.stage.storyboard.reason.exhausted": "主时间轴已没有可用时长，无法再添加分镜块。",
 
   "editors.layerDocument.defaultName": "原始图片",
   "editors.layerDocument.error.size":
@@ -549,6 +564,13 @@ export const editors = {
   "editors.stage.ui.sourceAria": "导演镜头来源",
   "editors.stage.ui.currentCamera": "当前机位全程",
   "editors.stage.ui.storyboardCut": "分镜硬切",
+  // The Storyboard track: its `+`, the camera chooser above it, and the blocks.
+  "editors.stage.ui.storyboardAdd": "向分镜添加机位",
+  "editors.stage.ui.storyboardAdding": "正在添加分镜块…",
+  "editors.stage.ui.storyboardChooser": "选择要添加到分镜的机位",
+  "editors.stage.ui.storyboardSearch": "搜索机位",
+  "editors.stage.ui.storyboardSearchEmpty": "没有匹配的机位。",
+  "editors.stage.ui.storyboardBlockAria": "分镜块 {name}，{start} 秒到 {end} 秒",
   "editors.stage.ui.cameraShort": "机位",
   "editors.stage.ui.target": "目标",
   "editors.stage.ui.focal": "焦距（35mm 胶片，16:9 等效）",

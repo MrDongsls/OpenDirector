@@ -510,6 +510,66 @@ test("director projection emits director.apply for an existing Director Stage sa
     false,
   );
 });
+
+test("the projection refuses a Director Stage write with a discontinuous Storyboard and leaves an untouched one alone", async () => {
+  // Building the editor.create or director.apply command is the frontend write boundary for
+  // a Director Stage: a discontinuous Storyboard is refused before a command exists, and
+  // the backend validates the same rule again. A stage that is merely on the canvas is not
+  // written, so it never blocks a save of something else.
+  const source = JSON.parse(
+    readFileSync(
+      new URL("./fixtures/creation-project.json", import.meta.url),
+      "utf8",
+    ),
+  ) as ProjectSnapshot;
+  const client = new CreationClient(source.project.id);
+  const projection = new CreationProjection(client);
+  const item = source.canvasItems.find((candidate) => candidate.kind === "external")!;
+  const node = createNode("external");
+  node.id = String(item.id);
+  node.data.title = item.title;
+  node.data.localStage = parseLocalStageValue({
+    ...createLocalStage(),
+    duration: 6,
+    shots: [
+      { id: "a", cameraId: "camera-1", start: 1, duration: 1 },
+      { id: "b", cameraId: "camera-1", start: 4, duration: 1 },
+    ],
+  });
+  const document = await (projection as unknown as {
+    editorInput: (node: unknown, kind: "director") => Promise<unknown>;
+  }).editorInput(node, "director");
+  const basis = {
+    ...source,
+    canvasItems: [{ ...item, binding: { role: "editor", objectRef: {
+      objectType: "editor_document", id: (document as { id: string }).id, kind: "director",
+    } } }],
+    editorDocuments: [document],
+  } as ProjectSnapshot;
+  client.install(basis);
+  const baseline = createDocument("Director Stage");
+  baseline.id = source.project.id;
+  baseline.nodes = [node];
+  projection.baseline = baseline;
+  projection.basis = basis;
+
+  // Another change on the same canvas: the stored stage is not written, so nothing is refused.
+  const moved = structuredClone(baseline);
+  moved.nodes[0]!.position = { x: 40, y: 0 };
+  const plan = await projection.prepare(moved);
+  const stageWrite = (operation: { type: string }) =>
+    ["director.apply", "editor.create", "editor.save"].includes(operation.type);
+  assert.equal(plan.operations.some(stageWrite), false);
+
+  // Editing that stage produces its write, which is refused with the localized reason.
+  const edited = structuredClone(baseline);
+  const stage = edited.nodes[0]!.data.localStage as { cameras: { name: string }[] };
+  stage.cameras[0]!.name = "Renamed camera";
+  await assert.rejects(
+    projection.prepare(edited),
+    /分镜必须从 0 秒开始|Storyboard must start at 0/,
+  );
+});
 test("director saves register unsaved model bytes and captured stills as project assets", async () => {
   const base = stageWithPerson();
   const stage = parseLocalStageValue({

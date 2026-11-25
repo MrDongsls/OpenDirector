@@ -18,7 +18,21 @@ import {
   STAGE_RATIOS,
   type LocalStageDocument,
   type StageCameraChannels,
+  type StageShot,
 } from "../src/canvas/stageDocument.ts";
+import { readFileSync } from "node:fs";
+import type { Translate } from "../src/i18n/I18nProvider.tsx";
+import { translate } from "../src/i18n/messages.ts";
+import {
+  STAGE_STORYBOARD_ISSUES,
+  assertStageStoryboard,
+  mergeStageStoryboardBlock,
+  normalizeStoryboardTime,
+  readStageStoryboard,
+  stageStoryboardIssue,
+  stageStoryboardIssueMessageKey,
+  type StageStoryboardIssue,
+} from "../src/canvas/stageStoryboard.ts";
 import {
   sampleJointPose,
   selectStageAnimation,
@@ -848,4 +862,259 @@ test("capturing a keyframe normalizes legacy unkeyed frames instead of dropping 
     sampleStage(captured, 6).objects[0]!.position,
     sampleStage(stage, 6).objects[0]!.position,
   );
+});
+
+// --- Continuous Storyboard: the stored parser stays lenient; one explicit validator guards writes ---
+
+const CAMERA = "camera-1";
+
+function block(id: string, start: number, duration: number, cameraId = CAMERA): StageShot {
+  return { id, cameraId, start, duration };
+}
+
+/** A stage as the domain layer holds it, bypassing the stored parser's own shot checks. */
+function stageOf(shots: StageShot[], duration = 6): LocalStageDocument {
+  return { ...createLocalStage(), duration, shots };
+}
+
+test("the stored stage parser keeps sparse shots exactly as they were stored", () => {
+  // Written before the continuity rule. Reading neither compacts, fills or rewrites the
+  // gaps, nor normalizes the sub-millisecond times; only a write decides about them.
+  const shots = [block("a", 1, 1), block("b", 4, 0.000412)];
+  const sparse = parseLocalStageValue({ ...createLocalStage(), duration: 4.000412, shots });
+  assert.deepEqual(sparse.shots, shots);
+  assert.equal(sparse.duration, 4.000412);
+  assert.deepEqual(
+    parseLocalStageValue(JSON.parse(JSON.stringify(sparse))).shots,
+    shots,
+    "a save and reopen round trip leaves the stored values alone",
+  );
+  // The continuity rule is a separate, explicit check that a write boundary calls.
+  assert.equal(stageStoryboardIssue(sparse), "storyboard_leading_gap");
+});
+
+test("the storyboard read model lists stored blocks, the end and why no block can follow", () => {
+  const two = [block("block-a", 0, 2), block("block-b", 2, 2)];
+  assert.deepEqual(readStageStoryboard(stageOf([])), {
+    blocks: [],
+    end: 0,
+    canAppend: true,
+    cannotAppendReason: null,
+  });
+  assert.deepEqual(readStageStoryboard(stageOf(two, 5)), {
+    blocks: [
+      { id: "block-a", cameraId: CAMERA, order: 0, start: 0, duration: 2 },
+      { id: "block-b", cameraId: CAMERA, order: 1, start: 2, duration: 2 },
+    ],
+    end: 4,
+    canAppend: true,
+    cannotAppendReason: null,
+  });
+  // The track reaches the main duration, so no positive time remains.
+  assert.deepEqual(readStageStoryboard(stageOf([...two, block("block-c", 4, 1)], 5)), {
+    blocks: [
+      { id: "block-a", cameraId: CAMERA, order: 0, start: 0, duration: 2 },
+      { id: "block-b", cameraId: CAMERA, order: 1, start: 2, duration: 2 },
+      { id: "block-c", cameraId: CAMERA, order: 2, start: 4, duration: 1 },
+    ],
+    end: 5,
+    canAppend: false,
+    cannotAppendReason: "storyboard_exhausted",
+  });
+  // A stored track that is not continuous is reported as it is, with the stable reason.
+  assert.deepEqual(readStageStoryboard(stageOf([block("a", 1, 1), block("b", 4, 0.000412)])), {
+    blocks: [
+      { id: "a", cameraId: CAMERA, order: 0, start: 1, duration: 1 },
+      { id: "b", cameraId: CAMERA, order: 1, start: 4, duration: 0.000412 },
+    ],
+    end: 4,
+    canAppend: false,
+    cannotAppendReason: "storyboard_leading_gap",
+  });
+  assert.doesNotThrow(() => readStageStoryboard(stageOf(two)));
+});
+
+test("the strict storyboard validator names the violation and explains it through the catalog", () => {
+  // Resolving a key to itself keeps the assertion independent of the interface language.
+  const keys: Translate = ((key: string) => key) as Translate;
+  const continuous = stageOf([block("a", 0, 2), block("b", 2, 1.5)]);
+  assert.equal(stageStoryboardIssue(continuous), null);
+  assert.doesNotThrow(() => assertStageStoryboard(continuous, keys));
+  for (const [shots, duration, issue] of [
+    // Zero start; stored order is the edit order.
+    [[block("a", 0.5, 2)], 6, "storyboard_leading_gap"],
+    [[block("b", 2, 1), block("a", 0, 2)], 6, "storyboard_leading_gap"],
+    // No gaps.
+    [[block("a", 0, 1), block("b", 2, 1)], 6, "storyboard_internal_gap"],
+    // No overlap.
+    [[block("a", 0, 2), block("b", 1, 1)], 6, "storyboard_overlap"],
+    // The end stays within the main duration.
+    [[block("a", 0, 3), block("b", 3, 3)], 5, "storyboard_exceeds_duration"],
+    // Every block references an existing camera and owns its identity.
+    [[block("a", 0, 1, "camera-9")], 6, "storyboard_camera_unknown"],
+    [[block("a", 0, 1), block("a", 1, 1)], 6, "storyboard_block_exists"],
+    // Times are judged after millisecond normalization: 0.6 ms does not start at zero.
+    [[block("a", 0.0006, 2)], 6, "storyboard_leading_gap"],
+  ] as const) {
+    const stage = stageOf([...shots], duration);
+    assert.equal(stageStoryboardIssue(stage), issue);
+    assert.throws(() => assertStageStoryboard(stage, keys), {
+      message: stageStoryboardIssueMessageKey(issue),
+    });
+  }
+  // Sub-millisecond input that normalizes to a continuous track passes.
+  assert.equal(
+    stageStoryboardIssue(stageOf([block("a", 0.0004, 1.2346), block("b", 1.235, 1)])),
+    null,
+  );
+});
+
+test("every stable storyboard reason is explained in both interface languages", () => {
+  // Stable codes are business values and stay untranslated; only the catalog text changes.
+  assert.ok(STAGE_STORYBOARD_ISSUES.includes("storyboard_exhausted"));
+  for (const issue of STAGE_STORYBOARD_ISSUES) {
+    const key = stageStoryboardIssueMessageKey(issue);
+    const zh = translate("zh-CN", key);
+    const en = translate("en-US", key);
+    assert.notEqual(zh, key, `${issue} has no zh-CN catalog entry`);
+    assert.notEqual(en, key, `${issue} has no en-US catalog entry`);
+    assert.ok(!/[A-Za-z]{2,}/.test(zh), `${issue}: ${zh}`);
+    assert.ok(!/[\u3400-\u9fff]/.test(en), `${issue}: ${en}`);
+  }
+});
+
+/** The `storyboard_*` issue codes the generated TypeScript contract publishes. */
+function contractStoryboardIssueCodes(): string[] {
+  const source = readFileSync(
+    new URL("../src/contracts/generated.ts", import.meta.url),
+    "utf8",
+  );
+  const declaration = source.match(
+    /^export interface ContractIssue\b[^{\n]*\{[\s\S]*?^\}/m,
+  )?.[0];
+  assert.ok(declaration, "generated.ts declares the ContractIssue interface");
+  const codes = declaration.match(/\bcode: ([^;]+);/)?.[1];
+  assert.ok(codes, "ContractIssue lists its issue codes");
+  return [...codes.matchAll(/"([^"]+)"/g)]
+    .map((match) => match[1]!)
+    .filter((code) => code.startsWith("storyboard_"));
+}
+
+test("the frontend storyboard reasons are exactly the storyboard codes of the generated contract", () => {
+  // The generated contract is the source of truth. A backend code the frontend
+  // list lacks, or a list entry the backend does not know, fails here and the build.
+  assert.deepEqual(
+    [...STAGE_STORYBOARD_ISSUES].sort(),
+    contractStoryboardIssueCodes().sort(),
+  );
+});
+
+// --- Merging a block the server already stored into the latest draft ---
+
+const keyOnly: Translate = ((key: string) => key) as Translate;
+
+test("a block the server stored merges into the latest draft exactly as it was stored", () => {
+  // The server computed the start and the duration; the draft only receives them.
+  const draft = parseLocalStageValue({
+    ...createLocalStage(),
+    shots: [block("a", 0, 2), block("b", 2, 2)],
+  });
+  const stored = block("c", 4, 1.5);
+  const merged = mergeStageStoryboardBlock(draft, stored);
+  assert.deepEqual(merged.shots, [...draft.shots, stored]);
+  // A repeated camera is another block, never a merge with the earlier one.
+  assert.deepEqual(
+    mergeStageStoryboardBlock(draft, block("again", 4, 1)).shots.map(
+      (shot) => shot.id,
+    ),
+    ["a", "b", "again"],
+  );
+  // The draft that was handed in stays as it was.
+  assert.deepEqual(draft.shots, [block("a", 0, 2), block("b", 2, 2)]);
+  assert.equal(stageStoryboardIssue(merged), null);
+});
+
+test("a stored block merges onto the draft as it is now, not as it was when the command was sent", () => {
+  // The user kept editing after the add was sent: the stage is longer and its
+  // background changed. Those edits survive and the block still lands at the tail.
+  const draft = stageOf([block("a", 0, 2)], 6);
+  const latest = { ...draft, duration: 9, background: "#101010" };
+  const merged = mergeStageStoryboardBlock(latest, block("b", 2, 2));
+  assert.deepEqual(merged.shots, [block("a", 0, 2), block("b", 2, 2)]);
+  assert.equal(merged.duration, 9);
+  assert.equal(merged.background, "#101010");
+  assert.deepEqual(draft.shots, [block("a", 0, 2)]);
+});
+
+test("a merge that would leave the draft invalid is refused with the reason and merges nothing", () => {
+  const draft = stageOf([block("a", 0, 2)]);
+  const refusals: [LocalStageDocument, StageShot, StageStoryboardIssue][] = [
+    // The main timeline was shortened below the block's end while the command was in flight.
+    [{ ...draft, duration: 3 }, block("b", 2, 2), "storyboard_exceeds_duration"],
+    // The draft gained a block of the same identity, or a block over the same time.
+    [
+      { ...draft, shots: [...draft.shots, block("b", 2, 1)] },
+      block("b", 3, 2),
+      "storyboard_block_exists",
+    ],
+    [
+      { ...draft, shots: [...draft.shots, block("c", 2, 1)] },
+      block("b", 2, 2),
+      "storyboard_overlap",
+    ],
+    // The referenced camera no longer exists in the draft.
+    [draft, block("b", 2, 2, "camera-removed"), "storyboard_camera_unknown"],
+  ];
+  for (const [latest, stored, issue] of refusals) {
+    const before = structuredClone(latest);
+    assert.throws(
+      () => mergeStageStoryboardBlock(latest, stored, keyOnly),
+      { message: stageStoryboardIssueMessageKey(issue) },
+      issue,
+    );
+    // A refused merge leaves the draft it was handed exactly as it was.
+    assert.deepEqual(latest, before, issue);
+  }
+});
+
+test("storyboard times and verdicts match the Python service case for case", () => {
+  // The same fixture drives tests/test_creation_director.py. Expected values follow from
+  // the written rule (JavaScript Math.round semantics on value * 1000); they were not
+  // recorded from either implementation.
+  const fixture = JSON.parse(
+    readFileSync(new URL("./fixtures/director-storyboard.json", import.meta.url), "utf8"),
+  ) as {
+    times: { value: number; normalized: number }[];
+    tracks: {
+      name: string;
+      duration: number;
+      shots: [string, string, number, number][];
+      issue: string | null;
+      end: number;
+      canAppend: boolean;
+      cannotAppendReason: string | null;
+    }[];
+  };
+  for (const { value, normalized } of fixture.times) {
+    assert.equal(normalizeStoryboardTime(value), normalized, `normalize ${value}`);
+  }
+  for (const track of fixture.tracks) {
+    const stage = stageOf(
+      track.shots.map(([id, cameraId, start, duration]) => ({ id, cameraId, start, duration })),
+      track.duration,
+    );
+    assert.equal(stageStoryboardIssue(stage), track.issue, track.name);
+    assert.deepEqual(readStageStoryboard(stage), {
+      blocks: track.shots.map(([id, cameraId, start, duration], order) => ({
+        id,
+        cameraId,
+        order,
+        start,
+        duration,
+      })),
+      end: track.end,
+      canAppend: track.canAppend,
+      cannotAppendReason: track.cannotAppendReason,
+    }, track.name);
+  }
 });

@@ -3135,3 +3135,161 @@
   background: #3a2440;
   color: #ffffff;
 }
+
+/* Storyboard track: the `+` in its label, the camera chooser above it, and the
+ * blocks. The chooser is fixed to the viewport like the transition editor, so the
+ * scrolling track surface can neither clip nor scroll it. A block shows its
+ * camera's name and stays selectable; its selection look is a later ticket. */
+.cw-stage-console .cw-stage-bottom .cw-stage-storyboard-add {
+  box-sizing: border-box;
+  display: inline-grid;
+  flex: 0 0 auto;
+  width: 18px;
+  min-width: 18px;
+  max-width: 18px;
+  height: 18px;
+  min-height: 18px;
+  max-height: 18px;
+  place-items: center;
+  margin-left: auto;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  color: #a5a5a5;
+  background: transparent;
+  appearance: none;
+  line-height: 0;
+}
+.cw-stage-storyboard-add-glyph {
+  position: relative;
+  display: block;
+  width: 9px;
+  height: 9px;
+}
+.cw-stage-storyboard-add-glyph::before,
+.cw-stage-storyboard-add-glyph::after {
+  position: absolute;
+  top: 50%;
+  left: 0;
+  width: 9px;
+  height: 1px;
+  background: currentColor;
+  content: "";
+  transform: translateY(-50%);
+}
+.cw-stage-storyboard-add-glyph::after {
+  transform: translateY(-50%) rotate(90deg);
+}
+.cw-stage-console .cw-stage-bottom .cw-stage-storyboard-add:hover:not(:disabled),
+.cw-stage-console .cw-stage-bottom .cw-stage-storyboard-add:focus-visible,
+.cw-stage-console
+  .cw-stage-bottom
+  .cw-stage-storyboard-add[aria-expanded="true"] {
+  border: 0;
+  color: #ffffff;
+  background: #303030;
+}
+.cw-stage-console .cw-stage-bottom .cw-stage-storyboard-block {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  top: 3px;
+  height: 15px;
+  min-width: 2px;
+  min-height: 0;
+  margin: 0;
+  padding: 0 5px;
+  /* One pixel of the lane between neighbours, so two blocks of one camera stay two blocks. */
+  border: 0;
+  border-right: 1px solid #161616;
+  border-radius: 2px;
+  color: #e2e2e2;
+  background: #3f3f3f;
+  font-size: 9px;
+  line-height: 15px;
+  text-align: left;
+  appearance: none;
+  cursor: pointer;
+}
+.cw-stage-console .cw-stage-bottom .cw-stage-storyboard-block:hover,
+.cw-stage-console .cw-stage-bottom .cw-stage-storyboard-block:focus-visible {
+  border-color: #161616;
+  color: #ffffff;
+  background: #565656;
+}
+/* Above the grid layer, so a grid line does not run through a block's name; the
+ * transparent lane still shows the grid where no block is, and the playhead stays on top. */
+.cw-stage-console .cw-stage-track-row[data-track-kind="shots"] {
+  z-index: 3;
+}
+.cw-stage-storyboard-block-name {
+  display: block;
+  /* Room for the full glyph box of Latin and Chinese names alike. */
+  line-height: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cw-stage-storyboard-chooser {
+  position: fixed;
+  z-index: 80;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  width: 220px;
+  padding: 6px;
+  border: 1px solid var(--stage-border-strong);
+  border-radius: 8px;
+  color: var(--stage-text);
+  background: #292929;
+  box-shadow: 0 14px 38px #00000080;
+}
+.cw-stage-console .cw-stage-bottom .cw-stage-storyboard-search {
+  flex: 0 0 auto;
+  width: 100%;
+  min-height: 26px;
+  margin: 0 0 4px;
+  padding: 3px 8px;
+  border: 1px solid #343434;
+  border-radius: 5px;
+  color: var(--stage-text);
+  background: #181818;
+  font-size: 11px;
+}
+.cw-stage-console .cw-stage-bottom .cw-stage-storyboard-search::placeholder {
+  color: #777777;
+}
+.cw-stage-storyboard-options {
+  display: flex;
+  min-height: 0;
+  flex-direction: column;
+  gap: 2px;
+  overflow-y: auto;
+}
+.cw-stage-console .cw-stage-bottom .cw-stage-storyboard-option {
+  min-height: 26px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 4px;
+  color: #d9d9d9;
+  background: transparent;
+  font-size: 11px;
+  line-height: 1.2;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cw-stage-console .cw-stage-bottom .cw-stage-storyboard-option:hover,
+.cw-stage-console .cw-stage-bottom .cw-stage-storyboard-option:focus-visible {
+  border: 0;
+  color: #ffffff;
+  background: #373737;
+}
+.cw-stage-storyboard-empty {
+  margin: 0;
+  padding: 6px 8px;
+  color: #858585;
+  font-size: 10px;
+}

@@ -253,6 +253,8 @@ node tests/browser/director_stage_entry.mjs     # 导演台创建、GLB 导入�
 DIRECTOR_STAGE_LOCALE=zh-CN node tests/browser/director_stage_entry.mjs  # 同一导演台与 GLB 流程走中文界面
 node tests/browser/director_stage_gizmo.mjs     # 预览窗口内拖动操作轴摆位，不写关键帧，单次撤销还原
 DIRECTOR_STAGE_LOCALE=zh-CN node tests/browser/director_stage_gizmo.mjs  # 同一摆位流程走中文界面
+node tests/browser/director_stage_storyboard.mjs  # 连续分镜：时间轴 `+` 上方的机位单选栏、共享追加命令、选中与播放头、撤销重做、保存重开与 HTTP 命令等价结果（默认 en-US）
+DIRECTOR_STAGE_LOCALE=zh-CN node tests/browser/director_stage_storyboard.mjs  # 同一分镜流程走中文界面
 node tests/browser/director_stage_animation.mjs # 动画 GLB 导入、播放头采样与 MP4 同源合成
 node tests/browser/director_stage_output.mjs   # 定格与 MP4 登记为工程资产并被时间线引用
 CREATION_DEVICE_SCALE_FACTOR=2 node tests/browser/director_stage_output.mjs  # 同一流程在高 DPI 下复验定格尺寸

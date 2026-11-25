@@ -659,11 +659,9 @@ class DirectorData(Contract):
         # One asset can back at most one drawer entry; the read path keys
         # drawer items by assetId.
         unique([still.assetId for still in self.stills], 'stage still asset IDs')
-        if self.activeCameraId not in camera_ids or any(shot.cameraId not in camera_ids for shot in self.shots):
+        if self.activeCameraId not in camera_ids:
             raise ValueError('Stage references an unknown camera')
-        check_intervals(self.shots, self.duration)
-        if self.cameraSource == 'storyboard' and not self.shots:
-            raise ValueError('Local camera-shot playback needs shots')
+        self.check_storyboard(camera_ids)
         for camera in self.cameras:
             check_frames(camera.keyframes, self.duration)
             for channel in (camera.channels.position, camera.channels.target, camera.channels.up, camera.channels.focalLength):
@@ -672,6 +670,33 @@ class DirectorData(Contract):
             check_frames(obj.keyframes, self.duration)
             check_intervals(obj.motionClips, self.duration)
         return self
+
+    def check_storyboard(self, camera_ids):
+        """Shot relations of a stored Director Stage document.
+
+        A document entering through a command defers them (see ``DirectorDataWrite``):
+        the write boundary checks the Storyboard once, on millisecond-normalized times
+        and with a stable issue code, before the stored model validates the result.
+        """
+        if any(shot.cameraId not in camera_ids for shot in self.shots):
+            raise ValueError('Stage references an unknown camera')
+        check_intervals(self.shots, self.duration)
+        if self.cameraSource == 'storyboard' and not self.shots:
+            raise ValueError('Local camera-shot playback needs shots')
+
+
+class DirectorDataWrite(DirectorData):
+    """A Director Stage document entering the project through a command.
+
+    It has the same fields and dump as the stored ``DirectorData``. Shot relations are
+    not checked while the command is parsed: both HTTP and Agent entry points parse the
+    payload before the application service runs, so checking here would reject the write
+    with a generic code before the write boundary could report the specific one. The
+    stored model still validates the committed snapshot as the last line of defence.
+    """
+
+    def check_storyboard(self, camera_ids):
+        return None
 
 
 class ToolSelection(Contract):
@@ -842,6 +867,11 @@ class DirectorDocument(EditorDocumentBase):
     data: DirectorData = Field(description='Typed editable document contents.')
 
 
+class DirectorDocumentWrite(EditorDocumentBase):
+    kind: Literal['director'] = Field(description='Business object or media type.')
+    data: DirectorDataWrite = Field(description='Typed editable document contents.')
+
+
 class MediaEditDocument(EditorDocumentBase):
     kind: Literal['media_edit'] = Field(description='Business object or media type.')
     data: MediaEditData = Field(description='Typed editable document contents.')
@@ -849,3 +879,6 @@ class MediaEditDocument(EditorDocumentBase):
 
 EditorDocument = Annotated[TimelineDocument | SubjectDocument | LayerDocument | ImageCropDocument | StackDocument |
     ToolDocument | DirectorDocument | MediaEditDocument, Field(discriminator='kind')]
+# Documents entering the project through editor.create, editor.save and director.apply.
+EditorDocumentWrite = Annotated[TimelineDocument | SubjectDocument | LayerDocument | ImageCropDocument | StackDocument |
+    ToolDocument | DirectorDocumentWrite | MediaEditDocument, Field(discriminator='kind')]

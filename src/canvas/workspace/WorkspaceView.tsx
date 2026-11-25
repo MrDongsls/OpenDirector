@@ -123,6 +123,7 @@ export function WorkspaceView({ rt }: { rt: WorkspaceRuntime }) {
     closeEditor,
     command,
     commitEditorData,
+    appendStageStoryboard,
     composerElement,
     composerExpanded,
     composerIncoming,
@@ -2639,6 +2640,7 @@ export function WorkspaceView({ rt }: { rt: WorkspaceRuntime }) {
                 ...(stills ? { stills } : {}),
               })
             }
+            onAppendStoryboard={appendStageStoryboard}
             onClose={closeEditor}
           />
         </Suspense>

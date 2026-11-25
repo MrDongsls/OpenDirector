@@ -1,7 +1,8 @@
 import { useEffect, useMemo } from "react";
 
-import { currentAsset } from "../../backend/creationClient";
+import { currentAsset, objectVersion } from "../../backend/creationClient";
 import { creationClient } from "../../backend/creationClient.ts";
+import { errorMessage } from "../../backend/api.ts";
 
 import { CreationEditorSession } from "../../backend/creationEditorSession";
 import { MediaPublication } from "../../backend/mediaPublication";
@@ -9,6 +10,8 @@ import { backendModel } from "../../backend/rules.ts";
 import { workspaceProjection } from "../../backend/workspace";
 
 import { lockedNodeIds } from "../hierarchy";
+import { assertStageStoryboard } from "../stageStoryboard";
+import type { StageShot } from "../stageDocument";
 import { captureEditorSource, validateNodeActionSource, type LinkedMediaResult, type ResultSource } from "../linkedResults";
 import { type CanvasDocument, type CanvasNode, type CanvasNodeData } from "../model";
 import type { DirectorOutputPlanInput } from "../../contracts/generated.ts";
@@ -99,6 +102,18 @@ export function useWorkspaceEditor(rt: WorkspaceRuntime) {
       if (current.id !== projectId) return;
       node = current.nodes.find((item) => item.id === node.id)!;
       if (!node || lockedNodeIds(current.nodes).has(node.id)) return;
+      // A Director Stage whose stored Storyboard is not continuous cannot be edited.
+      // It is refused here, with the reason, before the editor mounts: the editor
+      // builds its draft while rendering, and the canvas and the rest of the project
+      // stay usable.
+      if (node.type === "external" && node.data.localStage) {
+        try {
+          assertStageStoryboard(node.data.localStage, t);
+        } catch (reason) {
+          notify(errorMessage(reason));
+          return;
+        }
+      }
       editorSession.current = new CreationEditorSession(
         creationClient(projectId),
         current,
@@ -160,6 +175,111 @@ export function useWorkspaceEditor(rt: WorkspaceRuntime) {
     } finally {
       editorSaving.current = false;
       session.projection.client.install(session.projection.client.snapshot);
+    }
+  };
+  /**
+   * Append one existing camera to the Storyboard of the Director Stage being edited.
+   *
+   * The block is never built here: `director.storyboard.append` computes and stores
+   * it, and the block is read back from the refreshed project state. The command is
+   * serialized with the other editor saves, carries the version the editor session
+   * knows, and afterwards both editing bases follow the acknowledged snapshot.
+   *
+   * `savedDraft` says the caller has just committed an unsaved draft through
+   * `commitEditorData` in this same continuation. That save already flushed the
+   * canvas, and React has not yet installed the document it produced: persisting the
+   * canvas again would compare the previous document with the new baseline and write
+   * the saved draft back to what it was before the save.
+   */
+  const appendStageStoryboard = async (input: {
+    cameraId: string;
+    blockId: string;
+    savedDraft?: boolean;
+  }): Promise<StageShot> => {
+    const session: CreationEditorSession | null = editorSession.current;
+    if (!session || editorSaving.current)
+      throw new Error(t("canvas.workspace.error.editorUnavailable"));
+    const client = session.projection.client,
+      projection = session.projection;
+    const projectId = client.id;
+    if (historyRef.current.present.id !== projectId)
+      throw new Error(t("canvas.workspace.error.editNotCommitted"));
+    /** The Director Stage document bound to the edited item, at the session's basis. */
+    const boundDocument = () => {
+      const binding = projection.basis.canvasItems.find(
+        (item) => item.id === session.itemId,
+      )?.binding;
+      const boundId =
+        binding?.role === "editor" ? binding.objectRef.id : undefined;
+      return projection.basis.editorDocuments.find((doc) => doc.id === boundId);
+    };
+    if (boundDocument()?.kind !== "director")
+      throw new Error(t("canvas.workspace.error.editorUnavailable"));
+    invalidateScheduledAutosave();
+    editorSaving.current = true;
+    try {
+      if (!input.savedDraft) {
+        await saveQueue.current!.wait();
+        if (historyRef.current.present.id !== projectId)
+          throw new Error(t("canvas.workspace.error.editNotCommitted"));
+        if (!(await persist(historyRef.current.present)))
+          throw new Error(t("canvas.workspace.error.editorDraftSaveFailed"));
+      }
+      const document = boundDocument()!;
+      await client.command(
+        "director.storyboard.append",
+        {
+          documentId: document.id,
+          cameraId: input.cameraId,
+          blockId: input.blockId,
+        },
+        [objectVersion("editor_document", document)],
+      );
+      const snapshot = client.snapshot;
+      // The acknowledged command moved the document to a new revision. The session's
+      // own basis follows it now, or its next save would carry the previous revision
+      // and be rejected as a conflict.
+      projection.basis = snapshot;
+      const stored = snapshot.editorDocuments.find(
+        (doc) => doc.id === document.id,
+      );
+      const block =
+        stored?.kind === "director"
+          ? stored.data.shots?.find((shot) => shot.id === input.blockId)
+          : undefined;
+      if (!block)
+        throw new Error(t("canvas.workspace.error.editorRefreshFailed"));
+      // The canvas is re-read from the refreshed snapshot, as after any editor save.
+      const workspace = workspaceProjection(projectId);
+      let next: CanvasDocument;
+      try {
+        next = await workspace.read(snapshot);
+      } catch {
+        throw new Error(t("canvas.workspace.error.editorRefreshFailed"));
+      }
+      if (historyRef.current.present.id === projectId) {
+        const current = historyRef.current.present;
+        const merged = {
+          ...next,
+          viewport: current.viewport,
+          settings: current.settings,
+        };
+        workspace.baseline = merged;
+        workspace.basis = snapshot;
+        projection.baseline = merged;
+        setHistory((history) => ({ ...history, present: merged }));
+        const node = merged.nodes.find((item) => item.id === session.itemId);
+        if (node) editorOrigin.current = captureEditorSource(projectId, node);
+      }
+      return {
+        id: block.id,
+        cameraId: block.cameraId,
+        start: block.start,
+        duration: block.duration,
+      };
+    } finally {
+      editorSaving.current = false;
+      client.install(client.snapshot);
     }
   };
   const addLinkedOutputs = async (
@@ -371,6 +491,7 @@ export function useWorkspaceEditor(rt: WorkspaceRuntime) {
   rt.openEditor = openEditor;
   rt.closeEditor = closeEditor;
   rt.commitEditorData = commitEditorData;
+  rt.appendStageStoryboard = appendStageStoryboard;
   rt.addLinkedOutputs = addLinkedOutputs;
   rt.editorOutputs = editorOutputs;
   rt.sourceFor = sourceFor;

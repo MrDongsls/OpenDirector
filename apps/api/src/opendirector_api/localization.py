@@ -7,6 +7,8 @@ English, so a missing translation never leaks Chinese into an English UI.
 from fastapi import Request
 
 
+from opendirector.domain.language import wants_english_language
+from opendirector.domain.storyboard_errors import storyboard_error_message
 from opendirector.domain.timeline_errors import timeline_error_message
 
 from opendirector.domain.creation.commands import CommandReceipt
@@ -111,15 +113,6 @@ ENGLISH_BY_STATUS = {
 }
 
 
-def wants_english_language(value: str | None) -> bool:
-    """Use the primary Accept-Language tag, matching the browser decision."""
-    value = (value or "").strip()
-    if not value:
-        return False
-    primary = value.split(",", 1)[0].split(";", 1)[0].strip().lower()
-    return not primary.startswith("zh")
-
-
 def wants_english(request: Request) -> bool:
     return wants_english_language(request.headers.get("accept-language"))
 
@@ -132,6 +125,8 @@ def localized_error_for_language(
     code: str = "operation_rejected",
 ) -> str:
     specific = timeline_error_message(code, language)
+    if specific is None:
+        specific = storyboard_error_message(code, language)
     if specific is not None:
         return specific
     if not wants_english_language(language):
