@@ -16,6 +16,7 @@ import {
   stageExportPlan,
   STAGE_FPS,
   STAGE_RATIOS,
+  type LocalStageDocument,
   type StageCameraChannels,
 } from "../src/canvas/stageDocument.ts";
 import {
@@ -72,6 +73,29 @@ function oldStage() {
   };
 }
 
+/** Stages start empty; the object-edit behaviors below seed one subject. */
+function stageWithPerson(): LocalStageDocument {
+  return {
+    ...createLocalStage(),
+    objects: [
+      {
+        id: "person",
+        kind: "person" as const,
+        name: "默认人物",
+        color: "#a09af9",
+        position: { x: 0, y: 0, z: 0 },
+        rotation: { x: 0, y: 0, z: 0 },
+        scale: { x: 1, y: 1, z: 1 },
+        visible: true,
+        locked: false,
+        opacity: 1,
+        keyframes: [],
+        motionClips: [],
+      },
+    ],
+  };
+}
+
 test("V1 migrates once to independent tracks without changing camera, object or motion sampling", () => {
   const raw = oldStage(),
     stage = parseLocalStageValue(raw),
@@ -114,7 +138,7 @@ test("stage FPS parser rejects values outside the export contract", () => {
 });
 
 test("object state defaults, migrates, round-trips, and locked objects stay unchanged", () => {
-  const stage = createLocalStage();
+  const stage = stageWithPerson();
   const legacy = JSON.parse(JSON.stringify(stage));
   delete legacy.objects[0].visible;
   delete legacy.objects[0].locked;
@@ -318,7 +342,7 @@ test("editing one axis at the playhead preserves the other sampled axes and unto
 });
 
 test("the first edit away from zero anchors the opening pose; unchanged orbit commits create no undo step", () => {
-  const stage = createLocalStage(),
+  const stage = stageWithPerson(),
     id = stage.objects[0]!.id;
   const moved = editStageObjectAt(stage, id, 4, {
     position: { x: 4, y: 2, z: 0 },
@@ -383,7 +407,7 @@ test("an orbit end within renderer float noise commits no camera edit", () => {
 });
 
 test("placement dragging rewrites the base transform without authoring keyframes", () => {
-  const stage = createLocalStage(),
+  const stage = stageWithPerson(),
     id = stage.objects[0]!.id;
   const placed = editStageObjectPlacement(stage, id, {
     position: { x: 3, y: 1, z: -2 },
@@ -487,7 +511,7 @@ test("current-frame capture and removal affect every sampled track, while histor
 });
 
 test("consecutive action clips switch exactly at boundaries, restart phase and leave gaps idle", () => {
-  const stage = createLocalStage();
+  const stage = stageWithPerson();
   stage.objects[0]!.motionClips = [
     {
       id: "walk",
@@ -519,7 +543,7 @@ test("consecutive action clips switch exactly at boundaries, restart phase and l
 });
 
 test("clips reject overlaps, invalid rates, out-of-bounds times and non-character owners", () => {
-  const stage = createLocalStage();
+  const stage = stageWithPerson();
   const clip = {
     id: "a",
     start: 0,

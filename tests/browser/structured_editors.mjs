@@ -99,6 +99,16 @@ try {
       .click();
     await page.getByRole("button", { name: "Apply edits", exact: true }).waitFor();
   }
+  /** The camera section only renders for a selected camera row. */
+  async function selectStageCamera() {
+    await page
+      .locator(".cw-stage-right-tree [role=group]")
+      .last()
+      .locator('[role="treeitem"] button')
+      .first()
+      .click();
+    await page.getByLabel("Camera name", { exact: true }).waitFor();
+  }
   await page.goto(url);
   await saved();
   for (const kind of ["tool", "stack", "stage"]) {
@@ -109,23 +119,29 @@ try {
       await page
         .getByRole("button", { name: "Next stacked item", exact: true })
         .click();
-    if (kind === "stage")
+    if (kind === "stage") {
+      await selectStageCamera();
       await page.getByLabel("Camera name", { exact: true }).fill("Saved camera");
+    }
     const before = await state();
     let blocked = true;
-    const route = async (r) => {
-      const body = r.request().postDataJSON();
-      if (
-        blocked &&
-        body.payload?.operations?.some((op) => op.type === "editor.save")
+  const route = async (r) => {
+    const body = r.request().postDataJSON();
+    // Text-like editors save through editor.save; the stage board reaches
+    // its saved form through a single director.apply operation.
+    if (
+      blocked &&
+      body.payload?.operations?.some((op) =>
+        ["editor.save", "editor.create", "director.apply"].includes(op.type),
       )
-        return r.fulfill({
-          status: 422,
-          contentType: "application/json",
-          body: JSON.stringify({ detail: "fixture: structured save rejected" }),
-        });
-      return r.continue();
-    };
+    )
+      return r.fulfill({
+        status: 422,
+        contentType: "application/json",
+        body: JSON.stringify({ detail: "fixture: structured save rejected" }),
+      });
+    return r.continue();
+  };
     await page.route("**/commands", route);
     await page.getByRole("button", { name: "Apply edits", exact: true }).click();
     await page
@@ -158,11 +174,13 @@ try {
           .activeIndex,
         1,
       );
-    if (kind === "stage")
+    if (kind === "stage") {
+      await selectStageCamera();
       assert.equal(
         await page.getByLabel("Camera name", { exact: true }).inputValue(),
         "Saved camera",
       );
+    }
     assert.deepEqual(
       (await state()).editorDocuments,
       committed.editorDocuments,

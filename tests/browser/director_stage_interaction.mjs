@@ -170,22 +170,20 @@ try {
     (snapshot) => stageDoc(snapshot) === undefined || true,
     "placement pending",
   );
-  await page
-    .getByRole("button", { name: "Apply edits", exact: true })
-    .click();
+  await page.getByRole("button", { name: "Apply edits", exact: true }).click();
   await page
     .getByRole("button", { name: "Apply edits", exact: true })
     .waitFor({ state: "detached" });
   const placed = await until(
-    (snapshot) => (stageDoc(snapshot)?.data.objects ?? []).length === 3,
+    (snapshot) => (stageDoc(snapshot)?.data.objects ?? []).length === 2,
     "the placed person and object persist",
   );
-  const landed = stageDoc(placed).data.objects[1];
+  const landed = stageDoc(placed).data.objects[0];
   assert.ok(
     landed.position.x > 0.5 || Math.abs(landed.position.z) > 0.5,
     `the object landed at the clicked spot (${landed.position.x}, ${landed.position.z})`,
   );
-  assert.equal(stageDoc(placed).data.objects[2].kind, "box");
+  assert.equal(stageDoc(placed).data.objects[1].kind, "box");
 
   // The scene tree groups subjects with collapsing heads.
   await page.locator(`.react-flow__node[data-id="${itemId}"]`).click();
@@ -232,6 +230,14 @@ try {
     "text-labelled controls do not duplicate their label as a hover tooltip",
   );
   const tree = page.locator(".cw-stage-tree");
+  assert.equal(
+    await tree
+      .locator(".cw-stage-tree-row")
+      .getByText("Person 1", { exact: true })
+      .count(),
+    1,
+    "the built-in character uses the default display name",
+  );
   const environmentInspector = page.getByTestId(
     "director-stage-environment-inspector",
   );
@@ -342,9 +348,9 @@ try {
     "4.2",
     "the no-selection inspector updates stage lights",
   );
-  await tree.getByRole("group").filter({ hasText: "Characters (2)" }).waitFor();
+  await tree.getByRole("group").filter({ hasText: "Characters (1)" }).waitFor();
   await tree
-    .getByRole("treeitem", { name: "Person 2", exact: false })
+    .getByRole("treeitem", { name: "Person 1", exact: false })
     .getByRole("button")
     .first()
     .click();
@@ -354,18 +360,18 @@ try {
     "selecting an object restores object properties",
   );
   await tree
-    .getByRole("treeitem", { name: "Person 2", exact: false })
-    .getByRole("button", { name: "Focus Person 2", exact: true })
+    .getByRole("treeitem", { name: "Person 1", exact: false })
+    .getByRole("button", { name: "Focus Person 1", exact: true })
     .click();
   await tree
     .getByRole("group")
-    .filter({ hasText: "Characters (2)" })
-    .getByRole("button", { name: /Characters \(2\)/, exact: false })
+    .filter({ hasText: "Characters (1)" })
+    .getByRole("button", { name: /Characters \(1\)/, exact: false })
     .click();
   assert.equal(
     await tree
       .getByRole("group")
-      .filter({ hasText: "Characters (2)" })
+      .filter({ hasText: "Characters (1)" })
       .getByRole("treeitem")
       .count(),
     0,
@@ -375,20 +381,24 @@ try {
   // The anchored action bar duplicates and deletes the selection.
   await tree
     .getByRole("group")
-    .filter({ hasText: "Characters (2)" })
-    .getByRole("button", { name: /Characters \(2\)/, exact: false })
+    .filter({ hasText: "Characters (1)" })
+    .getByRole("button", { name: /Characters \(1\)/, exact: false })
     .click();
   await tree
-    .getByRole("treeitem", { name: "Person 2", exact: false })
+    .getByRole("treeitem", { name: "Person 1", exact: false })
     .locator("button")
     .first()
     .click();
   const actionBar = page.locator(".cw-stage-actionbar");
   await actionBar.waitFor();
-  await actionBar.getByRole("button", { name: "Duplicate", exact: true }).click();
-  await tree.getByRole("group").filter({ hasText: "Characters (3)" }).waitFor();
-  await actionBar.getByRole("button", { name: "Delete this subject", exact: true }).click();
+  await actionBar
+    .getByRole("button", { name: "Duplicate", exact: true })
+    .click();
   await tree.getByRole("group").filter({ hasText: "Characters (2)" }).waitFor();
+  await actionBar
+    .getByRole("button", { name: "Delete this subject", exact: true })
+    .click();
+  await tree.getByRole("group").filter({ hasText: "Characters (1)" }).waitFor();
 
   // View settings toggle the indicator and the name labels.
   await page

@@ -35,6 +35,7 @@ import {
 import {
   createLocalStage,
   parseLocalStageValue,
+  normalizeLegacyDefaultPersonName,
   probeStageAsset,
   sampleStage,
   sampleStageCamera,
@@ -1374,9 +1375,12 @@ export function DirectorStage({
   const [historyState, setHistoryState] = useState(() =>
     createStageHistory(
       materializeStageThumbnails(
-        node.data.localStage
-          ? parseLocalStageValue(node.data.localStage, t)
-          : createLocalStage(t),
+        normalizeLegacyDefaultPersonName(
+          node.data.localStage
+            ? parseLocalStageValue(node.data.localStage, t)
+            : createLocalStage(t),
+          t("editors.stage.defaultPersonName"),
+        ),
       ),
     ),
   );

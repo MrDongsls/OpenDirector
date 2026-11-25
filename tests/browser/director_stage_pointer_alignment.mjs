@@ -207,7 +207,7 @@ try {
   assert.equal(
     await page
       .locator(".cw-stage-right-tree .cw-stage-tree-row")
-      .filter({ hasText: "Person 2" })
+      .filter({ hasText: "Person 1" })
       .locator("button")
       .first()
       .getAttribute("aria-selected"),
@@ -242,7 +242,7 @@ try {
   );
   assert.ok(
     afterDrag > beforeDrag + 0.1,
-    `the visible X gizmo follows Person 2 after selection (before ${beforeDrag}, after ${afterDrag})`,
+    `the visible X gizmo follows Person 1 after selection (before ${beforeDrag}, after ${afterDrag})`,
   );
   await page
     .locator(".cw-stage-console")
@@ -273,10 +273,10 @@ try {
     .getByRole("button", { name: "Apply edits", exact: true })
     .waitFor({ state: "detached" });
   const snapshot = await until(
-    (candidate) => (stageDoc(candidate)?.data.objects ?? []).length === 4,
+    (candidate) => (stageDoc(candidate)?.data.objects ?? []).length === 3,
     "three placed people",
   );
-  const objects = stageDoc(snapshot).data.objects.slice(1);
+  const objects = stageDoc(snapshot).data.objects;
   for (const [index, [x, y]] of clicks.entries()) {
     const expected = groundPointAt(box, x, y);
     const actual = objects[index].position;

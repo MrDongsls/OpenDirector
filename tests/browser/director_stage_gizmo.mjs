@@ -356,6 +356,60 @@ try {
     `the WebGL buffer follows the visible viewport (${JSON.stringify(viewportMetrics)})`,
   );
 
+  // Stages start empty; import a minimal single-subject stage so the gizmo
+  // flow runs against the same origin-seated, keyframe-free subject the
+  // built-in default used to provide. Importing keeps the draft's history
+  // to this one entry, so the later one-undo expectations still hold.
+  await page
+    .locator('input[type="file"][accept^="application/json"]')
+    .setInputFiles({
+      name: "seed.stage.json",
+      mimeType: "application/json",
+      buffer: Buffer.from(
+        JSON.stringify({
+          format: "opendirector-local-stage",
+          version: 2,
+          background: "#151923",
+          grid: true,
+          duration: 6,
+          fps: 30,
+          aspectRatio: "16:9",
+          activeCameraId: "camera-1",
+          cameraSource: "camera",
+          shots: [],
+          cameras: [
+            {
+              id: "camera-1",
+              name: "Camera 1",
+              pose: {
+                position: { x: 5, y: 3.5, z: 7 },
+                target: { x: 0, y: 1, z: 0 },
+                fov: 45,
+              },
+              keyframes: [],
+            },
+          ],
+          objects: [
+            {
+              id: "seed-subject",
+              kind: "person",
+              name: "Subject",
+              color: "#a09af9",
+              position: { x: 0, y: 0, z: 0 },
+              rotation: { x: 0, y: 0, z: 0 },
+              scale: { x: 1, y: 1, z: 1 },
+              visible: true,
+              locked: false,
+              opacity: 1,
+              keyframes: [],
+              motionClips: [],
+            },
+          ],
+        }),
+      ),
+    });
+  await waitForFieldValue(L.positionY, 0);
+
   const positionY = page.getByLabel(L.positionY, { exact: true });
   const stageBox = await page.locator(".cw-stage-scene").boundingBox();
   assert.ok(stageBox, "stage viewport is visible for underground placement");
@@ -415,19 +469,28 @@ try {
   const undone = Number(await positionX().inputValue());
   assert.ok(Math.abs(undone) < 0.01, `undo restored X (got ${undone})`);
 
-  // Undo-and-apply persists the un-dragged pose with zero keyframes.
+  // Undo-and-apply persists the un-dragged pose with only the t=0 anchor the
+  // numeric-field parking authored; the drag itself adds no frame.
   await page.getByRole("button", { name: L.apply, exact: true }).click();
   const appliedUndo = await until((snapshot) => {
     const result = director(snapshot, snapshot.canvasItems.find(
       (candidate) => candidate.visible && candidate.kind === "external",
     )?.id);
-    return result.document?.kind === "director";
+    // Wait for the applied draft itself: the freshly created document also
+    // exists before the apply and stages no longer seed a default subject.
+    // The parked subject carries the one t=0 anchor its numeric-field
+    // parking authored; the drag itself must add no frame beyond it.
+    return (
+      result.document?.kind === "director" &&
+      result.document.data.objects.length === 1 &&
+      keyframeCount(result.document) === 1
+    );
   }, "stage document persisted after undo apply");
   const undoItemId = appliedUndo.canvasItems.find(
     (candidate) => candidate.visible && candidate.kind === "external",
   ).id;
   const undoDocument = director(appliedUndo, undoItemId).document;
-  assert.equal(keyframeCount(undoDocument), 0);
+  assert.equal(keyframeCount(undoDocument), 1);
   assert.ok(
     Math.abs(undoDocument.data.objects[0].position.x) < 0.01,
     "undo apply persisted the original X",

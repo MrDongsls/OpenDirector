@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
   createLocalStage,
+  normalizeLegacyDefaultPersonName,
   parseLocalStageValue,
   probeStageAsset,
   sameLocalStage,
@@ -30,8 +31,53 @@ const thumbnailAsset = {
   kind: "image" as const,
 };
 
+/** Stages start empty; the object tests below seed one subject. */
+function stageWithPerson() {
+  return {
+    ...createLocalStage(),
+    objects: [
+      {
+        id: "person",
+        kind: "person" as const,
+        name: "默认人物",
+        color: "#a09af9",
+        position: { x: 0, y: 0, z: 0 },
+        rotation: { x: 0, y: 0, z: 0 },
+        scale: { x: 1, y: 1, z: 1 },
+        visible: true,
+        locked: false,
+        opacity: 1,
+        keyframes: [],
+        motionClips: [],
+      },
+    ],
+  };
+}
+
+test("legacy generated default person names follow the current display label", () => {
+  const stage = stageWithPerson();
+  const legacy = {
+    ...stage,
+    objects: [
+      { ...stage.objects[0]!, name: "人物 1" },
+      { ...stage.objects[0]!, id: "renamed-person", name: "人物 1" },
+    ],
+  };
+  const normalized = normalizeLegacyDefaultPersonName(legacy, "默认人物");
+  assert.equal(normalized.objects[0]!.name, "默认人物");
+  assert.equal(normalized.objects[1]!.name, "人物 1");
+  assert.equal(normalizeLegacyDefaultPersonName(stage, "默认人物"), stage);
+  // A subject placed from the generic template carries the template color:
+  // reusing a generated legacy name must not trigger the label migration.
+  const placed = {
+    ...stage,
+    objects: [{ ...stage.objects[0]!, color: "#d0d0d0", name: "Person 1" }],
+  };
+  assert.equal(normalizeLegacyDefaultPersonName(placed, "默认人物"), placed);
+});
+
 test("stage object thumbnails accept nullable projections and retain image asset identity", () => {
-  const stage = createLocalStage();
+  const stage = stageWithPerson();
   const [person] = stage.objects;
   const projected = parseLocalStageValue({
     ...stage,
@@ -52,7 +98,7 @@ test("stage object thumbnails accept nullable projections and retain image asset
 });
 
 test("GLB/GLTF stage objects accept transient previews and retain stable asset identity", () => {
-  const stage = createLocalStage();
+  const stage = stageWithPerson();
   const [person] = stage.objects;
   const imported = parseLocalStageValue({
     ...stage,
@@ -89,7 +135,7 @@ test("GLB/GLTF stage objects accept transient previews and retain stable asset i
 });
 
 test("a new local imported object may be previewed before its first project save", () => {
-  const stage = createLocalStage();
+  const stage = stageWithPerson();
   const [person] = stage.objects;
   const parsed = parseLocalStageValue({
     ...stage,
@@ -111,7 +157,7 @@ test("a new local imported object may be previewed before its first project save
 });
 
 test("imported asset validation rejects missing identity, scene motion and absent animation data", () => {
-  const stage = createLocalStage();
+  const stage = stageWithPerson();
   const [person] = stage.objects;
   const base = {
     ...person,
@@ -191,7 +237,7 @@ test("stage upload titles stay path-free whatever the object is named", () => {
 });
 
 test("stage JSON imports flag imported objects the project has not registered", () => {
-  const stage = createLocalStage();
+  const stage = stageWithPerson();
   const [person] = stage.objects;
   const unregisteredThumbnail = { ...thumbnailAsset };
   const foreign = parseLocalStageValue({
@@ -385,7 +431,7 @@ function directorWrite(node: {
 }
 
 test("director saves materialize object thumbnail captures as image assets", async () => {
-  const base = createLocalStage();
+  const base = stageWithPerson();
   const stage = parseLocalStageValue({
     ...base,
     objects: [
@@ -414,7 +460,7 @@ test("director saves materialize object thumbnail captures as image assets", asy
   });
   assert.equal(object.thumbnailCapture, undefined);
   assert.deepEqual(write.imported, [
-    { name: "Stage board-人物 1-thumbnail.png", kind: "image" },
+    { name: "Stage board-默认人物-thumbnail.png", kind: "image" },
   ]);
 });
 test("director projection emits director.apply for an existing Director Stage save", async () => {
@@ -465,12 +511,13 @@ test("director projection emits director.apply for an existing Director Stage sa
   );
 });
 test("director saves register unsaved model bytes and captured stills as project assets", async () => {
+  const base = stageWithPerson();
   const stage = parseLocalStageValue({
-    ...createLocalStage(),
+    ...base,
     objects: [
-      ...createLocalStage().objects,
+      ...base.objects,
       {
-        ...createLocalStage().objects[0]!,
+        ...base.objects[0]!,
         id: "walker",
         kind: "gltf",
         name: "Walker",
@@ -544,11 +591,12 @@ test("director saves keep pinned stills and import only fresh captures", async (
 });
 
 test("director saves fail loudly when imported model bytes cannot be read", async () => {
+  const base = stageWithPerson();
   const stage = parseLocalStageValue({
-    ...createLocalStage(),
+    ...base,
     objects: [
       {
-        ...createLocalStage().objects[0]!,
+        ...base.objects[0]!,
         id: "walker",
         kind: "gltf",
         name: "Walker",

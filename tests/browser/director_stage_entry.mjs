@@ -270,7 +270,9 @@ try {
   assert.equal(createdRefs.document.kind, "director");
   const itemId = createdRefs.item.id;
   const documentId = createdRefs.document.id;
-  const objectId = createdRefs.document.data.objects[0].id;
+  // Stages start empty; the subject identity below comes from the imported
+  // model object later in this flow.
+  assert.equal(createdRefs.document.data.objects.length, 0);
   assert.equal(keyframeCount(createdRefs.document), 0);
 
   // Environment controls edit the persisted document through the same local
@@ -440,6 +442,14 @@ try {
   await previewMode.getByRole("button", { name: L.dynamicPreview, exact: true }).click();
   await timeline.waitFor();
   assert.equal(await timeline.getAttribute("aria-label"), L.timeline);
+  // The imported model is the stage's only subject; its identity drives the
+  // object-track and undo checks below.
+  const importedGroupRow = timeline.locator(
+    '.cw-stage-track-group-row[data-track-group-kind="object"]',
+  );
+  await importedGroupRow.waitFor();
+  const objectId = await importedGroupRow.getAttribute("data-source-id");
+  assert.ok(objectId, "the imported model object owns an object track group");
   assert.equal(
     await page.locator('[data-testid="director-stage-active-state"]').count(),
     0,
@@ -808,7 +818,11 @@ try {
       keyframeCount(result.document) === 0
     );
   }, "undo restores the original director document without changing identity");
-  assert.equal(director(undone, itemId).document.data.objects[0].id, objectId);
+  assert.equal(
+    director(undone, itemId).document.data.objects.length,
+    0,
+    "undo restores the stage before the model draft was applied",
+  );
   assert.equal(
     director(undone, itemId).document.data.objects.some(
       (object) => object.id === importedObjectId,

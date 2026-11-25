@@ -27,8 +27,31 @@ import {
   setStageTimelineIntervalTransition,
 } from "../src/canvas/stageTimeline.ts";
 
+/** Stages start empty; these timeline behaviors seed one subject. */
+function stageWithPerson(): LocalStageDocument {
+  return {
+    ...createLocalStage(),
+    objects: [
+      {
+        id: "person",
+        kind: "person",
+        name: "默认人物",
+        color: "#a09af9",
+        position: { x: 0, y: 0, z: 0 },
+        rotation: { x: 0, y: 0, z: 0 },
+        scale: { x: 1, y: 1, z: 1 },
+        visible: true,
+        locked: false,
+        opacity: 1,
+        keyframes: [],
+        motionClips: [],
+      },
+    ],
+  };
+}
+
 function stage(): LocalStageDocument {
-  let value = createLocalStage();
+  let value = stageWithPerson();
   const object = value.objects[0]!;
   value = editStageCameraAt(value, value.activeCameraId, 2, {
     position: { x: 8, y: 3.5, z: 7 },

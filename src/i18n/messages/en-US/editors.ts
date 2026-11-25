@@ -196,7 +196,7 @@ export const editors = {
   "editors.stage.label.motionClip": "Motion clip",
   "editors.stage.label.shot": "Shot",
   "editors.stage.defaultCameraName": "Camera 1",
-  "editors.stage.defaultPersonName": "Person 1",
+  "editors.stage.defaultPersonName": "Default Character",
   "editors.stage.error.invalidTransform":
     "The stage object position, rotation, or scale is invalid.",
   "editors.stage.error.invalidCamera":

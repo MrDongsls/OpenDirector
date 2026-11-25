@@ -185,7 +185,7 @@ export const editors = {
   "editors.stage.label.motionClip": "动作片段",
   "editors.stage.label.shot": "分镜",
   "editors.stage.defaultCameraName": "摄像机 1",
-  "editors.stage.defaultPersonName": "人物 1",
+  "editors.stage.defaultPersonName": "默认人物",
   "editors.stage.error.invalidTransform": "舞台对象的位置、旋转或缩放无效。",
   "editors.stage.error.invalidCamera": "摄像机位置、目标或视角无效。",
   "editors.stage.error.invalidKeyframes": "关键帧列表无效。",

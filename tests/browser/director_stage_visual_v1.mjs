@@ -330,7 +330,9 @@ try {
   assert.equal(await firstPreview.getAttribute("data-thumbnail-state"), "ready");
   const thumbnail = firstPreview.locator("img");
   assert.equal(await thumbnail.count(), 1);
-  assert.match(await thumbnail.getAttribute("src"), /^blob:/);
+  // Builtin template previews render to data URLs; imported models keep
+  // their blob: preview URLs. Both must be real, loadable sources.
+  assert.match(await thumbnail.getAttribute("src"), /^(blob|data):/);
   assert.ok(await thumbnail.evaluate((element) => element.naturalWidth > 0 && element.naturalHeight > 0));
   assert.equal(
     await firstPreview.getAttribute("data-stage-object-kind"),

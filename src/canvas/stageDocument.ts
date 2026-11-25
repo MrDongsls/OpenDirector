@@ -476,6 +476,46 @@ export function defaultStageCamera(): StageCamera {
     fov: 45,
   };
 }
+
+const LEGACY_DEFAULT_PERSON_NAMES = new Set([
+  "\u4eba\u7269 1",
+  "\u4eba\u72691",
+  "Person 1",
+]);
+
+/** The built-in default person's color before stages started empty; a person
+ * freshly placed from the generic template carries the template color
+ * instead, so the label migration can leave new placements alone. */
+const LEGACY_DEFAULT_PERSON_COLOR = "#a09af9";
+
+/**
+ * Keep stages created before the default-person label change readable in the
+ * editor without rewriting arbitrary user-renamed characters. Only the first
+ * person with one of the generated legacy names and the legacy default color
+ * is eligible for normalization; a subject the user placed and named
+ * themselves keeps its name across reopens.
+ */
+export function normalizeLegacyDefaultPersonName(
+  stage: LocalStageDocument,
+  defaultName: string,
+): LocalStageDocument {
+  const index = stage.objects.findIndex((object) => object.kind === "person");
+  const person = index >= 0 ? stage.objects[index] : undefined;
+  if (
+    !person ||
+    person.name === defaultName ||
+    person.color !== LEGACY_DEFAULT_PERSON_COLOR ||
+    !LEGACY_DEFAULT_PERSON_NAMES.has(person.name)
+  )
+    return stage;
+  return {
+    ...stage,
+    objects: stage.objects.map((object, objectIndex) =>
+      objectIndex === index ? { ...object, name: defaultName } : object,
+    ),
+  };
+}
+
 export function createLocalStage(
   t: Translate = defaultTranslate,
 ): LocalStageDocument {
@@ -500,22 +540,8 @@ export function createLocalStage(
     activeCameraId: "camera-1",
     cameraSource: "camera",
     shots: [],
-    objects: [
-      {
-        id: crypto.randomUUID(),
-        kind: "person",
-        name: t("editors.stage.defaultPersonName"),
-        color: "#a09af9",
-        visible: true,
-        locked: false,
-        opacity: 1,
-        position: { x: 0, y: 0, z: 0 },
-        rotation: { x: 0, y: 0, z: 0 },
-        scale: { x: 1, y: 1, z: 1 },
-        keyframes: [],
-        motionClips: [],
-      },
-    ],
+    // Stages start empty; subjects appear through explicit placement.
+    objects: [],
     environment: defaultStageEnvironment(),
     lights: defaultStageLights(),
   };
