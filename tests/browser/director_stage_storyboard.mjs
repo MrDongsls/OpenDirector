@@ -36,6 +36,7 @@ const L = {
     storyboardChooser: "Choose a camera for the Storyboard",
     storyboardSearch: "Search cameras",
     storyboardSearchEmpty: "No camera matches this search.",
+    storyboardAdding: "Adding a Storyboard block…",
     storyboardBlock: "Storyboard block {name} from {start} to {end} seconds",
     reasonExhausted:
       "No main-timeline time remains for another Storyboard block.",
@@ -69,6 +70,7 @@ const L = {
     storyboardChooser: "选择要添加到分镜的机位",
     storyboardSearch: "搜索机位",
     storyboardSearchEmpty: "没有匹配的机位。",
+    storyboardAdding: "正在添加分镜块…",
     storyboardBlock: "分镜块 {name}，{start} 秒到 {end} 秒",
     reasonExhausted: "主时间轴已没有可用时长，无法再添加分镜块。",
     reasonLeadingGap: "分镜必须从 0 秒开始，第一个分镜块之前不能留空。",
@@ -444,11 +446,47 @@ try {
   );
 
   // The same camera again is another block with its own identity, not a longer one.
+  // The append's reply is held back once to see the state while the command is in
+  // flight: `+` is disabled, names why, and a press opens no chooser.
+  let releaseAppend, reportHeld, reportReleased;
+  const released = new Promise((resolve) => {
+    releaseAppend = resolve;
+  });
+  const held = new Promise((resolve) => {
+    reportHeld = resolve;
+  });
+  const letGo = new Promise((resolve) => {
+    reportReleased = resolve;
+  });
+  await page.route("**/commands", async (route) => {
+    const type = route.request().postDataJSON()?.type;
+    if (type !== "director.storyboard.append") return route.continue();
+    reportHeld();
+    await released;
+    await route.continue();
+    reportReleased();
+  });
   await openChooser();
   await chooser
     .getByRole("button", { name: L.defaultCamera, exact: true })
     .click();
+  await held;
+  await page.waitForFunction(
+    () =>
+      document.querySelector(".cw-stage-storyboard-add")?.disabled === true,
+  );
+  assert.equal(await add.getAttribute("title"), L.storyboardAdding);
+  const busyBox = await add.boundingBox();
+  await page.mouse.click(
+    busyBox.x + busyBox.width / 2,
+    busyBox.y + busyBox.height / 2,
+  );
+  assert.equal(await chooser.count(), 0, "no second command starts");
+  releaseAppend();
+  await letGo;
+  await page.unroute("**/commands");
   const second = await stored(2, "second Storyboard block persisted");
+  assert.equal(await add.isEnabled(), true, "`+` is usable again once the command landed");
   const [firstId, secondId] = storedIds(second);
   assert.notEqual(secondId, firstId);
   assert.deepEqual(
@@ -923,6 +961,7 @@ try {
     "chooser geometry, list, search and every way it closes",
     "first add through the shared command without Apply edits",
     "the same camera again is a new block identity",
+    "a command in flight disables `+` and names why",
     "two-second default and the tail fill",
     "disabled `+` names its reason",
     "new block selected, playhead at its start, camera selected, preview source untouched",
