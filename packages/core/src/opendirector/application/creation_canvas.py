@@ -19,6 +19,7 @@ from opendirector.domain.creation.canvas import CanvasReferenceSources, Followin
 from opendirector.domain.creation.models import ModelConfigPublic
 from opendirector.domain.creation.project import ProjectSnapshot, asset_references
 from opendirector.domain.creation.index import object_index
+from opendirector.domain.creation.storyboard import normalize_storyboard_time, storyboard_issue
 from opendirector.domain.creation.validation import ContractError
 from opendirector.domain.input_rules import input_rules
 from opendirector.domain.rule_facts import FRAME_IMAGE_LIMIT
@@ -455,6 +456,24 @@ class CreationCanvas:
             current = cls._get(data, 'canvas_item', current['parentId']) if current['parentId'] else None
         return item
 
+    @staticmethod
+    def _write_director(document):
+        """The Director Stage write boundary.
+
+        Block times are normalized to milliseconds once, here, as the document enters
+        project state; the continuity rule then judges exactly what will be stored. Reads
+        and unrelated commands never pass through, so older stored values stay as they are.
+        """
+        stage = document['data']
+        stage['shots'] = [
+            {**shot, 'start': normalize_storyboard_time(shot['start']),
+             'duration': normalize_storyboard_time(shot['duration'])}
+            for shot in stage['shots']]
+        issue = storyboard_issue(stage['shots'], stage['duration'], [camera['id'] for camera in stage['cameras']],
+                                 object_id=UUID(str(document['id'])))
+        if issue is not None:
+            raise issue
+
     def _validate_timeline(self, document, snapshot):
         from .creation_timeline import validate_timeline_resources
         validate_timeline_resources(document.data, snapshot, self.assets)
@@ -523,6 +542,8 @@ class CreationCanvas:
                 raise ContractError('invalid_input', '对象标识已存在。', UUID(obj['id']))
             if key == 'spec' and obj['currentResultId'] is not None:
                 raise ContractError('invalid_input', '新配置不能指定生成结果。')
+            if obj['kind'] == 'director':
+                self._write_director(obj)
             data[collection].append(obj)
         elif kind in {'generationSpec.update', 'editor.save', 'director.apply'}:
             key, object_type = ('spec', 'generation_spec') if kind.startswith('generation') else ('document', 'editor_document')
@@ -539,6 +560,8 @@ class CreationCanvas:
                 attached = any(str(editor['id']) == str(obj['id']) for editor in item.get('editors', []))
                 if (ref and str(ref.get('id')) == str(obj['id'])) or attached:
                     self._editable(data, item['id'])
+            if obj['kind'] == 'director':
+                self._write_director(obj)
             old.update(obj)
         elif kind == 'canvas.show':
             obj = payload.item.model_dump(mode='json')

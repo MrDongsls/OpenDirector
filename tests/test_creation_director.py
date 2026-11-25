@@ -1,12 +1,14 @@
 """Director stage service boundary: identity survives create, save, undo, redo and reload."""
+import json
 from uuid import uuid4
 
 import pytest
 from pydantic import ValidationError
 
 from opendirector.domain.creation.commands import parse_command
+from opendirector.domain.creation.project import ProjectSnapshot
 from opendirector.domain.projects import ProjectError
-from opendirector.domain.creation.editors import DirectorData
+from opendirector.domain.creation.editors import DirectorData, DirectorDocument, DirectorDocumentWrite
 from opendirector.infrastructure.creation_projects import CreationProjects
 from opendirector.infrastructure.local_projects import LocalProjects
 
@@ -363,3 +365,165 @@ def test_storyboard_issue_names_the_document_and_the_offending_block():
         'storyboard_internal_gap', document_id, 'data.shots.1')
     # The domain raises the Chinese catalog copy; the HTTP boundary selects the language by code.
     assert issue.issue.message == STORYBOARD_MESSAGES['storyboard_internal_gap'][0]
+
+
+def create_director_stage(store, pid, session, *, shots=(), duration=6):
+    """A Director Stage document and its canvas item, created through the shared commands."""
+    document_id, item_id = uuid4(), uuid4()
+    document = director_document(pid, document_id)
+    document['data'].update(duration=duration, shots=list(shots))
+    receipt = send(store, pid, 'creation.batch', session=session, operations=[
+        dict(type='editor.create', payload=dict(document=document)),
+        dict(type='canvas.show', payload=dict(item=dict(id=item_id, projectId=pid, kind='external',
+            title='Director Stage', binding=dict(role='editor', objectRef=dict(id=document_id, kind='director')))))])
+    assert receipt.status == 'applied', receipt
+    return document_id, item_id
+
+
+def stored_stage(store, pid, document_id):
+    return next(d for d in store.snapshot(pid).editorDocuments if d.id == document_id)
+
+
+def applied_document(pid, current, shots, **data):
+    """The whole-document payload the canvas projection sends to save a Director Stage."""
+    document = director_document(pid, current.id)
+    document['revision'] = current.revision
+    document['data'].update(shots=list(shots), **data)
+    return document
+
+
+@pytest.mark.parametrize('shots, code, field', [
+    ([shot('a', 'camera-1', 1, 2)], 'storyboard_leading_gap', 'data.shots.0'),
+    ([shot('a', 'camera-1', 0, 1), shot('b', 'camera-1', 2, 1)], 'storyboard_internal_gap', 'data.shots.1'),
+    ([shot('a', 'camera-1', 0, 2), shot('b', 'camera-1', 1, 1)], 'storyboard_overlap', 'data.shots.1'),
+    ([shot('a', 'camera-1', 0, 7)], 'storyboard_exceeds_duration', 'data.shots.0'),
+    ([shot('a', 'camera-1', 0, 1), shot('b', 'camera-2', 1, 1)], 'storyboard_camera_unknown', 'data.shots.1'),
+    ([shot('a', 'camera-1', 0, 1), shot('a', 'camera-1', 1, 1)], 'storyboard_block_exists', 'data.shots.1'),
+])
+def test_director_writes_reject_a_discontinuous_storyboard_and_change_nothing(project, shots, code, field):
+    store, pid, session = project
+    document_id, _ = create_director_stage(store, pid, session)
+    current = stored_stage(store, pid, document_id)
+    # Applying and saving replace the whole document; both are the same write boundary.
+    for kind in ('director.apply', 'editor.save'):
+        receipt = send(store, pid, kind, session=session, versions=[ver('editor_document', current)],
+                       document=applied_document(pid, current, shots))
+        assert receipt.status == 'rejected', receipt
+        assert [(issue.code, issue.objectId, issue.field) for issue in receipt.issues] == [(code, document_id, field)]
+        assert stored_stage(store, pid, document_id) == current
+    # Creating a document enters the same project state.
+    fresh = director_document(pid, uuid4())
+    fresh['data']['shots'] = list(shots)
+    created = send(store, pid, 'editor.create', session=session, document=fresh)
+    assert created.status == 'rejected' and created.issues[0].code == code
+    assert all(document.id != fresh['id'] for document in store.snapshot(pid).editorDocuments)
+
+
+def test_director_writes_normalize_block_times_to_milliseconds_once(project):
+    store, pid, session = project
+    document_id, _ = create_director_stage(store, pid, session)
+    current = stored_stage(store, pid, document_id)
+    # 1.2345 lands exactly between two milliseconds and rounds up; Python's round() would round it down.
+    receipt = send(store, pid, 'director.apply', session=session, versions=[ver('editor_document', current)],
+                   document=applied_document(pid, current, [
+                       shot('a', 'camera-1', 0.0004, 1.2346), shot('b', 'camera-1', 1.235, 1.2345),
+                       shot('c', 'camera-1', 2.47, 0.3)]))
+    assert receipt.status == 'applied', receipt
+    assert [(s.id, s.start, s.duration) for s in stored_stage(store, pid, document_id).data.shots] == [
+        ('a', 0.0, 1.235), ('b', 1.235, 1.235), ('c', 2.47, 0.3)]
+
+
+def stored_commit_document(store, pid, document_id):
+    """One director document exactly as it is serialized in the project's head commit."""
+    head = json.loads((store.root / 'Unified' / 'commits' / f'{store.head(pid)}.json').read_text(encoding='utf-8'))
+    return json.dumps(next(d for d in head['snapshot']['editorDocuments'] if d['id'] == str(document_id)),
+                      ensure_ascii=False)
+
+
+def test_a_project_stored_with_sparse_shots_loads_and_keeps_its_stage_until_a_valid_write(project):
+    store, pid, session = project
+    document_id = uuid4()
+    sparse = director_document(pid, document_id)
+    sparse['data']['shots'] = [shot('a', 'camera-1', 1, 1), shot('b', 'camera-1', 4, 0.000412)]
+
+    def written_by_an_older_service(before):
+        # No Storyboard rule runs when a snapshot is validated, so the store still accepts
+        # what a service without the continuity rule wrote.
+        data = before.model_dump(mode='json')
+        data['editorDocuments'].append(sparse)
+        return ProjectSnapshot.model_validate(data)
+
+    older_create = parse_command(dict(commandId=uuid4(), projectId=pid, type='editor.create',
+                                      payload=dict(document=sparse)))
+    assert store.commit(older_create, written_by_an_older_service, session=session).status == 'applied'
+
+    # It still loads, from disk, with the sparse blocks exactly as they were stored.
+    reopened = CreationProjects(LocalProjects(store.local.repository))
+    legacy = next(d for d in reopened.snapshot(pid).editorDocuments if d.id == document_id)
+    assert [(s.id, s.start, s.duration) for s in legacy.data.shots] == [('a', 1, 1), ('b', 4, 0.000412)]
+    stored = stored_commit_document(reopened, pid, document_id)
+
+    # Every Director Stage write on it is rejected with the stable code and changes nothing:
+    # re-saving the sparse content, saving it through the editor path, or editing around it.
+    for kind, shots, code in (('director.apply', sparse['data']['shots'], 'storyboard_leading_gap'),
+                              ('editor.save', sparse['data']['shots'], 'storyboard_leading_gap'),
+                              ('director.apply', [shot('b', 'camera-1', 4, 1)], 'storyboard_leading_gap'),
+                              ('editor.save', [shot('a', 'camera-1', 0, 1), shot('b', 'camera-1', 2, 1)],
+                               'storyboard_internal_gap')):
+        receipt = send(reopened, pid, kind, session=session, versions=[ver('editor_document', legacy)],
+                       document=applied_document(pid, legacy, shots))
+        assert receipt.status == 'rejected', receipt
+        assert [(issue.code, issue.objectId) for issue in receipt.issues] == [(code, document_id)]
+    assert stored_commit_document(reopened, pid, document_id) == stored
+
+    # A read and an unrelated command leave the stored blocks alone; they are not
+    # compacted, filled or rewritten to millisecond precision.
+    other = uuid4()
+    assert send(reopened, pid, 'canvas.show', session=session, item=dict(
+        id=other, projectId=pid, kind='image', title='Other',
+        binding=dict(role='empty', draftSpec=None, manualText=None))).status == 'applied'
+    assert stored_stage(reopened, pid, document_id) == legacy
+    assert stored_commit_document(reopened, pid, document_id) == stored
+
+    # The project is not bricked: a continuous Storyboard is still accepted and normalized.
+    fixed = send(reopened, pid, 'director.apply', session=session, versions=[ver('editor_document', legacy)],
+                 document=applied_document(pid, legacy, [shot('a', 'camera-1', 0, 2), shot('b', 'camera-1', 2.0004, 1)]))
+    assert fixed.status == 'applied', fixed
+    assert [(s.id, s.start, s.duration) for s in stored_stage(reopened, pid, document_id).data.shots] == [
+        ('a', 0.0, 2.0), ('b', 2.0, 1.0)]
+
+
+@pytest.mark.parametrize('shots', [
+    [shot('a', 'camera-2', 0, 1)],
+    [shot('a', 'camera-1', 0, 2), shot('b', 'camera-1', 1, 1)],
+    [shot('a', 'camera-1', 0, 7)],
+    [shot('a', 'camera-1', 0, 1), shot('a', 'camera-1', 1, 1)],
+])
+def test_the_stored_director_model_still_rejects_broken_shots_but_never_gaps(shots):
+    data = director_document(uuid4(), uuid4())['data']
+    # Stored snapshots are still validated by the model: these never load.
+    with pytest.raises(ValidationError):
+        DirectorData.model_validate({**data, 'shots': shots})
+    # A gap is not a model rule, so a project stored before the continuity rule keeps loading.
+    stored = DirectorData.model_validate({**data, 'shots': [shot('a', 'camera-1', 1, 1), shot('b', 'camera-1', 4, 1)]})
+    assert [(s.id, s.start) for s in stored.shots] == [('a', 1), ('b', 4)]
+
+
+def test_an_incoming_director_document_dumps_exactly_like_the_stored_one():
+    # Commit records store commands and idempotent replay compares their fingerprints, so
+    # the type a command is parsed with must serialize exactly like the stored document.
+    value = director_document(uuid4(), uuid4())
+    value['data']['shots'] = [shot('a', 'camera-1', 0, 1.5)]
+    assert DirectorDocumentWrite.model_validate(value).model_dump(mode='json') == (
+        DirectorDocument.model_validate(value).model_dump(mode='json'))
+
+
+def test_the_stored_model_is_the_last_line_of_defence_for_a_director_write(project):
+    store, pid, session = project
+    # Storyboard playback without any block is not a continuity violation, so the write
+    # boundary lets it through; the stored model still refuses to keep it.
+    document = director_document(pid, uuid4())
+    document['data']['cameraSource'] = 'storyboard'
+    receipt = send(store, pid, 'editor.create', session=session, document=document)
+    assert receipt.status == 'rejected' and receipt.issues[0].code == 'invalid_input'
+    assert not store.snapshot(pid).editorDocuments

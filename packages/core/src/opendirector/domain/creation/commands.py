@@ -7,7 +7,7 @@ from pydantic import ConfigDict, Field, TypeAdapter, create_model, model_validat
 from .assets import AssetRef, MediaMetadata
 from .base import Contract, Digest, GenerationKind, Identifier, MediaKind, ObjectVersion, Point, Positive, PositiveInt, Revision, digest, unique
 from .canvas import CanvasItem
-from .editors import DirectorDocument, EditorDocument
+from .editors import DirectorDocument, DirectorDocumentWrite, EditorDocument, EditorDocumentWrite
 from opendirector.domain.rule_facts import PROMPT_MAX_LENGTH
 from .generation import GenerationSpec, Job, PromptPart, Reference
 
@@ -261,11 +261,11 @@ class ResultSelect(Contract):
 
 
 class EditorWrite(Contract):
-    document: EditorDocument = Field(description='Editable document owned by this operation.')
+    document: EditorDocumentWrite = Field(description='Editable document owned by this operation.')
 
 
 class DirectorApply(Contract):
-    document: DirectorDocument = Field(description='Authoritative Director Stage document applied atomically.')
+    document: DirectorDocumentWrite = Field(description='Authoritative Director Stage document applied atomically.')
 
 
 class HistoryReplay(Contract):

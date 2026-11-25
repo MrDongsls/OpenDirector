@@ -444,7 +444,7 @@ export interface CreationContractsInput extends ContractInput {
 }
 
 export interface DirectorApplyInput extends ContractInput {
-  readonly document: DirectorDocumentInput;
+  readonly document: DirectorDocumentWriteInput;
 }
 
 export interface DirectorApplyCommandInput extends CommandBaseInput {
@@ -477,9 +477,17 @@ export interface DirectorDataInput extends ContractInput {
   readonly stills?: ReadonlyArray<AssetRefInput>;
 }
 
+export interface DirectorDataWriteInput extends DirectorDataInput {
+}
+
 export interface DirectorDocumentInput extends EditorDocumentBaseInput {
   readonly kind: "director";
   readonly data: DirectorDataInput;
+}
+
+export interface DirectorDocumentWriteInput extends EditorDocumentBaseInput {
+  readonly kind: "director";
+  readonly data: DirectorDataWriteInput;
 }
 
 export interface DirectorOutputPlanInput extends ContractInput {
@@ -539,7 +547,7 @@ export interface EditorSaveCommandOperationInput {
 }
 
 export interface EditorWriteInput extends ContractInput {
-  readonly document: TimelineDocumentInput | SubjectDocumentInput | LayerDocumentInput | ImageCropDocumentInput | StackDocumentInput | ToolDocumentInput | DirectorDocumentInput | MediaEditDocumentInput;
+  readonly document: TimelineDocumentInput | SubjectDocumentInput | LayerDocumentInput | ImageCropDocumentInput | StackDocumentInput | ToolDocumentInput | DirectorDocumentWriteInput | MediaEditDocumentInput;
 }
 
 export interface EmptyBindingInput extends ContractInput {
@@ -2116,7 +2124,7 @@ export interface CreationContracts extends Contract {
 }
 
 export interface DirectorApply extends Contract {
-  readonly document: DirectorDocument;
+  readonly document: DirectorDocumentWrite;
 }
 
 export interface DirectorApplyCommand extends CommandBase {
@@ -2149,9 +2157,17 @@ export interface DirectorData extends Contract {
   readonly stills: ReadonlyArray<AssetRef>;
 }
 
+export interface DirectorDataWrite extends DirectorData {
+}
+
 export interface DirectorDocument extends EditorDocumentBase {
   readonly kind: "director";
   readonly data: DirectorData;
+}
+
+export interface DirectorDocumentWrite extends EditorDocumentBase {
+  readonly kind: "director";
+  readonly data: DirectorDataWrite;
 }
 
 export interface DirectorOutputPlan extends Contract {
@@ -2211,7 +2227,7 @@ export interface EditorSaveCommandOperation {
 }
 
 export interface EditorWrite extends Contract {
-  readonly document: TimelineDocument | SubjectDocument | LayerDocument | ImageCropDocument | StackDocument | ToolDocument | DirectorDocument | MediaEditDocument;
+  readonly document: TimelineDocument | SubjectDocument | LayerDocument | ImageCropDocument | StackDocument | ToolDocument | DirectorDocumentWrite | MediaEditDocument;
 }
 
 export interface EmptyBinding extends Contract {
