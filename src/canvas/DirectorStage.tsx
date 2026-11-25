@@ -69,6 +69,11 @@ import {
   directorStageViewReducer,
   LAYOUT_LIMITS,
 } from "./directorStageViewState";
+import {
+  groundObject,
+  groundedPositionY,
+  STAGE_GROUND_LEVEL,
+} from "./stageGrounding.ts";
 import type {
   DirectorStageLeftTab,
   DirectorStageInteractionMode,
@@ -227,7 +232,6 @@ interface StageRuntime {
   assetCache: Map<string, Promise<LoadedStageAsset>>;
 }
 
-const STAGE_GROUND_LEVEL = 0;
 const STAGE_UNDERGROUND_GROUND_OPACITY = 0.45;
 
 function hasBelowGroundObject(root: THREE.Group, bounds: THREE.Box3): boolean {
@@ -685,6 +689,34 @@ function buildObject(value: StageObject): THREE.Group {
   applyTransform(group, value);
   return group;
 }
+
+/** Measure a placement preview and return the root Y that puts its lowest
+ * rendered point on the business ground plane. Built-ins use the same geometry
+ * as the viewport; imported scenes use their authored bounds. */
+function groundedPlacementY(
+  value: StageObject,
+  desiredY: number,
+  sourceGroup?: THREE.Object3D,
+): number {
+  if (value.kind === "gltf" && !sourceGroup) return desiredY;
+  const probe = sourceGroup
+    ? sourceGroup.clone(true)
+    : buildObject({
+        ...value,
+        position: { ...value.position, y: desiredY },
+        rotation: { x: 0, y: 0, z: 0 },
+        scale: { x: 1, y: 1, z: 1 },
+      });
+  if (sourceGroup) {
+    probe.position.set(0, 0, 0);
+    probe.rotation.set(0, 0, 0);
+    probe.scale.set(1, 1, 1);
+  }
+  const nextY = groundedPositionY(probe, desiredY, STAGE_GROUND_LEVEL);
+  if (!sourceGroup) disposeObject(probe);
+  return nextY;
+}
+
 function cloneImportedAsset(
   value: StageObject,
   loaded: LoadedStageAsset,
@@ -2207,12 +2239,15 @@ export function DirectorStage({
     );
   };
   const dropSelectedToGround = () => {
+    const current = runtime.current;
+    const selectedObjectId = selectedRef.current;
+    const group = current?.root.children.find(
+      (child) => child.userData.objectId === selectedObjectId,
+    );
+    if (!group) return;
+    groundObject(group, STAGE_GROUND_LEVEL);
     const pose = selectedPose();
-    if (!pose) return;
-    poseSelected({
-      ...pose,
-      position: { ...pose.position, y: 0 },
-    });
+    if (pose) poseSelected(pose);
   };
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -3328,6 +3363,13 @@ export function DirectorStage({
       (thumbnailObject.thumbnailSource
         ? undefined
         : renderStageObjectThumbnailNow(thumbnailObject));
+    const sourceGroup =
+      source?.kind === "gltf"
+        ? runtime.current?.root.children.find(
+            (child) => child.userData.objectId === source.id,
+          )
+        : undefined;
+    const placementY = groundedPlacementY(thumbnailObject, 0, sourceGroup);
     let placedName = thumbnailObject.name;
     edit((current) => {
       placedName = `${templateName} ${current.objects.length + 1}`;
@@ -3339,8 +3381,8 @@ export function DirectorStage({
             ...thumbnailObject,
             name: placedName,
             position: at
-              ? { x: at.x, y: 0, z: at.z }
-              : { x: current.objects.length * 1.3, y: 0, z: 0 },
+              ? { x: at.x, y: placementY, z: at.z }
+              : { x: current.objects.length * 1.3, y: placementY, z: 0 },
             rotation: { x: 0, y: 0, z: 0 },
             scale: { x: 1, y: 1, z: 1 },
             visible: true,
@@ -3764,6 +3806,11 @@ export function DirectorStage({
       }
       const id = crypto.randomUUID();
       const name = file.name.replace(/\.(?:glb|gltf)$/i, "") || file.name;
+      const importedGroundY = groundedPositionY(
+        loaded.scene,
+        0,
+        STAGE_GROUND_LEVEL,
+      );
       const importedObject: StageObject = {
         id,
         kind: "gltf",
@@ -3777,7 +3824,7 @@ export function DirectorStage({
           (clip, index) => clip.name.trim() || `animation_${index}`,
         ),
         hasAnimation: loaded.animations.length > 0,
-        position: { x: 0, y: 0, z: 0 },
+        position: { x: 0, y: importedGroundY, z: 0 },
         rotation: { x: 0, y: 0, z: 0 },
         scale: { x: 1, y: 1, z: 1 },
         visible: true,
@@ -3796,7 +3843,11 @@ export function DirectorStage({
           ...current.objects,
           {
             ...importedObject,
-            position: { x: current.objects.length * 1.3, y: 0, z: 0 },
+            position: {
+              x: current.objects.length * 1.3,
+              y: importedGroundY,
+              z: 0,
+            },
             rotation: { x: 0, y: 0, z: 0 },
             scale: { x: 1, y: 1, z: 1 },
             visible: true,

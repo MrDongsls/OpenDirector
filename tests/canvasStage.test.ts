@@ -30,6 +30,11 @@ import {
   commitStageHistory,
   navigateStageHistory,
 } from "../src/canvas/stageHistory.ts";
+import {
+  groundObject,
+  groundedPositionY,
+} from "../src/canvas/stageGrounding.ts";
+import * as THREE from "three";
 
 function oldStage() {
   const camera = defaultStageCamera();
@@ -95,6 +100,38 @@ function stageWithPerson(): LocalStageDocument {
     ],
   };
 }
+
+test("grounding uses the rendered object's bottom instead of its origin", () => {
+  const object = new THREE.Group();
+  const mesh = new THREE.Mesh(
+    new THREE.BoxGeometry(1, 1, 1),
+    new THREE.MeshBasicMaterial(),
+  );
+  mesh.position.y = 0.6;
+  object.add(mesh);
+  object.position.y = 0;
+
+  assert.ok(Math.abs(groundedPositionY(object, 0) + 0.1) < 1e-6);
+
+  object.position.y = groundedPositionY(object, 0);
+  groundObject(object, 0);
+  const bounds = new THREE.Box3().setFromObject(object);
+  assert.ok(Math.abs(bounds.min.y) < 1e-6);
+
+  object.position.y = 0;
+  object.scale.y = 2;
+  assert.ok(Math.abs(groundedPositionY(object, 0) + 0.2) < 1e-6);
+  groundObject(object, 0);
+  const scaledBounds = new THREE.Box3().setFromObject(object);
+  assert.ok(Math.abs(scaledBounds.min.y) < 1e-6);
+
+  object.traverse((child) => {
+    if (child instanceof THREE.Mesh) {
+      child.geometry.dispose();
+      child.material.dispose();
+    }
+  });
+});
 
 test("V1 migrates once to independent tracks without changing camera, object or motion sampling", () => {
   const raw = oldStage(),

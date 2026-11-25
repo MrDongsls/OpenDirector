@@ -183,6 +183,10 @@ try {
     landed.position.x > 0.5 || Math.abs(landed.position.z) > 0.5,
     `the object landed at the clicked spot (${landed.position.x}, ${landed.position.z})`,
   );
+  assert.ok(
+    landed.position.y < -0.01,
+    `the placed character is grounded by its rendered bottom (y=${landed.position.y})`,
+  );
   assert.equal(stageDoc(placed).data.objects[1].kind, "box");
 
   // The scene tree groups subjects with collapsing heads.

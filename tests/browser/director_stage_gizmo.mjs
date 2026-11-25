@@ -423,7 +423,19 @@ try {
   await positionY.fill("-1");
   await waitForFieldValue(L.positionY, -1);
   await dropGround.click();
-  await waitForFieldValue(L.positionY, 0);
+  const groundedY = await page.waitForFunction(
+    (label) => {
+      const field = document.querySelector(`[aria-label="${label}"]`);
+      if (!(field instanceof HTMLInputElement)) return false;
+      const value = Number(field.value);
+      return Number.isFinite(value) && value < -0.01 ? value : false;
+    },
+    L.positionY,
+  );
+  assert.ok(
+    Number(groundedY) < -0.01,
+    `drop-to-ground uses the rendered bottom (got ${groundedY})`,
+  );
   assert.equal(await dropGround.isDisabled(), false);
   await positionY.fill("-1");
   await waitForFieldValue(L.positionY, -1);
