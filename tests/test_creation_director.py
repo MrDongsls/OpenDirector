@@ -878,3 +878,28 @@ def test_the_canvas_and_the_agent_reach_the_same_storyboard_state_and_rejection_
     # other, and with the specification: same codes, same changed versions, same blocks.
     assert canvas == agent
     assert canvas == expected
+
+
+def test_storyboard_times_and_verdicts_match_the_typescript_domain_case_for_case():
+    """tests/fixtures/director-storyboard.json drives tests/canvasStage.test.ts with the same cases."""
+    from pathlib import Path
+    from opendirector.domain.creation.storyboard import (
+        appended_block, normalize_storyboard_time, storyboard_issue, storyboard_state)
+    fixture = json.loads((Path(__file__).parent / 'fixtures' / 'director-storyboard.json').read_text(encoding='utf-8'))
+    for case in fixture['times']:
+        assert normalize_storyboard_time(case['value']) == case['normalized'], case
+    for track in fixture['tracks']:
+        shots = [dict(id=i, cameraId=c, start=s, duration=d) for i, c, s, d in track['shots']]
+        issue = storyboard_issue(shots, track['duration'], {'camera-1'})
+        assert (None if issue is None else issue.issue.code) == track['issue'], track['name']
+        assert (None if issue is None else issue.issue.field) == (
+            None if track['issueIndex'] is None else f"data.shots.{track['issueIndex']}"), track['name']
+        state = storyboard_state(uuid4(), 3, shots, track['duration'], {'camera-1'}).model_dump(mode='json')
+        assert (state['storyboardEnd'], state['canAppend'], state['cannotAppendReason']) == (
+            track['end'], track['canAppend'], track['cannotAppendReason']), track['name']
+        assert [(b['id'], b['cameraId'], b['order'], b['start'], b['duration']) for b in state['blocks']] == [
+            (i, c, order, s, d) for order, (i, c, s, d) in enumerate(track['shots'])], track['name']
+        # The service refuses to append to a track that is not continuous before it places a block.
+        if track['issue'] is None:
+            assert appended_block(shots, track['duration']) == (
+                None if track['next'] is None else tuple(track['next'])), track['name']
