@@ -553,9 +553,19 @@ def test_appending_an_existing_camera_adds_a_two_second_block_at_the_end_of_the_
     assert receipt.status == 'applied', receipt
     assert [(v.objectType, v.id, v.revision) for v in receipt.changed] == [('editor_document', document_id, 2)]
     # The same camera can be used again; every use is a block of its own.
-    assert append(store, pid, session, stored_stage(store, pid, document_id), 'block-b').status == 'applied'
-    assert [(s.id, s.cameraId, s.start, s.duration) for s in stored_stage(store, pid, document_id).data.shots] == [
+    second = append(store, pid, session, stored_stage(store, pid, document_id), 'block-b')
+    assert second.status == 'applied', second
+    saved = stored_stage(store, pid, document_id)
+    assert [(s.id, s.cameraId, s.start, s.duration) for s in saved.data.shots] == [
         ('block-a', 'camera-1', 0.0, 2.0), ('block-b', 'camera-1', 2.0, 2.0)]
+    # The receipt and the change event that carries it name the same change.
+    event = store.changes(pid, after=second.eventCursor - 1)['events'][0]
+    assert (event.commandId, event.cursor, event.source) == (second.commandId, second.eventCursor, 'ui')
+    assert [(c.version.objectType, c.version.id, c.version.revision, c.change) for c in event.changed] == [
+        ('editor_document', document_id, 3, 'updated')]
+    assert receipt.eventCursor == second.eventCursor - 1
+    # Reopened from disk, the blocks keep their identity, order, cameras and times.
+    assert stored_stage(CreationProjects(LocalProjects(store.local.repository)), pid, document_id) == saved
 
 
 @pytest.mark.parametrize('duration, blocks, expected', [
