@@ -1,4 +1,5 @@
 """Director stage service boundary: identity survives create, save, undo, redo and reload."""
+import asyncio
 import json
 from uuid import uuid4
 
@@ -7,6 +8,7 @@ from pydantic import ValidationError
 
 from opendirector.domain.creation.commands import parse_command
 from opendirector.domain.creation.project import ProjectSnapshot
+from opendirector.domain.creation.validation import ContractError
 from opendirector.domain.projects import ProjectError
 from opendirector.domain.creation.editors import DirectorData, DirectorDocument, DirectorDocumentWrite
 from opendirector.infrastructure.creation_projects import CreationProjects
@@ -440,22 +442,29 @@ def stored_commit_document(store, pid, document_id):
                       ensure_ascii=False)
 
 
-def test_a_project_stored_with_sparse_shots_loads_and_keeps_its_stage_until_a_valid_write(project):
-    store, pid, session = project
+def store_legacy_stage(store, pid, session, shots, *, duration=6):
+    """A Director Stage written by a service that predates the continuity rule."""
     document_id = uuid4()
-    sparse = director_document(pid, document_id)
-    sparse['data']['shots'] = [shot('a', 'camera-1', 1, 1), shot('b', 'camera-1', 4, 0.000412)]
+    document = director_document(pid, document_id)
+    document['data'].update(duration=duration, shots=list(shots))
 
     def written_by_an_older_service(before):
         # No Storyboard rule runs when a snapshot is validated, so the store still accepts
         # what a service without the continuity rule wrote.
         data = before.model_dump(mode='json')
-        data['editorDocuments'].append(sparse)
+        data['editorDocuments'].append(document)
         return ProjectSnapshot.model_validate(data)
 
     older_create = parse_command(dict(commandId=uuid4(), projectId=pid, type='editor.create',
-                                      payload=dict(document=sparse)))
+                                      payload=dict(document=document)))
     assert store.commit(older_create, written_by_an_older_service, session=session).status == 'applied'
+    return document_id
+
+
+def test_a_project_stored_with_sparse_shots_loads_and_keeps_its_stage_until_a_valid_write(project):
+    store, pid, session = project
+    sparse = [shot('a', 'camera-1', 1, 1), shot('b', 'camera-1', 4, 0.000412)]
+    document_id = store_legacy_stage(store, pid, session, sparse)
 
     # It still loads, from disk, with the sparse blocks exactly as they were stored.
     reopened = CreationProjects(LocalProjects(store.local.repository))
@@ -465,8 +474,8 @@ def test_a_project_stored_with_sparse_shots_loads_and_keeps_its_stage_until_a_va
 
     # Every Director Stage write on it is rejected with the stable code and changes nothing:
     # re-saving the sparse content, saving it through the editor path, or editing around it.
-    for kind, shots, code in (('director.apply', sparse['data']['shots'], 'storyboard_leading_gap'),
-                              ('editor.save', sparse['data']['shots'], 'storyboard_leading_gap'),
+    for kind, shots, code in (('director.apply', sparse, 'storyboard_leading_gap'),
+                              ('editor.save', sparse, 'storyboard_leading_gap'),
                               ('director.apply', [shot('b', 'camera-1', 4, 1)], 'storyboard_leading_gap'),
                               ('editor.save', [shot('a', 'camera-1', 0, 1), shot('b', 'camera-1', 2, 1)],
                                'storyboard_internal_gap')):
@@ -527,3 +536,345 @@ def test_the_stored_model_is_the_last_line_of_defence_for_a_director_write(proje
     receipt = send(store, pid, 'editor.create', session=session, document=document)
     assert receipt.status == 'rejected' and receipt.issues[0].code == 'invalid_input'
     assert not store.snapshot(pid).editorDocuments
+
+
+def append(store, pid, session, document, block_id, *, camera_id='camera-1', command_id=None):
+    command = parse_command(dict(commandId=command_id or uuid4(), projectId=pid, type='director.storyboard.append',
+        expectedVersions=[ver('editor_document', document)],
+        payload=dict(documentId=document.id, cameraId=camera_id, blockId=block_id)))
+    return store.execute(command, session=session)
+
+
+def test_appending_an_existing_camera_adds_a_two_second_block_at_the_end_of_the_storyboard(project):
+    store, pid, session = project
+    document_id, _ = create_director_stage(store, pid, session)
+    current = stored_stage(store, pid, document_id)
+    receipt = append(store, pid, session, current, 'block-a')
+    assert receipt.status == 'applied', receipt
+    assert [(v.objectType, v.id, v.revision) for v in receipt.changed] == [('editor_document', document_id, 2)]
+    # The same camera can be used again; every use is a block of its own.
+    assert append(store, pid, session, stored_stage(store, pid, document_id), 'block-b').status == 'applied'
+    assert [(s.id, s.cameraId, s.start, s.duration) for s in stored_stage(store, pid, document_id).data.shots] == [
+        ('block-a', 'camera-1', 0.0, 2.0), ('block-b', 'camera-1', 2.0, 2.0)]
+
+
+@pytest.mark.parametrize('duration, blocks, expected', [
+    # Two seconds by default.
+    (6, ['a', 'b'], [('a', 0.0, 2.0), ('b', 2.0, 2.0)]),
+    # Less than two seconds left: the block takes all of the remaining time.
+    (5, ['a', 'b', 'c'], [('a', 0.0, 2.0), ('b', 2.0, 2.0), ('c', 4.0, 1.0)]),
+    (3.5, ['a', 'b'], [('a', 0.0, 2.0), ('b', 2.0, 1.5)]),
+    (0.5, ['a'], [('a', 0.0, 0.5)]),
+    # A remainder with sub-millisecond precision is normalized, but the block never runs
+    # past the main duration: rounding up gives a millisecond back instead.
+    (4.3456, ['a', 'b', 'c'], [('a', 0.0, 2.0), ('b', 2.0, 2.0), ('c', 4.0, 0.345)]),
+    (3.9996, ['a', 'b'], [('a', 0.0, 2.0), ('b', 2.0, 1.999)]),
+    (3.0006, ['a', 'b'], [('a', 0.0, 2.0), ('b', 2.0, 1.0)]),
+    (4.0006, ['a', 'b'], [('a', 0.0, 2.0), ('b', 2.0, 2.0)]),
+    (0.0015, ['a'], [('a', 0.0, 0.001)]),
+])
+def test_an_appended_block_takes_two_seconds_or_whatever_time_is_left(project, duration, blocks, expected):
+    store, pid, session = project
+    document_id, _ = create_director_stage(store, pid, session, duration=duration)
+    for block in blocks:
+        receipt = append(store, pid, session, stored_stage(store, pid, document_id), block)
+        assert receipt.status == 'applied', receipt
+    assert [(s.id, s.start, s.duration) for s in stored_stage(store, pid, document_id).data.shots] == expected
+
+
+@pytest.mark.parametrize('duration, blocks', [
+    (4, ['a', 'b', 'c']),      # the Storyboard already reaches the main duration
+    (2, ['a', 'b']),
+    (0.0004, ['a']),           # less than half a millisecond: nothing usable
+    (2.0004, ['a', 'b']),
+    (2.0006, ['a', 'b']),      # one millisecond would run past a sub-millisecond main duration
+])
+def test_appending_is_rejected_when_no_positive_time_remains(project, duration, blocks):
+    store, pid, session = project
+    document_id, _ = create_director_stage(store, pid, session, duration=duration)
+    for block in blocks[:-1]:
+        assert append(store, pid, session, stored_stage(store, pid, document_id), block).status == 'applied'
+    current = stored_stage(store, pid, document_id)
+    receipt = append(store, pid, session, current, blocks[-1])
+    assert receipt.status == 'rejected' and receipt.issues[0].code == 'storyboard_exhausted'
+    assert stored_stage(store, pid, document_id) == current
+
+
+def test_appending_reports_an_unknown_camera_or_a_used_block_identity(project):
+    store, pid, session = project
+    document_id, _ = create_director_stage(store, pid, session)
+    current = stored_stage(store, pid, document_id)
+    unknown = append(store, pid, session, current, 'block-a', camera_id='camera-9')
+    assert (unknown.status, unknown.issues[0].code, unknown.issues[0].objectId) == (
+        'rejected', 'storyboard_camera_unknown', document_id)
+    assert stored_stage(store, pid, document_id) == current
+    assert append(store, pid, session, current, 'block-a').status == 'applied'
+    used = append(store, pid, session, stored_stage(store, pid, document_id), 'block-a')
+    assert (used.status, used.issues[0].code) == ('rejected', 'storyboard_block_exists')
+    assert [s.id for s in stored_stage(store, pid, document_id).data.shots] == ['block-a']
+
+
+def test_appending_to_a_stored_discontinuous_storyboard_is_rejected_with_its_reason(project):
+    store, pid, session = project
+    document_id = store_legacy_stage(store, pid, session, [shot('a', 'camera-1', 1, 1), shot('b', 'camera-1', 4, 1)])
+    legacy = stored_stage(store, pid, document_id)
+    receipt = append(store, pid, session, legacy, 'block-c')
+    assert (receipt.status, receipt.issues[0].code) == ('rejected', 'storyboard_leading_gap')
+    assert stored_stage(store, pid, document_id) == legacy
+
+
+def test_appending_shares_command_identity_versions_and_locks_with_other_writes(project):
+    store, pid, session = project
+    document_id, item_id = create_director_stage(store, pid, session)
+    current = stored_stage(store, pid, document_id)
+    # Replaying the same command ID returns the original receipt and adds nothing.
+    command_id = uuid4()
+    first = append(store, pid, session, current, 'block-a', command_id=command_id)
+    assert append(store, pid, session, current, 'block-a', command_id=command_id) == first
+    applied = stored_stage(store, pid, document_id)
+    assert [s.id for s in applied.data.shots] == ['block-a'] and applied.revision == current.revision + 1
+    # The same command ID with different input is a conflict, never a second append.
+    with pytest.raises(ProjectError) as conflict:
+        append(store, pid, session, current, 'block-b', command_id=command_id)
+    assert conflict.value.code == 'command_conflict'
+    # A stale document version is rejected and nothing is appended.
+    stale = append(store, pid, session, current, 'block-b')
+    assert (stale.status, stale.issues[0].code) == ('rejected', 'revision_conflict')
+    # The document's current version is mandatory.
+    with pytest.raises(ValidationError, match='expectedVersions missing current versions'):
+        parse_command(dict(commandId=uuid4(), projectId=pid, type='director.storyboard.append',
+                          payload=dict(documentId=document_id, cameraId='camera-1', blockId='block-c')))
+    # A locked canvas item blocks the write like every other Director Stage edit.
+    item = next(i for i in store.snapshot(pid).canvasItems if i.id == item_id)
+    assert send(store, pid, 'canvas.update', session=session, versions=[ver('canvas_item', item)],
+                itemId=item_id, locked=True).status == 'applied'
+    locked = append(store, pid, session, stored_stage(store, pid, document_id), 'block-b')
+    assert (locked.status, locked.issues[0].code) == ('rejected', 'role_restricted')
+    assert stored_stage(store, pid, document_id) == applied
+    # Only a Director Stage document carries a Storyboard.
+    stack = dict(id=uuid4(), projectId=pid, revision=1, kind='stack', inputConnections=[], data=dict(nodeIds=[]))
+    assert send(store, pid, 'editor.create', session=session, document=stack).status == 'applied'
+    other = next(d for d in store.snapshot(pid).editorDocuments if d.id == stack['id'])
+    receipt = append(store, pid, session, other, 'block-a')
+    assert (receipt.status, receipt.issues[0].code) == ('rejected', 'role_restricted')
+    assert other.data == next(d for d in store.snapshot(pid).editorDocuments if d.id == stack['id']).data
+
+
+def test_the_service_itself_refuses_an_unnamed_block(project):
+    # The payload contract rejects a blank identity before the service runs. An internal
+    # caller that assembles a command without that validation still cannot append one.
+    store, pid, session = project
+    document_id, _ = create_director_stage(store, pid, session)
+    current = stored_stage(store, pid, document_id)
+    command = parse_command(dict(commandId=uuid4(), projectId=pid, type='director.storyboard.append',
+        expectedVersions=[ver('editor_document', current)],
+        payload=dict(documentId=document_id, cameraId='camera-1', blockId='placeholder')))
+    unnamed = command.model_copy(update={'payload': command.payload.model_copy(update={'blockId': ' '})})
+    receipt = store.execute(unnamed, session=session)
+    assert (receipt.status, receipt.issues[0].code) == ('rejected', 'storyboard_block_invalid')
+    assert stored_stage(store, pid, document_id) == current
+
+
+def test_an_appended_block_is_one_undo_step_and_redo_restores_it(project):
+    store, pid, session = project
+    document_id, _ = create_director_stage(store, pid, session)
+    current = stored_stage(store, pid, document_id)
+    append(store, pid, session, current, 'block-a')
+    second = append(store, pid, session, stored_stage(store, pid, document_id), 'block-b')
+    after = stored_stage(store, pid, document_id)
+    assert [(s.id, s.start, s.duration) for s in after.data.shots] == [('block-a', 0.0, 2.0), ('block-b', 2.0, 2.0)]
+
+    undone = send(store, pid, 'history.undo', session=session, versions=[ver('editor_document', after)],
+                  targetCommandId=second.commandId)
+    assert undone.status == 'applied', undone
+    one = stored_stage(store, pid, document_id)
+    # Exactly the appended block is gone; nothing else in the document moved.
+    assert [(s.id, s.start, s.duration) for s in one.data.shots] == [('block-a', 0.0, 2.0)]
+    assert one.data.model_dump(mode='json', exclude={'shots'}) == after.data.model_dump(mode='json', exclude={'shots'})
+    assert one.revision == after.revision + 1
+
+    redone = send(store, pid, 'history.redo', session=session, versions=[ver('editor_document', one)],
+                  targetCommandId=second.commandId)
+    assert redone.status == 'applied', redone
+    again = stored_stage(store, pid, document_id)
+    # The same block comes back with the same identity, order and times.
+    assert again.data == after.data and again.revision == one.revision + 1
+
+
+def read_storyboard(store, pid, document_id):
+    from pydantic import TypeAdapter
+    from opendirector.application.creation_canvas import CreationCanvas
+    from opendirector.domain.creation.commands import Query
+    query = TypeAdapter(Query).validate_python(dict(
+        type='director.storyboard.get', queryId=uuid4(), projectId=pid, objectId=document_id))
+    result = CreationCanvas(store).query_snapshot(query)
+    return result.model_dump(mode='json') if hasattr(result, 'model_dump') else result
+
+
+def test_the_storyboard_query_reports_stored_blocks_and_the_document_version(project):
+    store, pid, session = project
+    document_id, _ = create_director_stage(store, pid, session, duration=5)
+    assert read_storyboard(store, pid, document_id) == dict(
+        documentId=str(document_id), version=1, storyboardEnd=0.0, canAppend=True, cannotAppendReason=None, blocks=[])
+    current = stored_stage(store, pid, document_id)
+    for block in ('block-a', 'block-b', 'block-c'):
+        assert append(store, pid, session, current, block).status == 'applied'
+        current = stored_stage(store, pid, document_id)
+    # Stored order, the applied durations, the document version, and why no block can follow.
+    assert read_storyboard(store, pid, document_id) == dict(
+        documentId=str(document_id), version=4, storyboardEnd=5.0, canAppend=False, cannotAppendReason='storyboard_exhausted',
+        blocks=[dict(id='block-a', cameraId='camera-1', order=0, start=0.0, duration=2.0),
+                dict(id='block-b', cameraId='camera-1', order=1, start=2.0, duration=2.0),
+                dict(id='block-c', cameraId='camera-1', order=2, start=4.0, duration=1.0)])
+
+
+@pytest.mark.parametrize('shots, end, reason, blocks', [
+    ([shot('a', 'camera-1', 1, 1), shot('b', 'camera-1', 4, 0.000412)], 4.0, 'storyboard_leading_gap',
+     [dict(id='a', cameraId='camera-1', order=0, start=1.0, duration=1.0),
+      dict(id='b', cameraId='camera-1', order=1, start=4.0, duration=0.000412)]),
+    ([shot('a', 'camera-1', 0, 1), shot('b', 'camera-1', 2, 1)], 3.0, 'storyboard_internal_gap',
+     [dict(id='a', cameraId='camera-1', order=0, start=0.0, duration=1.0),
+      dict(id='b', cameraId='camera-1', order=1, start=2.0, duration=1.0)]),
+])
+def test_the_storyboard_query_reports_a_stored_discontinuous_track_as_it_is(project, shots, end, reason, blocks):
+    store, pid, session = project
+    document_id = store_legacy_stage(store, pid, session, shots)
+    # Nothing is sorted, compacted or repaired: the blocks keep their stored times and the
+    # stable reason explains why no block can be appended.
+    assert read_storyboard(store, pid, document_id) == dict(
+        documentId=str(document_id), version=1, storyboardEnd=end, canAppend=False,
+        cannotAppendReason=reason, blocks=blocks)
+
+
+def test_the_storyboard_query_names_a_missing_or_foreign_document(project):
+    store, pid, session = project
+    with pytest.raises(ContractError) as missing:
+        read_storyboard(store, pid, uuid4())
+    assert missing.value.issue.code == 'missing_object'
+    stack = dict(id=uuid4(), projectId=pid, revision=1, kind='stack', inputConnections=[], data=dict(nodeIds=[]))
+    assert send(store, pid, 'editor.create', session=session, document=stack).status == 'applied'
+    with pytest.raises(ContractError) as foreign:
+        read_storyboard(store, pid, stack['id'])
+    assert foreign.value.issue.code == 'role_restricted'
+
+
+def test_storyboard_rejections_reach_the_canvas_in_the_callers_language(project):
+    from fastapi.testclient import TestClient
+    from opendirector.domain.storyboard_errors import STORYBOARD_MESSAGES
+    from opendirector_api.main import create_app
+    store, pid, session = project
+    document_id, _ = create_director_stage(store, pid, session)
+    current = stored_stage(store, pid, document_id)
+    http = TestClient(create_app(store.local), headers={'X-OpenDirector-Request': '1', 'X-OpenDirector-Session': session})
+    path = f'/api/creation/projects/{pid}/commands'
+    for kind, payload, code in (
+            ('director.apply', dict(document=applied_document(pid, current, [shot('a', 'camera-1', 1, 1)])),
+             'storyboard_leading_gap'),
+            ('director.storyboard.append', dict(documentId=str(document_id), cameraId='camera-9', blockId='block-a'),
+             'storyboard_camera_unknown')):
+        command = parse_command(dict(commandId=uuid4(), projectId=pid, type=kind,
+                                     expectedVersions=[ver('editor_document', current)], payload=payload))
+        zh = http.post(path, json=command.model_dump(mode='json'), headers={'Accept-Language': 'zh-CN'})
+        # The second post is the idempotent replay of the same command, shown again in English.
+        en = http.post(path, json=command.model_dump(mode='json'), headers={'Accept-Language': 'en-US'})
+        assert zh.status_code == en.status_code == 200
+        assert zh.json()['issues'][0]['code'] == en.json()['issues'][0]['code'] == code
+        assert zh.json()['issues'][0]['message'] == STORYBOARD_MESSAGES[code][0]
+        assert en.json()['issues'][0]['message'] == STORYBOARD_MESSAGES[code][1]
+    assert stored_stage(store, pid, document_id) == current
+
+
+def test_the_canvas_and_the_agent_reach_the_same_storyboard_state_and_rejection_codes(tmp_path):
+    from fastapi.testclient import TestClient
+    from opendirector.agent.tools import AgentTools
+    from opendirector_api.main import create_app
+    local = LocalProjects(tmp_path)
+    document_id = uuid4()
+
+    def summary(receipt):
+        return (receipt['status'], tuple(issue['code'] for issue in receipt['issues']),
+                tuple((change['objectType'], change['id'], change['revision']) for change in receipt['changed']))
+
+    async def journey(source):
+        """The same Storyboard edits and reads, sent through one entry point."""
+        store = CreationProjects(local)
+        pid = uuid4()
+        assert send(store, pid, 'project.create', name=f'Stage {source}').status == 'applied'
+        session = str(uuid4())
+        store.open(pid, session)
+        document = director_document(pid, document_id)
+        document['data']['duration'] = 5
+        assert send(store, pid, 'editor.create', session=session, document=document).status == 'applied'
+        http = TestClient(create_app(local), headers={'X-OpenDirector-Request': '1', 'X-OpenDirector-Session': session})
+        tools = AgentTools(store, None, None)
+        commands, queries = f'/api/creation/projects/{pid}/commands', f'/api/creation/projects/{pid}/queries'
+
+        async def read():
+            if source == 'ui':
+                response = http.post(queries, json=dict(queryId=str(uuid4()), projectId=str(pid),
+                                                        type='director.storyboard.get', objectId=str(document_id)))
+                assert response.status_code == 200, response.text
+                return response.json()
+            return await tools.execute(pid, uuid4(), session, 'read', 'query',
+                                       dict(type='director.storyboard.get', objectId=str(document_id)), [], None)
+
+        async def run(kind, payload):
+            # The canvas sends the command over HTTP; the Agent calls its execute_command tool.
+            version = [dict(objectType='editor_document', id=str(document_id), revision=(await read())['version'])]
+            if source == 'ui':
+                command = parse_command(dict(commandId=uuid4(), projectId=pid, type=kind,
+                                             expectedVersions=version, payload=payload))
+                response = http.post(commands, headers={'Accept-Language': 'en-US'}, json=command.model_dump(mode='json'))
+                assert response.status_code == 200, response.text
+                return response.json()
+            # Each Agent call is its own turn, so every command gets its own identity.
+            return await tools.execute(pid, uuid4(), session, 'write', 'execute_command',
+                                       dict(type=kind, expectedVersions=version, payload=payload), [], None)
+
+        outcomes = []
+
+        def record(receipt):
+            outcomes.append(summary(receipt))
+            return receipt
+
+        def block(identity, camera='camera-1'):
+            return dict(documentId=str(document_id), cameraId=camera, blockId=identity)
+
+        record(await run('director.storyboard.append', block('block-a')))
+        record(await run('director.storyboard.append', block('block-a')))
+        record(await run('director.storyboard.append', block('block-z', 'camera-9')))
+        record(await run('director.storyboard.append', block('block-b')))
+        last = record(await run('director.storyboard.append', block('block-c')))
+        record(await run('director.storyboard.append', block('block-d')))
+        sparse = applied_document(pid, stored_stage(store, pid, document_id), [shot('a', 'camera-1', 1, 1)])
+        record(await run('director.apply', dict(document=sparse)))
+        state = await read()
+        record(await run('history.undo', dict(targetCommandId=last['commandId'])))
+        record(await run('history.redo', dict(targetCommandId=last['commandId'])))
+        return outcomes, state, await read()
+
+    canvas, agent = asyncio.run(journey('ui')), asyncio.run(journey('agent'))
+    document = ('editor_document', str(document_id))
+    storyboard = dict(documentId=str(document_id), storyboardEnd=5.0, canAppend=False,
+                      cannotAppendReason='storyboard_exhausted',
+                      blocks=[dict(id='block-a', cameraId='camera-1', order=0, start=0.0, duration=2.0),
+                              dict(id='block-b', cameraId='camera-1', order=1, start=2.0, duration=2.0),
+                              dict(id='block-c', cameraId='camera-1', order=2, start=4.0, duration=1.0)])
+    expected = (
+        # Two appends land, three are refused with their codes, a sparse save is refused,
+        # and undo and redo each move the document revision once.
+        [('applied', (), ((document[0], document[1], 2),)),
+         ('rejected', ('storyboard_block_exists',), ()),
+         ('rejected', ('storyboard_camera_unknown',), ()),
+         ('applied', (), ((*document, 3),)),
+         ('applied', (), ((*document, 4),)),
+         ('rejected', ('storyboard_exhausted',), ()),
+         ('rejected', ('storyboard_leading_gap',), ()),
+         ('applied', (), ((*document, 5),)),
+         ('applied', (), ((*document, 6),))],
+        # Read before undo, then after undo and redo: the same blocks come back.
+        dict(storyboard, version=4), dict(storyboard, version=6))
+    # The canvas over HTTP and the Agent through execute_command and query agree with each
+    # other, and with the specification: same codes, same changed versions, same blocks.
+    assert canvas == agent
+    assert canvas == expected

@@ -10,12 +10,15 @@ from decimal import Decimal
 from math import floor
 from uuid import UUID
 
+from opendirector.domain.creation.commands import DirectorStoryboardBlock, DirectorStoryboardState
 from opendirector.domain.creation.validation import ContractError
 from opendirector.domain.storyboard_errors import STORYBOARD_MESSAGES, StoryboardIssueCode
 
 # The stored interval checks use this tolerance; the guard judges against the same line
 # so a document it accepts is never rejected later by the model.
 STORYBOARD_TIME_TOLERANCE = 1e-8
+# Duration of an appended block when at least this much main-timeline time remains.
+STORYBOARD_DEFAULT_SECONDS = 2.0
 
 
 def normalize_storyboard_time(value: float) -> float:
@@ -28,7 +31,8 @@ def normalize_storyboard_time(value: float) -> float:
     return floor(Decimal(value * 1000) + Decimal(0.5)) / 1000
 
 
-def _rejection(code: StoryboardIssueCode, object_id: UUID | None, index: int | None) -> ContractError:
+def storyboard_rejection(code: StoryboardIssueCode, object_id: UUID | None = None,
+                         index: int | None = None) -> ContractError:
     """A rejection carrying the Chinese catalog copy; the presentation boundary selects the language by code."""
     return ContractError(code, STORYBOARD_MESSAGES[code][0], object_id,
                          field=None if index is None else f'data.shots.{index}')
@@ -48,22 +52,68 @@ def storyboard_issue(shots, duration, camera_ids, *, object_id: UUID | None = No
     for index, shot in enumerate(shots):
         identity = shot['id']
         if identity in identities:
-            return _rejection('storyboard_block_exists', object_id, index)
+            return storyboard_rejection('storyboard_block_exists', object_id, index)
         identities.add(identity)
         if shot['cameraId'] not in camera_ids:
-            return _rejection('storyboard_camera_unknown', object_id, index)
+            return storyboard_rejection('storyboard_camera_unknown', object_id, index)
         start = normalize_storyboard_time(shot['start'])
         span = normalize_storyboard_time(shot['duration'])
         if span <= 0:
-            return _rejection('storyboard_duration_invalid', object_id, index)
+            return storyboard_rejection('storyboard_duration_invalid', object_id, index)
         if index == 0 and start != 0:
-            return _rejection('storyboard_leading_gap', object_id, index)
+            return storyboard_rejection('storyboard_leading_gap', object_id, index)
         if start > previous_end:
-            return _rejection('storyboard_internal_gap', object_id, index)
+            return storyboard_rejection('storyboard_internal_gap', object_id, index)
         if start < previous_end:
-            return _rejection('storyboard_overlap', object_id, index)
+            return storyboard_rejection('storyboard_overlap', object_id, index)
         end = normalize_storyboard_time(start + span)
         if end - duration > STORYBOARD_TIME_TOLERANCE:
-            return _rejection('storyboard_exceeds_duration', object_id, index)
+            return storyboard_rejection('storyboard_exceeds_duration', object_id, index)
         previous_end = end
     return None
+
+
+def appended_block(shots, duration):
+    """Start and duration of the block appended to a continuous shot list.
+
+    Returns None when no positive usable time remains. A block lasts
+    ``STORYBOARD_DEFAULT_SECONDS`` and takes all of the remaining time when less than
+    that is left. The remainder is normalized first, because the block is stored in
+    milliseconds; when rounding it up would run past a main duration that itself has
+    sub-millisecond precision, the block gives one millisecond back instead of
+    exceeding the main timeline.
+    """
+    start = normalize_storyboard_time(shots[-1]['start'] + shots[-1]['duration']) if shots else 0.0
+    remaining = duration - start
+    span = normalize_storyboard_time(remaining)
+    if remaining <= 0 or span <= 0:
+        return None
+    span = min(STORYBOARD_DEFAULT_SECONDS, span)
+    if span - remaining > STORYBOARD_TIME_TOLERANCE:
+        span = normalize_storyboard_time(span - 0.001)
+        if span <= 0:
+            return None
+    return start, span
+
+
+def storyboard_state(document_id, version, shots, duration, camera_ids) -> DirectorStoryboardState:
+    """The Storyboard of one stored document, reported exactly as stored.
+
+    Blocks are listed in stored order with their stored times; nothing is sorted, compacted
+    or normalized here. ``canAppend`` is False with the stable reason when the stored track
+    is not continuous or no positive usable time remains.
+    """
+    issue = storyboard_issue(shots, duration, camera_ids, object_id=document_id)
+    if issue is not None:
+        reason = issue.issue.code
+    elif appended_block(shots, duration) is None:
+        reason = 'storyboard_exhausted'
+    else:
+        reason = None
+    return DirectorStoryboardState(
+        documentId=document_id, version=version,
+        storyboardEnd=normalize_storyboard_time(shots[-1]['start'] + shots[-1]['duration']) if shots else 0.0,
+        canAppend=reason is None, cannotAppendReason=reason,
+        blocks=tuple(DirectorStoryboardBlock(id=shot['id'], cameraId=shot['cameraId'], order=index,
+                                             start=shot['start'], duration=shot['duration'])
+                     for index, shot in enumerate(shots)))

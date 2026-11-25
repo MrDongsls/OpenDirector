@@ -19,7 +19,8 @@ from opendirector.domain.creation.canvas import CanvasReferenceSources, Followin
 from opendirector.domain.creation.models import ModelConfigPublic
 from opendirector.domain.creation.project import ProjectSnapshot, asset_references
 from opendirector.domain.creation.index import object_index
-from opendirector.domain.creation.storyboard import normalize_storyboard_time, storyboard_issue
+from opendirector.domain.creation.storyboard import (
+    appended_block, normalize_storyboard_time, storyboard_issue, storyboard_rejection, storyboard_state)
 from opendirector.domain.creation.validation import ContractError
 from opendirector.domain.input_rules import input_rules
 from opendirector.domain.rule_facts import FRAME_IMAGE_LIMIT
@@ -456,6 +457,16 @@ class CreationCanvas:
             current = cls._get(data, 'canvas_item', current['parentId']) if current['parentId'] else None
         return item
 
+    @classmethod
+    def _editable_document(cls, data, document_id):
+        """Every canvas item bound to a document, or carrying it as an attached editor, must be editable."""
+        for item in data['canvasItems']:
+            binding = item['binding']
+            ref = binding.get('objectRef') or binding.get('draftSpec')
+            attached = any(str(editor['id']) == str(document_id) for editor in item.get('editors', []))
+            if (ref and str(ref.get('id')) == str(document_id)) or attached:
+                cls._editable(data, item['id'])
+
     @staticmethod
     def _write_director(document):
         """The Director Stage write boundary.
@@ -554,15 +565,34 @@ class CreationCanvas:
             immutable = ('kind', 'purpose', 'currentResultId') if key == 'spec' else ('kind',)
             if any(obj[field] != old[field] for field in (*immutable, 'projectId')):
                 raise ContractError('role_restricted', '配置编辑不能修改对象角色或结果选择。', UUID(obj['id']))
-            for item in data['canvasItems']:
-                binding = item['binding']
-                ref = binding.get('objectRef') or binding.get('draftSpec')
-                attached = any(str(editor['id']) == str(obj['id']) for editor in item.get('editors', []))
-                if (ref and str(ref.get('id')) == str(obj['id'])) or attached:
-                    self._editable(data, item['id'])
+            self._editable_document(data, obj['id'])
             if obj['kind'] == 'director':
                 self._write_director(obj)
             old.update(obj)
+        elif kind == 'director.storyboard.append':
+            document = self._get(data, 'editor_document', payload.documentId)
+            if document['kind'] != 'director':
+                raise ContractError('role_restricted', '只能向 Director Stage 文档追加分镜块。', payload.documentId)
+            self._editable_document(data, payload.documentId)
+            stage = document['data']
+            camera_ids = [camera['id'] for camera in stage['cameras']]
+            if payload.cameraId not in camera_ids:
+                raise storyboard_rejection('storyboard_camera_unknown', payload.documentId)
+            # The payload contract already requires a non-blank identity; the service keeps
+            # the rule itself so an internal caller cannot append an unnamed block.
+            if not payload.blockId.strip():
+                raise storyboard_rejection('storyboard_block_invalid', payload.documentId)
+            if any(shot['id'] == payload.blockId for shot in stage['shots']):
+                raise storyboard_rejection('storyboard_block_exists', payload.documentId)
+            # A stored track that is not continuous is reported as it is, never repaired by appending to it.
+            stored = storyboard_issue(stage['shots'], stage['duration'], camera_ids, object_id=payload.documentId)
+            if stored is not None:
+                raise stored
+            placement = appended_block(stage['shots'], stage['duration'])
+            if placement is None:
+                raise storyboard_rejection('storyboard_exhausted', payload.documentId)
+            stage['shots'].append(
+                dict(id=payload.blockId, cameraId=payload.cameraId, start=placement[0], duration=placement[1]))
         elif kind == 'canvas.show':
             obj = payload.item.model_dump(mode='json')
             if str(obj['projectId']) != str(data['project']['id']):
@@ -905,6 +935,15 @@ class CreationCanvas:
         if query.type == 'asset.usage':
             assets = [a for a in snapshot.assets if query.objectId is None or a.id == query.objectId]
             return [history.usage(snapshot, a.id) for a in assets[query.offset:query.offset+query.limit]]
+        if query.type == 'director.storyboard.get':
+            document = next((doc for doc in snapshot.editorDocuments if doc.id == query.objectId), None)
+            if document is None:
+                raise ContractError('missing_object', '业务对象不存在。', query.objectId)
+            if document.kind != 'director':
+                raise ContractError('role_restricted', '只有 Director Stage 文档包含分镜。', query.objectId)
+            return storyboard_state(
+                document.id, document.revision, [shot.model_dump(mode='json') for shot in document.data.shots],
+                document.data.duration, [camera.id for camera in document.data.cameras])
         snapshots = [snapshot] if query.revision is None else [record.snapshot for record in self.projects.history(query.projectId)]
         for state in snapshots:
             for (kind, object_id), value in object_index(state).items():
