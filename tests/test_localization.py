@@ -124,3 +124,18 @@ def test_storyboard_rejections_localize_by_code_without_mixing_languages() -> No
     assert localized_error(
         request("en-US"), chinese="过期文案", status=422, code="storyboard_unknown"
     ) == "The request could not be applied to the current project state."
+
+
+def test_storyboard_rejections_use_the_same_language_rule_as_every_other_error() -> None:
+    from opendirector.domain.storyboard_errors import STORYBOARD_MESSAGES
+
+    code = 'storyboard_exhausted'
+    chinese, english = STORYBOARD_MESSAGES[code]
+    # Any language that is not Chinese reads English; the catalog does not decide by itself.
+    assert localized_error(request('fr-FR'), chinese='过期文案', status=422, code=code) == english
+    # No language at all is not a request for English.
+    assert localized_error(request(''), chinese='过期文案', status=422, code=code) == chinese
+    assert localized_error_for_language(None, chinese='过期文案', status=422, code=code) == chinese
+    for language in ('zh-CN', 'zh-Hant', 'en-US', 'EN-us', 'de-DE,de;q=0.9', 'fr-FR', ''):
+        expected = english if wants_english(request(language)) else chinese
+        assert localized_error(request(language), chinese='过期文案', status=422, code=code) == expected, language

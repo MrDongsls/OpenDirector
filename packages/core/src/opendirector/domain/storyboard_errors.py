@@ -7,6 +7,8 @@ and one message never carries two languages.
 """
 from typing import Literal
 
+from opendirector.domain.language import wants_english_language
+
 StoryboardIssueCode = Literal[
     'storyboard_leading_gap',
     'storyboard_internal_gap',
@@ -64,5 +66,5 @@ def storyboard_error_message(code: str, language: str | None) -> str | None:
     messages = STORYBOARD_MESSAGES.get(code)
     if messages is None:
         return None
-    english = (language or "").lower().startswith("en")
-    return messages[1 if english else 0]
+    # One decision for the whole HTTP boundary: `zh*` is Chinese, anything else English.
+    return messages[1 if wants_english_language(language) else 0]

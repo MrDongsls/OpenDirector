@@ -7,6 +7,7 @@ English, so a missing translation never leaks Chinese into an English UI.
 from fastapi import Request
 
 
+from opendirector.domain.language import wants_english_language
 from opendirector.domain.storyboard_errors import storyboard_error_message
 from opendirector.domain.timeline_errors import timeline_error_message
 
@@ -110,15 +111,6 @@ ENGLISH_BY_STATUS = {
     503: "The local service is unavailable. Check the terminal and try again.",
     504: "The upstream service timed out. Check the service and try again.",
 }
-
-
-def wants_english_language(value: str | None) -> bool:
-    """Use the primary Accept-Language tag, matching the browser decision."""
-    value = (value or "").strip()
-    if not value:
-        return False
-    primary = value.split(",", 1)[0].split(";", 1)[0].strip().lower()
-    return not primary.startswith("zh")
 
 
 def wants_english(request: Request) -> bool:
