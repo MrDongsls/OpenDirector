@@ -15,7 +15,7 @@ import type { Translate } from "../i18n/I18nProvider.tsx";
 import type { MessageKey } from "../i18n/types.ts";
 import type { ContractIssue } from "../contracts/generated.ts";
 import { defaultTranslate } from "./assistantTranslate.ts";
-import type { StageShot } from "./stageDocument.ts";
+import { parseLocalStageValue, type LocalStageDocument, type StageShot } from "./stageDocument.ts";
 
 /**
  * Stable reasons a Storyboard is not continuous or cannot take another block. They are
@@ -205,4 +205,24 @@ export function assertStageStoryboard(
   if (issue !== null) {
     throw new Error(t(stageStoryboardIssueMessageKey(issue)));
   }
+}
+
+/**
+ * Put a block the server already stored at the end of the latest draft.
+ *
+ * Nothing about the block is computed here: its identity, camera, start and duration
+ * are the server's, read back from the refreshed project state. The draft is judged
+ * as it is now, because the user may have kept editing while the command was in
+ * flight. When the result would not be a continuous Storyboard, nothing is merged and
+ * the error carries the localized reason.
+ */
+export function mergeStageStoryboardBlock(
+  stage: LocalStageDocument,
+  block: StageShot,
+  t: Translate = defaultTranslate,
+): LocalStageDocument {
+  const shots = [...stage.shots, { ...block }];
+  // The stable reason first: the stored parser would only say the interval is invalid.
+  assertStageStoryboard({ ...stage, shots }, t);
+  return parseLocalStageValue({ ...stage, shots }, t);
 }

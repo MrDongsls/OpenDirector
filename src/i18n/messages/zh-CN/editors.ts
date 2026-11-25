@@ -564,6 +564,13 @@ export const editors = {
   "editors.stage.ui.sourceAria": "导演镜头来源",
   "editors.stage.ui.currentCamera": "当前机位全程",
   "editors.stage.ui.storyboardCut": "分镜硬切",
+  // The Storyboard track: its `+`, the camera chooser above it, and the blocks.
+  "editors.stage.ui.storyboardAdd": "向分镜添加机位",
+  "editors.stage.ui.storyboardAdding": "正在添加分镜块…",
+  "editors.stage.ui.storyboardChooser": "选择要添加到分镜的机位",
+  "editors.stage.ui.storyboardSearch": "搜索机位",
+  "editors.stage.ui.storyboardSearchEmpty": "没有匹配的机位。",
+  "editors.stage.ui.storyboardBlockAria": "分镜块 {name}，{start} 秒到 {end} 秒",
   "editors.stage.ui.cameraShort": "机位",
   "editors.stage.ui.target": "目标",
   "editors.stage.ui.focal": "焦距（35mm 胶片，16:9 等效）",

@@ -617,6 +617,14 @@ export const editors = {
   "editors.stage.ui.sourceAria": "Director shot source",
   "editors.stage.ui.currentCamera": "Current camera, full duration",
   "editors.stage.ui.storyboardCut": "Storyboard cuts",
+  // The Storyboard track: its `+`, the camera chooser above it, and the blocks.
+  "editors.stage.ui.storyboardAdd": "Add camera to Storyboard",
+  "editors.stage.ui.storyboardAdding": "Adding a Storyboard block…",
+  "editors.stage.ui.storyboardChooser": "Choose a camera for the Storyboard",
+  "editors.stage.ui.storyboardSearch": "Search cameras",
+  "editors.stage.ui.storyboardSearchEmpty": "No camera matches this search.",
+  "editors.stage.ui.storyboardBlockAria":
+    "Storyboard block {name} from {start} to {end} seconds",
   "editors.stage.ui.cameraShort": "Camera",
   "editors.stage.ui.target": "Target",
   "editors.stage.ui.focal": "Focal length (35mm film, 16:9 equivalent)",

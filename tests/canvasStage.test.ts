@@ -26,10 +26,12 @@ import { translate } from "../src/i18n/messages.ts";
 import {
   STAGE_STORYBOARD_ISSUES,
   assertStageStoryboard,
+  mergeStageStoryboardBlock,
   normalizeStoryboardTime,
   readStageStoryboard,
   stageStoryboardIssue,
   stageStoryboardIssueMessageKey,
+  type StageStoryboardIssue,
 } from "../src/canvas/stageStoryboard.ts";
 import {
   sampleJointPose,
@@ -1005,6 +1007,74 @@ test("the frontend storyboard reasons are exactly the storyboard codes of the ge
     [...STAGE_STORYBOARD_ISSUES].sort(),
     contractStoryboardIssueCodes().sort(),
   );
+});
+
+// --- Merging a block the server already stored into the latest draft ---
+
+const keyOnly: Translate = ((key: string) => key) as Translate;
+
+test("a block the server stored merges into the latest draft exactly as it was stored", () => {
+  // The server computed the start and the duration; the draft only receives them.
+  const draft = parseLocalStageValue({
+    ...createLocalStage(),
+    shots: [block("a", 0, 2), block("b", 2, 2)],
+  });
+  const stored = block("c", 4, 1.5);
+  const merged = mergeStageStoryboardBlock(draft, stored);
+  assert.deepEqual(merged.shots, [...draft.shots, stored]);
+  // A repeated camera is another block, never a merge with the earlier one.
+  assert.deepEqual(
+    mergeStageStoryboardBlock(draft, block("again", 4, 1)).shots.map(
+      (shot) => shot.id,
+    ),
+    ["a", "b", "again"],
+  );
+  // The draft that was handed in stays as it was.
+  assert.deepEqual(draft.shots, [block("a", 0, 2), block("b", 2, 2)]);
+  assert.equal(stageStoryboardIssue(merged), null);
+});
+
+test("a stored block merges onto the draft as it is now, not as it was when the command was sent", () => {
+  // The user kept editing after the add was sent: the stage is longer and its
+  // background changed. Those edits survive and the block still lands at the tail.
+  const draft = stageOf([block("a", 0, 2)], 6);
+  const latest = { ...draft, duration: 9, background: "#101010" };
+  const merged = mergeStageStoryboardBlock(latest, block("b", 2, 2));
+  assert.deepEqual(merged.shots, [block("a", 0, 2), block("b", 2, 2)]);
+  assert.equal(merged.duration, 9);
+  assert.equal(merged.background, "#101010");
+  assert.deepEqual(draft.shots, [block("a", 0, 2)]);
+});
+
+test("a merge that would leave the draft invalid is refused with the reason and merges nothing", () => {
+  const draft = stageOf([block("a", 0, 2)]);
+  const refusals: [LocalStageDocument, StageShot, StageStoryboardIssue][] = [
+    // The main timeline was shortened below the block's end while the command was in flight.
+    [{ ...draft, duration: 3 }, block("b", 2, 2), "storyboard_exceeds_duration"],
+    // The draft gained a block of the same identity, or a block over the same time.
+    [
+      { ...draft, shots: [...draft.shots, block("b", 2, 1)] },
+      block("b", 3, 2),
+      "storyboard_block_exists",
+    ],
+    [
+      { ...draft, shots: [...draft.shots, block("c", 2, 1)] },
+      block("b", 2, 2),
+      "storyboard_overlap",
+    ],
+    // The referenced camera no longer exists in the draft.
+    [draft, block("b", 2, 2, "camera-removed"), "storyboard_camera_unknown"],
+  ];
+  for (const [latest, stored, issue] of refusals) {
+    const before = structuredClone(latest);
+    assert.throws(
+      () => mergeStageStoryboardBlock(latest, stored, keyOnly),
+      { message: stageStoryboardIssueMessageKey(issue) },
+      issue,
+    );
+    // A refused merge leaves the draft it was handed exactly as it was.
+    assert.deepEqual(latest, before, issue);
+  }
 });
 
 test("storyboard times and verdicts match the Python service case for case", () => {

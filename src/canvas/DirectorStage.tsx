@@ -62,6 +62,7 @@ import type {
   StageTransform,
   StageAssetRole,
   StageTransition,
+  StageShot,
   Vector3Value,
 } from "./stageDocument";
 import {
@@ -127,7 +128,15 @@ import {
   type StageTimelineIntervalTarget,
   type StageTimelineKeyframeAddTarget,
   type StageTimelineKeyframeTarget,
+  type StageTimelineStoryboardInterval,
 } from "./stageTimeline.ts";
+import {
+  assertStageStoryboard,
+  mergeStageStoryboardBlock,
+  readStageStoryboard,
+  stageStoryboardIssueMessageKey,
+} from "./stageStoryboard.ts";
+import { StageStoryboardChooser } from "./StageStoryboardChooser.tsx";
 
 export interface DirectorStageProps {
   node: CanvasNode;
@@ -142,6 +151,14 @@ export interface DirectorStageProps {
     stills?: StageStillItem[],
     directorPlan?: DirectorOutputPlanInput,
   ) => Promise<(result: LinkedMediaResult) => Promise<boolean>>;
+  /** Appends an existing camera to the open stage's Storyboard through the shared
+   * `director.storyboard.append` command and returns the block as the server stored it. */
+  onAppendStoryboard?: (input: {
+    cameraId: string;
+    blockId: string;
+    /** An unsaved draft was just committed through `onApply` before this call. */
+    savedDraft?: boolean;
+  }) => Promise<StageShot>;
   /** Whether a pinned asset is registered in the currently open project;
    * stage JSON imports reject objects pinning assets it reports as absent. */
   isRegisteredAsset?: (asset: AssetRef) => boolean;
@@ -1366,6 +1383,7 @@ export function DirectorStage({
   onClose,
   onRender,
   onPrepareRender,
+  onAppendStoryboard,
   isRegisteredAsset,
   backgroundAssets,
   resolveAssetUrl,
@@ -1477,6 +1495,15 @@ export function DirectorStage({
   const [expandedTimelineGroups, setExpandedTimelineGroups] = useState<
     Record<string, boolean>
   >({});
+  /** The camera chooser above the Storyboard track's `+`. View state only: it is
+   * never saved, and it closes with the timeline that owns the `+`. */
+  const [storyboardChooserOpen, setStoryboardChooserOpen] = useState(false);
+  /** One add at a time: the `+` cannot start a second command while one is in flight. */
+  const [storyboardAppending, setStoryboardAppending] = useState(false);
+  const storyboardAppendingRef = useRef(false);
+  const storyboardAddRef = useRef<HTMLButtonElement | null>(null);
+  const storyboardChooserId = useId();
+  const storyboardReasonId = useId();
   const [confirmingClose, setConfirmingClose] = useState(false);
   const loadedStage = useRef(historyState.present);
   const consoleRef = useRef<HTMLDivElement>(null);
@@ -1714,6 +1741,29 @@ export function DirectorStage({
   const sampled = sampleStage(stage, time);
   const timeline = useMemo(() => projectStageTimeline(stage), [stage]);
   const timelineGroups = useMemo(() => groupStageTimelineTracks(timeline), [timeline]);
+  /** What the draft's Storyboard stores and whether another block can follow. The
+   * server decides the block itself; this only drives presentation and the `+`. */
+  const storyboard = useMemo(() => readStageStoryboard(stage), [stage]);
+  const storyboardAddReason = storyboard.cannotAppendReason
+    ? t(stageStoryboardIssueMessageKey(storyboard.cannotAppendReason))
+    : storyboardAppending
+      ? t("editors.stage.ui.storyboardAdding")
+      : commit.saving
+        ? t("canvas.workspace.error.editorSaving")
+        : undefined;
+  // The chooser belongs to the `+`; it cannot stay open without the track that holds it.
+  const storyboardTrackShown =
+    previewMode === "dynamic" && (expandedTimelineGroups.shots ?? true);
+  useEffect(() => {
+    if (!storyboardTrackShown) setStoryboardChooserOpen(false);
+  }, [storyboardTrackShown]);
+  const selectedStoryboardBlockId = viewState.selectedStoryboardBlockId;
+  /** Selecting a block also selects its camera, ephemerally. It moves no playhead and
+   * writes neither the persisted active camera nor the preview source. */
+  const selectStoryboardBlock = (blockId: string, cameraId: string) => {
+    setView({ type: "selectStoryboardBlock", blockId });
+    setSelectedCamera(cameraId);
+  };
   const timelineDuration = Math.max(timeline.duration, Number.EPSILON);
   const timelineRuler = useMemo(
     () => stageTimelineRuler(timelineDuration),
@@ -3694,6 +3744,10 @@ export function DirectorStage({
   const importStage = async (file: File) => {
     try {
       const next = parseLocalStageValue(JSON.parse(await file.text()), t);
+      // The stored parser reads a track with gaps; an import is a write, so it is
+      // refused here with the reason before anything replaces the draft. The backend
+      // judges the same rule again when the draft is saved.
+      assertStageStoryboard(next, t);
       const foreign = isRegisteredAsset
         ? unregisteredStageAssets(next, isRegisteredAsset)
         : [];
@@ -4097,6 +4151,70 @@ export function DirectorStage({
     );
   const stageBaseline = committedStage.current ?? loadedStage.current;
   const dirty = stillsDirty || !sameLocalStage(stageBaseline, stage);
+  const dirtyRef = useRef(false);
+  dirtyRef.current = dirty;
+  /**
+   * Add one existing camera at the end of the Storyboard.
+   *
+   * The block is never built here: the shared command computes and stores it, and the
+   * block that comes back is merged into the draft as it is now, as one history step.
+   * A draft with unsaved changes is committed first, exactly like a publication,
+   * because the command extends what the project holds. A failure at any point leaves
+   * the draft as it is and names the reason.
+   */
+  const appendStoryboardCamera = async (cameraId: string) => {
+    setStoryboardChooserOpen(false);
+    if (!onAppendStoryboard || storyboardAppendingRef.current) return;
+    storyboardAppendingRef.current = true;
+    setStoryboardAppending(true);
+    setError("");
+    try {
+      const draftDirty = dirtyRef.current;
+      if (draftDirty) {
+        // What is sent is what becomes the committed baseline, even if the draft
+        // moves on while the save is in flight.
+        const saved = stageRef.current;
+        if ((await onApply(parseLocalStageValue(saved, t), stills)) === false)
+          throw new Error(t("editors.commit.notSaved"));
+        committedStills.current = stills;
+        committedStage.current = saved;
+      }
+      const block = await onAppendStoryboard({
+        cameraId,
+        blockId: crypto.randomUUID(),
+        savedDraft: draftDirty,
+      });
+      if (!active.current) return;
+      // The user may have kept editing while the command was in flight: the block is
+      // merged onto the draft as it is now, never onto a copy from before.
+      installHistory(
+        commitStageHistory(
+          history.current,
+          mergeStageStoryboardBlock(stageRef.current, block, t),
+        ),
+      );
+      // The project now holds the committed stage plus the stored block.
+      committedStage.current = mergeStageStoryboardBlock(
+        committedStage.current ?? loadedStage.current,
+        block,
+        t,
+      );
+      // The new block is the selected one and its camera the selected camera; the
+      // playhead jumps to the block's start. None of this writes the document.
+      selectStoryboardBlock(block.id, block.cameraId);
+      setPlayhead(block.start);
+    } catch (reason) {
+      if (active.current)
+        setError(
+          reason instanceof Error
+            ? reason.message
+            : t("editors.stage.ui.editFailed"),
+        );
+    } finally {
+      storyboardAppendingRef.current = false;
+      if (active.current) setStoryboardAppending(false);
+    }
+  };
   const requestClose = () => {
     if (dirty && !commit.saving) setConfirmingClose(true);
     else commit.close();
@@ -4257,7 +4375,8 @@ export function DirectorStage({
           event.stopPropagation();
           if (event.key === "Escape") {
             event.preventDefault();
-            if (pendingPlacementRef.current) setPendingKind(null);
+            if (storyboardChooserOpen) setStoryboardChooserOpen(false);
+            else if (pendingPlacementRef.current) setPendingKind(null);
             else requestClose();
           }
           if (event.key === "Tab") {
@@ -5873,6 +5992,52 @@ export function DirectorStage({
                         <span className="cw-stage-track-label-text">
                           {timelineTrackChildLabel(track)}
                         </span>
+                        {track.kind === "shots" && (
+                          <>
+                            <button
+                              ref={storyboardAddRef}
+                              className="cw-stage-storyboard-add"
+                              type="button"
+                              disabled={
+                                !storyboard.canAppend ||
+                                storyboardAppending ||
+                                commit.saving
+                              }
+                              aria-haspopup="dialog"
+                              aria-expanded={storyboardChooserOpen}
+                              aria-controls={
+                                storyboardChooserOpen
+                                  ? storyboardChooserId
+                                  : undefined
+                              }
+                              aria-label={t("editors.stage.ui.storyboardAdd")}
+                              aria-describedby={
+                                storyboardAddReason ? storyboardReasonId : undefined
+                              }
+                              title={
+                                storyboardAddReason ??
+                                t("editors.stage.ui.storyboardAdd")
+                              }
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                setStoryboardChooserOpen((open) => !open);
+                              }}
+                            >
+                              <span
+                                className="cw-stage-storyboard-add-glyph"
+                                aria-hidden="true"
+                              />
+                            </button>
+                            {storyboardAddReason && (
+                              <span
+                                id={storyboardReasonId}
+                                className="cw-stage-visually-hidden"
+                              >
+                                {storyboardAddReason}
+                              </span>
+                            )}
+                          </>
+                        )}
                         {track.kind !== "shots" && track.channel !== "motion" && (
                           <button
                             className="cw-stage-track-add"
@@ -5912,49 +6077,94 @@ export function DirectorStage({
                           );
                         }}
                       >
-                        {intervals.map((interval) => (
-                          <button
-                            className="cw-stage-track-interval"
-                            data-testid="director-stage-track-interval"
-                            key={interval.id}
-                            type="button"
-                            style={{
-                              left: `${(interval.start.time / timelineDuration) * 100}%`,
-                              width: `${((interval.end.time - interval.start.time) / timelineDuration) * 100}%`,
-                            }}
-                            title={t("editors.stage.ui.timelineIntervalAria", {
-                              label: timelineTrackLabel(track),
-                              start: interval.start.time.toFixed(2),
-                              end: interval.end.time.toFixed(2),
-                            })}
-                            aria-label={t("editors.stage.ui.timelineIntervalAria", {
-                              label: timelineTrackLabel(track),
-                              start: interval.start.time.toFixed(2),
-                              end: interval.end.time.toFixed(2),
-                            })}
-                            aria-pressed={selectedTimelineInterval?.id === interval.id}
-                            onClick={(event) => {
-                              event.stopPropagation();
-                              const intervalBounds = event.currentTarget.getBoundingClientRect();
-                              setSelectedTimelinePoint(null);
-                              setSelectedTimelineInterval({
-                                id: interval.id,
-                                trackId: track.id,
-                                startPointId: interval.start.id,
-                                endPointId: interval.end.id,
-                                anchorLeft: Math.max(
-                                  164,
-                                  Math.min(window.innerWidth - 164, intervalBounds.left + intervalBounds.width / 2),
-                                ),
-                                anchorBottom: window.innerHeight - intervalBounds.top + 8,
-                              });
-                            }}
-                          >
-                            {selectedTimelineInterval?.id === interval.id && (
-                              <span className="cw-stage-track-interval-curve" aria-hidden="true">⌁</span>
-                            )}
-                          </button>
-                        ))}
+                        {track.kind === "shots" &&
+                          intervals.map((interval) => {
+                            const block = interval as StageTimelineStoryboardInterval;
+                            // The block shows the camera's name as it is now, read from
+                            // the camera on every render; nothing is copied into the block.
+                            const name =
+                              stage.cameras.find(
+                                (camera) => camera.id === block.cameraId,
+                              )?.name ?? block.cameraId;
+                            const label = t(
+                              "editors.stage.ui.storyboardBlockAria",
+                              {
+                                name,
+                                start: interval.start.time.toFixed(2),
+                                end: interval.end.time.toFixed(2),
+                              },
+                            );
+                            return (
+                              <button
+                                className="cw-stage-storyboard-block"
+                                data-testid="director-stage-storyboard-block"
+                                data-block-id={interval.id}
+                                key={interval.id}
+                                type="button"
+                                style={{
+                                  left: `${(interval.start.time / timelineDuration) * 100}%`,
+                                  width: `${((interval.end.time - interval.start.time) / timelineDuration) * 100}%`,
+                                }}
+                                title={label}
+                                aria-label={label}
+                                aria-pressed={
+                                  selectedStoryboardBlockId === interval.id
+                                }
+                                onClick={(event) => {
+                                  event.stopPropagation();
+                                  selectStoryboardBlock(interval.id, block.cameraId);
+                                }}
+                              >
+                                <span className="cw-stage-storyboard-block-name">
+                                  {name}
+                                </span>
+                              </button>
+                            );
+                          })}
+                        {track.kind !== "shots" &&
+                          intervals.map((interval) => (
+                            <button
+                              className="cw-stage-track-interval"
+                              data-testid="director-stage-track-interval"
+                              key={interval.id}
+                              type="button"
+                              style={{
+                                left: `${(interval.start.time / timelineDuration) * 100}%`,
+                                width: `${((interval.end.time - interval.start.time) / timelineDuration) * 100}%`,
+                              }}
+                              title={t("editors.stage.ui.timelineIntervalAria", {
+                                label: timelineTrackLabel(track),
+                                start: interval.start.time.toFixed(2),
+                                end: interval.end.time.toFixed(2),
+                              })}
+                              aria-label={t("editors.stage.ui.timelineIntervalAria", {
+                                label: timelineTrackLabel(track),
+                                start: interval.start.time.toFixed(2),
+                                end: interval.end.time.toFixed(2),
+                              })}
+                              aria-pressed={selectedTimelineInterval?.id === interval.id}
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                const intervalBounds = event.currentTarget.getBoundingClientRect();
+                                setSelectedTimelinePoint(null);
+                                setSelectedTimelineInterval({
+                                  id: interval.id,
+                                  trackId: track.id,
+                                  startPointId: interval.start.id,
+                                  endPointId: interval.end.id,
+                                  anchorLeft: Math.max(
+                                    164,
+                                    Math.min(window.innerWidth - 164, intervalBounds.left + intervalBounds.width / 2),
+                                  ),
+                                  anchorBottom: window.innerHeight - intervalBounds.top + 8,
+                                });
+                              }}
+                            >
+                              {selectedTimelineInterval?.id === interval.id && (
+                                <span className="cw-stage-track-interval-curve" aria-hidden="true">⌁</span>
+                              )}
+                            </button>
+                          ))}
                         {track.points.map((point) => (
                           <Fragment key={point.id}>
                           <button
@@ -6010,6 +6220,15 @@ export function DirectorStage({
               />
             </span>
           </section>
+          {storyboardChooserOpen && (
+            <StageStoryboardChooser
+              id={storyboardChooserId}
+              anchor={storyboardAddRef}
+              cameras={stage.cameras}
+              onSelect={appendStoryboardCamera}
+              onClose={() => setStoryboardChooserOpen(false)}
+            />
+          )}
           {selectedTimelineInterval && selectedIntervalTarget && selectedIntervalTrack && selectedInterval && selectedTransition && (
             <section
               className="cw-stage-transition-editor"
