@@ -46,6 +46,36 @@ const L = {
       "Storyboard blocks cannot leave gaps; start each block where the previous one ends.",
     revisionConflict:
       "This item changed since it was loaded. Reload it and try again.",
+    // The preview source.
+    previewSource: "Director preview source",
+    previewStoryboard: "Storyboard",
+    storyboardEmpty: "Add a Storyboard block first.",
+    editCamera: "Edit camera",
+    renamedAway: "Reverse",
+    onMarker: "On marker",
+    away: "Away",
+    renderMp4: "Render preview MP4",
+    exportSourceLabel: "Camera source",
+    exportSourceStoryboard: "Storyboard",
+    exportCancel: "Cancel",
+    splitPreview: "Live preview {name}",
+    splitExit: "Exit split view",
+    viewfinder: "Viewfinder",
+    viewfinderFov: "Viewfinder FOV",
+    cameraPreview: "Camera preview",
+    presetOverhead: "Overhead wide",
+    deleteCamera: "Delete current camera",
+    cameraInUse:
+      "A shot still uses this camera. Replace or delete that shot first.",
+    playAction: "Play motion and keyframes",
+    shotMaterials: "Shot materials",
+    closeDrawer: "Collapse shot materials",
+    cameraShort: "Camera",
+    target: "Target",
+    focal: "Focal length (35mm film, 16:9 equivalent)",
+    screenshot: "Capture camera still",
+    deleteSelectedStills: "Delete selected",
+    stillEmpty: "No shot materials yet; captures land here automatically.",
   },
   "zh-CN": {
     saved: "已保存到本机",
@@ -78,6 +108,35 @@ const L = {
     // The backend raises this conflict with an English sentence as its Chinese copy
     // (validate_command); the journey asserts what the page shows today.
     revisionConflict: "Object changed; reread before modifying",
+    // The preview source.
+    previewSource: "导演预览来源",
+    previewStoryboard: "分镜",
+    storyboardEmpty: "请先添加分镜块。",
+    editCamera: "编辑机位",
+    renamedAway: "反打",
+    onMarker: "看向标记",
+    away: "看向别处",
+    renderMp4: "合成预演 MP4",
+    exportSourceLabel: "机位来源",
+    exportSourceStoryboard: "分镜编排",
+    exportCancel: "取消",
+    splitPreview: "实时预览 {name}",
+    splitExit: "退出分屏",
+    viewfinder: "取景器",
+    viewfinderFov: "取景器 FOV",
+    cameraPreview: "机位预览",
+    presetOverhead: "俯拍全景",
+    deleteCamera: "删除当前机位",
+    cameraInUse: "此机位仍被分镜引用，请先更换或删除对应分镜。",
+    playAction: "播放动作与关键帧",
+    shotMaterials: "镜头素材",
+    closeDrawer: "收起镜头素材",
+    cameraShort: "机位",
+    target: "目标",
+    focal: "焦距（35mm 胶片，16:9 等效）",
+    screenshot: "捕获镜头定格",
+    deleteSelectedStills: "删除选中照片",
+    stillEmpty: "暂无镜头素材，拍摄后自动入库。",
   },
 }[locale];
 assert.ok(L, `Unsupported DIRECTOR_STAGE_LOCALE: ${locale}`);
@@ -957,6 +1016,671 @@ try {
   await page.getByRole("button", { name: L.closeEditor, exact: true }).click();
   await apply.waitFor({ state: "detached" });
 
+  // ─── The preview source ───
+  // A third Director Stage, stored through the HTTP command endpoint the way an Agent
+  // stores one. Its two cameras are told apart by what they look at: one faces a green
+  // marker; the other stands beside it and faces a magenta marker behind the first
+  // camera's back. Each camera sees one marker and none of the other.
+  const ON_MARKER = "cam-on-marker";
+  const AWAY = "cam-away";
+  const previewDocumentId = crypto.randomUUID();
+  const previewItemId = crypto.randomUUID();
+  const rig = (id, name, position, target) => ({
+    id,
+    name,
+    aspectRatio: "16:9",
+    channels: source.data.cameras[0].channels,
+    keyframes: [],
+    pose: { position, target, fov: 45 },
+  });
+  const markerBox = (id, name, color, x, z) => ({
+    id,
+    kind: "box",
+    name,
+    color,
+    visible: true,
+    locked: false,
+    opacity: 1,
+    position: { x, y: 0, z },
+    rotation: { x: 0, y: 0, z: 0 },
+    scale: { x: 2, y: 2, z: 2 },
+    keyframes: [],
+    motionClips: [],
+  });
+  assert.equal(
+    (
+      await send("editor.create", {
+        document: {
+          ...payloadOf(source),
+          id: previewDocumentId,
+          revision: 1,
+          inputConnections: [],
+          data: {
+            ...source.data,
+            duration: 6,
+            cameraSource: "camera",
+            activeCameraId: ON_MARKER,
+            shots: [],
+            cameras: [
+              rig(ON_MARKER, L.onMarker, { x: 0, y: 1, z: 5 }, { x: 0, y: 1, z: 0 }),
+              rig(AWAY, L.away, { x: 4, y: 1, z: 5 }, { x: 8, y: 1, z: 5 }),
+            ],
+            objects: [
+              markerBox("green", "Green marker", "#00ff00", 0, 0),
+              markerBox("magenta", "Magenta marker", "#ff00ff", 8, 5),
+            ],
+            // The first apply of a stage pins a poster still, so the document this one
+            // is built from holds one. This stage starts without any still.
+            stills: [],
+          },
+        },
+      })
+    ).status,
+    "applied",
+  );
+  assert.equal(
+    (
+      await send("canvas.show", {
+        item: {
+          id: previewItemId,
+          projectId,
+          kind: "external",
+          title: "Preview stage",
+          position: { x: 1700, y: 262 },
+          width: 340,
+          height: 180,
+          zIndex: 0,
+          locked: false,
+          parentId: null,
+          binding: {
+            role: "editor",
+            objectRef: {
+              objectType: "editor_document",
+              id: previewDocumentId,
+              kind: "director",
+            },
+          },
+        },
+      })
+    ).status,
+    "applied",
+  );
+  await page.reload();
+  await page.getByText(L.saved, { exact: true }).waitFor();
+  const previewNode = page.locator(
+    `.react-flow__node[data-id="${previewItemId}"]`,
+  );
+  const previewDocument = async () =>
+    director(await state(), previewItemId).document;
+  /** The persisted preview stage, once the timeline also shows `count` blocks. */
+  const storedPreview = async (count, label) => {
+    const document = director(
+      await until(
+        (snapshot) =>
+          (director(snapshot, previewItemId).document?.data.shots ?? []).length ===
+          count,
+        label,
+      ),
+      previewItemId,
+    ).document;
+    await blocks.nth(count - 1).waitFor();
+    return document;
+  };
+  const openPreview = async () => {
+    await previewNode.click();
+    await page.getByRole("button", { name: L.openStage, exact: true }).click();
+    await apply.waitFor();
+    await dynamicPreview.click();
+    await timeline.waitFor();
+  };
+  const previewSource = page.getByRole("combobox", {
+    name: L.previewSource,
+    exact: true,
+  });
+  const editCamera = page.getByRole("combobox", {
+    name: L.editCamera,
+    exact: true,
+  });
+  const scene = page.locator(".cw-stage-scene canvas").first();
+  /** What the selectors show. The inspector can hold two, and they agree. */
+  const shownSource = async () => {
+    const values = await previewSource.evaluateAll((elements) =>
+      elements.map((element) => element.value),
+    );
+    assert.ok(
+      values.length === 1 || values.length === 2,
+      `one or two selectors, not ${values.length}`,
+    );
+    assert.equal(new Set(values).size, 1, `the selectors agree: ${values}`);
+    return values[0];
+  };
+  const previewOptions = () =>
+    previewSource.first().evaluate((select) =>
+      [...select.options].map((option) => ({
+        value: option.value,
+        label: option.textContent,
+        disabled: option.disabled,
+      })),
+    );
+  /** Let the viewport draw what the latest state asks for before it is read. */
+  const settle = () =>
+    page.evaluate(
+      () =>
+        new Promise((resolve) =>
+          requestAnimationFrame(() =>
+            requestAnimationFrame(() => requestAnimationFrame(resolve)),
+          ),
+        ),
+    );
+  /** Of a canvas or an image, the pixels between two shares of its width that are each
+   * marker's colour. The stage itself is grey and dark, so it has none of either. */
+  const markerPixels = (locator, fromX = 0, toX = 1) =>
+    locator.evaluate(
+      (element, { fromX, toX }) =>
+        new Promise((resolve, reject) => {
+          const image = new Image();
+          image.onload = () => {
+            const copy = document.createElement("canvas");
+            copy.width = image.naturalWidth;
+            copy.height = image.naturalHeight;
+            const context = copy.getContext("2d");
+            context.drawImage(image, 0, 0);
+            const { data } = context.getImageData(0, 0, copy.width, copy.height);
+            const left = Math.floor(copy.width * fromX);
+            const right = Math.ceil(copy.width * toX);
+            let green = 0;
+            let magenta = 0;
+            for (let y = 0; y < copy.height; y += 1)
+              for (let x = left; x < right; x += 1) {
+                const offset = (y * copy.width + x) * 4;
+                const red = data[offset];
+                const g = data[offset + 1];
+                const b = data[offset + 2];
+                if (g - Math.max(red, b) > 40) green += 1;
+                if (Math.min(red, b) - g > 40) magenta += 1;
+              }
+            resolve({ pixels: (right - left) * copy.height, green, magenta });
+          };
+          image.onerror = () => reject(new Error("the picture did not decode"));
+          image.src = element.toDataURL ? element.toDataURL() : element.src;
+        }),
+      { fromX, toX },
+    );
+  /** Which camera made a picture. A camera is recognized only when its marker fills
+   * more than 5% of the picture and the other marker is absent from it. */
+  const cameraOf = (counts, what) => {
+    if (counts.green / counts.pixels > 0.05 && counts.magenta / counts.pixels < 0.001)
+      return ON_MARKER;
+    if (counts.magenta / counts.pixels > 0.05 && counts.green / counts.pixels < 0.001)
+      return AWAY;
+    return `${what} shows neither marker on its own (green ${counts.green}, magenta ${counts.magenta} of ${counts.pixels} pixels)`;
+  };
+  const viewportShows = async () => {
+    await settle();
+    return cameraOf(await markerPixels(scene), "the viewport");
+  };
+  const scrub = async (value) => {
+    await playheadSlider.fill(value);
+    assert.equal(await playhead(), value);
+  };
+  const scrubLane = timeline
+    .locator('.cw-stage-track-row:not([data-track-kind="shots"]) .cw-stage-track-lane')
+    .first();
+  /** Click a lane that holds no block, so the click only moves the playhead. */
+  const clickLane = async (fraction) => {
+    const bounds = await scrubLane.boundingBox();
+    await page.mouse.click(
+      bounds.x + bounds.width * fraction,
+      bounds.y + bounds.height / 2,
+    );
+  };
+
+  await openPreview();
+
+  // 1. Storyboard comes first, then every camera in stored order, each by its current
+  //    name. The selector opens on the source the document stores.
+  assert.deepEqual(
+    (await previewOptions()).map((option) => [option.value, option.label]),
+    [
+      ["storyboard", L.previewStoryboard],
+      [ON_MARKER, L.onMarker],
+      [AWAY, L.away],
+    ],
+  );
+  assert.equal(await shownSource(), ON_MARKER);
+  assert.equal(await viewportShows(), ON_MARKER);
+
+  // 2. With no block the Storyboard cannot be previewed. Its option is disabled, the
+  //    selector names the reason where a pointer and assistive technology read it, and
+  //    a disabled option is never the selected one.
+  assert.equal((await previewOptions())[0].disabled, true);
+  assert.equal(
+    await previewSource.first().getAttribute("title"),
+    L.storyboardEmpty,
+  );
+  const emptyReasonId = await previewSource
+    .first()
+    .getAttribute("aria-describedby");
+  assert.ok(emptyReasonId, "the selector points at the reason");
+  assert.equal(
+    (await page.locator(`[id="${emptyReasonId}"]`).textContent()).trim(),
+    L.storyboardEmpty,
+  );
+  assert.equal(await shownSource(), ON_MARKER);
+
+  // The export dialog owns its own source, but with no block it opens on the camera the
+  // preview shows, which here is not the one the document stores as active.
+  await previewSource.first().selectOption(AWAY);
+  assert.equal(await shownSource(), AWAY);
+  assert.equal(await viewportShows(), AWAY);
+  await page.getByRole("button", { name: L.renderMp4, exact: true }).click();
+  const exportDialog = page.locator(".cw-stage-export");
+  // The dialog's select is named by its wrapping label, which also holds the option text.
+  const exportSource = exportDialog.getByLabel(L.exportSourceLabel);
+  await exportSource.waitFor();
+  assert.equal(
+    await exportSource.inputValue(),
+    AWAY,
+    "the dialog opens on the camera being previewed",
+  );
+  await exportDialog.getByRole("button", { name: L.exportCancel }).last().click();
+  await exportDialog.waitFor({ state: "detached" });
+
+  // The first add makes the Storyboard previewable and chooses nothing: the preview
+  // stays on the camera it was on, and so does the picture.
+  await previewSource.first().selectOption(ON_MARKER);
+  await openChooser();
+  await chooser.getByRole("button", { name: L.onMarker, exact: true }).click();
+  const previewFirst = await storedPreview(1, "first preview block persisted");
+  assert.deepEqual(storedBlocks(previewFirst), [[ON_MARKER, 0, 2]]);
+  assert.equal((await previewOptions())[0].disabled, false);
+  assert.equal(
+    await previewSource.first().getAttribute("aria-describedby"),
+    null,
+    "nothing is refused once a block exists",
+  );
+  assert.equal(await shownSource(), ON_MARKER);
+  assert.equal(await viewportShows(), ON_MARKER);
+  await openChooser();
+  await chooser.getByRole("button", { name: L.away, exact: true }).click();
+  const previewTwo = await storedPreview(2, "second preview block persisted");
+  // Two blocks of two seconds: the Storyboard ends at four seconds of a six-second timeline.
+  assert.deepEqual(storedBlocks(previewTwo), [
+    [ON_MARKER, 0, 2],
+    [AWAY, 2, 2],
+  ]);
+  assert.equal(await shownSource(), ON_MARKER);
+  assert.equal(await viewportShows(), ON_MARKER);
+
+  // Renaming a camera renames its option: the name is read from the camera, not copied
+  // into the option. The camera is picked through its block, which selects it without
+  // writing anything, and the rename is undone again.
+  await blocks.nth(1).click();
+  assert.equal(await editCamera.inputValue(), AWAY);
+  await cameraNameInput.fill(L.renamedAway);
+  assert.equal((await previewOptions())[2].label, L.renamedAway);
+  assert.equal(await shownSource(), ON_MARKER, "a rename chooses no source");
+  await stageUndo.click();
+  assert.equal((await previewOptions())[2].label, L.away);
+  assert.equal(
+    (await previewDocument()).revision,
+    previewTwo.revision,
+    "a block click, a rename and its undo leave the stored document alone",
+  );
+  // Choosing a camera to edit is not a document edit: neither selector moves.
+  await editCamera.selectOption(ON_MARKER);
+  assert.equal(await shownSource(), ON_MARKER);
+  assert.equal((await previewDocument()).revision, previewTwo.revision);
+
+  // 3. With the Storyboard as the preview, scrubbing shows each block's camera.
+  const sliderMax = await playheadSlider.getAttribute("max");
+  await previewSource.first().selectOption("storyboard");
+  assert.equal(await shownSource(), "storyboard");
+  assert.equal(
+    (await previewDocument()).revision,
+    previewTwo.revision,
+    "switching the preview source is not an edit",
+  );
+  await scrub("1");
+  assert.equal(await viewportShows(), ON_MARKER);
+  await scrub("3");
+  assert.equal(await viewportShows(), AWAY);
+  // At the exact Storyboard endpoint and beyond it the preview stays on the last
+  // block's camera.
+  for (const at of ["4", "5", "6"]) {
+    await scrub(at);
+    assert.equal(await viewportShows(), AWAY, `the playhead at ${at} s`);
+  }
+  // The main timeline is not the preview's to change.
+  assert.equal(await playheadSlider.getAttribute("max"), sliderMax);
+  assert.equal(await durationInput.inputValue(), "6");
+  assert.equal(sliderMax, "6");
+
+  // 4. Pinned to one camera, the preview ignores the Storyboard: not the block under the
+  //    playhead, not a block the user selects, not the playhead, not a block being added.
+  await previewSource.first().selectOption(ON_MARKER);
+  assert.equal(await shownSource(), ON_MARKER);
+  assert.equal(
+    await viewportShows(),
+    ON_MARKER,
+    "the block under the playhead names the other camera",
+  );
+  await blocks.nth(1).click();
+  assert.equal(await editCamera.inputValue(), AWAY);
+  assert.equal(await shownSource(), ON_MARKER);
+  assert.equal(await viewportShows(), ON_MARKER);
+  for (const at of ["0.5", "1", "2", "3", "4", "5.5"]) {
+    await scrub(at);
+    assert.equal(await shownSource(), ON_MARKER, `the selector at ${at} s`);
+    assert.equal(await viewportShows(), ON_MARKER, `the picture at ${at} s`);
+  }
+  await openChooser();
+  await chooser.getByRole("button", { name: L.onMarker, exact: true }).click();
+  const previewThree = await storedPreview(3, "third preview block persisted");
+  assert.deepEqual(storedBlocks(previewThree), [
+    [ON_MARKER, 0, 2],
+    [AWAY, 2, 2],
+    [ON_MARKER, 4, 2],
+  ]);
+  assert.equal(await shownSource(), ON_MARKER, "an added block chooses no source");
+  assert.equal(await viewportShows(), ON_MARKER);
+  assert.equal(await add.isEnabled(), false, "the track is now full");
+
+  // 5. Moving or playing the playhead changes neither the selected block, nor the
+  //    selected camera in the scene tree and the inspector, nor what has focus.
+  await previewSource.first().selectOption("storyboard");
+  await blocks.nth(0).click();
+  const selection = async () => ({
+    blocks: (await blockStates()).map((block) => block.selected),
+    tree: await page
+      .locator(".cw-stage-right-tree [aria-selected]")
+      .evaluateAll((elements) =>
+        elements
+          .filter((element) => element.getAttribute("aria-selected") === "true")
+          .map((element) => element.textContent.trim()),
+      ),
+    inspector: await inspectorCamera(),
+    editCamera: await editCamera.inputValue(),
+  });
+  const focused = () =>
+    page.evaluate(() =>
+      document.activeElement?.getAttribute("aria-label"),
+    );
+  const kept = { blocks: ["true", "false", "false"], tree: [L.onMarker], inspector: L.onMarker, editCamera: ON_MARKER };
+  assert.deepEqual(await selection(), kept, "the starting point: block one and its camera");
+  // By pointer: clicks on a lane that holds no block move the playhead across every
+  // block and back.
+  for (const fraction of [0.95, 0.5, 0.05, 0.7]) {
+    await clickLane(fraction);
+    assert.deepEqual(await selection(), kept, `after a lane click at ${fraction}`);
+  }
+  // By playback: the playhead advances on its own while an inspector input has focus.
+  await scrub("0");
+  await page.getByRole("button", { name: L.playAction, exact: true }).click();
+  await cameraNameInput.click();
+  assert.equal(await focused(), L.cameraName);
+  await page.waitForFunction(
+    () =>
+      Number(document.querySelector(".cw-stage-playhead-slider")?.value) > 4.3,
+    null,
+    { polling: 50 },
+  );
+  assert.deepEqual(await selection(), kept, "while the playhead crosses two cuts");
+  assert.equal(
+    await focused(),
+    L.cameraName,
+    "the inspector input keeps focus while the playhead moves",
+  );
+  // Playback runs to the main duration and stops there, whatever the preview source.
+  await page.waitForFunction(
+    () => document.querySelector(".cw-stage-playhead-slider")?.value === "6",
+    null,
+    { polling: 50 },
+  );
+  await settle();
+  assert.equal(await playhead(), "6");
+  assert.deepEqual(await selection(), kept, "when playback ends");
+  assert.equal(await focused(), L.cameraName);
+
+  // 6. None of that was an edit. The stored document is what the last add left, the
+  //    local history holds nothing on top of that add, and the draft is still the saved
+  //    document: the editor closes without asking to apply anything.
+  const settled = JSON.stringify(await previewDocument());
+  assert.equal(settled, JSON.stringify(previewThree));
+  await stageUndo.click();
+  await blocks.nth(2).waitFor({ state: "detached" });
+  assert.deepEqual(
+    (await blockStates()).map((block) => block.id),
+    storedIds(previewTwo),
+    "one undo removes exactly the last added block",
+  );
+  await stageRedo.click();
+  await blocks.nth(2).waitFor();
+  assert.equal(
+    JSON.stringify(await previewDocument()),
+    settled,
+    "an undo and a redo inside the editor write nothing",
+  );
+  await page.getByRole("button", { name: L.shotMaterials, exact: true }).click();
+  assert.equal(
+    (await page.locator(".cw-stage-drawer-count").textContent()).trim(),
+    "0",
+    "no still was captured",
+  );
+  await page.getByRole("button", { name: L.closeDrawer, exact: true }).click();
+  await page.getByRole("button", { name: L.closeEditor, exact: true }).click();
+  await apply.waitFor({ state: "detached" });
+  assert.equal(
+    JSON.stringify(await previewDocument()),
+    settled,
+    "the stored document is unchanged from the last add on",
+  );
+
+  // ─── Every camera surface and every pose commit follows the preview source ───
+  await openPreview();
+  const viewfinderButton = page.getByRole("button", {
+    name: L.viewfinder,
+    exact: true,
+  });
+  const previewToggleButton = page.getByRole("button", {
+    name: L.cameraPreview,
+    exact: true,
+  });
+  // The viewfinder and the camera preview show the preview source's camera. The
+  // viewfinder is a mode of its own without the timeline, so the playhead is set
+  // before each look through it.
+  await previewSource.first().selectOption("storyboard");
+  for (const [at, camera] of [["1", ON_MARKER], ["3", AWAY]]) {
+    await scrub(at);
+    await viewfinderButton.click();
+    assert.equal(await viewportShows(), camera, `the viewfinder at ${at} s`);
+    await viewfinderButton.click();
+  }
+  assert.equal(await previewToggleButton.getAttribute("aria-pressed"), "true");
+  await scrub("1");
+  assert.equal(
+    cameraOf(await markerPixels(page.locator(".cw-stage-pipcanvas")), "the camera preview"),
+    ON_MARKER,
+  );
+  await scrub("3");
+  assert.equal(
+    cameraOf(await markerPixels(page.locator(".cw-stage-pipcanvas")), "the camera preview"),
+    AWAY,
+  );
+  await previewToggleButton.click();
+  // The split view's Storyboard tab samples the Storyboard itself, beside a working
+  // view that is pinned to one camera: the two panes show two different cameras.
+  await previewSource.first().selectOption(ON_MARKER);
+  await page.getByRole("tab", { name: L.camerasTab, exact: true }).click();
+  await page
+    .getByRole("button", { name: text(L.splitPreview, { name: L.onMarker }), exact: true })
+    .click();
+  const splitTabs = page.locator(".cw-stage-split-tabs");
+  await splitTabs.getByRole("tab", { name: L.exportSourceStoryboard, exact: true }).click();
+  for (const [at, right] of [["1", ON_MARKER], ["3", AWAY]]) {
+    await scrub(at);
+    await settle();
+    assert.equal(
+      cameraOf(await markerPixels(scene, 0, 0.45), "the working view"),
+      ON_MARKER,
+      `the working view keeps its own camera at ${at} s`,
+    );
+    assert.equal(
+      cameraOf(await markerPixels(scene, 0.55, 1), "the split pane"),
+      right,
+      `the Storyboard tab shows the block's camera at ${at} s`,
+    );
+  }
+  await page.getByRole("button", { name: L.splitExit, exact: true }).click();
+
+  // A pose committed from the viewport lands on the camera the preview shows and on no
+  // other. Each camera's pose is read back from the inspector.
+  const poseOf = async (cameraId) => {
+    await editCamera.selectOption(cameraId);
+    const labels = [
+      ...["X", "Y", "Z"].map((axis) => `${L.cameraShort} ${axis}`),
+      ...["X", "Y", "Z"].map((axis) => `${L.target} ${axis}`),
+      L.focal,
+    ];
+    return Object.fromEntries(
+      await Promise.all(
+        labels.map(async (label) => [
+          label,
+          await page.getByLabel(label, { exact: true }).inputValue(),
+        ]),
+      ),
+    );
+  };
+  await blocks.nth(1).click();
+  await previewSource.first().selectOption(AWAY);
+  await scrub("0");
+  const posesBefore = {
+    [ON_MARKER]: await poseOf(ON_MARKER),
+    [AWAY]: await poseOf(AWAY),
+  };
+  const sceneBox = await scene.boundingBox();
+  await page.mouse.move(sceneBox.x + 700, sceneBox.y + 400);
+  await page.mouse.down();
+  await page.mouse.move(sceneBox.x + 800, sceneBox.y + 460, { steps: 12 });
+  await page.mouse.up();
+  assert.notDeepEqual(
+    await poseOf(AWAY),
+    posesBefore[AWAY],
+    "an orbit edits the camera the preview shows",
+  );
+  assert.deepEqual(
+    await poseOf(ON_MARKER),
+    posesBefore[ON_MARKER],
+    "an orbit leaves every other camera alone",
+  );
+  await stageUndo.click();
+  assert.deepEqual(await poseOf(AWAY), posesBefore[AWAY], "one undo restores the orbit");
+  await page.getByRole("tab", { name: L.camerasTab, exact: true }).click();
+  await page.getByRole("button", { name: L.presetOverhead, exact: true }).click();
+  assert.notDeepEqual(
+    await poseOf(AWAY),
+    posesBefore[AWAY],
+    "a camera preset is applied to the camera the preview shows",
+  );
+  assert.deepEqual(await poseOf(ON_MARKER), posesBefore[ON_MARKER]);
+  await stageUndo.click();
+  assert.deepEqual(await poseOf(AWAY), posesBefore[AWAY], "one undo restores the preset");
+  await viewfinderButton.click();
+  const viewfinderFov = page.getByLabel(L.viewfinderFov, { exact: true });
+  assert.equal(
+    await viewfinderFov.inputValue(),
+    "45",
+    "the viewfinder opens on the preview camera's field of view",
+  );
+  await viewfinderFov.focus();
+  await viewfinderFov.press("ArrowRight");
+  // The viewfinder hides the inspector, so the pose is read after leaving it.
+  await viewfinderButton.click();
+  assert.notEqual(
+    (await poseOf(AWAY))[L.focal],
+    posesBefore[AWAY][L.focal],
+    "the viewfinder's field of view is committed to the camera the preview shows",
+  );
+  assert.deepEqual(await poseOf(ON_MARKER), posesBefore[ON_MARKER]);
+  await stageUndo.click();
+  assert.deepEqual(await poseOf(AWAY), posesBefore[AWAY], "one undo restores the field of view");
+
+  // A still is captured through the preview source as well.
+  await previewSource.first().selectOption("storyboard");
+  await scrub("3");
+  await page.getByRole("button", { name: L.screenshot, exact: true }).click();
+  await page.getByRole("button", { name: L.shotMaterials, exact: true }).click();
+  const stillImage = page.locator(".cw-stage-drawer-list img").first();
+  await stillImage.waitFor();
+  assert.equal(
+    cameraOf(await markerPixels(stillImage), "the captured still"),
+    AWAY,
+  );
+  await page.locator(".cw-stage-drawer-toolbar").getByRole("checkbox").check();
+  await page.getByRole("button", { name: L.deleteSelectedStills, exact: true }).click();
+  await page.getByText(L.stillEmpty, { exact: true }).waitFor();
+  await page.getByRole("button", { name: L.closeDrawer, exact: true }).click();
+
+  // Deleting a camera keeps its refusals, read against the preview: the action is
+  // unavailable while the preview is the Storyboard, and a camera a block references is
+  // still refused.
+  const deleteCameraButton = page.getByRole("button", {
+    name: L.deleteCamera,
+    exact: true,
+  });
+  await editCamera.selectOption(AWAY);
+  assert.equal(await deleteCameraButton.isEnabled(), false);
+  await previewSource.first().selectOption(AWAY);
+  assert.equal(await deleteCameraButton.isEnabled(), true);
+  await deleteCameraButton.click();
+  await page.locator(".cw-stage-error").filter({ hasText: L.cameraInUse }).waitFor();
+  assert.equal(
+    (await previewDocument()).revision,
+    previewThree.revision,
+    "the refused deletion writes nothing",
+  );
+
+  // A project-history undo while the editor is open, which is how an Agent would undo,
+  // changes the stored document and does not reach the open draft: the editor still
+  // shows the block that was removed and the selection the user made.
+  await previewSource.first().selectOption("storyboard");
+  await blocks.nth(0).click();
+  const historyResponse = await fetch(
+    `${api}/api/creation/projects/${projectId}/history`,
+    { headers: { ...headers, "X-OpenDirector-Session": browserSession } },
+  );
+  assert.ok(historyResponse.ok, `history: ${historyResponse.status}`);
+  const lastApplied = (await historyResponse.json()).find(
+    (entry) => entry.state === "applied",
+  );
+  assert.ok(lastApplied, "the project history holds an applied command");
+  assert.equal(
+    (
+      await send("history.undo", { targetCommandId: lastApplied.commandId }, [
+        version(await previewDocument()),
+      ])
+    ).status,
+    "applied",
+  );
+  const undonePreview = await until(
+    (snapshot) =>
+      (director(snapshot, previewItemId).document?.data.shots ?? []).length === 2,
+    "the stored project lost the third block",
+  );
+  // That the third block is the one that went proves the undone command was its add.
+  assert.deepEqual(
+    storedBlocks(director(undonePreview, previewItemId).document),
+    storedBlocks(previewTwo),
+  );
+  assert.deepEqual(
+    (await blockStates()).map((block) => [block.id, block.selected]),
+    storedIds(previewThree).map((id, index) => [id, index === 0 ? "true" : "false"]),
+    "the open editor still holds the draft it opened with, selection included",
+  );
+  assert.equal(await editCamera.inputValue(), ON_MARKER);
+  await page.getByRole("button", { name: L.closeEditor, exact: true }).click();
+  await apply.waitFor({ state: "detached" });
+
   assert.deepEqual(errors, []);
   console.log(
     JSON.stringify({
@@ -981,6 +1705,16 @@ try {
     "stage JSON with gaps is refused and leaves the draft",
     "the same inputs through the HTTP command endpoint and the Storyboard query",
         "a stored discontinuous track is refused on open while the canvas stays usable",
+        "preview source: Storyboard first, then the cameras; a rename renames its option",
+        "an empty Storyboard cannot be previewed and the selector names why",
+        "Storyboard preview follows the block under the playhead and holds the last camera after its end",
+        "a pinned preview ignores block selection, the playhead and an added block",
+        "moving or playing the playhead changes no selection and takes no focus",
+        "the preview source, selection and the playhead never dirty the draft or the stored document",
+        "viewfinder, camera preview, split Storyboard tab and still capture follow the preview source",
+        "orbit, camera preset and viewfinder field of view edit the camera the preview shows",
+        "camera deletion stays refused against the preview",
+        "a project-history undo while the editor is open does not reach the open draft",
         "no page errors",
       ],
     }),
