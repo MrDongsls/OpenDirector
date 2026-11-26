@@ -2741,11 +2741,10 @@ try {
   await scrub("0");
   await page.getByRole("button", { name: L.playAction, exact: true }).click();
   // The viewport is watched from this side for as long as the playhead needs to cross
-  // the gap: the share of the middle of the picture that is each marker's colour, at
-  // the time the transport reports.
+  // the gap: the share of the middle of the picture that is each marker's colour, on
+  // every frame and between frames.
   const watching = page.evaluate(async (ms) => {
     const canvas = document.querySelector(".cw-stage-scene canvas");
-    const slider = document.querySelector(".cw-stage-playhead-slider");
     const copy = document.createElement("canvas");
     copy.width = 32;
     copy.height = 18;
@@ -2764,7 +2763,7 @@ try {
           if (g - Math.max(red, b) > 40) green += 1;
           if (Math.min(red, b) - g > 40) magenta += 1;
         }
-      return { at: Number(slider.value), green: green / 160, magenta: magenta / 160 };
+      return { green: green / 160, magenta: magenta / 160 };
     };
     const samples = [];
     const statesSeen = new Set();
@@ -2829,30 +2828,53 @@ try {
   await page.getByRole("button", { name: L.pause, exact: true }).click();
   await picturesSettled();
   await pointerAway();
-  const inTime = (from, to) =>
-    samples.filter((sample) => sample.at >= from && sample.at <= to);
+  // The canvas can trail the transport by a frame, so the samples are judged against
+  // each other, not against the playhead's time. Out of the view the marker is gone
+  // for a while. A frame left posed for a picture would show it at rest: in that
+  // while, or for a single frame on its way.
+  const green = samples.map((sample) => sample.green);
+  const shares = (list) => [...new Set(list.map((share) => share.toFixed(2)))];
   assert.ok(
-    inTime(0, 0.9).length >= 3 && inTime(1.5, 2.5).length >= 3,
-    `the playhead was watched on both sides of the gap: ${samples.length} samples`,
+    samples.every((sample) => sample.magenta < 0.02),
+    "the viewport never shows the other camera's marker",
   );
-  for (const [what, from, to, centred] of [
-    ["before the gap", 0, 0.9, true],
-    ["while the marker is out of view", 1.5, 2.5, false],
-    ["after the gap", 3.1, 12, true],
-  ])
-    for (const sample of inTime(from, to)) {
-      if (centred)
-        assert.ok(
-          sample.green > 0.5 && sample.magenta < 0.02,
-          `${what}, at ${sample.at} s, the viewport shows the marker centred in the first camera's view: ${JSON.stringify(sample)}`,
-        );
-      else
-        assert.equal(
-          sample.green,
-          0,
-          `${what}, at ${sample.at} s, the viewport shows the marker gone, as the playhead has it: ${JSON.stringify(sample)}`,
-        );
-    }
+  assert.ok(
+    green.slice(0, 3).every((share) => share > 0.5),
+    `the viewport opens on the marker in view: ${shares(green.slice(0, 6))}`,
+  );
+  assert.ok(
+    green.slice(-3).every((share) => share > 0.5),
+    `and closes on it back in view: ${shares(green.slice(-6))}`,
+  );
+  const firstGone = green.indexOf(0);
+  const lastGone = green.lastIndexOf(0);
+  assert.ok(
+    firstGone >= 0 && lastGone - firstGone >= 3,
+    `the marker was watched out of view: ${lastGone - firstGone + 1} samples of ${samples.length}`,
+  );
+  assert.deepEqual(
+    [...new Set(green.slice(firstGone, lastGone + 1))],
+    [0],
+    "while the marker is out of view, no frame brings it back",
+  );
+  // A frame left posed for a picture shows the marker at rest. On its way back the
+  // marker covers a share that rises above its share at rest before it settles, so
+  // the samples are not asked to rise or fall evenly. What does not happen on its
+  // own is one sample at the share at rest with both its neighbours well below it.
+  const atRest = (share) => Math.abs(share - green.at(-1)) <= 0.03;
+  const spike = green.findIndex(
+    (share, index) =>
+      index > 0 &&
+      index < green.length - 1 &&
+      atRest(share) &&
+      green[index - 1] <= share - 0.15 &&
+      green[index + 1] <= share - 0.15,
+  );
+  assert.equal(
+    spike,
+    -1,
+    `one frame shows the marker at rest between frames that do not: sample ${spike} of ${green.length}, ${shares(green.slice(Math.max(0, spike - 3), spike + 4))}`,
+  );
   assert.ok(statesSeen.includes("pending"), "pictures waited while the playhead ran");
   assert.deepEqual(
     (await thumbnailStates()).map((thumbnail) => thumbnail.state),
