@@ -1183,6 +1183,112 @@ const blockRange = (shot: StageShot): readonly [number, number] => {
   const start = normalizeStoryboardTime(shot.start);
   return [start, normalizeStoryboardTime(start + normalizeStoryboardTime(shot.duration))];
 };
+/**
+ * What a preview shows: the Storyboard, whose camera is the one of the block under the
+ * playhead, or one camera held for the whole timeline. It is view state and is never
+ * saved with the stage.
+ */
+export type StagePreviewSource =
+  | { kind: "storyboard" }
+  | { kind: "camera"; cameraId: string };
+/**
+ * The camera a preview source shows at `time`, or null when it names none.
+ *
+ * The Storyboard names the camera of the block that owns the time, and after its end it
+ * stays on the last block's camera: no further cut and no other camera, exactly like the
+ * terminal time of the main timeline. A concrete camera names itself while it exists.
+ * Nothing here reads what the stage stores as its own source: which source a preview
+ * follows is decided by the caller.
+ */
+export function stagePreviewCameraId(
+  stage: LocalStageDocument,
+  source: StagePreviewSource,
+  time: number,
+): string | null {
+  const exists = (cameraId: string) =>
+    stage.cameras.some((camera) => camera.id === cameraId);
+  if (source.kind === "camera") return exists(source.cameraId) ? source.cameraId : null;
+  const last = stage.shots.at(-1);
+  const held =
+    last && normalizeStoryboardTime(time) > blockRange(last)[1] ? last : null;
+  const block = stageStoryboardBlockAt(stage, time) ?? held;
+  return block && exists(block.cameraId) ? block.cameraId : null;
+}
+/**
+ * The one fallback rule for a preview source. A Storyboard with no blocks and a camera
+ * that no longer exists resolve to the first existing camera; a source that names
+ * something is returned as it was chosen.
+ *
+ * It only derives. The chosen source is kept as it is, so it applies again by itself
+ * once it names something again, for example after an undo.
+ */
+export function resolveStagePreviewSource(
+  stage: LocalStageDocument,
+  source: StagePreviewSource,
+): StagePreviewSource {
+  const usable =
+    source.kind === "storyboard"
+      ? stage.shots.length > 0
+      : stage.cameras.some((camera) => camera.id === source.cameraId);
+  if (usable) return source;
+  // Nothing can be shown without a camera; a stage that holds none has none to offer.
+  const first = stage.cameras[0];
+  return first ? { kind: "camera", cameraId: first.id } : source;
+}
+/**
+ * The preview source a stored document opens with: its Storyboard when the document
+ * stores that as its source, otherwise the camera it stores as the active one.
+ *
+ * A document becomes the draft when the editor opens and when one is imported, and these
+ * are the only moments the preview reads what it stores. The result is kept as chosen;
+ * `resolveStagePreviewSource` settles whatever it fails to name.
+ */
+export function storedStagePreviewSource(
+  stage: LocalStageDocument,
+): StagePreviewSource {
+  return stage.cameraSource === "storyboard"
+    ? { kind: "storyboard" }
+    : { kind: "camera", cameraId: stage.activeCameraId };
+}
+/** The scene at a time: every object as its keyframes and motion clips have it there. */
+const sampleStageObjects = (
+  stage: LocalStageDocument,
+  at: number,
+): StageSampleObject[] =>
+  stage.objects.map((o) => {
+    const channel = (name: StageTransformChannel) =>
+      sample(
+        o[name],
+        o.keyframes
+          .filter((frame) =>
+            !o.keyframes.some((candidate) => candidate.keyedChannels) || frame.keyedChannels?.includes(name),
+          )
+          .map((frame) => ({
+            time: frame.time,
+            value: frame.value[name],
+            transition: frame.transitions?.[name],
+          })),
+        at,
+        mixVector,
+      );
+    const transform: StageTransform = {
+      position: channel("position"),
+      rotation: channel("rotation"),
+      scale: channel("scale"),
+    };
+    const clip = o.motionClips.find(
+      (c) =>
+        at >= c.start &&
+        (at < c.start + c.duration ||
+          (at === stage.duration && at === c.start + c.duration)),
+    );
+    return {
+      ...o,
+      ...transform,
+      motion: clip?.motion,
+      motionTime: clip ? at - clip.start : 0,
+    };
+  });
 /** Same global timeline and half-open cut boundaries for editor, screenshots and MP4. */
 export function sampleStage(
   stage: LocalStageDocument,
@@ -1202,40 +1308,35 @@ export function sampleStage(
   return {
     cameraId,
     camera: sampleStageCamera(stage, cameraId, at),
-    objects: stage.objects.map((o) => {
-      const channel = (name: StageTransformChannel) =>
-        sample(
-          o[name],
-          o.keyframes
-            .filter((frame) =>
-              !o.keyframes.some((candidate) => candidate.keyedChannels) || frame.keyedChannels?.includes(name),
-            )
-            .map((frame) => ({
-              time: frame.time,
-              value: frame.value[name],
-              transition: frame.transitions?.[name],
-            })),
-          at,
-          mixVector,
-        );
-      const transform: StageTransform = {
-        position: channel("position"),
-        rotation: channel("rotation"),
-        scale: channel("scale"),
-      };
-      const clip = o.motionClips.find(
-        (c) =>
-          at >= c.start &&
-          (at < c.start + c.duration ||
-            (at === stage.duration && at === c.start + c.duration)),
-      );
-      return {
-        ...o,
-        ...transform,
-        motion: clip?.motion,
-        motionTime: clip ? at - clip.start : 0,
-      };
-    }),
+    objects: sampleStageObjects(stage, at),
+  };
+}
+/**
+ * A preview sample: the camera follows the preview source and the scene follows the time.
+ *
+ * The source is resolved first, so a source that names nothing shows the first existing
+ * camera, like the selector that displays it. Under a Storyboard the camera is the one of
+ * the block that owns the time, and after the Storyboard end it stays on the last block's
+ * camera. Both that camera and the scene keep being sampled at `time` itself: nothing
+ * freezes, loops or is shortened. The main timeline is not this function's to change.
+ */
+export function sampleStagePreview(
+  stage: LocalStageDocument,
+  source: StagePreviewSource,
+  time: number,
+  t: Translate = defaultTranslate,
+): StageSample {
+  const at = Math.max(0, Math.min(stage.duration, time));
+  const cameraId = stagePreviewCameraId(
+    stage,
+    resolveStagePreviewSource(stage, source),
+    at,
+  );
+  if (cameraId === null) throw new Error(t("editors.stage.error.cameraMissing"));
+  return {
+    cameraId,
+    camera: sampleStageCamera(stage, cameraId, at, t),
+    objects: sampleStageObjects(stage, at),
   };
 }
 const putFrame = <F extends { id: string; time: number; value: unknown }>(

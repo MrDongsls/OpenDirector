@@ -6,6 +6,7 @@ import {
   parseLocalStageValue,
   sameLocalStage,
   sampleStage,
+  sampleStagePreview,
   sampleStageCamera,
   editStageObjectAt,
   editStageObjectPlacement,
@@ -15,6 +16,9 @@ import {
   stageOutputSize,
   stageExportPlan,
   stageStoryboardBlockAt,
+  stagePreviewCameraId,
+  resolveStagePreviewSource,
+  storedStagePreviewSource,
   STAGE_FPS,
   STAGE_RATIOS,
   type LocalStageDocument,
@@ -1175,4 +1179,250 @@ test("block ownership is judged after millisecond normalization", () => {
     "b",
     "1.2349 s is the millisecond where the second block starts",
   );
+});
+
+// --- What a preview shows: the camera follows the preview source, the scene follows the time ---
+
+const WIDE = "wide";
+const TIGHT = "tight";
+const STORYBOARD = { kind: "storyboard" } as const;
+
+/** Two cameras told apart by their field of view, and a two-block Storyboard over them. */
+function previewStage(
+  shots: StageShot[] = [block("a", 0, 2, WIDE), block("b", 2, 2, TIGHT)],
+  duration = 6,
+): LocalStageDocument {
+  const rig = (id: string, name: string, fov: number) => ({
+    id,
+    name,
+    aspectRatio: "16:9" as const,
+    pose: { ...defaultStageCamera(), fov },
+    keyframes: [],
+  });
+  return {
+    ...stageOf(shots, duration),
+    cameras: [rig(WIDE, "Wide", 70), rig(TIGHT, "Tight", 20)],
+    activeCameraId: TIGHT,
+    cameraSource: "camera",
+  };
+}
+
+/** A person that walks from x = 0 to x = 6 over the six-second main timeline. */
+function withWalker(stage: LocalStageDocument): LocalStageDocument {
+  const pose = (x: number) => ({
+    position: { x, y: 0, z: 0 },
+    rotation: { x: 0, y: 0, z: 0 },
+    scale: { x: 1, y: 1, z: 1 },
+  });
+  return {
+    ...stage,
+    objects: [
+      {
+        id: "walker",
+        kind: "person",
+        name: "Walker",
+        color: "#a09af9",
+        ...pose(0),
+        visible: true,
+        locked: false,
+        opacity: 1,
+        motionClips: [],
+        keyframes: [
+          { id: "k0", time: 0, value: pose(0) },
+          { id: "k6", time: 6, value: pose(6) },
+        ],
+      },
+    ],
+  };
+}
+
+test("a Storyboard preview shows the camera of the block that owns the playhead", () => {
+  const stage = previewStage();
+  assert.equal(stagePreviewCameraId(stage, STORYBOARD, 0), WIDE);
+  assert.equal(stagePreviewCameraId(stage, STORYBOARD, 1.5), WIDE);
+  assert.equal(
+    stagePreviewCameraId(stage, STORYBOARD, 2),
+    TIGHT,
+    "a shared boundary belongs to the block on its right",
+  );
+  assert.equal(stagePreviewCameraId(stage, STORYBOARD, 3.5), TIGHT);
+});
+
+test("after the Storyboard end a Storyboard preview stays on the last block's camera", () => {
+  const stage = previewStage();
+  assert.equal(stagePreviewCameraId(stage, STORYBOARD, 4), TIGHT, "the exact endpoint");
+  assert.equal(stagePreviewCameraId(stage, STORYBOARD, 5.5), TIGHT, "beyond the endpoint");
+  assert.equal(stagePreviewCameraId(stage, STORYBOARD, 6), TIGHT, "at the main duration");
+});
+
+test("a preview pinned to a camera shows that camera at every time", () => {
+  const stage = previewStage();
+  const pinned = { kind: "camera", cameraId: WIDE } as const;
+  for (const at of [0, 1.5, 2, 3.5, 4, 5.5, 6])
+    assert.equal(stagePreviewCameraId(stage, pinned, at), WIDE, `at ${at}`);
+  // A camera that no longer exists names none.
+  assert.equal(
+    stagePreviewCameraId(stage, { kind: "camera", cameraId: "removed" }, 1),
+    null,
+  );
+  // Nor does a block whose camera is gone.
+  assert.equal(
+    stagePreviewCameraId(previewStage([block("a", 0, 2, "removed")]), STORYBOARD, 1),
+    null,
+  );
+});
+
+test("a preview source that names nothing resolves to the first existing camera", () => {
+  // A Storyboard with no blocks has no camera to show.
+  assert.deepEqual(resolveStagePreviewSource(previewStage([]), STORYBOARD), {
+    kind: "camera",
+    cameraId: WIDE,
+  });
+  // Nor does a camera that no longer exists.
+  assert.deepEqual(
+    resolveStagePreviewSource(previewStage(), { kind: "camera", cameraId: "removed" }),
+    { kind: "camera", cameraId: WIDE },
+  );
+  // A source that names a camera is kept exactly as it was chosen.
+  assert.equal(resolveStagePreviewSource(previewStage(), STORYBOARD), STORYBOARD);
+  assert.equal(
+    resolveStagePreviewSource(previewStage(), { kind: "camera", cameraId: TIGHT })?.kind,
+    "camera",
+  );
+});
+
+test("the fallback is not sticky: a choice applies again by itself once it names something", () => {
+  const choice = { kind: "camera", cameraId: TIGHT } as const;
+  const wideOnly = { ...previewStage([]), cameras: previewStage().cameras.slice(0, 1) };
+  // The chosen camera is gone, so the preview resolves to the first camera.
+  assert.deepEqual(resolveStagePreviewSource(wideOnly, choice), {
+    kind: "camera",
+    cameraId: WIDE,
+  });
+  // An undo brings the camera back, and with it the choice: the same source, not a copy.
+  assert.equal(resolveStagePreviewSource(previewStage([]), choice), choice);
+  // The same when the Storyboard loses and regains its last block.
+  assert.deepEqual(resolveStagePreviewSource(previewStage([]), STORYBOARD), {
+    kind: "camera",
+    cameraId: WIDE,
+  });
+  assert.equal(resolveStagePreviewSource(previewStage(), STORYBOARD), STORYBOARD);
+  // A stage without a camera has nothing to resolve to, so nothing is invented.
+  const noCameras = { ...previewStage([]), cameras: [] };
+  assert.equal(resolveStagePreviewSource(noCameras, choice), choice);
+  assert.equal(resolveStagePreviewSource(noCameras, STORYBOARD), STORYBOARD);
+});
+
+test("a Storyboard preview samples the camera of the block under the playhead", () => {
+  const stage = previewStage();
+  const at = (time: number) => sampleStagePreview(stage, STORYBOARD, time);
+  assert.equal(at(1.5).cameraId, WIDE);
+  assert.equal(at(3).cameraId, TIGHT);
+  // With the pose that camera has at the playhead.
+  assert.deepEqual(at(1.5).camera, sampleStageCamera(stage, WIDE, 1.5));
+  assert.deepEqual(at(3).camera, sampleStageCamera(stage, TIGHT, 3));
+  assert.equal(at(1.5).camera.fov, 70);
+  assert.equal(at(3).camera.fov, 20);
+});
+
+test("after the Storyboard end the preview holds the last camera, and both keep following the playhead", () => {
+  // The last block's camera widens across the whole main timeline, long past the
+  // Storyboard end at four seconds, and the walker keeps walking.
+  const tightening = editStageCameraAt(previewStage(), TIGHT, 0, { fov: 20 });
+  const stage = withWalker(editStageCameraAt(tightening, TIGHT, 6, { fov: 50 }));
+  for (const at of [4, 5.5, 6]) {
+    const sample = sampleStagePreview(stage, STORYBOARD, at);
+    assert.equal(sample.cameraId, TIGHT, `the camera stays on the last block at ${at}`);
+    assert.deepEqual(
+      sample.camera,
+      sampleStageCamera(stage, TIGHT, at),
+      `the camera is sampled at ${at}`,
+    );
+    assert.equal(sample.objects[0]!.position.x, at, `the scene is sampled at ${at}`);
+  }
+  // Holding means no further cut: it does not freeze the pose the Storyboard ended with.
+  assert.notDeepEqual(
+    sampleStagePreview(stage, STORYBOARD, 5.5).camera,
+    sampleStagePreview(stage, STORYBOARD, 4).camera,
+  );
+});
+
+test("a preview pinned to a camera ignores the Storyboard and shows the scene at the playhead", () => {
+  const stage = withWalker(previewStage());
+  const pinned = { kind: "camera", cameraId: WIDE } as const;
+  // Under both blocks, at the Storyboard end and past it.
+  for (const at of [1.5, 3, 4, 5.5]) {
+    const sample = sampleStagePreview(stage, pinned, at);
+    assert.equal(sample.cameraId, WIDE, `the camera at ${at}`);
+    assert.deepEqual(sample.camera, sampleStageCamera(stage, WIDE, at));
+    assert.equal(sample.objects[0]!.position.x, at, `the scene at ${at}`);
+  }
+});
+
+test("the preview scene is the scene the stored sampler draws at the same time", () => {
+  const stage = withWalker(previewStage());
+  for (const source of [STORYBOARD, { kind: "camera", cameraId: WIDE } as const])
+    for (const at of [0, 1.5, 3, 5.5, 6])
+      assert.deepEqual(
+        sampleStagePreview(stage, source, at).objects,
+        sampleStage(stage, at).objects,
+        `${source.kind} at ${at}`,
+      );
+});
+
+test("a preview source that names nothing shows the first existing camera", () => {
+  assert.equal(
+    sampleStagePreview(previewStage([]), STORYBOARD, 1).cameraId,
+    WIDE,
+    "a Storyboard with no blocks",
+  );
+  assert.equal(
+    sampleStagePreview(previewStage(), { kind: "camera", cameraId: "removed" }, 3).cameraId,
+    WIDE,
+    "a camera that no longer exists",
+  );
+});
+
+test("the preview never reads the source the stage stores", () => {
+  const stage = withWalker(previewStage());
+  const blind = {
+    ...stage,
+    get cameraSource(): never {
+      throw new Error("read the stored cameraSource");
+    },
+    get activeCameraId(): never {
+      throw new Error("read the stored activeCameraId");
+    },
+  };
+  for (const source of [
+    STORYBOARD,
+    { kind: "camera", cameraId: WIDE } as const,
+    { kind: "camera", cameraId: "removed" } as const,
+  ])
+    for (const at of [0, 1.5, 2, 3, 4, 5.5, 6])
+      assert.doesNotThrow(() => sampleStagePreview(blind, source, at));
+  // The stored sampler does read them, which shows the trap is live.
+  assert.throws(() => sampleStage(blind, 1.5), /stored cameraSource/);
+});
+
+test("the preview a stage opens with is read from what the document stores", () => {
+  // A stored camera source opens on the stored active camera.
+  assert.deepEqual(storedStagePreviewSource(previewStage()), {
+    kind: "camera",
+    cameraId: TIGHT,
+  });
+  assert.deepEqual(
+    storedStagePreviewSource({ ...previewStage(), activeCameraId: WIDE }),
+    { kind: "camera", cameraId: WIDE },
+  );
+  // A stored Storyboard source opens on the Storyboard.
+  assert.deepEqual(
+    storedStagePreviewSource({ ...previewStage(), cameraSource: "storyboard" }),
+    STORYBOARD,
+  );
+  // Reading it leaves the document as it is.
+  const stage = previewStage();
+  storedStagePreviewSource(stage);
+  assert.equal(stage.cameraSource, "camera");
+  assert.equal(stage.activeCameraId, TIGHT);
 });
