@@ -613,13 +613,13 @@ export const editors = {
   "editors.stage.ui.deleteCamera": "Delete current camera",
   "editors.stage.ui.outputAspect": "Output aspect",
   "editors.stage.ui.outputAspectAria": "Director output aspect",
-  "editors.stage.ui.source": "Preview and export source",
-  "editors.stage.ui.sourceAria": "Director shot source",
-  "editors.stage.ui.currentCamera": "Current camera, full duration",
-  "editors.stage.ui.storyboardCut": "Storyboard cuts",
-  // The Storyboard track: its `+`, the camera chooser above it, and the blocks.
+  "editors.stage.ui.source": "Preview source",
+  "editors.stage.ui.sourceAria": "Director preview source",
+  "editors.stage.ui.storyboardCut": "Storyboard",
+  // The Storyboard track: its `+`, the camera chooser above it, the blocks and the preview.
   "editors.stage.ui.storyboardAdd": "Add camera to Storyboard",
   "editors.stage.ui.storyboardAdding": "Adding a Storyboard block…",
+  "editors.stage.ui.storyboardEmpty": "Add a Storyboard block first.",
   "editors.stage.ui.storyboardChooser": "Choose a camera for the Storyboard",
   "editors.stage.ui.storyboardSearch": "Search cameras",
   "editors.stage.ui.storyboardSearchEmpty": "No camera matches this search.",

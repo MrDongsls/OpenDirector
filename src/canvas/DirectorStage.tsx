@@ -43,13 +43,16 @@ import {
   editStageObjectAt,
   editStageObjectPlacement,
   editStageCameraAt,
-  captureStageFrame,
+  captureStagePreviewFrame,
   stageOutputSize,
   stageExportPlan,
   unregisteredStageAssets,
   sameLocalStage,
   defaultStageCamera,
   storedStagePreviewSource,
+  resolveStagePreviewSource,
+  sampleStagePreview,
+  stagePreviewCameraId,
   STAGE_RATIOS,
   STAGE_ASSET_MAX_BYTES,
 } from "./stageDocument";
@@ -64,6 +67,7 @@ import type {
   StageAssetRole,
   StageTransition,
   StageShot,
+  StagePreviewSource,
   Vector3Value,
 } from "./stageDocument";
 import {
@@ -138,6 +142,7 @@ import {
   stageStoryboardIssueMessageKey,
 } from "./stageStoryboard.ts";
 import { StageStoryboardChooser } from "./StageStoryboardChooser.tsx";
+import { StagePreviewSourceSelect } from "./StagePreviewSourceSelect.tsx";
 
 export interface DirectorStageProps {
   node: CanvasNode;
@@ -172,6 +177,9 @@ const STAGE_TIMELINE_RULER_HEIGHT = 27;
 const STAGE_TIMELINE_GROUP_ROW_HEIGHT = 24;
 const STAGE_TIMELINE_TRACK_ROW_HEIGHT = 22;
 const STAGE_TIMELINE_SURFACE_PADDING = 0;
+/** What the split view's Storyboard tab samples: the Storyboard, whatever the preview
+ * source is. */
+const STORYBOARD_PREVIEW: StagePreviewSource = { kind: "storyboard" };
 const DEFAULT_BEZIER_CONTROL_POINTS: [number, number, number, number] = [
   0.333, 0.333, 0.667, 0.667,
 ];
@@ -1743,7 +1751,33 @@ export function DirectorStage({
   stageRef.current = stage;
   timeRef.current = time;
   playingRef.current = playing;
-  const sampled = sampleStage(stage, time);
+  /**
+   * What the camera surfaces show, as chosen and as it resolves for the stage as it is
+   * now. Only the resolved source is shown and sampled, in the same render. The choice
+   * itself is kept as it is, so it applies again by itself once it names something
+   * again, for example after an undo; nothing here corrects it.
+   */
+  const previewSource = viewState.previewSource;
+  const previewSourceRef = useRef(previewSource);
+  previewSourceRef.current = previewSource;
+  const resolvedPreviewSource = useMemo(
+    () => resolveStagePreviewSource(stage, previewSource),
+    [stage, previewSource],
+  );
+  /** The preview as it is now, for the code that runs between renders: the viewport
+   * loop, the transport and the flows that await. */
+  const previewSampleNow = (): StageSample =>
+    sampleStagePreview(stageRef.current, previewSourceRef.current, timeRef.current);
+  const previewCameraIdNow = () =>
+    stagePreviewCameraId(
+      stageRef.current,
+      resolveStagePreviewSource(stageRef.current, previewSourceRef.current),
+      timeRef.current,
+    );
+  const sampled = useMemo(
+    () => sampleStagePreview(stage, previewSource, time),
+    [stage, previewSource, time],
+  );
   const timeline = useMemo(() => projectStageTimeline(stage), [stage]);
   const timelineGroups = useMemo(() => groupStageTimelineTracks(timeline), [timeline]);
   /** What the draft's Storyboard stores and whether another block can follow. The
@@ -1756,6 +1790,19 @@ export function DirectorStage({
       : commit.saving
         ? t("canvas.workspace.error.editorSaving")
         : undefined;
+  /** The one preview-source selector. The inspector shows it in two places; both are
+   * this element, so there is one option list and one choice to make. It shows the
+   * resolved source, so a disabled option is never the selected one. */
+  const previewSourceSelect = (
+    <StagePreviewSourceSelect
+      value={resolvedPreviewSource}
+      cameras={stage.cameras}
+      storyboardReason={
+        storyboard.blocks.length ? null : t("editors.stage.ui.storyboardEmpty")
+      }
+      onSelect={(source) => setView({ type: "setPreviewSource", source })}
+    />
+  );
   // The chooser belongs to the `+`; it cannot stay open without the track that holds it.
   const storyboardTrackShown =
     previewMode === "dynamic" && (expandedTimelineGroups.shots ?? true);
@@ -2209,12 +2256,18 @@ export function DirectorStage({
           name: t("editors.stage.ui.cameraName", {
             number: current.cameras.length + 1,
           }),
-          pose: sampleStage(current, timeRef.current).camera,
+          // The new camera starts from the pose the preview is showing.
+          pose: sampleStagePreview(current, previewSourceRef.current, timeRef.current)
+            .camera,
           keyframes: [],
         },
       ],
     }));
     setSelectedCamera(id);
+    // The preview follows the camera that was added. It did so before through the
+    // stored active camera this edit still writes; the preview source is now view state,
+    // so it is told here, and nothing is written beyond the camera and its keys.
+    setView({ type: "setPreviewSource", source: { kind: "camera", cameraId: id } });
   };
   const removeCamera = () => {
     // The inspector presents the selected camera, so the delete action must
@@ -2463,7 +2516,7 @@ export function DirectorStage({
     };
     runtime.current = current;
     applyStageEnvironment(scene, stageEnvironmentRef.current, undefined, renderer);
-    setCamera(current, sampleStage(stageRef.current, timeRef.current).camera);
+    setCamera(current, previewSampleNow().camera);
     let viewportSize: { width: number; height: number } | null = null;
     const resize = () => {
       // Use the rendered CSS box as the source of truth. clientHeight can
@@ -2581,7 +2634,8 @@ export function DirectorStage({
     const orbitStart = () => {
       setPlaying(false);
       playingRef.current = false;
-      gestureCameraId = sampleStage(stageRef.current, timeRef.current).cameraId;
+      // The pose an orbit leaves behind is committed to the camera the preview shows.
+      gestureCameraId = previewCameraIdNow();
     };
     const orbitEnd = () => {
       if (!gestureCameraId) return;
@@ -2742,15 +2796,19 @@ export function DirectorStage({
     };
     renderer.domElement.addEventListener("webglcontextlost", contextLost);
     let frame = 0;
-    const poseCameraFor = (cameraId?: string, aspect?: number) => {
+    /** Pose the picture-in-picture camera for a preview source at the playhead: the
+     * camera a split tab names, or the one a Storyboard or a pinned camera shows. */
+    const poseCameraFor = (source: StagePreviewSource, aspect?: number) => {
       const size = stageOutputSize(stageRef.current.aspectRatio);
-      const liveCameraId =
-        cameraId && stageRef.current.cameras.some((c) => c.id === cameraId)
-          ? cameraId
-          : undefined;
+      const stage = stageRef.current;
+      const liveCameraId = stagePreviewCameraId(
+        stage,
+        resolveStagePreviewSource(stage, source),
+        timeRef.current,
+      );
       const pose = liveCameraId
-        ? sampleStageCamera(stageRef.current, liveCameraId, timeRef.current, t)
-        : sampleStage(stageRef.current, timeRef.current).camera;
+        ? sampleStageCamera(stage, liveCameraId, timeRef.current, t)
+        : defaultStageCamera();
       pipCamera.aspect = aspect ?? size.width / size.height;
       pipCamera.fov = liveFovRef.current ?? pose.fov;
       pipCamera.position.set(pose.position.x, pose.position.y, pose.position.z);
@@ -2847,9 +2905,9 @@ export function DirectorStage({
       const logicalHeight = renderSize.y;
       renderer.setViewport(0, 0, logicalWidth, logicalHeight);
       if (splitRef.current.open) {
-        // Split view: the working orbit keeps the left share, the chosen
-        // rig (storyboard falls back to the active sample) fills the
-        // right pane at the pane's own aspect.
+        // Split view: the working orbit keeps the left share. The chosen tab fills
+        // the right pane at the pane's own aspect: one camera, or the Storyboard
+        // sampled the way a Storyboard preview is.
         const { ratio, cameraId } = splitRef.current;
         const width = logicalWidth;
         const height = logicalHeight;
@@ -2864,20 +2922,23 @@ export function DirectorStage({
         renderer.setViewport(splitWidth, 0, width - splitWidth, height);
         renderer.setScissor(splitWidth, 0, width - splitWidth, height);
         setStageGroundReveal(ground, false);
-        // The right pane always shows the chosen rig (or the storyboard
-        // sample); duplicating the orbit camera there would waste the pane.
-        const splitCamera = poseCameraFor(cameraId ?? undefined, paneAspect);
+        // The right pane always shows the chosen tab; duplicating the working
+        // camera there would waste the pane.
+        const splitCamera = poseCameraFor(
+          cameraId === null ? STORYBOARD_PREVIEW : { kind: "camera", cameraId },
+          paneAspect,
+        );
         updateStageInfiniteGrid(grid, splitCamera);
         renderer.render(scene, splitCamera);
         renderer.setScissorTest(false);
         frame = requestAnimationFrame(render);
         return;
       }
-      // Viewfinder renders the stage camera as the main view; the preview
+      // Viewfinder renders the camera the preview shows as the main view; the preview
       // pass keeps the orbit view so the working frame is never lost.
       if (viewfinderRef.current) {
         setStageGroundReveal(ground, false);
-        const stageCamera = poseCameraFor();
+        const stageCamera = poseCameraFor(previewSourceRef.current);
         updateStageInfiniteGrid(grid, stageCamera);
         renderer.render(scene, stageCamera);
       } else {
@@ -2887,7 +2948,7 @@ export function DirectorStage({
       }
       if (cameraPreviewRef.current && !viewfinderRef.current) {
         setStageGroundReveal(ground, false);
-        const previewCamera = poseCameraFor();
+        const previewCamera = poseCameraFor(previewSourceRef.current);
         const cssWidth = logicalWidth;
         const pixelRatio = renderer.getPixelRatio();
         const inspectorWidth = cssWidth >= 1100 ? 300 : 260;
@@ -3119,7 +3180,7 @@ export function DirectorStage({
             setAssetNotice(
               t("editors.stage.ui.thumbnailFailed", { name: item.name }),
             );
-          displayPose(current, sampleStage(stageRef.current, timeRef.current));
+          displayPose(current, previewSampleNow());
         } catch {
           if (!cancelled && active.current)
             setError(
@@ -3249,9 +3310,11 @@ export function DirectorStage({
     if (!runtime.current) return;
     // The preview renderer stays in the visible fullscreen viewport. Output
     // dimensions belong to captureStageFrame/export, not to stage edits;
-    // changing the document or playhead must not stretch the pointer surface.
-    displayPose(runtime.current, sampleStage(stage, time));
-  }, [stage, time, ready]);
+    // changing the document or playhead must not stretch the pointer surface. The
+    // sample changes with the document, the playhead and the preview source alike, so
+    // choosing another source re-poses the view in the same render that shows it.
+    displayPose(runtime.current, sampled);
+  }, [sampled, ready]);
   useEffect(() => {
     if (!playing || previewMode !== "dynamic") return;
     const initial = timeRef.current,
@@ -3467,11 +3530,19 @@ export function DirectorStage({
       };
     return { x: 0, y: 1, z: 0 };
   };
+  /** The camera a pose committed from the viewport or the transport lands on: the one
+   * the preview shows. Only a stage without any camera falls back to the stored one. */
+  const poseCommitCameraId = (doc: LocalStageDocument) =>
+    stagePreviewCameraId(
+      doc,
+      resolveStagePreviewSource(doc, previewSourceRef.current),
+      timeRef.current,
+    ) ?? doc.activeCameraId;
   const applyCameraPreset = (preset: CameraPresetId) => {
     const center = presetCenter();
     const spec = CAMERA_PRESETS[preset];
     gestureEdit.current((doc) =>
-      editStageCameraAt(doc, doc.activeCameraId, timeRef.current, {
+      editStageCameraAt(doc, poseCommitCameraId(doc), timeRef.current, {
         position: {
           x: center.x + spec.offset.x,
           y: center.y + spec.offset.y,
@@ -3488,10 +3559,8 @@ export function DirectorStage({
     liveFov.current = null;
     if (fov === null) return;
     gestureEdit.current((doc) =>
-      editStageCameraAt(doc, doc.activeCameraId, timeRef.current, {
-        ...sampleStage(doc, timeRef.current).camera,
-        fov,
-      }),
+      // Only the field of view is passed: the camera keeps the rest of its own pose.
+      editStageCameraAt(doc, poseCommitCameraId(doc), timeRef.current, { fov }),
     );
   };
   const duplicateObject = () => {
@@ -3527,8 +3596,11 @@ export function DirectorStage({
     }));
     setSelected(null);
   };
+  /** Key the objects and the camera the preview shows where they are at the playhead. */
   const captureKeyframe = () =>
-    edit((current) => captureStageFrame(current, timeRef.current));
+    edit((current) =>
+      captureStagePreviewFrame(current, previewSourceRef.current, timeRef.current),
+    );
   /** Capture an encoder-sized frame from the current stage sampler. */
   const captureOutputStill = () => {
     const current = runtime.current;
@@ -3575,7 +3647,8 @@ export function DirectorStage({
       )
         current.scene.background = previousBackground;
       current.grid.visible = false;
-      displayPose(current, sampleStage(stageRef.current, timeRef.current));
+      // The still is taken through the preview, as the viewport shows it.
+      displayPose(current, previewSampleNow());
       current.renderer.render(current.scene, current.camera);
       return dom.toDataURL("image/png");
     } finally {
@@ -3728,13 +3801,17 @@ export function DirectorStage({
   const previewStill =
     stills.find((item) => item.id === previewStillId) ?? null;
   const openExport = () => {
-    // Storyboard is the default exactly when an edit list exists; otherwise
-    // the active rig leads the per-camera options.
+    // The dialog keeps its own rule: the Storyboard exactly when an edit list exists.
+    // Without one it opens on the camera being previewed, as it did when choosing a
+    // camera to edit still wrote the stored active camera.
+    const resolved = resolvedPreviewSource;
     setView({
       type: "openExport",
       source: stageRef.current.shots.length
         ? "storyboard"
-        : stageRef.current.activeCameraId,
+        : resolved.kind === "camera"
+          ? resolved.cameraId
+          : stageRef.current.activeCameraId,
       clarity: exportClarity,
       // Seed the dialog from the persisted document once. Submit reads the
       // dialog state so a user's later FPS choice remains authoritative.
@@ -3778,6 +3855,12 @@ export function DirectorStage({
         edit(() => next);
         setTime(0);
         setSelected(next.objects[0]?.id ?? null);
+        // The imported document replaces the one being edited, so the preview opens on
+        // what that document stores as its source, as it does when the editor opens.
+        setView({
+          type: "setPreviewSource",
+          source: storedStagePreviewSource(next),
+        });
       }
     } catch (reason) {
       if (active.current)
@@ -4556,9 +4639,9 @@ export function DirectorStage({
               min={20}
               max={110}
               step={1}
-              defaultValue={
-                sampleStage(stageRef.current, timeRef.current).camera.fov
-              }
+              // Opens on the field of view of the camera the preview shows; a change
+              // is committed to that same camera.
+              defaultValue={sampled.camera.fov}
               onInput={(event) => {
                 liveFov.current = Number(
                   (event.target as HTMLInputElement).value,
@@ -5543,24 +5626,7 @@ export function DirectorStage({
               </label>
               <label className="cw-domain-field">
                 {t("editors.stage.ui.source")}
-                <select
-                  aria-label={t("editors.stage.ui.sourceAria")}
-                  value={stage.cameraSource}
-                  onChange={(event) =>
-                    edit((current) => ({
-                      ...current,
-                      cameraSource: event.target
-                        .value as LocalStageDocument["cameraSource"],
-                    }))
-                  }
-                >
-                  <option value="camera">
-                    {t("editors.stage.ui.currentCamera")}
-                  </option>
-                  <option value="storyboard">
-                    {t("editors.stage.ui.storyboardCut")}
-                  </option>
-                </select>
+                {previewSourceSelect}
               </label>
               </InspectorSection>
               </section>
@@ -5576,15 +5642,9 @@ export function DirectorStage({
                 <select
                   aria-label={t("editors.stage.ui.editCamera")}
                   value={selectedCamera.id}
-                  onChange={(event) => {
-                    const cameraId = event.target.value;
-                    setSelectedCamera(cameraId);
-                    edit((current) => ({
-                      ...current,
-                      activeCameraId: cameraId,
-                      cameraSource: "camera",
-                    }));
-                  }}
+                  // Which camera the inspector edits is a selection and nothing else: it
+                  // writes no document, and it does not choose what the preview shows.
+                  onChange={(event) => setSelectedCamera(event.target.value)}
                 >
                   {stage.cameras.map((camera) => (
                     <option value={camera.id} key={camera.id}>
@@ -5617,7 +5677,9 @@ export function DirectorStage({
                 <button
                   disabled={
                     stage.cameras.length === 1 ||
-                    stage.cameraSource === "storyboard"
+                    // A camera a block needs cannot be deleted while the Storyboard is
+                    // what the preview shows; the cascade is a later ticket.
+                    resolvedPreviewSource.kind === "storyboard"
                   }
                   onClick={removeCamera}
                 >
@@ -5645,24 +5707,7 @@ export function DirectorStage({
                 </select>
               </InspectorPropertyRow>
               <InspectorPropertyRow label={t("editors.stage.ui.source")}>
-                <select
-                  aria-label={t("editors.stage.ui.sourceAria")}
-                  value={stage.cameraSource}
-                  onChange={(event) =>
-                    edit((current) => ({
-                      ...current,
-                      cameraSource: event.target
-                        .value as LocalStageDocument["cameraSource"],
-                    }))
-                  }
-                >
-                  <option value="camera">
-                    {t("editors.stage.ui.currentCamera")}
-                  </option>
-                  <option value="storyboard">
-                    {t("editors.stage.ui.storyboardCut")}
-                  </option>
-                </select>
+                {previewSourceSelect}
               </InspectorPropertyRow>
               </InspectorPropertyList>
               <VectorFields

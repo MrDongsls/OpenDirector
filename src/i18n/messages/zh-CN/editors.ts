@@ -560,13 +560,13 @@ export const editors = {
   "editors.stage.ui.deleteCamera": "删除当前机位",
   "editors.stage.ui.outputAspect": "输出画幅",
   "editors.stage.ui.outputAspectAria": "导演输出画幅",
-  "editors.stage.ui.source": "预览与导出来源",
-  "editors.stage.ui.sourceAria": "导演镜头来源",
-  "editors.stage.ui.currentCamera": "当前机位全程",
-  "editors.stage.ui.storyboardCut": "分镜硬切",
-  // The Storyboard track: its `+`, the camera chooser above it, and the blocks.
+  "editors.stage.ui.source": "预览来源",
+  "editors.stage.ui.sourceAria": "导演预览来源",
+  "editors.stage.ui.storyboardCut": "分镜",
+  // The Storyboard track: its `+`, the camera chooser above it, the blocks and the preview.
   "editors.stage.ui.storyboardAdd": "向分镜添加机位",
   "editors.stage.ui.storyboardAdding": "正在添加分镜块…",
+  "editors.stage.ui.storyboardEmpty": "请先添加分镜块。",
   "editors.stage.ui.storyboardChooser": "选择要添加到分镜的机位",
   "editors.stage.ui.storyboardSearch": "搜索机位",
   "editors.stage.ui.storyboardSearchEmpty": "没有匹配的机位。",
