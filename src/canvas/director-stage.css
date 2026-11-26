@@ -3302,6 +3302,20 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* A block gives up its name before its picture, by the width of the block itself, and
+ * keeps its box to the last: a narrow block stays one whole target and names its
+ * camera in `title`. The widths are those of the block's content box. The rules
+ * follow the name's own, which they otherwise tie with and lose to. */
+@container (max-width: 119px) {
+  .cw-stage-storyboard-block-name {
+    display: none;
+  }
+}
+@container (max-width: 65px) {
+  .cw-stage-storyboard-block-thumbnail {
+    display: none;
+  }
+}
 .cw-stage-storyboard-chooser {
   position: fixed;
   z-index: 80;

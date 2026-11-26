@@ -154,6 +154,9 @@ export function StageStoryboardTrack({
             data-block-id={block.id}
             data-thumbnail-state={cache.state(block.id)}
             key={block.id}
+            // A narrow block hides its name, and only the stylesheet knows when: so
+            // every block names its camera here, in full.
+            title={name}
             type="button"
             style={
               {

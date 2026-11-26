@@ -2459,6 +2459,182 @@ try {
     "a selected object leaves no mark on the pictures",
   );
 
+  // ─── Narrow blocks ───
+  // 10. A fourth Director Stage, stored through the HTTP command endpoint. Its main
+  //     timeline is twelve seconds, so a block of less than a second is a few dozen
+  //     pixels wide: one block of ordinary width, one narrow, one very narrow. Both
+  //     narrow blocks show a camera whose name neither could hold.
+  await page.getByRole("button", { name: L.closeEditor, exact: true }).click();
+  await apply.waitFor({ state: "detached" });
+  const NARROW = "cam-long-name";
+  const LONG_NAME = "A camera whose name no narrow block could show";
+  const narrowDocumentId = crypto.randomUUID();
+  const narrowItemId = crypto.randomUUID();
+  const markerStage = await previewDocument();
+  const narrowShots = [
+    { id: "wide", cameraId: ON_MARKER, start: 0, duration: 4 },
+    { id: "narrow", cameraId: NARROW, start: 4, duration: 0.7 },
+    { id: "short", cameraId: NARROW, start: 4.7, duration: 0.3 },
+  ];
+  const createdNarrow = await send("editor.create", {
+    document: {
+      ...payloadOf(markerStage),
+      id: narrowDocumentId,
+      revision: 1,
+      inputConnections: [],
+      data: {
+        ...markerStage.data,
+        duration: 12,
+        shots: narrowShots,
+        cameras: [
+          ...markerStage.data.cameras,
+          { ...markerStage.data.cameras[0], id: NARROW, name: LONG_NAME },
+        ],
+      },
+    },
+  });
+  assert.equal(createdNarrow.status, "applied", JSON.stringify(createdNarrow));
+  const shownNarrow = await send("canvas.show", {
+    item: {
+      id: narrowItemId,
+      projectId,
+      kind: "external",
+      title: "Narrow stage",
+      position: { x: 2040, y: 262 },
+      width: 340,
+      height: 180,
+      zIndex: 0,
+      locked: false,
+      parentId: null,
+      binding: {
+        role: "editor",
+        objectRef: {
+          objectType: "editor_document",
+          id: narrowDocumentId,
+          kind: "director",
+        },
+      },
+    },
+  });
+  assert.equal(shownNarrow.status, "applied", JSON.stringify(shownNarrow));
+  const narrowNode = page.locator(
+    `.react-flow__node[data-id="${narrowItemId}"]`,
+  );
+  // The canvas is notified of a change made while no editor is open and reads the
+  // project by itself; nothing has to be reloaded.
+  await narrowNode.waitFor();
+  await narrowNode.click();
+  await page.getByRole("button", { name: L.openStage, exact: true }).click();
+  await apply.waitFor();
+  await dynamicPreview.click();
+  await timeline.waitFor();
+  await blocks.nth(2).waitFor();
+  await picturesSettled();
+  await pointerAway();
+  assert.deepEqual(
+    (await blockStates()).map((block) => block.label),
+    [
+      text(L.storyboardBlock, { name: L.onMarker, start: "0.00", end: "4.00" }),
+      text(L.storyboardBlock, { name: LONG_NAME, start: "4.00", end: "4.70" }),
+      text(L.storyboardBlock, { name: LONG_NAME, start: "4.70", end: "5.00" }),
+    ],
+    "every block still names its camera and its times in full",
+  );
+
+  // Real widths, and what each block gives up at its own width: the name first,
+  // then the picture. The block itself stays whole at every width.
+  const narrowBoxes = await Promise.all(
+    [0, 1, 2].map((index) => rect(blocks.nth(index))),
+  );
+  const widths = narrowBoxes.map((box) => box.width);
+  assert.ok(widths[0] >= 140, `an ordinary block is ${widths[0]}px wide`);
+  assert.ok(
+    widths[1] >= 70 && widths[1] <= 128,
+    `a narrow block is ${widths[1]}px wide`,
+  );
+  assert.ok(widths[2] < 64, `a very narrow block is ${widths[2]}px wide`);
+  /** Whether a block's child is laid out, and how big its box is. */
+  const childBox = (locator) =>
+    locator.evaluate((element) => {
+      const { width, height } = element.getBoundingClientRect();
+      return {
+        shown: getComputedStyle(element).display !== "none" && width > 0,
+        width,
+        height,
+      };
+    });
+  // A block's first child is its picture and its last is its name.
+  const pictureBox = (index) =>
+    childBox(blocks.nth(index).locator(":scope > :first-child"));
+  const nameBox = (index) =>
+    childBox(blocks.nth(index).locator(":scope > :last-child"));
+  assert.ok(
+    (await pictureBox(0)).shown && (await nameBox(0)).shown,
+    "an ordinary block shows its picture and its name",
+  );
+  const narrowPicture = await pictureBox(1);
+  assert.equal(
+    (await nameBox(1)).shown,
+    false,
+    "a narrow block hides its name",
+  );
+  assert.ok(
+    narrowPicture.shown && narrowPicture.height >= 24,
+    `a narrow block keeps its picture, ${narrowPicture.height}px high`,
+  );
+  assert.ok(
+    narrowPicture.width <= widths[1],
+    "and the picture lies inside the narrow block",
+  );
+  assert.ok(
+    (await markerShares(blocks.nth(1).locator("img"))).green > 0.05,
+    "and it is a picture of the camera's view",
+  );
+  assert.equal(
+    (await pictureBox(2)).shown,
+    false,
+    "a very narrow block hides its picture too",
+  );
+  assert.equal(
+    (await nameBox(2)).shown,
+    false,
+    "and its name",
+  );
+  assert.deepEqual(
+    await Promise.all(
+      [0, 1, 2].map((index) => blocks.nth(index).getAttribute("title")),
+    ),
+    [L.onMarker, LONG_NAME, LONG_NAME],
+    "a block names its camera in full in `title`, whatever it can show",
+  );
+
+  // Whatever a block hides, it stays one whole target. A click anywhere in a narrow
+  // block, at its middle or two pixels inside either edge, selects it and its camera
+  // and moves no playhead.
+  const narrowLaneHeight = Math.floor(
+    narrowBoxes[2].y + narrowBoxes[2].height / 2,
+  );
+  for (const [index, fromLeft] of [
+    [1, widths[1] / 2],
+    [2, widths[2] / 2],
+    [2, 2],
+    [2, widths[2] - 2],
+  ]) {
+    await page.mouse.click(narrowBoxes[index].x + fromLeft, narrowLaneHeight);
+    assert.deepEqual(
+      (await blockStates()).map((block) => block.selected),
+      index === 1 ? ["false", "true", "false"] : ["false", "false", "true"],
+      `a click on block ${index + 1} selects it`,
+    );
+    assert.equal(await editCamera.inputValue(), NARROW, "and its camera");
+    assert.equal(
+      await playhead(),
+      "0",
+      `the click on block ${index + 1} moves no playhead`,
+    );
+  }
+  await pointerAway();
+
   assert.deepEqual(errors, []);
   console.log(
     JSON.stringify({
@@ -2502,6 +2678,7 @@ try {
         "a picture stays the identical image through the playhead, the selection, the preview source and a camera rename",
         "a picture is made again after its camera's pose, an edited keyframe of it, or scene content at the block's start changes; other cameras' blocks keep their image; undo restores the same image",
         "a picture made while an object is selected is the identical image: the viewport's marks are not in it",
+        "narrow blocks give up the name first and the picture after, at their measured widths; each stays one whole target and names its camera in full in `title`",
         "at a shared boundary the block on the right has the outline, at the endpoint the last block, beyond it none, and the playhead picks no block",
         "no page errors",
       ],
