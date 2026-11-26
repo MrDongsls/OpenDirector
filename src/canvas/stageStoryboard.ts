@@ -15,7 +15,12 @@ import type { Translate } from "../i18n/I18nProvider.tsx";
 import type { MessageKey } from "../i18n/types.ts";
 import type { ContractIssue } from "../contracts/generated.ts";
 import { defaultTranslate } from "./assistantTranslate.ts";
-import { parseLocalStageValue, type LocalStageDocument, type StageShot } from "./stageDocument.ts";
+import {
+  normalizeStoryboardTime,
+  parseLocalStageValue,
+  type LocalStageDocument,
+  type StageShot,
+} from "./stageDocument.ts";
 
 /**
  * Stable reasons a Storyboard is not continuous or cannot take another block. They are
@@ -69,14 +74,10 @@ const TIME_TOLERANCE = 1e-8;
 /** Mirrors the backend default. Only the precheck reads it; the server computes the block. */
 const DEFAULT_BLOCK_SECONDS = 2;
 
-/**
- * Seconds rounded to milliseconds: half toward positive infinity, which is what
- * `Math.round` does. The Python service reproduces this exact rule on the same double
- * `value * 1000`, because its own `round` would send 1000.5 down where this sends it up.
- */
-export function normalizeStoryboardTime(value: number): number {
-  return Math.round(value * 1000) / 1000;
-}
+// The one normalization rule lives with the stage document, which the preview sampling
+// reads; it is re-exported here because the Storyboard read model and its callers import
+// it from this module.
+export { normalizeStoryboardTime };
 
 export interface StageStoryboardBlock {
   readonly id: string;

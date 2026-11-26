@@ -1,17 +1,24 @@
-/** Ticket-02 Director Stage acceptance: the continuous Storyboard and the first add.
+/** Director Stage acceptance for Storyboard creation, presentation and preview.
  *
  * Runs only against an isolated creation server with real project storage and model
  * stubs (no real model is called). One project is created through the isolated API.
  * It covers the camera chooser above `+`, the add through the shared
  * `director.storyboard.append` command, block selection, the playhead, undo and redo,
- * save and reopen, and the same inputs through the HTTP command endpoint.
+ * save and reopen, and the same inputs through the HTTP command endpoint. Preview
+ * checks compare rendered frames and exercise thumbnail refresh and narrow blocks.
  * DIRECTOR_STAGE_LOCALE reruns the flow in another UI language (default en-US). */
 import assert from "node:assert/strict";
+import { mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { makePanelGlb, makePng } from "./director_stage_fixture.mjs";
 const { chromium } = await import(
   process.env.PLAYWRIGHT_MODULE ?? "playwright-core"
 );
 
 const locale = process.env.DIRECTOR_STAGE_LOCALE ?? "en-US";
+/** Where the Director Stage window is written as PNGs for a visual check, when a
+ * directory is named for it. Nothing is written without it. */
+const screenshotDir = process.env.DIRECTOR_STAGE_STORYBOARD_SCREENSHOT_DIR;
 const L = {
   "en-US": {
     saved: "Saved on this device",
@@ -46,6 +53,50 @@ const L = {
       "Storyboard blocks cannot leave gaps; start each block where the previous one ends.",
     revisionConflict:
       "This item changed since it was loaded. Reload it and try again.",
+    // The preview source.
+    previewSource: "Director preview source",
+    previewStoryboard: "Storyboard",
+    storyboardEmpty: "Add a Storyboard block first.",
+    editCamera: "Edit camera",
+    renamedAway: "Reverse",
+    onMarker: "On marker",
+    away: "Away",
+    position: "Position",
+    recordKeyframe: "Record a keyframe here",
+    pause: "Pause",
+    renderMp4: "Render preview MP4",
+    exportSourceLabel: "Camera source",
+    exportSourceStoryboard: "Storyboard",
+    exportCancel: "Cancel",
+    splitPreview: "Live preview {name}",
+    splitExit: "Exit split view",
+    viewfinder: "Viewfinder",
+    viewfinderFov: "Viewfinder FOV",
+    cameraPreview: "Camera preview",
+    presetOverhead: "Overhead wide",
+    deleteCamera: "Delete current camera",
+    cameraInUse:
+      "A shot still uses this camera. Replace or delete that shot first.",
+    playAction: "Play motion and keyframes",
+    shotMaterials: "Shot materials",
+    closeDrawer: "Collapse shot materials",
+    cameraShort: "Camera",
+    target: "Target",
+    focal: "Focal length (35mm film, 16:9 equivalent)",
+    screenshot: "Capture camera still",
+    deleteSelectedStills: "Delete selected",
+    stillEmpty: "No shot materials yet; captures land here automatically.",
+    // What a load puts into the scene.
+    objectsTab: "Objects",
+    backgroundTab: "Background",
+    onModel: "On the model",
+    backgroundAdd: "Add background",
+    backgroundAsset: "Background image",
+    backgroundImported: "Added background “{name}”",
+    backgroundUnavailable:
+      "Background image unavailable; using the background color fallback.",
+    modelLoadFailed:
+      "Could not load “{name}”. The file may be corrupt or reference external resources.",
   },
   "zh-CN": {
     saved: "已保存到本机",
@@ -78,6 +129,47 @@ const L = {
     // The backend raises this conflict with an English sentence as its Chinese copy
     // (validate_command); the journey asserts what the page shows today.
     revisionConflict: "Object changed; reread before modifying",
+    // The preview source.
+    previewSource: "导演预览来源",
+    previewStoryboard: "分镜",
+    storyboardEmpty: "请先添加分镜块。",
+    editCamera: "编辑机位",
+    renamedAway: "反打",
+    onMarker: "看向标记",
+    away: "看向别处",
+    position: "位置",
+    recordKeyframe: "在此记录关键帧",
+    pause: "暂停",
+    renderMp4: "合成预演 MP4",
+    exportSourceLabel: "机位来源",
+    exportSourceStoryboard: "分镜编排",
+    exportCancel: "取消",
+    splitPreview: "实时预览 {name}",
+    splitExit: "退出分屏",
+    viewfinder: "取景器",
+    viewfinderFov: "取景器 FOV",
+    cameraPreview: "机位预览",
+    presetOverhead: "俯拍全景",
+    deleteCamera: "删除当前机位",
+    cameraInUse: "此机位仍被分镜引用，请先更换或删除对应分镜。",
+    playAction: "播放动作与关键帧",
+    shotMaterials: "镜头素材",
+    closeDrawer: "收起镜头素材",
+    cameraShort: "机位",
+    target: "目标",
+    focal: "焦距（35mm 胶片，16:9 等效）",
+    screenshot: "捕获镜头定格",
+    deleteSelectedStills: "删除选中照片",
+    stillEmpty: "暂无镜头素材，拍摄后自动入库。",
+    // 加载给场景带来的内容。
+    objectsTab: "物体",
+    backgroundTab: "背景",
+    onModel: "看向模型",
+    backgroundAdd: "添加背景",
+    backgroundAsset: "背景图片",
+    backgroundImported: "已添加背景「{name}」",
+    backgroundUnavailable: "背景图片不可用，已回退到背景颜色。",
+    modelLoadFailed: "无法加载「{name}」。文件可能损坏，或引用了外部资源。",
   },
 }[locale];
 assert.ok(L, `Unsupported DIRECTOR_STAGE_LOCALE: ${locale}`);
@@ -158,6 +250,65 @@ await page.addInitScript((value) => {
   localStorage.setItem("opendirector.modelSetup.v1", "dismissed");
   localStorage.setItem("opendirector.locale.v1", value);
 }, locale);
+/** Work that asks for idle time can be held back, so a step can see a block wait for
+ * its thumbnail before the picture is made. A held callback runs when it is let in.
+ * With nothing held, every call reaches the browser as it was. */
+await page.addInitScript(() => {
+  const request = window.requestIdleCallback?.bind(window);
+  const cancel = window.cancelIdleCallback?.bind(window);
+  const held = [];
+  window.__storyboardHoldIdle = false;
+  window.requestIdleCallback = (callback, options) => {
+    if (!window.__storyboardHoldIdle)
+      return request
+        ? request(callback, options)
+        : window.setTimeout(callback, 0);
+    const at = held.length;
+    held.push(() =>
+      (request ?? ((task) => window.setTimeout(task, 0)))(callback, options),
+    );
+    // Negative, so a held callback is never mistaken for the browser's own.
+    return -at - 1;
+  };
+  window.cancelIdleCallback = (id) => {
+    if (id >= 0) cancel?.(id);
+    else held[-id - 1] = null;
+  };
+  window.__storyboardReleaseIdle = () => {
+    // Let in what was held, and hold nothing more: work that follows asks on its own.
+    window.__storyboardHoldIdle = false;
+    for (const run of held.splice(0)) run?.();
+  };
+});
+/** An imported model's bytes reach the open editor as a `blob:` URL, which no network
+ * hold can reach: the document's projection has already fetched them. While
+ * `__storyboardHoldModel` is set, a read of a `blob:` URL waits until
+ * `__storyboardReleaseModel()` is called; with `__storyboardFailModel` set first, the
+ * read fails instead. With nothing held, every call reaches the browser as it was. */
+await page.addInitScript(() => {
+  const read = window.fetch;
+  const held = [];
+  window.__storyboardHoldModel = false;
+  window.__storyboardFailModel = false;
+  window.__storyboardModelReads = 0;
+  window.fetch = (input, init) => {
+    const url = typeof input === "string" ? input : input.url;
+    if (!window.__storyboardHoldModel || !url.startsWith("blob:"))
+      return read(input, init);
+    window.__storyboardModelReads += 1;
+    return new Promise((resolve, reject) => {
+      held.push(() =>
+        window.__storyboardFailModel
+          ? reject(new TypeError("Failed to fetch"))
+          : resolve(read(input, init)),
+      );
+    });
+  };
+  window.__storyboardReleaseModel = () => {
+    window.__storyboardHoldModel = false;
+    for (const go of held.splice(0)) go();
+  };
+});
 page.setDefaultTimeout(20000);
 const errors = [];
 page.on("pageerror", (error) => errors.push(error.message));
@@ -279,6 +430,42 @@ try {
   });
   await dynamicPreview.click();
   const timeline = page.getByTestId("director-stage-timeline");
+  /** With DIRECTOR_STAGE_STORYBOARD_SCREENSHOT_DIR set, writes the timeline at twice
+   * its size, so a block can be looked at, as `<name>-<locale>.png`. Does nothing
+   * without it. Precedent: DIRECTOR_STAGE_SCREENSHOT in director_stage_entry.mjs. */
+  const shootTimeline = async (name) => {
+    if (!screenshotDir) return;
+    await mkdir(screenshotDir, { recursive: true });
+    const box = await timeline.boundingBox();
+    const session = await page.context().newCDPSession(page);
+    try {
+      const { data } = await session.send("Page.captureScreenshot", {
+        format: "png",
+        clip: {
+          x: box.x,
+          y: box.y - 4,
+          width: box.width,
+          height: Math.min(box.height, 150),
+          scale: 2,
+        },
+        captureBeyondViewport: true,
+      });
+      await writeFile(
+        join(screenshotDir, `${name}-${locale}.png`),
+        Buffer.from(data, "base64"),
+      );
+    } finally {
+      await session.detach();
+    }
+  };
+  /** The whole Director Stage window, as the user sees it. */
+  const shootWindow = async (name) => {
+    if (!screenshotDir) return;
+    await mkdir(screenshotDir, { recursive: true });
+    await page.screenshot({
+      path: join(screenshotDir, `${name}-${locale}.png`),
+    });
+  };
   await timeline.waitFor();
   assert.equal(await timeline.getAttribute("aria-label"), L.timeline);
 
@@ -671,6 +858,14 @@ try {
     [firstId, secondId, thirdId],
     "redo restores the same block",
   );
+  // The undone step removed the selected block, so its selection went with it. The
+  // block that redo brings back is not selected again without the user's action, and
+  // nothing else is selected in its place.
+  assert.deepEqual(
+    (await blockStates()).map((block) => block.selected),
+    ["false", "false", "false"],
+    "a block restored by redo is not selected again",
+  );
   assert.equal(
     director(await state(), itemId).document.revision,
     third.revision,
@@ -949,7 +1144,2404 @@ try {
   await page.getByRole("button", { name: L.closeEditor, exact: true }).click();
   await apply.waitFor({ state: "detached" });
 
+  // ─── The preview source ───
+  // A third Director Stage, stored through the HTTP command endpoint the way an Agent
+  // stores one. Its two cameras are told apart by what they look at: one faces a green
+  // marker; the other stands beside it and faces a magenta marker behind the first
+  // camera's back. Each camera sees one marker and none of the other.
+  const ON_MARKER = "cam-on-marker";
+  const AWAY = "storyboard";
+  const cameraOption = (id) => `camera:${id}`;
+  const previewDocumentId = crypto.randomUUID();
+  const previewItemId = crypto.randomUUID();
+  const rig = (id, name, position, target) => ({
+    id,
+    name,
+    aspectRatio: "16:9",
+    channels: source.data.cameras[0].channels,
+    keyframes: [],
+    pose: { position, target, fov: 45 },
+  });
+  const markerBox = (id, name, color, x, z) => ({
+    id,
+    kind: "box",
+    name,
+    color,
+    visible: true,
+    locked: false,
+    opacity: 1,
+    position: { x, y: 0, z },
+    rotation: { x: 0, y: 0, z: 0 },
+    scale: { x: 2, y: 2, z: 2 },
+    keyframes: [],
+    motionClips: [],
+  });
+  assert.equal(
+    (
+      await send("editor.create", {
+        document: {
+          ...payloadOf(source),
+          id: previewDocumentId,
+          revision: 1,
+          inputConnections: [],
+          data: {
+            ...source.data,
+            duration: 6,
+            cameraSource: "camera",
+            activeCameraId: ON_MARKER,
+            shots: [],
+            cameras: [
+              rig(ON_MARKER, L.onMarker, { x: 0, y: 1, z: 5 }, { x: 0, y: 1, z: 0 }),
+              rig(AWAY, L.away, { x: 4, y: 1, z: 5 }, { x: 8, y: 1, z: 5 }),
+            ],
+            objects: [
+              markerBox("green", "Green marker", "#00ff00", 0, 0),
+              {
+                ...markerBox("magenta", "Magenta marker", "#ff00ff", 8, 5),
+                keyframes: [4, 6].map((time) => ({
+                  id: `magenta-at-${time}`,
+                  time,
+                  value: {
+                    position: { x: 8, y: 0, z: 5 },
+                    rotation: { x: 0, y: 0, z: 0 },
+                    scale: { x: 2, y: time === 4 ? 2 : 1, z: 2 },
+                  },
+                })),
+              },
+            ],
+            // The first apply of a stage pins a poster still, so the document this one
+            // is built from holds one. This stage starts without any still.
+            stills: [],
+          },
+        },
+      })
+    ).status,
+    "applied",
+  );
+  assert.equal(
+    (
+      await send("canvas.show", {
+        item: {
+          id: previewItemId,
+          projectId,
+          kind: "external",
+          title: "Preview stage",
+          position: { x: 1700, y: 262 },
+          width: 340,
+          height: 180,
+          zIndex: 0,
+          locked: false,
+          parentId: null,
+          binding: {
+            role: "editor",
+            objectRef: {
+              objectType: "editor_document",
+              id: previewDocumentId,
+              kind: "director",
+            },
+          },
+        },
+      })
+    ).status,
+    "applied",
+  );
+  await page.reload();
+  await page.getByText(L.saved, { exact: true }).waitFor();
+  const previewNode = page.locator(
+    `.react-flow__node[data-id="${previewItemId}"]`,
+  );
+  const previewDocument = async () =>
+    director(await state(), previewItemId).document;
+  /** The persisted preview stage, once the timeline also shows `count` blocks. */
+  const storedPreview = async (count, label) => {
+    const document = director(
+      await until(
+        (snapshot) =>
+          (director(snapshot, previewItemId).document?.data.shots ?? []).length ===
+          count,
+        label,
+      ),
+      previewItemId,
+    ).document;
+    await blocks.nth(count - 1).waitFor();
+    return document;
+  };
+  const openPreview = async () => {
+    await previewNode.click();
+    await page.getByRole("button", { name: L.openStage, exact: true }).click();
+    await apply.waitFor();
+    await dynamicPreview.click();
+    await timeline.waitFor();
+  };
+  const previewSource = page.getByRole("combobox", {
+    name: L.previewSource,
+    exact: true,
+  });
+  const editCamera = page.getByRole("combobox", {
+    name: L.editCamera,
+    exact: true,
+  });
+  const scene = page.locator(".cw-stage-scene canvas").first();
+  /** What the selectors show. The inspector can hold two, and they agree. */
+  const shownSource = async () => {
+    const values = await previewSource.evaluateAll((elements) =>
+      elements.map((element) => element.value),
+    );
+    assert.ok(
+      values.length === 1 || values.length === 2,
+      `one or two selectors, not ${values.length}`,
+    );
+    assert.equal(new Set(values).size, 1, `the selectors agree: ${values}`);
+    return values[0];
+  };
+  const previewOptions = () =>
+    previewSource.first().evaluate((select) =>
+      [...select.options].map((option) => ({
+        value: option.value,
+        label: option.textContent,
+        disabled: option.disabled,
+      })),
+    );
+  /** Let the viewport draw what the latest state asks for before it is read. */
+  const settle = () =>
+    page.evaluate(
+      () =>
+        new Promise((resolve) =>
+          requestAnimationFrame(() =>
+            requestAnimationFrame(() => requestAnimationFrame(resolve)),
+          ),
+        ),
+    );
+  /** Of a canvas or an image, the pixels between two shares of its width that are each
+   * marker's colour. The stage itself is grey and dark, so it has none of either. */
+  const markerPixels = (locator, fromX = 0, toX = 1) =>
+    locator.evaluate(
+      (element, { fromX, toX }) =>
+        new Promise((resolve, reject) => {
+          const image = new Image();
+          image.onload = () => {
+            const copy = document.createElement("canvas");
+            copy.width = image.naturalWidth;
+            copy.height = image.naturalHeight;
+            const context = copy.getContext("2d");
+            context.drawImage(image, 0, 0);
+            const { data } = context.getImageData(0, 0, copy.width, copy.height);
+            const left = Math.floor(copy.width * fromX);
+            const right = Math.ceil(copy.width * toX);
+            let green = 0;
+            let magenta = 0;
+            for (let y = 0; y < copy.height; y += 1)
+              for (let x = left; x < right; x += 1) {
+                const offset = (y * copy.width + x) * 4;
+                const red = data[offset];
+                const g = data[offset + 1];
+                const b = data[offset + 2];
+                if (g - Math.max(red, b) > 40) green += 1;
+                if (Math.min(red, b) - g > 40) magenta += 1;
+              }
+            resolve({ pixels: (right - left) * copy.height, green, magenta });
+          };
+          image.onerror = () => reject(new Error("the picture did not decode"));
+          image.src = element.toDataURL ? element.toDataURL() : element.src;
+        }),
+      { fromX, toX },
+    );
+  /** Which camera made a picture. A camera is recognized only when its marker fills
+   * more than 5% of the picture and the other marker is absent from it. */
+  const cameraOf = (counts, what) => {
+    if (counts.green / counts.pixels > 0.05 && counts.magenta / counts.pixels < 0.001)
+      return ON_MARKER;
+    if (counts.magenta / counts.pixels > 0.05 && counts.green / counts.pixels < 0.001)
+      return AWAY;
+    return `${what} shows neither marker on its own (green ${counts.green}, magenta ${counts.magenta} of ${counts.pixels} pixels)`;
+  };
+  const viewportShows = async () => {
+    await settle();
+    return cameraOf(await markerPixels(scene), "the viewport");
+  };
+  const scrub = async (value) => {
+    await playheadSlider.fill(value);
+    assert.equal(await playhead(), value);
+  };
+  const scrubLane = timeline
+    .locator('.cw-stage-track-row:not([data-track-kind="shots"]) .cw-stage-track-lane')
+    .first();
+  /** Click a lane that holds no block, so the click only moves the playhead. */
+  const clickLane = async (fraction) => {
+    const bounds = await scrubLane.boundingBox();
+    await page.mouse.click(
+      bounds.x + bounds.width * fraction,
+      bounds.y + bounds.height / 2,
+    );
+  };
+
+  await openPreview();
+
+  // 1. Storyboard comes first, then every camera in stored order, each by its current
+  //    name. The selector opens on the source the document stores.
+  assert.deepEqual(
+    (await previewOptions()).map((option) => [option.value, option.label]),
+    [
+      ["storyboard", L.previewStoryboard],
+      [cameraOption(ON_MARKER), L.onMarker],
+      [cameraOption(AWAY), L.away],
+    ],
+  );
+  assert.equal(await shownSource(), cameraOption(ON_MARKER));
+  assert.equal(await viewportShows(), ON_MARKER);
+
+  // 2. With no block the Storyboard cannot be previewed. Its option is disabled, the
+  //    selector names the reason where a pointer and assistive technology read it, and
+  //    a disabled option is never the selected one.
+  assert.equal((await previewOptions())[0].disabled, true);
+  assert.equal(
+    await previewSource.first().getAttribute("title"),
+    L.storyboardEmpty,
+  );
+  const emptyReasonId = await previewSource
+    .first()
+    .getAttribute("aria-describedby");
+  assert.ok(emptyReasonId, "the selector points at the reason");
+  assert.equal(
+    (await page.locator(`[id="${emptyReasonId}"]`).textContent()).trim(),
+    L.storyboardEmpty,
+  );
+  assert.equal(await shownSource(), cameraOption(ON_MARKER));
+
+  // The export dialog owns its own source, but with no block it opens on the camera the
+  // preview shows, which here is not the one the document stores as active.
+  await previewSource.first().selectOption(cameraOption(AWAY));
+  assert.equal(await shownSource(), cameraOption(AWAY));
+  assert.equal(await viewportShows(), AWAY);
+  await page.getByRole("button", { name: L.renderMp4, exact: true }).click();
+  const exportDialog = page.locator(".cw-stage-export");
+  // The dialog's select is named by its wrapping label, which also holds the option text.
+  const exportSource = exportDialog.getByLabel(L.exportSourceLabel);
+  await exportSource.waitFor();
+  assert.equal(
+    await exportSource.inputValue(),
+    AWAY,
+    "the dialog opens on the camera being previewed",
+  );
+  await exportDialog.getByRole("button", { name: L.exportCancel }).last().click();
+  await exportDialog.waitFor({ state: "detached" });
+
+  // The first add makes the Storyboard previewable and chooses nothing: the preview
+  // stays on the camera it was on, and so does the picture.
+  await previewSource.first().selectOption(cameraOption(ON_MARKER));
+  await openChooser();
+  await chooser.getByRole("button", { name: L.onMarker, exact: true }).click();
+  const previewFirst = await storedPreview(1, "first preview block persisted");
+  assert.deepEqual(storedBlocks(previewFirst), [[ON_MARKER, 0, 2]]);
+  assert.equal((await previewOptions())[0].disabled, false);
+  assert.equal(
+    await previewSource.first().getAttribute("aria-describedby"),
+    null,
+    "nothing is refused once a block exists",
+  );
+  assert.equal(await shownSource(), cameraOption(ON_MARKER));
+  assert.equal(await viewportShows(), ON_MARKER);
+  await openChooser();
+  await chooser.getByRole("button", { name: L.away, exact: true }).click();
+  const previewTwo = await storedPreview(2, "second preview block persisted");
+  // Two blocks of two seconds: the Storyboard ends at four seconds of a six-second timeline.
+  assert.deepEqual(storedBlocks(previewTwo), [
+    [ON_MARKER, 0, 2],
+    [AWAY, 2, 2],
+  ]);
+  assert.equal(await shownSource(), cameraOption(ON_MARKER));
+  assert.equal(await viewportShows(), ON_MARKER);
+
+  // Renaming a camera renames its option: the name is read from the camera, not copied
+  // into the option. The camera is picked through its block, which selects it without
+  // writing anything, and the rename is undone again.
+  await blocks.nth(1).click();
+  assert.equal(await editCamera.inputValue(), AWAY);
+  await cameraNameInput.fill(L.renamedAway);
+  assert.equal((await previewOptions())[2].label, L.renamedAway);
+  assert.equal(await shownSource(), cameraOption(ON_MARKER), "a rename chooses no source");
+  await stageUndo.click();
+  assert.equal((await previewOptions())[2].label, L.away);
+  assert.equal(
+    (await previewDocument()).revision,
+    previewTwo.revision,
+    "a block click, a rename and its undo leave the stored document alone",
+  );
+  // Choosing a camera to edit is not a document edit: neither selector moves.
+  await editCamera.selectOption(ON_MARKER);
+  assert.equal(await shownSource(), cameraOption(ON_MARKER));
+  assert.equal((await previewDocument()).revision, previewTwo.revision);
+
+  // 3. With the Storyboard as the preview, scrubbing shows each block's camera.
+  const sliderMax = await playheadSlider.getAttribute("max");
+  await previewSource.first().selectOption("storyboard");
+  assert.equal(await shownSource(), "storyboard");
+  assert.equal(
+    (await previewDocument()).revision,
+    previewTwo.revision,
+    "switching the preview source is not an edit",
+  );
+  await scrub("1");
+  assert.equal(await viewportShows(), ON_MARKER);
+  await scrub("3");
+  assert.equal(await viewportShows(), AWAY);
+  // The live viewport keeps editing the final block's camera while its scene advances.
+  await scrub("4");
+  assert.equal(await viewportShows(), AWAY);
+  const editingEnd = await markerPixels(scene);
+  await scrub("6");
+  assert.equal(await viewportShows(), AWAY);
+  assert.notEqual((await markerPixels(scene)).magenta, editingEnd.magenta, "the editing scene advances after the cut");
+  const assertHeld = async (read, surface) => {
+    await scrub("4");
+    const endpoint = await read();
+    assert.equal(cameraOf(endpoint, surface), AWAY);
+    await scrub("6");
+    assert.deepEqual(await read(), endpoint, `${surface} holds the exact endpoint frame`);
+  };
+  const tailPipToggle = page.getByRole("button", { name: L.cameraPreview, exact: true });
+  if ((await tailPipToggle.getAttribute("aria-pressed")) === "false") await tailPipToggle.click();
+  await assertHeld(async () => {
+    await settle();
+    return markerPixels(page.locator(".cw-stage-pipcanvas"));
+  }, "picture-in-picture");
+  const tailViewfinder = page.getByRole("button", { name: L.viewfinder, exact: true });
+  await assertHeld(async () => {
+    await tailViewfinder.click();
+    await settle();
+    const frame = await markerPixels(scene);
+    await tailViewfinder.click();
+    return frame;
+  }, "viewfinder");
+  // The marker has shrunk at the live playhead. Click its upper edge as held in
+  // the viewfinder, outside the object that a live-frame raycast would see.
+  await tailViewfinder.click();
+  await settle();
+  const markerPoint = await scene.evaluate((canvas) => {
+    const copy = document.createElement("canvas");
+    copy.width = canvas.width;
+    copy.height = canvas.height;
+    const context = copy.getContext("2d");
+    context.drawImage(canvas, 0, 0);
+    const { data } = context.getImageData(0, 0, copy.width, copy.height);
+    for (let y = 0; y < copy.height; y++) {
+      let left = copy.width;
+      let right = 0;
+      for (let x = 0; x < copy.width; x++) {
+        const i = (y * copy.width + x) * 4;
+        if (Math.min(data[i], data[i + 2]) - data[i + 1] > 40) {
+          left = Math.min(left, x);
+          right = x;
+        }
+      }
+      if (right - left > copy.width * 0.06) {
+        const rect = canvas.getBoundingClientRect();
+        return {
+          x: rect.left + ((left + right) / 2 / copy.width) * rect.width,
+          y: rect.top + ((y + 6) / copy.height) * rect.height,
+        };
+      }
+    }
+    return null;
+  });
+  assert.ok(markerPoint, "the held viewfinder shows a selectable marker");
+  await page.mouse.click(markerPoint.x, markerPoint.y);
+  await tailViewfinder.click();
+  assert.equal(
+    await page.locator(".cw-stage-right-tree").getByRole("button", {
+      name: "Magenta marker", exact: true,
+    }).getAttribute("aria-selected"),
+    "true",
+    "viewfinder selection uses the held scene and camera",
+  );
+  // A camera selection keeps the object's green transform handle out of pixel checks.
+  await blocks.nth(0).click();
+  await previewSource.first().selectOption(cameraOption(ON_MARKER));
+  await page.getByRole("tab", { name: L.camerasTab, exact: true }).click();
+  await page.getByRole("button", { name: text(L.splitPreview, { name: L.onMarker }), exact: true }).click();
+  await page.locator(".cw-stage-split-tabs")
+    .getByRole("tab", { name: L.exportSourceStoryboard, exact: true }).click();
+  await assertHeld(async () => {
+    await settle();
+    return markerPixels(scene, 0.55, 1);
+  }, "split Storyboard tab");
+  await page.getByRole("button", { name: L.splitExit, exact: true }).click();
+  await tailPipToggle.click();
+  await previewSource.first().selectOption("storyboard");
+  await assertHeld(async () => {
+    await page.getByRole("button", { name: L.screenshot, exact: true }).click();
+    await page.getByRole("button", { name: L.shotMaterials, exact: true }).click();
+    const image = page.locator(".cw-stage-drawer-list img").first();
+    await image.waitFor();
+    const result = await markerPixels(image);
+    await page.locator(".cw-stage-drawer-toolbar").getByRole("checkbox").check();
+    await page.getByRole("button", { name: L.deleteSelectedStills, exact: true }).click();
+    await page.getByText(L.stillEmpty, { exact: true }).waitFor();
+    await page.getByRole("button", { name: L.closeDrawer, exact: true }).click();
+    return result;
+  }, "captured still");
+  // The main timeline is not the preview's to change.
+  assert.equal(await playheadSlider.getAttribute("max"), sliderMax);
+  assert.equal(await durationInput.inputValue(), "6");
+  assert.equal(sliderMax, "6");
+
+  // 4. Pinned to one camera, the preview ignores the Storyboard: not the block under the
+  //    playhead, not a block the user selects, not the playhead, not a block being added.
+  await previewSource.first().selectOption(cameraOption(ON_MARKER));
+  assert.equal(await shownSource(), cameraOption(ON_MARKER));
+  assert.equal(
+    await viewportShows(),
+    ON_MARKER,
+    "the block under the playhead names the other camera",
+  );
+  await blocks.nth(1).click();
+  assert.equal(await editCamera.inputValue(), AWAY);
+  assert.equal(await shownSource(), cameraOption(ON_MARKER));
+  assert.equal(await viewportShows(), ON_MARKER);
+  for (const at of ["0.5", "1", "2", "3", "4", "5.5"]) {
+    await scrub(at);
+    assert.equal(await shownSource(), cameraOption(ON_MARKER), `the selector at ${at} s`);
+    assert.equal(await viewportShows(), ON_MARKER, `the picture at ${at} s`);
+  }
+  await openChooser();
+  await chooser.getByRole("button", { name: L.onMarker, exact: true }).click();
+  const previewThree = await storedPreview(3, "third preview block persisted");
+  assert.deepEqual(storedBlocks(previewThree), [
+    [ON_MARKER, 0, 2],
+    [AWAY, 2, 2],
+    [ON_MARKER, 4, 2],
+  ]);
+  assert.equal(await shownSource(), cameraOption(ON_MARKER), "an added block chooses no source");
+  assert.equal(await viewportShows(), ON_MARKER);
+  assert.equal(await add.isEnabled(), false, "the track is now full");
+
+  // 5. Moving or playing the playhead changes neither the selected block, nor the
+  //    selected camera in the scene tree and the inspector, nor what has focus.
+  await previewSource.first().selectOption("storyboard");
+  await blocks.nth(0).click();
+  const selection = async () => ({
+    blocks: (await blockStates()).map((block) => block.selected),
+    tree: await page
+      .locator(".cw-stage-right-tree [aria-selected]")
+      .evaluateAll((elements) =>
+        elements
+          .filter((element) => element.getAttribute("aria-selected") === "true")
+          .map((element) => element.textContent.trim()),
+      ),
+    inspector: await inspectorCamera(),
+    editCamera: await editCamera.inputValue(),
+  });
+  const focused = () =>
+    page.evaluate(() =>
+      document.activeElement?.getAttribute("aria-label"),
+    );
+  const kept = { blocks: ["true", "false", "false"], tree: [L.onMarker], inspector: L.onMarker, editCamera: ON_MARKER };
+  assert.deepEqual(await selection(), kept, "the starting point: block one and its camera");
+  // By pointer: clicks on a lane that holds no block move the playhead across every
+  // block and back.
+  for (const fraction of [0.95, 0.5, 0.05, 0.7]) {
+    await clickLane(fraction);
+    assert.deepEqual(await selection(), kept, `after a lane click at ${fraction}`);
+  }
+  // By playback: the playhead advances on its own while an inspector input has focus.
+  await scrub("0");
+  await page.getByRole("button", { name: L.playAction, exact: true }).click();
+  await cameraNameInput.click();
+  assert.equal(await focused(), L.cameraName);
+  await page.waitForFunction(
+    () =>
+      Number(document.querySelector(".cw-stage-playhead-slider")?.value) > 4.3,
+    null,
+    { polling: 50 },
+  );
+  assert.deepEqual(await selection(), kept, "while the playhead crosses two cuts");
+  assert.equal(
+    await focused(),
+    L.cameraName,
+    "the inspector input keeps focus while the playhead moves",
+  );
+  // Playback runs to the main duration and stops there, whatever the preview source.
+  await page.waitForFunction(
+    () => document.querySelector(".cw-stage-playhead-slider")?.value === "6",
+    null,
+    { polling: 50 },
+  );
+  await settle();
+  assert.equal(await playhead(), "6");
+  assert.deepEqual(await selection(), kept, "when playback ends");
+  assert.equal(await focused(), L.cameraName);
+
+  // 6. None of that was an edit. The stored document is what the last add left, the
+  //    local history holds nothing on top of that add, and the draft is still the saved
+  //    document: the editor closes without asking to apply anything.
+  const settled = JSON.stringify(await previewDocument());
+  assert.equal(settled, JSON.stringify(previewThree));
+  await stageUndo.click();
+  await blocks.nth(2).waitFor({ state: "detached" });
+  assert.deepEqual(
+    (await blockStates()).map((block) => block.id),
+    storedIds(previewTwo),
+    "one undo removes exactly the last added block",
+  );
+  await stageRedo.click();
+  await blocks.nth(2).waitFor();
+  assert.equal(
+    JSON.stringify(await previewDocument()),
+    settled,
+    "an undo and a redo inside the editor write nothing",
+  );
+  await page.getByRole("button", { name: L.shotMaterials, exact: true }).click();
+  assert.equal(
+    (await page.locator(".cw-stage-drawer-count").textContent()).trim(),
+    "0",
+    "no still was captured",
+  );
+  await page.getByRole("button", { name: L.closeDrawer, exact: true }).click();
+  await page.getByRole("button", { name: L.closeEditor, exact: true }).click();
+  await apply.waitFor({ state: "detached" });
+  assert.equal(
+    JSON.stringify(await previewDocument()),
+    settled,
+    "the stored document is unchanged from the last add on",
+  );
+
+  // ─── Every camera surface and every pose commit follows the preview source ───
+  await openPreview();
+
+  // ─── A camera list keeps moving the preview ───
+  // A click in either camera list keeps everything it did: the selection where the list
+  // makes one, the write of the stored active camera, and the marks that report both. It
+  // also moves the preview to the clicked camera while the preview shows a camera. While
+  // the preview is the Storyboard the click leaves it there, as it did before the preview
+  // source became view state.
+  const cameraTabRow = (name) =>
+    page
+      .locator(".cw-stage-camera-list")
+      .getByRole("button", { name, exact: true });
+  const treeCameraRow = (name) =>
+    page
+      .locator(".cw-stage-right-tree")
+      .getByRole("button", { name, exact: true });
+  /** The camera marked as the preview source. */
+  const markedPreviewCamera = async () => {
+    const marks = await Promise.all(
+      [L.onMarker, L.away].map(async (name) => [
+        name,
+        await cameraTabRow(name).getAttribute("aria-pressed"),
+      ]),
+    );
+    return marks.find(([, pressed]) => pressed === "true")?.[0] ?? null;
+  };
+  await page.getByRole("tab", { name: L.camerasTab, exact: true }).click();
+  assert.equal(
+    await markedPreviewCamera(),
+    L.onMarker,
+    "the stored active camera is the one the document came with",
+  );
+  assert.equal(
+    await stageUndo.isEnabled(),
+    false,
+    "the reopened editor holds no local history",
+  );
+  for (const [list, row, selects] of [
+    ["the scene tree", treeCameraRow, true],
+    ["the Cameras tab", cameraTabRow, false],
+  ]) {
+    // (a) The preview shows one camera. Clicking the other camera shows that one.
+    await previewSource.first().selectOption(cameraOption(ON_MARKER));
+    assert.equal(await shownSource(), cameraOption(ON_MARKER));
+    assert.equal(await viewportShows(), ON_MARKER);
+    if (!selects) {
+      // Put the selection on the other camera, so a row that selects nothing is told
+      // apart from one that selects the camera it names.
+      await blocks.nth(0).click();
+      assert.equal(await editCamera.inputValue(), ON_MARKER);
+    }
+    await row(L.away).click();
+    assert.equal(
+      await shownSource(),
+      cameraOption(AWAY),
+      `${list}: the selector shows the clicked camera`,
+    );
+    assert.equal(
+      await viewportShows(),
+      AWAY,
+      `${list}: the picture moves to the clicked camera`,
+    );
+    // What the row did before is kept: its own selection, and the stored active
+    // camera, written as one edit.
+    assert.equal(
+      selects ? await treeCameraRow(L.away).getAttribute("aria-selected") : await editCamera.inputValue(),
+      selects ? "true" : ON_MARKER,
+      `${list}: the row's selection is as it was`,
+    );
+    assert.equal(
+      await markedPreviewCamera(),
+      L.away,
+      `${list}: the row marks the new preview camera`,
+    );
+    assert.equal(
+      await stageUndo.isEnabled(),
+      true,
+      `${list}: that write is still an edit`,
+    );
+    await stageUndo.click();
+    assert.equal(
+      await markedPreviewCamera(),
+      L.away,
+      `${list}: undo does not change the preview selection`,
+    );
+    assert.equal(
+      await stageUndo.isEnabled(),
+      false,
+      `${list}: nothing else was written`,
+    );
+
+    // (b) The preview is the Storyboard. The same click leaves picture and selector
+    // alone, and still writes the stored active camera.
+    await previewSource.first().selectOption("storyboard");
+    await scrub("1");
+    assert.equal(await shownSource(), "storyboard");
+    assert.equal(await viewportShows(), ON_MARKER, "the block under the playhead");
+    await row(L.away).click();
+    assert.equal(
+      await shownSource(),
+      "storyboard",
+      `${list}: the selector stays on the Storyboard`,
+    );
+    assert.equal(
+      await viewportShows(),
+      ON_MARKER,
+      `${list}: the picture stays on the Storyboard`,
+    );
+    assert.equal(
+      await markedPreviewCamera(),
+      null,
+      `${list}: no camera is marked while the preview is the Storyboard`,
+    );
+    await stageUndo.click();
+    assert.equal(await markedPreviewCamera(), null);
+    assert.equal(
+      await stageUndo.isEnabled(),
+      false,
+      `${list}: one undo takes the write back`,
+    );
+  }
+  const viewfinderButton = page.getByRole("button", {
+    name: L.viewfinder,
+    exact: true,
+  });
+  const previewToggleButton = page.getByRole("button", {
+    name: L.cameraPreview,
+    exact: true,
+  });
+  // The viewfinder and the camera preview show the preview source's camera. The
+  // viewfinder is a mode of its own without the timeline, so the playhead is set
+  // before each look through it.
+  await previewSource.first().selectOption("storyboard");
+  for (const [at, camera] of [["1", ON_MARKER], ["3", AWAY]]) {
+    await scrub(at);
+    await viewfinderButton.click();
+    assert.equal(await viewportShows(), camera, `the viewfinder at ${at} s`);
+    await viewfinderButton.click();
+  }
+  assert.equal(await previewToggleButton.getAttribute("aria-pressed"), "true");
+  await scrub("1");
+  assert.equal(
+    cameraOf(await markerPixels(page.locator(".cw-stage-pipcanvas")), "the camera preview"),
+    ON_MARKER,
+  );
+  await scrub("3");
+  assert.equal(
+    cameraOf(await markerPixels(page.locator(".cw-stage-pipcanvas")), "the camera preview"),
+    AWAY,
+  );
+  await previewToggleButton.click();
+  // The split view's Storyboard tab samples the Storyboard itself, beside a working
+  // view that is pinned to one camera: the two panes show two different cameras.
+  await previewSource.first().selectOption(cameraOption(ON_MARKER));
+  await page.getByRole("tab", { name: L.camerasTab, exact: true }).click();
+  await page
+    .getByRole("button", { name: text(L.splitPreview, { name: L.onMarker }), exact: true })
+    .click();
+  const splitTabs = page.locator(".cw-stage-split-tabs");
+  await splitTabs.getByRole("tab", { name: L.exportSourceStoryboard, exact: true }).click();
+  for (const [at, right] of [["1", ON_MARKER], ["3", AWAY]]) {
+    await scrub(at);
+    await settle();
+    assert.equal(
+      cameraOf(await markerPixels(scene, 0, 0.45), "the working view"),
+      ON_MARKER,
+      `the working view keeps its own camera at ${at} s`,
+    );
+    assert.equal(
+      cameraOf(await markerPixels(scene, 0.55, 1), "the split pane"),
+      right,
+      `the Storyboard tab shows the block's camera at ${at} s`,
+    );
+  }
+  await page.getByRole("button", { name: L.splitExit, exact: true }).click();
+
+  // A pose committed from the viewport lands on the camera the preview shows and on no
+  // other. Each camera's pose is read back from the inspector.
+  const poseOf = async (cameraId) => {
+    await editCamera.selectOption(cameraId);
+    const labels = [
+      ...["X", "Y", "Z"].map((axis) => `${L.cameraShort} ${axis}`),
+      ...["X", "Y", "Z"].map((axis) => `${L.target} ${axis}`),
+      L.focal,
+    ];
+    return Object.fromEntries(
+      await Promise.all(
+        labels.map(async (label) => [
+          label,
+          await page.getByLabel(label, { exact: true }).inputValue(),
+        ]),
+      ),
+    );
+  };
+  await blocks.nth(1).click();
+  await previewSource.first().selectOption(cameraOption(AWAY));
+  await scrub("0");
+  const posesBefore = {
+    [ON_MARKER]: await poseOf(ON_MARKER),
+    [AWAY]: await poseOf(AWAY),
+  };
+  const sceneBox = await scene.boundingBox();
+  await page.mouse.move(sceneBox.x + 700, sceneBox.y + 400);
+  await page.mouse.down();
+  await page.mouse.move(sceneBox.x + 800, sceneBox.y + 460, { steps: 12 });
+  await page.mouse.up();
+  assert.notDeepEqual(
+    await poseOf(AWAY),
+    posesBefore[AWAY],
+    "an orbit edits the camera the preview shows",
+  );
+  assert.deepEqual(
+    await poseOf(ON_MARKER),
+    posesBefore[ON_MARKER],
+    "an orbit leaves every other camera alone",
+  );
+  await stageUndo.click();
+  assert.deepEqual(await poseOf(AWAY), posesBefore[AWAY], "one undo restores the orbit");
+  await page.getByRole("tab", { name: L.camerasTab, exact: true }).click();
+  await page.getByRole("button", { name: L.presetOverhead, exact: true }).click();
+  assert.notDeepEqual(
+    await poseOf(AWAY),
+    posesBefore[AWAY],
+    "a camera preset is applied to the camera the preview shows",
+  );
+  assert.deepEqual(await poseOf(ON_MARKER), posesBefore[ON_MARKER]);
+  await stageUndo.click();
+  assert.deepEqual(await poseOf(AWAY), posesBefore[AWAY], "one undo restores the preset");
+  await viewfinderButton.click();
+  const viewfinderFov = page.getByLabel(L.viewfinderFov, { exact: true });
+  assert.equal(
+    await viewfinderFov.inputValue(),
+    "45",
+    "the viewfinder opens on the preview camera's field of view",
+  );
+  await viewfinderFov.focus();
+  await viewfinderFov.press("ArrowRight");
+  // The viewfinder hides the inspector, so the pose is read after leaving it.
+  await viewfinderButton.click();
+  assert.notEqual(
+    (await poseOf(AWAY))[L.focal],
+    posesBefore[AWAY][L.focal],
+    "the viewfinder's field of view is committed to the camera the preview shows",
+  );
+  assert.deepEqual(await poseOf(ON_MARKER), posesBefore[ON_MARKER]);
+  await stageUndo.click();
+  assert.deepEqual(await poseOf(AWAY), posesBefore[AWAY], "one undo restores the field of view");
+
+  // A still is captured through the preview source as well.
+  await previewSource.first().selectOption("storyboard");
+  await scrub("3");
+  await page.getByRole("button", { name: L.screenshot, exact: true }).click();
+  await page.getByRole("button", { name: L.shotMaterials, exact: true }).click();
+  const stillImage = page.locator(".cw-stage-drawer-list img").first();
+  await stillImage.waitFor();
+  assert.equal(
+    cameraOf(await markerPixels(stillImage), "the captured still"),
+    AWAY,
+  );
+  await page.locator(".cw-stage-drawer-toolbar").getByRole("checkbox").check();
+  await page.getByRole("button", { name: L.deleteSelectedStills, exact: true }).click();
+  await page.getByText(L.stillEmpty, { exact: true }).waitFor();
+  await page.getByRole("button", { name: L.closeDrawer, exact: true }).click();
+
+  // Deleting a camera keeps its refusals, read against the preview: the action is
+  // unavailable while the preview is the Storyboard, and a camera a block references is
+  // still refused.
+  const deleteCameraButton = page.getByRole("button", {
+    name: L.deleteCamera,
+    exact: true,
+  });
+  await editCamera.selectOption(AWAY);
+  assert.equal(await deleteCameraButton.isEnabled(), false);
+  await previewSource.first().selectOption(cameraOption(AWAY));
+  assert.equal(await deleteCameraButton.isEnabled(), true);
+  await deleteCameraButton.click();
+  await page.locator(".cw-stage-error").filter({ hasText: L.cameraInUse }).waitFor();
+  assert.equal(
+    (await previewDocument()).revision,
+    previewThree.revision,
+    "the refused deletion writes nothing",
+  );
+
+  // A project-history undo while the editor is open, which is how an Agent would undo,
+  // changes the stored document and does not reach the open draft: the editor still
+  // shows the block that was removed and the selection the user made.
+  await previewSource.first().selectOption("storyboard");
+  await blocks.nth(0).click();
+  const historyResponse = await fetch(
+    `${api}/api/creation/projects/${projectId}/history`,
+    { headers: { ...headers, "X-OpenDirector-Session": browserSession } },
+  );
+  assert.ok(historyResponse.ok, `history: ${historyResponse.status}`);
+  const lastApplied = (await historyResponse.json()).find(
+    (entry) => entry.state === "applied",
+  );
+  assert.ok(lastApplied, "the project history holds an applied command");
+  assert.equal(
+    (
+      await send("history.undo", { targetCommandId: lastApplied.commandId }, [
+        version(await previewDocument()),
+      ])
+    ).status,
+    "applied",
+  );
+  const undonePreview = await until(
+    (snapshot) =>
+      (director(snapshot, previewItemId).document?.data.shots ?? []).length === 2,
+    "the stored project lost the third block",
+  );
+  // That the third block is the one that went proves the undone command was its add.
+  assert.deepEqual(
+    storedBlocks(director(undonePreview, previewItemId).document),
+    storedBlocks(previewTwo),
+  );
+  assert.deepEqual(
+    (await blockStates()).map((block) => [block.id, block.selected]),
+    storedIds(previewThree).map((id, index) => [id, index === 0 ? "true" : "false"]),
+    "the open editor still holds the draft it opened with, selection included",
+  );
+  assert.equal(await editCamera.inputValue(), ON_MARKER);
+  await page.getByRole("button", { name: L.closeEditor, exact: true }).click();
+  await apply.waitFor({ state: "detached" });
+
+  // ─── Block presentation ───
+  // The same stage, read again from the project: two blocks. The page is reloaded
+  // first, because a change that arrives from outside while the editor is open
+  // reaches the canvas only after it has been notified and has read the project.
+  // Idle time is held from the start, so the blocks are seen before any thumbnail is made.
+  await page.addInitScript(() => {
+    window.__storyboardHoldIdle = true;
+  });
+  await page.reload();
+  await page.getByText(L.saved, { exact: true }).waitFor();
+  await openPreview();
+  assert.deepEqual(
+    (await blockStates()).map((block) => block.id),
+    storedIds(previewTwo),
+  );
+
+  // The Storyboard row is taller than an ordinary track row, so a thumbnail is
+  //    recognizable in it. One constant sizes the row and the surface together: the
+  //    surface still holds every row without scrolling, the playhead lane and the
+  //    grid lines span all of them, every other row keeps its height, and `+` stays
+  //    centered where the chooser anchors to it.
+  const height = (locator) =>
+    locator.evaluate((element) => element.getBoundingClientRect().height);
+  const ordinaryHeight = await height(
+    timeline
+      .locator('.cw-stage-track-row[data-track-kind="camera-channel"]')
+      .first(),
+  );
+  const storyboardHeight = await height(shotsRow);
+  assert.ok(
+    ordinaryHeight > 0 && storyboardHeight >= 28,
+    `room for a 24px thumbnail inside a block: the Storyboard row is ${storyboardHeight}px, an ordinary row ${ordinaryHeight}px`,
+  );
+  const laidOut = await timeline.evaluate((surface) => {
+    const box = (element) => element.getBoundingClientRect();
+    const rows = [...surface.querySelectorAll(".cw-stage-track-row")];
+    return {
+      scrolling: surface.scrollHeight > surface.clientHeight,
+      bottom: box(surface).bottom,
+      top: box(surface).top,
+      lastRow: box(rows.at(-1)).bottom,
+      lane: box(surface.querySelector(".cw-stage-track-playhead-lane")),
+      grid: box(surface.querySelector(".cw-stage-track-grid")),
+      rulerBottom: box(surface.querySelector(".cw-stage-track-ruler")).bottom,
+      others: rows
+        .filter((row) => row.dataset.trackKind !== "shots")
+        .map((row) => box(row).height),
+    };
+  });
+  assert.equal(laidOut.scrolling, false, "the surface holds every row without scrolling");
+  assert.ok(
+    Math.abs(laidOut.lastRow - laidOut.bottom) <= 1,
+    `the last row ends at the surface's bottom: ${laidOut.lastRow} vs ${laidOut.bottom}`,
+  );
+  for (const [what, band, top] of [
+    ["the playhead lane", laidOut.lane, laidOut.top],
+    ["the grid lines", laidOut.grid, laidOut.rulerBottom],
+  ])
+    assert.ok(
+      Math.abs(band.top - top) <= 1 && Math.abs(band.bottom - laidOut.bottom) <= 1,
+      `${what} span every row: ${band.top}-${band.bottom} vs ${top}-${laidOut.bottom}`,
+    );
+  assert.ok(
+    laidOut.others.length > 0 &&
+      laidOut.others.every((row) => Math.abs(row - ordinaryHeight) <= 0.5),
+    `every other row keeps its height: ${laidOut.others}`,
+  );
+  const anchored = await shotsRow.evaluate((row) => {
+    const center = (element) => {
+      const box = element.getBoundingClientRect();
+      return box.top + box.height / 2;
+    };
+    return {
+      label: center(row.querySelector(".cw-stage-track-label")),
+      add: center(row.querySelector(".cw-stage-storyboard-add")),
+    };
+  });
+  assert.ok(
+    Math.abs(anchored.label - anchored.add) <= 1,
+    "`+` stays centered in the Storyboard label",
+  );
+
+  // 9. A block's thumbnail is made in idle time, after the editor has drawn and
+  //    never on the way. While idle callbacks are held back, every block waits: it
+  //    names its state and shows no picture.
+  const thumbnailStates = () =>
+    blocks.evaluateAll((elements) =>
+      elements.map((element) => ({
+        state: element.dataset.thumbnailState,
+        image: element.querySelector("img")?.getAttribute("src") ?? null,
+      })),
+    );
+  const waiting = await thumbnailStates();
+  assert.deepEqual(
+    waiting.map((thumbnail) => thumbnail.state),
+    ["pending", "pending"],
+    "no thumbnail is made without idle time",
+  );
+  assert.deepEqual(
+    waiting.map((thumbnail) => thumbnail.image),
+    [null, null],
+    "a waiting block shows no picture",
+  );
+
+  // ─── Selected fill and playhead outline ───
+  /** An element's box as plain numbers. */
+  const rect = (locator) =>
+    locator.evaluate((element) => {
+      const { x, y, width, height } = element.getBoundingClientRect();
+      return { x, y, width, height };
+    });
+  /** An element's computed background colour as [red, green, blue]. */
+  const background = (locator) =>
+    locator
+      .evaluate((element) => getComputedStyle(element).backgroundColor)
+      .then((value) => value.match(/[\d.]+/g).slice(0, 3).map(Number));
+  const apart = (one, other) =>
+    Math.hypot(one[0] - other[0], one[1] - other[1], one[2] - other[2]);
+  /** Park the pointer away from the timeline and let what it left behind settle. */
+  const pointerAway = async () => {
+    await page.mouse.move(40, 40);
+    await settle();
+  };
+
+  // 7. A selected block carries a fill of its own, inside its box. It is shown
+  //    without a hover, it moves no edge, and the blocks that are not selected keep
+  //    the ordinary fill. The playhead is on the second block, so the first block
+  //    is the selected one and nothing else.
+  await scrub("3");
+  await pointerAway();
+  const ordinary = await background(blocks.nth(0));
+  const boxes = await Promise.all([0, 1].map((index) => rect(blocks.nth(index))));
+  await blocks.nth(0).click();
+  await pointerAway();
+  assert.deepEqual(
+    (await blockStates()).map((block) => block.selected),
+    ["true", "false"],
+  );
+  const filled = await background(blocks.nth(0));
+  assert.ok(
+    apart(filled, ordinary) >= 60,
+    `the selected fill stands out from the ordinary one: ${filled} against ${ordinary}`,
+  );
+  assert.deepEqual(
+    await rect(blocks.nth(0)),
+    boxes[0],
+    "the selected fill changes no geometry",
+  );
+  assert.deepEqual(
+    await background(blocks.nth(1)),
+    ordinary,
+    "a block that is not selected keeps the ordinary fill",
+  );
+
+  /** The outline the browser reports for a block, or null when it has none. */
+  const outline = (locator) =>
+    locator.evaluate((element) => {
+      const style = getComputedStyle(element);
+      if (style.outlineStyle === "none" || style.outlineWidth === "0px")
+        return null;
+      return {
+        style: style.outlineStyle,
+        width: parseFloat(style.outlineWidth),
+        colour: style.outlineColor.match(/[\d.]+/g).slice(0, 3).map(Number),
+      };
+    });
+  const assertWhiteRing = (ring, what) => {
+    assert.equal(ring?.style, "solid", `${what}: it is a solid outline`);
+    assert.ok(ring.width >= 2, `${what}: the ring is ${ring.width}px wide`);
+    assert.ok(
+      ring.colour.every((channel) => channel >= 250),
+      `${what}: the ring is white, not ${ring.colour}`,
+    );
+  };
+
+  // The playhead sits on the second block, which is not selected, so its white
+  // outline is alone: the first block has its fill alone. The outline is a ring
+  // outside the box, so it adds no fill and moves no edge.
+  assertWhiteRing(await outline(blocks.nth(1)), "the block under the playhead");
+  assert.equal(await blocks.nth(1).getAttribute("aria-current"), "time");
+  assert.deepEqual(
+    await outline(blocks.nth(0)),
+    null,
+    "a block away from the playhead has no outline",
+  );
+  assert.equal(await blocks.nth(0).getAttribute("aria-current"), null);
+  assert.deepEqual(
+    await rect(blocks.nth(1)),
+    boxes[1],
+    "the outline moves no edge",
+  );
+  assert.deepEqual(
+    await background(blocks.nth(1)),
+    ordinary,
+    "an outline alone adds no fill",
+  );
+
+  // Both on one block, each still its own. Selecting this block unselects the
+  // other, as one selection does, so that one is ordinary again.
+  await blocks.nth(1).click();
+  await pointerAway();
+  assertWhiteRing(
+    await outline(blocks.nth(1)),
+    "the selected block under the playhead",
+  );
+  assert.ok(
+    apart(await background(blocks.nth(1)), ordinary) >= 60,
+    "the fill shows under the outline",
+  );
+  assert.deepEqual(
+    await outline(blocks.nth(0)),
+    null,
+    "the other block carries no outline",
+  );
+  assert.deepEqual(
+    await background(blocks.nth(0)),
+    ordinary,
+    "the block that lost the selection is ordinary again",
+  );
+
+  /** The pixels of a screenshot of a box: rows of [red, green, blue]. */
+  const pixels = async (clip) => {
+    const png = await page.screenshot({ clip });
+    return page.evaluate(async (base64) => {
+      const image = new Image();
+      image.src = `data:image/png;base64,${base64}`;
+      await image.decode();
+      const canvas = document.createElement("canvas");
+      canvas.width = image.naturalWidth;
+      canvas.height = image.naturalHeight;
+      const context = canvas.getContext("2d");
+      context.drawImage(image, 0, 0);
+      const { data } = context.getImageData(0, 0, canvas.width, canvas.height);
+      return Array.from({ length: canvas.height }, (_, y) =>
+        Array.from({ length: canvas.width }, (_, x) => {
+          const offset = (y * canvas.width + x) * 4;
+          return [data[offset], data[offset + 1], data[offset + 2]];
+        }),
+      );
+    }, png.toString("base64"));
+  };
+
+  // The ring is painted over the block beside it, so a neighbour cannot cover it.
+  // At the height of the lane, the column just right of the first block's edge
+  // belongs to the second block: it is white while the first block is under the
+  // playhead, and the second block's fill otherwise.
+  const edge = boxes[0].x + boxes[0].width;
+  const laneHeight = Math.floor(boxes[0].y + boxes[0].height / 2);
+  const overTheNeighbour = async () => {
+    const [strip] = await pixels({
+      x: Math.floor(edge) - 4,
+      y: laneHeight,
+      width: 8,
+      height: 1,
+    });
+    return strip[5];
+  };
+  await scrub("1");
+  const ringColumn = await overTheNeighbour();
+  assert.ok(
+    ringColumn.every((channel) => channel >= 240),
+    `the ring is painted over the next block: ${ringColumn}`,
+  );
+  await scrub("3");
+  const fillColumn = await overTheNeighbour();
+  assert.ok(
+    apart(fillColumn, ringColumn) >= 100,
+    `without the playhead the same column is the next block's fill: ${fillColumn}`,
+  );
+
+  // A block is one target across its whole box. Two pixels inside either edge, at
+  // the height of the lane, a click selects that block and moves no playhead.
+  await scrub("1");
+  const edges = await Promise.all(
+    [0, 1].map(async (index) => {
+      const { x, width } = await rect(blocks.nth(index));
+      return index === 0 ? x + width - 2 : x + 2;
+    }),
+  );
+  for (const [index, at] of [[0, edges[0]], [1, edges[1]]]) {
+    await page.mouse.click(at, laneHeight);
+    assert.deepEqual(
+      (await blockStates()).map((block) => block.selected),
+      index === 0 ? ["true", "false"] : ["false", "true"],
+      `a click inside the edge selects block ${index + 1}`,
+    );
+    assert.equal(
+      await playhead(),
+      "1",
+      `the click inside block ${index + 1} moves no playhead`,
+    );
+  }
+  await pointerAway();
+
+  // 8. Exactly at a shared boundary the block on its right has the outline. Exactly
+  //    at the Storyboard's endpoint the last block still has it; beyond it no block
+  //    does. The playhead picks no block on the way.
+  const [onMarkerBlock, awayBlock] = storedIds(previewTwo);
+  const playheadBlocks = () =>
+    blocks.evaluateAll((elements) =>
+      elements
+        .filter((element) => element.getAttribute("aria-current") === "time")
+        .map((element) => element.dataset.blockId),
+    );
+  for (const [at, under] of [
+    ["2", [awayBlock]],
+    ["4", [awayBlock]],
+    ["5", []],
+    ["1", [onMarkerBlock]],
+  ]) {
+    await scrub(at);
+    assert.deepEqual(
+      await playheadBlocks(),
+      under,
+      `the blocks under the playhead at ${at} s`,
+    );
+    assert.deepEqual(
+      (await blockStates()).map((block) => block.selected),
+      ["false", "true"],
+      `the playhead at ${at} s changes no selection`,
+    );
+  }
+
+  // Keyboard focus keeps a ring of its own, outside the one the playhead draws.
+  await add.focus();
+  await page.keyboard.press("Tab");
+  assert.equal(
+    await page.evaluate(() => document.activeElement?.dataset.blockId),
+    onMarkerBlock,
+    "Tab from `+` reaches the first block",
+  );
+  assertWhiteRing(
+    await outline(blocks.nth(0)),
+    "the block under the playhead, holding keyboard focus",
+  );
+  const focusRing = await blocks.nth(0).evaluate((element) => {
+    const { boxShadow, outlineOffset } = getComputedStyle(element);
+    return { boxShadow, outlineOffset };
+  });
+  assert.notEqual(focusRing.boxShadow, "none", "keyboard focus is still shown");
+  assert.equal(focusRing.outlineOffset, "0px", "the playhead's ring stays on the edge");
+  await page.evaluate(() => document.activeElement?.blur());
+
+  // Idle time is let in. Each block then shows a real picture of its own camera at
+  // the block's start, inside its box and at least 24px high. The cameras look at
+  // different markers, so the two pictures differ. A block's box does not move when
+  // its picture arrives.
+  const waitingBoxes = await Promise.all(
+    [0, 1].map((index) => rect(blocks.nth(index))),
+  );
+  await page.evaluate(() => window.__storyboardReleaseIdle());
+  await page.waitForFunction(
+    () =>
+      [
+        ...document.querySelectorAll(
+          '[data-testid="director-stage-storyboard-block"]',
+        ),
+      ].every(
+        (element) =>
+          element.dataset.thumbnailState === "ready" &&
+          element.querySelector("img")?.naturalWidth > 0,
+      ),
+    null,
+    { polling: 50 },
+  );
+  assert.deepEqual(
+    await Promise.all([0, 1].map((index) => rect(blocks.nth(index)))),
+    waitingBoxes,
+    "a block's box does not move when its picture arrives",
+  );
+  const picture = (index) =>
+    blocks
+      .nth(index)
+      .locator("img")
+      .evaluate((element) => {
+        const { x, y, width, height } = element.getBoundingClientRect();
+        return {
+          naturalWidth: element.naturalWidth,
+          naturalHeight: element.naturalHeight,
+          box: { x, y, width, height },
+          alt: element.alt,
+          src: element.src,
+        };
+      });
+  const pictures = [await picture(0), await picture(1)];
+  for (const [index, { naturalWidth, box, alt }] of pictures.entries()) {
+    assert.ok(naturalWidth > 0, `block ${index + 1} shows a real image`);
+    assert.ok(
+      box.height >= 24,
+      `block ${index + 1}'s thumbnail is ${box.height}px high`,
+    );
+    const block = waitingBoxes[index];
+    assert.ok(
+      box.x >= block.x &&
+        box.y >= block.y &&
+        box.x + box.width <= block.x + block.width &&
+        box.y + box.height <= block.y + block.height,
+      `block ${index + 1}'s thumbnail lies inside its box: ${JSON.stringify(box)} in ${JSON.stringify(block)}`,
+    );
+    assert.equal(alt, "", "the picture is decoration; the block names its camera");
+  }
+  assert.notEqual(pictures[0].src, pictures[1].src, "two cameras, two pictures");
+  assert.equal(
+    cameraOf(await markerPixels(blocks.nth(0).locator("img")), "the first block's thumbnail"),
+    ON_MARKER,
+  );
+  assert.equal(
+    cameraOf(await markerPixels(blocks.nth(1).locator("img")), "the second block's thumbnail"),
+    AWAY,
+  );
+  assert.deepEqual(
+    (await blockStates()).map((block) => block.name),
+    [L.onMarker, L.away],
+    "the picture replaces nothing: the block still shows its camera's name",
+  );
+
+  // ─── What a picture follows and what it keeps ───
+  const pictureSources = () =>
+    blocks.evaluateAll((elements) =>
+      elements.map(
+        (element) => element.querySelector("img")?.getAttribute("src") ?? null,
+      ),
+    );
+  /** Waits until every block holds a picture made for what it shows now. */
+  const picturesSettled = () =>
+    page.waitForFunction(
+      () => {
+        const elements = [
+          ...document.querySelectorAll(
+            '[data-testid="director-stage-storyboard-block"]',
+          ),
+        ];
+        return (
+          elements.length > 0 &&
+          elements.every((element) => element.dataset.thumbnailState === "ready")
+        );
+      },
+      null,
+      { polling: 50 },
+    );
+  /** The share of a picture that is each marker's colour. */
+  const markerShares = async (locator) => {
+    const { pixels, green, magenta } = await markerPixels(locator);
+    return { green: green / pixels, magenta: magenta / pixels };
+  };
+  const originals = await pictureSources();
+
+  // A picture is of the camera and the scene at the block's start, and of nothing
+  // else. The playhead, the selection and the preview source are not part of it.
+  for (const at of ["0", "2.5", "4", "5.5"]) await scrub(at);
+  await blocks.nth(0).click();
+  for (const source of ["storyboard", cameraOption(AWAY), cameraOption(ON_MARKER)])
+    await previewSource.first().selectOption(source);
+  assert.deepEqual(
+    await pictureSources(),
+    originals,
+    "the playhead, the selection and the preview source leave every picture as it was",
+  );
+
+  // Nor is a camera's name. Renaming a camera renames its block and no picture.
+  await blocks.nth(1).click();
+  await cameraNameInput.fill(L.renamedAway);
+  assert.deepEqual(
+    (await blockStates()).map((block) => block.name),
+    [L.onMarker, L.renamedAway],
+    "the block shows the camera's new name",
+  );
+  assert.deepEqual(
+    await pictureSources(),
+    originals,
+    "a rename changes no picture",
+  );
+  await stageUndo.click();
+  assert.equal((await blockStates())[1].name, L.away);
+
+  // The camera is. Turn the second camera away from the marker it looks at: its
+  // block waits for a new picture and then shows one without that marker, while the
+  // first camera's block keeps the very image it had.
+  const awayTarget = page.getByLabel(`${L.target} X`, { exact: true });
+  await page.evaluate(() => {
+    window.__storyboardHoldIdle = true;
+  });
+  await awayTarget.fill("-4");
+  await awayTarget.press("Enter");
+  await settle();
+  assert.deepEqual(
+    await thumbnailStates(),
+    [
+      { state: "ready", image: originals[0] },
+      { state: "pending", image: null },
+    ],
+    "the block of the camera that changed waits; the other keeps its image",
+  );
+  await page.evaluate(() => window.__storyboardReleaseIdle());
+  await picturesSettled();
+  const turned = await pictureSources();
+  assert.notEqual(
+    turned[1],
+    originals[1],
+    "the camera that turned gives its block a new picture",
+  );
+  assert.equal(turned[0], originals[0], "the other block keeps its image");
+  assert.ok(
+    (await markerShares(blocks.nth(1).locator("img"))).magenta < 0.05,
+    "the marker it looked at has left the second camera's picture",
+  );
+  await stageUndo.click();
+  await picturesSettled();
+  assert.deepEqual(
+    await pictureSources(),
+    originals,
+    "one undo puts the picture back, as the same image",
+  );
+
+  // An animation change reaches it the same way. A keyframe is recorded on the
+  // second camera at its block's start, and the same field now edits that keyframe.
+  await previewSource.first().selectOption(cameraOption(AWAY));
+  await scrub("2");
+  await page
+    .getByRole("button", { name: L.recordKeyframe, exact: true })
+    .click();
+  await picturesSettled();
+  assert.deepEqual(
+    await pictureSources(),
+    originals,
+    "a keyframe that moves nothing changes no picture",
+  );
+  await awayTarget.fill("-4");
+  await awayTarget.press("Enter");
+  await picturesSettled();
+  assert.notEqual(
+    (await pictureSources())[1],
+    originals[1],
+    "an edited keyframe gives the block a new picture",
+  );
+  assert.equal(
+    (await pictureSources())[0],
+    originals[0],
+    "a keyframe of another camera changes no picture of it",
+  );
+  await stageUndo.click();
+  await stageUndo.click();
+  await picturesSettled();
+  assert.deepEqual(
+    await pictureSources(),
+    originals,
+    "undoing the keyframe and the record puts every picture back",
+  );
+
+  // Scene content at the block's start is part of its picture. The first camera's
+  // marker is moved out of its view. Made at two seconds, the edit writes a keyframe
+  // there and keeps the opening pose, so the block that starts at zero keeps its
+  // picture; made at zero, the same edit changes that block's picture and no other.
+  const greenRow = page
+    .locator(".cw-stage-right-tree")
+    .getByRole("button", { name: "Green marker", exact: true });
+  await greenRow.click();
+  const positionX = page.getByLabel(`${L.position} X`, { exact: true });
+  // The playhead is still at two seconds, from the keyframe above.
+  await positionX.fill("6");
+  await positionX.press("Enter");
+  await picturesSettled();
+  assert.deepEqual(
+    await pictureSources(),
+    originals,
+    "a change made after a block's start leaves its picture as it was",
+  );
+  await stageUndo.click();
+  await picturesSettled();
+  await scrub("0");
+  await positionX.fill("6");
+  await positionX.press("Enter");
+  await picturesSettled();
+  assert.notEqual(
+    (await pictureSources())[0],
+    originals[0],
+    "the block whose camera saw the marker gets a new picture",
+  );
+  assert.equal(
+    (await pictureSources())[1],
+    originals[1],
+    "the block of a camera that does not see it keeps its image",
+  );
+  assert.ok(
+    (await markerShares(blocks.nth(0).locator("img"))).green < 0.05,
+    "the marker has left the first camera's picture",
+  );
+  await stageUndo.click();
+  await picturesSettled();
+  assert.deepEqual(
+    await pictureSources(),
+    originals,
+    "one undo puts the picture back, as the same image",
+  );
+
+  // A picture is of the scene, not of what the viewport marks in it. The marker is
+  // still selected: it glows and the gizmo stands on it. The track is closed and
+  // opened again, so every picture is made anew, and comes out the identical image.
+  const shotsToggle = timeline
+    .locator(".cw-stage-track-group-toggle")
+    .first();
+  await page.evaluate(() => {
+    window.__storyboardHoldIdle = true;
+  });
+  await shotsToggle.click();
+  await blocks.first().waitFor({ state: "detached" });
+  await shotsToggle.click();
+  await blocks.first().waitFor();
+  assert.deepEqual(
+    await thumbnailStates(),
+    [
+      { state: "pending", image: null },
+      { state: "pending", image: null },
+    ],
+    "a track shown again makes its pictures again",
+  );
+  await page.evaluate(() => window.__storyboardReleaseIdle());
+  await picturesSettled();
+  assert.deepEqual(
+    await pictureSources(),
+    originals,
+    "a selected object leaves no mark on the pictures",
+  );
+
+  // ─── Narrow blocks ───
+  // 10. A fourth Director Stage, stored through the HTTP command endpoint. Its main
+  //     timeline is twelve seconds, so a block of less than a second is a few dozen
+  //     pixels wide: one block of ordinary width, one narrow, one very narrow. Both
+  //     narrow blocks show a camera whose name neither could hold.
+  await page.getByRole("button", { name: L.closeEditor, exact: true }).click();
+  await apply.waitFor({ state: "detached" });
+  const NARROW = "cam-long-name";
+  const LONG_NAME = "A camera whose name no narrow block could show";
+  const narrowDocumentId = crypto.randomUUID();
+  const narrowItemId = crypto.randomUUID();
+  const markerStage = await previewDocument();
+  const narrowShots = [
+    { id: "wide", cameraId: ON_MARKER, start: 0, duration: 4 },
+    { id: "narrow", cameraId: NARROW, start: 4, duration: 0.7 },
+    { id: "short", cameraId: NARROW, start: 4.7, duration: 0.3 },
+  ];
+  const createdNarrow = await send("editor.create", {
+    document: {
+      ...payloadOf(markerStage),
+      id: narrowDocumentId,
+      revision: 1,
+      inputConnections: [],
+      data: {
+        ...markerStage.data,
+        duration: 12,
+        // Centred in the first camera's view at one second and at three, and out
+        // of it at two. Every block starts where the marker is centred.
+        objects: markerStage.data.objects.map((object) =>
+          object.id === "green"
+            ? {
+                ...object,
+                keyframes: [1, 2, 3].map((time, index) => ({
+                  id: `green-at-${time}`,
+                  time,
+                  value: {
+                    position: { x: index === 1 ? 6 : 0, y: 0, z: 0 },
+                    rotation: object.rotation,
+                    scale: object.scale,
+                  },
+                })),
+              }
+            : object,
+        ),
+        shots: narrowShots,
+        cameras: [
+          ...markerStage.data.cameras,
+          { ...markerStage.data.cameras[0], id: NARROW, name: LONG_NAME },
+        ],
+      },
+    },
+  });
+  assert.equal(createdNarrow.status, "applied", JSON.stringify(createdNarrow));
+  const shownNarrow = await send("canvas.show", {
+    item: {
+      id: narrowItemId,
+      projectId,
+      kind: "external",
+      title: "Narrow stage",
+      position: { x: 2040, y: 262 },
+      width: 340,
+      height: 180,
+      zIndex: 0,
+      locked: false,
+      parentId: null,
+      binding: {
+        role: "editor",
+        objectRef: {
+          objectType: "editor_document",
+          id: narrowDocumentId,
+          kind: "director",
+        },
+      },
+    },
+  });
+  assert.equal(shownNarrow.status, "applied", JSON.stringify(shownNarrow));
+  const narrowNode = page.locator(
+    `.react-flow__node[data-id="${narrowItemId}"]`,
+  );
+  // The canvas is notified of a change made while no editor is open and reads the
+  // project by itself; nothing has to be reloaded.
+  await narrowNode.waitFor();
+  await narrowNode.click();
+  await page.getByRole("button", { name: L.openStage, exact: true }).click();
+  await apply.waitFor();
+  await dynamicPreview.click();
+  await timeline.waitFor();
+  await blocks.nth(2).waitFor();
+  await picturesSettled();
+  await pointerAway();
+  // Pictures for a visual check, when a directory is named for them. Nothing is
+  // selected and the playhead is on the first block: the outline is alone. Past the
+  // Storyboard's end no block has it, and the track is seen as it is. The first block
+  // selected there shows the fill alone; back under the playhead, both together.
+  await shootTimeline("outline-alone");
+  if (screenshotDir) {
+    await scrub("6");
+    await shootTimeline("ordinary-and-narrow");
+    await blocks.nth(0).click();
+    await pointerAway();
+    await shootTimeline("fill-alone");
+    await scrub("1");
+    await shootTimeline("both");
+    await shootWindow("window");
+    await scrub("0");
+  }
+  assert.deepEqual(
+    (await blockStates()).map((block) => block.label),
+    [
+      text(L.storyboardBlock, { name: L.onMarker, start: "0.00", end: "4.00" }),
+      text(L.storyboardBlock, { name: LONG_NAME, start: "4.00", end: "4.70" }),
+      text(L.storyboardBlock, { name: LONG_NAME, start: "4.70", end: "5.00" }),
+    ],
+    "every block still names its camera and its times in full",
+  );
+
+  const narrowImagesBeforeRename = await pictureSources();
+  await blocks.nth(1).click();
+  await cameraNameInput.fill(L.renamedCamera);
+  assert.deepEqual(
+    (await blockStates()).map((block) => block.label),
+    [
+      text(L.storyboardBlock, { name: L.onMarker, start: "0.00", end: "4.00" }),
+      text(L.storyboardBlock, { name: L.renamedCamera, start: "4.00", end: "4.70" }),
+      text(L.storyboardBlock, { name: L.renamedCamera, start: "4.70", end: "5.00" }),
+    ],
+    "one rename updates every block using the camera",
+  );
+  assert.equal(await blocks.nth(1).getAttribute("title"), L.renamedCamera);
+  assert.equal(await blocks.nth(2).getAttribute("title"), L.renamedCamera);
+  assert.deepEqual(await pictureSources(), narrowImagesBeforeRename);
+  await stageUndo.click();
+
+  // Real widths, and what each block gives up at its own width: the name first,
+  // then the picture. The block itself stays whole at every width.
+  const narrowBoxes = await Promise.all(
+    [0, 1, 2].map((index) => rect(blocks.nth(index))),
+  );
+  const widths = narrowBoxes.map((box) => box.width);
+  assert.ok(widths[0] >= 140, `an ordinary block is ${widths[0]}px wide`);
+  assert.ok(
+    widths[1] >= 70 && widths[1] <= 128,
+    `a narrow block is ${widths[1]}px wide`,
+  );
+  assert.ok(widths[2] < 64, `a very narrow block is ${widths[2]}px wide`);
+  /** Whether a block's child is laid out, and how big its box is. */
+  const childBox = (locator) =>
+    locator.evaluate((element) => {
+      const { width, height } = element.getBoundingClientRect();
+      return {
+        shown: getComputedStyle(element).display !== "none" && width > 0,
+        width,
+        height,
+      };
+    });
+  // A block's first child is its picture and its last is its name.
+  const pictureBox = (index) =>
+    childBox(blocks.nth(index).locator(":scope > :first-child"));
+  const nameBox = (index) =>
+    childBox(blocks.nth(index).locator(":scope > :last-child"));
+  assert.ok(
+    (await pictureBox(0)).shown && (await nameBox(0)).shown,
+    "an ordinary block shows its picture and its name",
+  );
+  const narrowPicture = await pictureBox(1);
+  assert.equal(
+    (await nameBox(1)).shown,
+    false,
+    "a narrow block hides its name",
+  );
+  assert.ok(
+    narrowPicture.shown && narrowPicture.height >= 24,
+    `a narrow block keeps its picture, ${narrowPicture.height}px high`,
+  );
+  assert.ok(
+    narrowPicture.width <= widths[1],
+    "and the picture lies inside the narrow block",
+  );
+  assert.ok(
+    (await markerShares(blocks.nth(1).locator("img"))).green > 0.05,
+    "and it is a picture of the camera's view",
+  );
+  assert.equal(
+    (await pictureBox(2)).shown,
+    false,
+    "a very narrow block hides its picture too",
+  );
+  assert.equal(
+    (await nameBox(2)).shown,
+    false,
+    "and its name",
+  );
+  assert.deepEqual(
+    await Promise.all(
+      [0, 1, 2].map((index) => blocks.nth(index).getAttribute("title")),
+    ),
+    [L.onMarker, LONG_NAME, LONG_NAME],
+    "a block names its camera in full in `title`, whatever it can show",
+  );
+
+  // Whatever a block hides, it stays one whole target. A click anywhere in a narrow
+  // block, at its middle or two pixels inside either edge, selects it and its camera
+  // and moves no playhead.
+  const narrowLaneHeight = Math.floor(
+    narrowBoxes[2].y + narrowBoxes[2].height / 2,
+  );
+  for (const [index, fromLeft] of [
+    [1, widths[1] / 2],
+    [2, widths[2] / 2],
+    [2, 2],
+    [2, widths[2] - 2],
+  ]) {
+    await page.mouse.click(narrowBoxes[index].x + fromLeft, narrowLaneHeight);
+    assert.deepEqual(
+      (await blockStates()).map((block) => block.selected),
+      index === 1 ? ["false", "true", "false"] : ["false", "false", "true"],
+      `a click on block ${index + 1} selects it`,
+    );
+    assert.equal(await editCamera.inputValue(), NARROW, "and its camera");
+    assert.equal(
+      await playhead(),
+      "0",
+      `the click on block ${index + 1} moves no playhead`,
+    );
+  }
+  await pointerAway();
+
+  // ─── Pictures made while the playhead runs ───
+  // 11. Every picture is made with the green marker centred, because every block
+  //     starts there. While the playhead crosses the second in which the marker is
+  //     out of view, pictures are made again: a fourth block on the second camera is
+  //     added, and the scene is changed so that every picture waits. The viewport must
+  //     show the marker where the playhead has it, never where a picture does, and a
+  //     click on a block must still be answered at once.
+  await page.evaluate(() => {
+    window.__storyboardHoldIdle = true;
+  });
+  await openChooser();
+  await chooser.getByRole("button", { name: L.away, exact: true }).click();
+  await blocks.nth(3).waitFor();
+  await page
+    .locator(".cw-stage-right-tree")
+    .getByRole("button", { name: "Magenta marker", exact: true })
+    .click();
+  const magentaX = page.getByLabel(`${L.position} X`, { exact: true });
+  await magentaX.fill("7");
+  await magentaX.press("Enter");
+  await settle();
+  assert.deepEqual(
+    (await thumbnailStates()).map((thumbnail) => thumbnail.state),
+    ["pending", "pending", "pending", "pending"],
+    "every picture waits while idle time is held",
+  );
+  await scrub("0");
+  await page.getByRole("button", { name: L.playAction, exact: true }).click();
+  // The viewport is watched from this side for as long as the playhead needs to cross
+  // the gap: the share of the middle of the picture that is each marker's colour, on
+  // every frame and between frames.
+  const watching = page.evaluate(async (ms) => {
+    const canvas = document.querySelector(".cw-stage-scene canvas");
+    const copy = document.createElement("canvas");
+    copy.width = 32;
+    copy.height = 18;
+    const context = copy.getContext("2d", { willReadFrequently: true });
+    const sample = () => {
+      context.drawImage(canvas, 0, 0, 32, 18);
+      const { data } = context.getImageData(0, 0, 32, 18);
+      let green = 0;
+      let magenta = 0;
+      for (let y = 4; y < 14; y += 1)
+        for (let x = 8; x < 24; x += 1) {
+          const offset = (y * 32 + x) * 4;
+          const red = data[offset];
+          const g = data[offset + 1];
+          const b = data[offset + 2];
+          if (g - Math.max(red, b) > 40) green += 1;
+          if (Math.min(red, b) - g > 40) magenta += 1;
+        }
+      context.drawImage(canvas, 0, canvas.height - 72, 128, 72, 0, 0, 32, 18);
+      const corner = context.getImageData(8, 4, 16, 10).data;
+      let cornerMarker = 0;
+      for (let offset = 0; offset < corner.length; offset += 4) {
+        const [r, g, b] = corner.subarray(offset, offset + 3);
+        if (g - Math.max(r, b) > 40 || Math.min(r, b) - g > 40) cornerMarker += 1;
+      }
+      return { green: green / 160, magenta: magenta / 160, cornerMarker };
+    };
+    const samples = [];
+    const statesSeen = new Set();
+    // How many pictures became ready together. Mutations made in one task are
+    // delivered together, so this counts the pictures one task made.
+    const readyPerTask = [];
+    const observer = new MutationObserver((records) => {
+      const ready = records.filter(
+        (record) =>
+          record.target.dataset.thumbnailState === "ready" &&
+          record.oldValue !== "ready",
+      ).length;
+      if (ready) readyPerTask.push(ready);
+    });
+    for (const element of document.querySelectorAll(
+      '[data-testid="director-stage-storyboard-block"]',
+    ))
+      observer.observe(element, {
+        attributes: true,
+        attributeOldValue: true,
+        attributeFilter: ["data-thumbnail-state"],
+      });
+    let stop = false;
+    const look = () => {
+      for (const element of document.querySelectorAll(
+        '[data-testid="director-stage-storyboard-block"]',
+      ))
+        statesSeen.add(element.dataset.thumbnailState);
+    };
+    const frame = () => {
+      if (stop) return;
+      samples.push(sample());
+      look();
+      requestAnimationFrame(frame);
+    };
+    const tick = () => {
+      if (stop) return;
+      samples.push(sample());
+      setTimeout(tick, 0);
+    };
+    requestAnimationFrame(frame);
+    setTimeout(tick, 0);
+    await new Promise((done) => setTimeout(done, ms));
+    stop = true;
+    observer.disconnect();
+    return { samples, statesSeen: [...statesSeen], readyPerTask };
+  }, 3600);
+  await page.evaluate(() => window.__storyboardReleaseIdle());
+  // Eight clicks on the timeline, each timed from here: from sending the click to the
+  // page having handled it, which includes any wait for the main thread.
+  const clickBoxes = await Promise.all(
+    [0, 1].map((index) => blocks.nth(index).boundingBox()),
+  );
+  const answeredIn = [];
+  for (let round = 0; round < 8; round += 1) {
+    const box = clickBoxes[round % 2];
+    const started = performance.now();
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+    answeredIn.push(Math.round(performance.now() - started));
+  }
+  const { samples, statesSeen, readyPerTask } = await watching;
+  await page.getByRole("button", { name: L.pause, exact: true }).click();
+  await picturesSettled();
+  await pointerAway();
+  // The canvas can trail the transport by a frame, so the samples are judged against
+  // each other, not against the playhead's time. Out of the view the marker is gone
+  // for a while. A frame left posed for a picture would show it at rest: in that
+  // while, or for a single frame on its way.
+  const green = samples.map((sample) => sample.green);
+  const shares = (list) => [...new Set(list.map((share) => share.toFixed(2)))];
+  assert.ok(
+    samples.every((sample) => sample.magenta < 0.02),
+    "the viewport never shows the other camera's marker",
+  );
+  assert.ok(
+    samples.every((sample) => sample.cornerMarker < 4),
+    "no thumbnail marker leaks into the viewport's bottom-left corner",
+  );
+  assert.ok(
+    green.slice(0, 3).every((share) => share > 0.5),
+    `the viewport opens on the marker in view: ${shares(green.slice(0, 6))}`,
+  );
+  assert.ok(
+    green.slice(-3).every((share) => share > 0.5),
+    `and closes on it back in view: ${shares(green.slice(-6))}`,
+  );
+  const firstGone = green.indexOf(0);
+  const lastGone = green.lastIndexOf(0);
+  assert.ok(
+    firstGone >= 0 && lastGone - firstGone >= 3,
+    `the marker was watched out of view: ${lastGone - firstGone + 1} samples of ${samples.length}`,
+  );
+  assert.deepEqual(
+    [...new Set(green.slice(firstGone, lastGone + 1))],
+    [0],
+    "while the marker is out of view, no frame brings it back",
+  );
+  // A frame left posed for a picture shows the marker at rest. On its way back the
+  // marker covers a share that rises above its share at rest before it settles, so
+  // the samples are not asked to rise or fall evenly. What does not happen on its
+  // own is one sample at the share at rest with both its neighbours well below it.
+  const atRest = (share) => Math.abs(share - green.at(-1)) <= 0.03;
+  const spike = green.findIndex(
+    (share, index) =>
+      index > 0 &&
+      index < green.length - 1 &&
+      atRest(share) &&
+      green[index - 1] <= share - 0.15 &&
+      green[index + 1] <= share - 0.15,
+  );
+  assert.equal(
+    spike,
+    -1,
+    `one frame shows the marker at rest between frames that do not: sample ${spike} of ${green.length}, ${shares(green.slice(Math.max(0, spike - 3), spike + 4))}`,
+  );
+  assert.ok(statesSeen.includes("pending"), "pictures waited while the playhead ran");
+  assert.deepEqual(
+    (await thumbnailStates()).map((thumbnail) => thumbnail.state),
+    ["ready", "ready", "ready", "ready"],
+    "and were all made by the end of it",
+  );
+  assert.equal(answeredIn.length, 8, "every click was sent");
+  const slowestClick = Math.max(...answeredIn);
+  // A picture costs the main thread little; how long a click waits is mostly a frame.
+  // The line says only that the page never stood still.
+  assert.ok(
+    slowestClick < 1000,
+    `the slowest of eight clicks took ${slowestClick} ms: ${answeredIn.join(", ")} ms`,
+  );
+  assert.ok(
+    readyPerTask.length >= 4,
+    `pictures became ready while the playhead ran: ${readyPerTask.length} tasks`,
+  );
+  assert.deepEqual(
+    [...new Set(readyPerTask)],
+    [1],
+    "a task makes at most one picture",
+  );
+
+  // ─── What a load puts into the scene ───
+  // 12. A fifth Director Stage, stored through the HTTP command endpoint, holds an
+  //     imported model: a real GLB, registered as a project asset the way the stage's
+  //     own import registers one. It is a red square that fills the view of the camera
+  //     that faces it; the other camera faces away. The document cannot say whether
+  //     the model has loaded, nor whether a background image's texture has arrived. A
+  //     picture made before either lands would stand until the document changed. The
+  //     viewport counts each landing, and every picture is made again.
+  await stageUndo.click();
+  await page.getByRole("button", { name: L.closeEditor, exact: true }).click();
+  await apply.waitFor({ state: "detached" });
+
+  // Run the load captures at 2× so the pixel check also covers the source crop
+  // on a high-density display.
+  const highDensity = await page.context().newCDPSession(page);
+  await highDensity.send("Emulation.setDeviceMetricsOverride", {
+    ...page.viewportSize(),
+    deviceScaleFactor: 2,
+    mobile: false,
+  });
+
+  const MODEL = "panel";
+  const MODEL_NAME = "Panel";
+  const MODEL_VIEW = "cam-on-model";
+  const modelDocumentId = crypto.randomUUID();
+  const modelItemId = crypto.randomUUID();
+  const modelUpload = crypto.randomUUID();
+  const upload = await fetch(
+    `${api}/api/creation/projects/${projectId}/uploads/${modelUpload}`,
+    {
+      method: "PUT",
+      headers: {
+        ...headers,
+        "X-OpenDirector-Session": browserSession,
+        "Content-Type": "application/octet-stream",
+        "X-Asset-Name": encodeURIComponent("panel.glb"),
+        "X-Asset-Kind": "file",
+      },
+      body: makePanelGlb(),
+    },
+  );
+  assert.ok(upload.ok, `the model's upload: ${upload.status}`);
+  assert.equal(
+    (
+      await send("asset.import", {
+        uploadHandle: modelUpload,
+        name: "panel.glb",
+        expectedKind: "file",
+      })
+    ).status,
+    "applied",
+  );
+  const modelAsset = (await state()).assets.find(
+    (asset) => asset.name === "panel.glb",
+  );
+  assert.ok(modelAsset, "the model is registered as a project asset");
+  assert.equal(
+    (
+      await send("editor.create", {
+        document: {
+          ...payloadOf(markerStage),
+          id: modelDocumentId,
+          revision: 1,
+          inputConnections: [],
+          data: {
+            ...markerStage.data,
+            duration: 6,
+            // The stage's own stored camera must be one of its cameras.
+            activeCameraId: MODEL_VIEW,
+            cameras: [
+              rig(MODEL_VIEW, L.onModel, { x: 0, y: 1, z: 5 }, { x: 0, y: 1, z: 0 }),
+              rig(AWAY, L.away, { x: 4, y: 1, z: 5 }, { x: 8, y: 1, z: 5 }),
+            ],
+            shots: [
+              { id: "model", cameraId: MODEL_VIEW, start: 0, duration: 2 },
+              { id: "away", cameraId: AWAY, start: 2, duration: 2 },
+            ],
+            objects: [
+              {
+                id: MODEL,
+                kind: "gltf",
+                name: MODEL_NAME,
+                // The placeholder's own colour: a plain grey, neither of the two below.
+                color: "#808080",
+                visible: true,
+                locked: false,
+                opacity: 1,
+                position: { x: 0, y: 1, z: 0 },
+                rotation: { x: 0, y: 0, z: 0 },
+                scale: { x: 1, y: 1, z: 1 },
+                keyframes: [],
+                motionClips: [],
+                asset: {
+                  assetId: modelAsset.id,
+                  revision: modelAsset.revision,
+                  fingerprint: modelAsset.fingerprint,
+                  kind: modelAsset.kind,
+                },
+                role: "scene",
+                format: "glb",
+                animationNames: [],
+                hasAnimation: false,
+              },
+            ],
+            stills: [],
+          },
+        },
+      })
+    ).status,
+    "applied",
+  );
+  assert.equal(
+    (
+      await send("canvas.show", {
+        item: {
+          id: modelItemId,
+          projectId,
+          kind: "external",
+          title: "Model stage",
+          position: { x: 2380, y: 262 },
+          width: 340,
+          height: 180,
+          zIndex: 0,
+          locked: false,
+          parentId: null,
+          binding: {
+            role: "editor",
+            objectRef: {
+              objectType: "editor_document",
+              id: modelDocumentId,
+              kind: "director",
+            },
+          },
+        },
+      })
+    ).status,
+    "applied",
+  );
+  const modelNode = page.locator(
+    `.react-flow__node[data-id="${modelItemId}"]`,
+  );
+  const openModel = async () => {
+    await modelNode.click();
+    await page.getByRole("button", { name: L.openStage, exact: true }).click();
+    await apply.waitFor();
+    await dynamicPreview.click();
+    await timeline.waitFor();
+    await blocks.nth(1).waitFor();
+    await page.waitForFunction(() => {
+      const canvas = document.querySelector(".cw-stage-scene canvas");
+      return canvas?.width > canvas?.clientWidth * 1.9;
+    });
+  };
+  /** The share of a picture that is the model's red and the share that is the
+   * background image's orange. The two are told apart by their green, of which the red
+   * has almost none. A grey of the stage leads with neither. */
+  const modelShares = (locator) =>
+    locator.evaluate(
+      (element) =>
+        new Promise((resolve, reject) => {
+          const image = new Image();
+          image.onload = () => {
+            const copy = document.createElement("canvas");
+            copy.width = image.naturalWidth;
+            copy.height = image.naturalHeight;
+            const context = copy.getContext("2d");
+            context.drawImage(image, 0, 0);
+            const { data } = context.getImageData(0, 0, copy.width, copy.height);
+            const found = { pixels: copy.width * copy.height, red: 0, orange: 0 };
+            for (let offset = 0; offset < data.length; offset += 4) {
+              const [red, green, blue] = [
+                data[offset],
+                data[offset + 1],
+                data[offset + 2],
+              ];
+              if (
+                red > 120 &&
+                green < 90 &&
+                blue < 90 &&
+                red - Math.max(green, blue) > 60
+              )
+                found.red += 1;
+              if (
+                red > 150 &&
+                green > 80 &&
+                green < 200 &&
+                blue < 80 &&
+                red - green > 60 &&
+                green - blue > 50
+              )
+                found.orange += 1;
+            }
+            resolve({
+              red: found.red / found.pixels,
+              orange: found.orange / found.pixels,
+            });
+          };
+          image.onerror = () => reject(new Error("the picture did not decode"));
+          image.src = element.src;
+        }),
+    );
+  const bothShares = () =>
+    Promise.all([0, 1].map((index) => modelShares(blocks.nth(index).locator("img"))));
+  const thumbnailStatesList = () =>
+    blocks.evaluateAll((elements) =>
+      elements.map((element) => element.dataset.thumbnailState),
+    );
+  /** Waits until block `index` is ready with a picture other than `before`. */
+  const pictureChanged = (index, before) =>
+    page.waitForFunction(
+      ({ index, before }) => {
+        const element = document.querySelectorAll(
+          '[data-testid="director-stage-storyboard-block"]',
+        )[index];
+        return (
+          element?.dataset.thumbnailState === "ready" &&
+          (element.querySelector("img")?.getAttribute("src") ?? null) !== before
+        );
+      },
+      { index, before },
+      { polling: 50 },
+    );
+  const modelDocument = JSON.stringify(director(await state(), modelItemId).document);
+
+  // The model's read is held from before the editor opens. Each block then shows the
+  // model's placeholder and settles ready: a picture is not kept waiting for a model.
+  await page.evaluate(() => {
+    window.__storyboardHoldModel = true;
+  });
+  await openModel();
+  await picturesSettled();
+  assert.ok(
+    (await page.evaluate(() => window.__storyboardModelReads)) >= 1,
+    "the model's read is held",
+  );
+  const placeholderPictures = await pictureSources();
+  const placeholderShares = await bothShares();
+  assert.deepEqual(
+    placeholderShares.map((share) => share.red < 0.01),
+    [true, true],
+    `a picture made of the placeholder shows no model: ${JSON.stringify(placeholderShares)}`,
+  );
+  // The editor is open and contentAnswers while the model is outstanding.
+  await blocks.nth(1).click();
+  assert.deepEqual(
+    (await blockStates()).map((block) => block.selected),
+    ["false", "true"],
+    "a block is selected while the model's read is held",
+  );
+  await pointerAway();
+
+  // The read is let in: the model loads, and the picture is made again and now shows
+  // it. The camera facing away gets a new picture too, and it still shows no model.
+  await page.evaluate(() => window.__storyboardReleaseModel());
+  await pictureChanged(0, placeholderPictures[0]);
+  await picturesSettled();
+  const loadedShares = await bothShares();
+  assert.ok(
+    loadedShares[0].red > 0.15,
+    `the block's new picture shows the loaded model: ${JSON.stringify(loadedShares[0])}`,
+  );
+  assert.ok(
+    loadedShares[1].red < 0.01,
+    `the camera facing away still shows none: ${JSON.stringify(loadedShares[1])}`,
+  );
+
+  // A background image is a texture the scene loads after the document names it. Its
+  // request is held back, as the append's reply was held: the blocks settle ready on
+  // the plain background colour, and are made again when the texture arrives.
+  const contentRoute = /\/assets\/[0-9a-f-]{36}\/content$/;
+  let contentAnswer = "pass";
+  const heldContent = [];
+  let reportContentHeld;
+  const contentRequestHeld = () =>
+    new Promise((resolve) => {
+      reportContentHeld = resolve;
+    });
+  await page.route(contentRoute, (route) => {
+    // Only the background's request is ever held; the model's is not asked for again.
+    if (contentAnswer === "pass" || route.request().url().includes(modelAsset.id))
+      return route.continue();
+    if (contentAnswer === "fail") return route.abort("failed");
+    return new Promise((done) => {
+      reportContentHeld?.();
+      heldContent.push({ route, done });
+    });
+  });
+  /** Answers every held request as `next` says, and returns once each is contentAnswered. */
+  const contentAnswerContent = async (next) => {
+    contentAnswer = next;
+    for (const { route, done } of heldContent.splice(0)) {
+      await (next === "fail" ? route.abort("failed") : route.continue());
+      done();
+    }
+  };
+  const ORANGE = "orange.png";
+  await page.getByRole("tab", { name: L.backgroundTab, exact: true }).click();
+  const orangeHeld = contentRequestHeld();
+  contentAnswer = "hold";
+  await page
+    .getByLabel(L.backgroundAdd, { exact: true })
+    .setInputFiles({
+      name: ORANGE,
+      mimeType: "image/png",
+      buffer: makePng(8, 8, [255, 128, 0]),
+    });
+  await orangeHeld;
+  await page
+    .getByText(text(L.backgroundImported, { name: ORANGE }), { exact: true })
+    .waitFor();
+  await picturesSettled();
+  const flatShares = await bothShares();
+  assert.deepEqual(
+    flatShares.map((share) => share.orange < 0.01),
+    [true, true],
+    `while the image's request is held, the pictures show the plain colour: ${JSON.stringify(flatShares)}`,
+  );
+  const flatPictures = await pictureSources();
+  await contentAnswerContent("pass");
+  await Promise.all(
+    [0, 1].map((index) => pictureChanged(index, flatPictures[index])),
+  );
+  await picturesSettled();
+  const textureShares = await bothShares();
+  assert.deepEqual(
+    textureShares.map((share) => share.orange > 0.2),
+    [true, true],
+    `once the texture arrives, every new picture shows it: ${JSON.stringify(textureShares)}`,
+  );
+  assert.equal(
+    await page.getByLabel(L.backgroundAsset, { exact: true }).inputValue(),
+    (await state()).assets.find((asset) => asset.name === ORANGE).id,
+    "and the stage names the image as its background",
+  );
+
+  // A background that cannot be loaded is the other way a load lands. The second
+  // image's request is held and then refused. The pictures made meanwhile are made
+  // again once the refusal is known, with nothing left waiting.
+  const BLUE = "missing.png";
+  const blueHeld = contentRequestHeld();
+  contentAnswer = "hold";
+  await page
+    .getByLabel(L.backgroundAdd, { exact: true })
+    .setInputFiles({
+      name: BLUE,
+      mimeType: "image/png",
+      buffer: makePng(8, 8, [0, 128, 255]),
+    });
+  await blueHeld;
+  await picturesSettled();
+  const beforeRefusal = await pictureSources();
+  await page.evaluate(() => {
+    window.__storyboardHoldIdle = true;
+  });
+  await contentAnswerContent("fail");
+  await page.waitForFunction(
+    () =>
+      [
+        ...document.querySelectorAll(
+          '[data-testid="director-stage-storyboard-block"]',
+        ),
+      ].every((element) => element.dataset.thumbnailState === "pending"),
+    null,
+    { polling: 50 },
+  );
+  // The refusal is reported where the stage reports a load that could not be made.
+  await page.getByRole("tab", { name: L.objectsTab, exact: true }).click();
+  await page.getByText(L.backgroundUnavailable, { exact: true }).waitFor();
+  await page.evaluate(() => window.__storyboardReleaseIdle());
+  await picturesSettled();
+  const refusedShares = await bothShares();
+  assert.deepEqual(
+    refusedShares.map((share) => share.orange < 0.01),
+    [true, true],
+    `the pictures made after the refusal show the plain colour: ${JSON.stringify(refusedShares)}`,
+  );
+  assert.deepEqual(
+    await thumbnailStatesList(),
+    ["ready", "ready"],
+    "no block is left pending",
+  );
+  assert.deepEqual(
+    await pictureSources(),
+    beforeRefusal,
+    "and each is the same picture that was made while the request was held",
+  );
+  contentAnswer = "pass";
+  await page.unroute(contentRoute);
+  assert.equal(
+    JSON.stringify(director(await state(), modelItemId).document),
+    modelDocument,
+    "none of that reached the stored document",
+  );
+  // The two backgrounds were the only edits: undone, the editor closes without asking
+  // to apply anything.
+  await stageUndo.click();
+  await stageUndo.click();
+  assert.equal(
+    await page.getByLabel(L.backgroundAsset, { exact: true }).inputValue(),
+    "",
+    "two undos take the stage back to no background image",
+  );
+  await page.getByRole("button", { name: L.closeEditor, exact: true }).click();
+  await apply.waitFor({ state: "detached" });
+
+  // The model's load can fail too. Opened again with the read made to fail, the
+  // placeholder's picture is made as before; once the failure is known every picture
+  // is made again and settles ready, and the failure is reported and writes nothing.
+  await page.evaluate(() => {
+    window.__storyboardHoldModel = true;
+    window.__storyboardFailModel = true;
+  });
+  await openModel();
+  await picturesSettled();
+  assert.ok(
+    (await page.evaluate(() => window.__storyboardModelReads)) >= 2,
+    "the model's read is held again",
+  );
+  assert.deepEqual(
+    await pictureSources(),
+    placeholderPictures,
+    "the placeholder gives the same pictures it did before",
+  );
+  await page.evaluate(() => {
+    window.__storyboardHoldIdle = true;
+  });
+  await page.evaluate(() => window.__storyboardReleaseModel());
+  await page
+    .getByRole("alert")
+    .filter({ hasText: text(L.modelLoadFailed, { name: MODEL_NAME }) })
+    .waitFor();
+  await page.waitForFunction(
+    () =>
+      [
+        ...document.querySelectorAll(
+          '[data-testid="director-stage-storyboard-block"]',
+        ),
+      ].every((element) => element.dataset.thumbnailState === "pending"),
+    null,
+    { polling: 50 },
+  );
+  await page.evaluate(() => window.__storyboardReleaseIdle());
+  await picturesSettled();
+  assert.deepEqual(
+    await thumbnailStatesList(),
+    ["ready", "ready"],
+    "after the failed load no block is left pending",
+  );
+  assert.deepEqual(
+    await pictureSources(),
+    placeholderPictures,
+    "and each shows the placeholder, as the scene still does",
+  );
+  assert.equal(
+    JSON.stringify(director(await state(), modelItemId).document),
+    modelDocument,
+    "a failed load writes nothing either",
+  );
+  await page.getByRole("button", { name: L.closeEditor, exact: true }).click();
+  await apply.waitFor({ state: "detached" });
+
   assert.deepEqual(errors, []);
+  await highDensity.detach();
   console.log(
     JSON.stringify({
       passed: true,
@@ -957,6 +3549,21 @@ try {
       itemId,
       documentId,
       agentDocumentId,
+      playback: {
+        samples: samples.length,
+        slowestClickMs: slowestClick,
+        clickMs: answeredIn,
+        readyPerTask,
+      },
+      // The shares of each picture that are the model's red and the background
+      // image's orange, block by block, at every state of the loads.
+      loads: {
+        placeholder: placeholderShares,
+        loaded: loadedShares,
+        backgroundHeld: flatShares,
+        texture: textureShares,
+        textureRefused: refusedShares,
+      },
       checks: [
     "chooser geometry, list, search and every way it closes",
     "first add through the shared command without Apply edits",
@@ -973,6 +3580,31 @@ try {
     "stage JSON with gaps is refused and leaves the draft",
     "the same inputs through the HTTP command endpoint and the Storyboard query",
         "a stored discontinuous track is refused on open while the canvas stays usable",
+        "preview source: Storyboard first, then the cameras; a rename renames its option",
+        "an empty Storyboard cannot be previewed and the selector names why",
+        "Storyboard preview and still capture hold the last sampled camera and scene while the editing viewport advances",
+        "a pinned preview ignores block selection, the playhead and an added block",
+        "moving or playing the playhead changes no selection and takes no focus",
+        "the preview source, selection and the playhead never dirty the draft or the stored document",
+        "viewfinder, camera preview, split Storyboard tab and still capture follow the preview source",
+        "orbit, camera preset and viewfinder field of view edit the camera the preview shows",
+        "camera deletion stays refused against the preview",
+        "a camera-list click moves a camera preview to that camera and leaves a Storyboard preview alone, still writing the stored active camera",
+        "a project-history undo while the editor is open does not reach the open draft",
+        "the Storyboard row is taller than an ordinary row, and one constant keeps the surface, the playhead lane, the grid and `+` aligned with it",
+        "a selected block carries a fill of its own without a hover and without moving an edge, while other blocks keep the ordinary fill",
+        "the block under the playhead carries a white outline, alone and on a selected block, painted over the block beside it, and keyboard focus keeps its own ring",
+        "a block is one target across its box: a click inside either edge selects it and moves no playhead",
+        "a block waits for idle time before its thumbnail is made, then shows a real picture of its own camera at the block's start, inside its box, without moving it",
+        "a picture stays the identical image through the playhead, the selection, the preview source and a camera rename",
+        "a picture is made again after its camera's pose, an edited keyframe of it, or scene content at the block's start changes; other cameras' blocks keep their image; undo restores the same image",
+        "a picture made while an object is selected is the identical image: the viewport's marks are not in it",
+        "narrow blocks give up the name first and the picture after, at their measured widths; each stays one whole target and names its camera in full in `title`",
+        "while the playhead runs and pictures are made again, the viewport shows the marker where the playhead has it, never where a picture does, and every click is answered",
+        "a picture made of an imported model's placeholder settles ready without the model, and is made again when the model's load lands: it then shows the loaded model, read from the picture itself",
+        "a picture made before a background image's texture arrives settles ready on the plain colour, and is made again when the texture arrives and shows it",
+        "a background that cannot be loaded and a model whose load fails each make every picture again; each settles ready, nothing stays pending, and the failure writes nothing",
+        "at a shared boundary the block on the right has the outline, at the endpoint the last block, beyond it none, and the playhead picks no block",
         "no page errors",
       ],
     }),

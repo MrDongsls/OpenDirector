@@ -1149,6 +1149,146 @@ export function sampleStageCameraUp(
     mixVector,
   );
 }
+/**
+ * Seconds rounded to milliseconds: half toward positive infinity, which is what
+ * `Math.round` does. The Python service reproduces this exact rule on the same double
+ * `value * 1000`, because its own `round` would send 1000.5 down where this sends it up.
+ */
+export function normalizeStoryboardTime(value: number): number {
+  return Math.round(value * 1000) / 1000;
+}
+/**
+ * The Storyboard block that owns `time`, or null when none does.
+ *
+ * A block owns the half-open interval from its start to its end, so a time that is
+ * exactly a shared boundary belongs to the block on its right. The exact final endpoint
+ * belongs to the last block. Times are compared after millisecond normalization, as the
+ * continuity rule judges them.
+ */
+export function stageStoryboardBlockAt(
+  stage: LocalStageDocument,
+  time: number,
+): StageShot | null {
+  const at = normalizeStoryboardTime(time);
+  const owning = stage.shots.find((shot) => {
+    const [start, end] = blockRange(shot);
+    return at >= start && at < end;
+  });
+  if (owning) return owning;
+  const last = stage.shots.at(-1);
+  return last && at === blockRange(last)[1] ? last : null;
+}
+/** A stored block's start and end in millisecond-normalized seconds. */
+const blockRange = (shot: StageShot): readonly [number, number] => {
+  const start = normalizeStoryboardTime(shot.start);
+  return [start, normalizeStoryboardTime(start + normalizeStoryboardTime(shot.duration))];
+};
+/**
+ * What a preview shows: the Storyboard, whose camera is the one of the block under the
+ * playhead, or one camera held for the whole timeline. It is view state and is never
+ * saved with the stage.
+ */
+export type StagePreviewSource =
+  | { kind: "storyboard" }
+  | { kind: "camera"; cameraId: string };
+/**
+ * The camera a preview source shows at `time`, or null when it names none.
+ *
+ * The Storyboard names the camera of the block that owns the time, and after its end it
+ * stays on the last block's camera: no further cut and no other camera, exactly like the
+ * terminal time of the main timeline. A concrete camera names itself while it exists.
+ * The chosen source uses the same fallback as the selector.
+ */
+export function stagePreviewCameraId(
+  stage: LocalStageDocument,
+  source: StagePreviewSource,
+  time: number,
+): string | null {
+  const resolved = resolveStagePreviewSource(stage, source);
+  const exists = (cameraId: string) =>
+    stage.cameras.some((camera) => camera.id === cameraId);
+  if (resolved.kind === "camera") return exists(resolved.cameraId) ? resolved.cameraId : null;
+  const last = stage.shots.at(-1);
+  const held =
+    last && normalizeStoryboardTime(time) > blockRange(last)[1] ? last : null;
+  const block = stageStoryboardBlockAt(stage, time) ?? held;
+  return block && exists(block.cameraId) ? block.cameraId : null;
+}
+/**
+ * The one fallback rule for a preview source. A Storyboard with no blocks and a camera
+ * that no longer exists resolve to the first existing camera; a source that names
+ * something is returned as it was chosen.
+ *
+ * It only derives. The chosen source is kept as it is, so it applies again by itself
+ * once it names something again, for example after an undo.
+ */
+export function resolveStagePreviewSource(
+  stage: LocalStageDocument,
+  source: StagePreviewSource,
+): StagePreviewSource {
+  const usable =
+    source.kind === "storyboard"
+      ? stage.shots.length > 0
+      : stage.cameras.some((camera) => camera.id === source.cameraId);
+  if (usable) return source;
+  // Nothing can be shown without a camera; a stage that holds none has none to offer.
+  const first = stage.cameras[0];
+  return first ? { kind: "camera", cameraId: first.id } : source;
+}
+/**
+ * The preview source a stored document opens with: its Storyboard when the document
+ * stores that as its source, otherwise the camera it stores as the active one.
+ *
+ * A document becomes the draft when the editor opens and when one is imported, and these
+ * are the only moments the preview reads what it stores. The result is kept as chosen;
+ * `resolveStagePreviewSource` settles whatever it fails to name.
+ */
+export function storedStagePreviewSource(
+  stage: LocalStageDocument,
+): StagePreviewSource {
+  return stage.cameraSource === "storyboard"
+    ? { kind: "storyboard" }
+    : { kind: "camera", cameraId: stage.activeCameraId };
+}
+/** The scene at a time: every object as its keyframes and motion clips have it there. */
+const sampleStageObjects = (
+  stage: LocalStageDocument,
+  at: number,
+): StageSampleObject[] =>
+  stage.objects.map((o) => {
+    const channel = (name: StageTransformChannel) =>
+      sample(
+        o[name],
+        o.keyframes
+          .filter((frame) =>
+            !o.keyframes.some((candidate) => candidate.keyedChannels) || frame.keyedChannels?.includes(name),
+          )
+          .map((frame) => ({
+            time: frame.time,
+            value: frame.value[name],
+            transition: frame.transitions?.[name],
+          })),
+        at,
+        mixVector,
+      );
+    const transform: StageTransform = {
+      position: channel("position"),
+      rotation: channel("rotation"),
+      scale: channel("scale"),
+    };
+    const clip = o.motionClips.find(
+      (c) =>
+        at >= c.start &&
+        (at < c.start + c.duration ||
+          (at === stage.duration && at === c.start + c.duration)),
+    );
+    return {
+      ...o,
+      ...transform,
+      motion: clip?.motion,
+      motionTime: clip ? at - clip.start : 0,
+    };
+  });
 /** Same global timeline and half-open cut boundaries for editor, screenshots and MP4. */
 export function sampleStage(
   stage: LocalStageDocument,
@@ -1168,40 +1308,44 @@ export function sampleStage(
   return {
     cameraId,
     camera: sampleStageCamera(stage, cameraId, at),
-    objects: stage.objects.map((o) => {
-      const channel = (name: StageTransformChannel) =>
-        sample(
-          o[name],
-          o.keyframes
-            .filter((frame) =>
-              !o.keyframes.some((candidate) => candidate.keyedChannels) || frame.keyedChannels?.includes(name),
-            )
-            .map((frame) => ({
-              time: frame.time,
-              value: frame.value[name],
-              transition: frame.transitions?.[name],
-            })),
-          at,
-          mixVector,
-        );
-      const transform: StageTransform = {
-        position: channel("position"),
-        rotation: channel("rotation"),
-        scale: channel("scale"),
-      };
-      const clip = o.motionClips.find(
-        (c) =>
-          at >= c.start &&
-          (at < c.start + c.duration ||
-            (at === stage.duration && at === c.start + c.duration)),
-      );
-      return {
-        ...o,
-        ...transform,
-        motion: clip?.motion,
-        motionTime: clip ? at - clip.start : 0,
-      };
-    }),
+    objects: sampleStageObjects(stage, at),
+  };
+}
+/** The transport time a picture uses, with a Storyboard's final frame held. */
+export function stagePreviewFrameTime(
+  stage: LocalStageDocument,
+  source: StagePreviewSource,
+  time: number,
+): number {
+  const at = Math.max(0, Math.min(stage.duration, time));
+  const last = source.kind === "storyboard" ? stage.shots.at(-1) : undefined;
+  return last ? Math.min(at, blockRange(last)[1]) : at;
+}
+
+/** The frame shown in a preview pane or captured as a still. */
+export function sampleStagePreview(
+  stage: LocalStageDocument,
+  source: StagePreviewSource,
+  time: number,
+  t: Translate = defaultTranslate,
+): StageSample {
+  return sampleStageEditingViewport(stage, source, stagePreviewFrameTime(stage, source, time), t);
+}
+
+/** Keep the viewport editable at the playhead through the preview's chosen camera. */
+export function sampleStageEditingViewport(
+  stage: LocalStageDocument,
+  source: StagePreviewSource,
+  time: number,
+  t: Translate = defaultTranslate,
+): StageSample {
+  const at = Math.max(0, Math.min(stage.duration, time));
+  const cameraId = stagePreviewCameraId(stage, source, at);
+  if (cameraId === null) throw new Error(t("editors.stage.error.cameraMissing"));
+  return {
+    cameraId,
+    camera: sampleStageCamera(stage, cameraId, at, t),
+    objects: sampleStageObjects(stage, at),
   };
 }
 const putFrame = <F extends { id: string; time: number; value: unknown }>(
@@ -1350,12 +1494,31 @@ export function editStageCameraAt(
     t,
   );
 }
-export function captureStageFrame(
+/** Key the editable scene and the selected preview camera at the transport time. */
+export function captureStagePreviewFrame(
   stage: LocalStageDocument,
+  source: StagePreviewSource,
   time: number,
   t: Translate = defaultTranslate,
 ): LocalStageDocument {
-  const pose = sampleStage(stage, time);
+  return captureFrameFor(
+    stage,
+    stagePreviewCameraId(stage, source, time),
+    time,
+    t,
+  );
+}
+/** Key every unlocked object, and one named camera, where they are at `time`. */
+function captureFrameFor(
+  stage: LocalStageDocument,
+  cameraId: string | null,
+  time: number,
+  t: Translate,
+): LocalStageDocument {
+  const at = Math.max(0, Math.min(stage.duration, time));
+  const pose = sampleStageObjects(stage, at);
+  const camera =
+    cameraId === null ? undefined : sampleStageCamera(stage, cameraId, at, t);
   return parseLocalStageValue(
     {
       ...stage,
@@ -1366,7 +1529,7 @@ export function captureStageFrame(
           : putFrame(
               o.keyframes,
               time,
-              parseTransform(pose.objects.find((p) => p.id === o.id)!, t),
+              parseTransform(pose.find((p) => p.id === o.id)!, t),
             ).map((frame) =>
               // The captured frame keys every channel; pre-channel frames
               // also keyed every channel, so once per-channel keying enters
@@ -1378,14 +1541,14 @@ export function captureStageFrame(
             ),
       })),
       cameras: stage.cameras.map((c) =>
-        c.id === pose.cameraId
+        c.id === cameraId && camera
           ? {
               ...c,
               channels: {
-                position: putFrame(cameraChannelsOf(c).position, time, pose.camera.position),
-                target: putFrame(cameraChannelsOf(c).target, time, pose.camera.target),
+                position: putFrame(cameraChannelsOf(c).position, time, camera.position),
+                target: putFrame(cameraChannelsOf(c).target, time, camera.target),
                 up: putFrame(cameraChannelsOf(c).up, time, defaultCameraUp()),
-                focalLength: putFrame(cameraChannelsOf(c).focalLength, time, pose.camera.fov),
+                focalLength: putFrame(cameraChannelsOf(c).focalLength, time, camera.fov),
               },
             }
           : c,
