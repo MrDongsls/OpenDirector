@@ -1478,6 +1478,126 @@ try {
 
   // ─── Every camera surface and every pose commit follows the preview source ───
   await openPreview();
+
+  // ─── A camera list keeps moving the preview ───
+  // A click in either camera list keeps everything it did: the selection where the list
+  // makes one, the write of the stored active camera, and the marks that report both. It
+  // also moves the preview to the clicked camera while the preview shows a camera. While
+  // the preview is the Storyboard the click leaves it there, as it did before the preview
+  // source became view state.
+  const cameraTabRow = (name) =>
+    page
+      .locator(".cw-stage-camera-list")
+      .getByRole("button", { name, exact: true });
+  const treeCameraRow = (name) =>
+    page
+      .locator(".cw-stage-right-tree")
+      .getByRole("button", { name, exact: true });
+  /** The camera the Cameras tab marks as the stored active one. */
+  const storedActiveCamera = async () => {
+    const marks = await Promise.all(
+      [L.onMarker, L.away].map(async (name) => [
+        name,
+        await cameraTabRow(name).getAttribute("aria-pressed"),
+      ]),
+    );
+    return marks.find(([, pressed]) => pressed === "true")?.[0] ?? null;
+  };
+  await page.getByRole("tab", { name: L.camerasTab, exact: true }).click();
+  assert.equal(
+    await storedActiveCamera(),
+    L.onMarker,
+    "the stored active camera is the one the document came with",
+  );
+  assert.equal(
+    await stageUndo.isEnabled(),
+    false,
+    "the reopened editor holds no local history",
+  );
+  for (const [list, row, selects] of [
+    ["the scene tree", treeCameraRow, true],
+    ["the Cameras tab", cameraTabRow, false],
+  ]) {
+    // (a) The preview shows one camera. Clicking the other camera shows that one.
+    await previewSource.first().selectOption(ON_MARKER);
+    assert.equal(await shownSource(), ON_MARKER);
+    assert.equal(await viewportShows(), ON_MARKER);
+    if (!selects) {
+      // Put the selection on the other camera, so a row that selects nothing is told
+      // apart from one that selects the camera it names.
+      await blocks.nth(0).click();
+      assert.equal(await editCamera.inputValue(), ON_MARKER);
+    }
+    await row(L.away).click();
+    assert.equal(
+      await shownSource(),
+      AWAY,
+      `${list}: the selector shows the clicked camera`,
+    );
+    assert.equal(
+      await viewportShows(),
+      AWAY,
+      `${list}: the picture moves to the clicked camera`,
+    );
+    // What the row did before is kept: its own selection, and the stored active
+    // camera, written as one edit.
+    assert.equal(
+      selects ? await treeCameraRow(L.away).getAttribute("aria-selected") : await editCamera.inputValue(),
+      selects ? "true" : ON_MARKER,
+      `${list}: the row's selection is as it was`,
+    );
+    assert.equal(
+      await storedActiveCamera(),
+      L.away,
+      `${list}: the row still writes the stored active camera`,
+    );
+    assert.equal(
+      await stageUndo.isEnabled(),
+      true,
+      `${list}: that write is still an edit`,
+    );
+    await stageUndo.click();
+    assert.equal(
+      await storedActiveCamera(),
+      L.onMarker,
+      `${list}: one undo takes the write back`,
+    );
+    assert.equal(
+      await stageUndo.isEnabled(),
+      false,
+      `${list}: nothing else was written`,
+    );
+
+    // (b) The preview is the Storyboard. The same click leaves picture and selector
+    // alone, and still writes the stored active camera.
+    await previewSource.first().selectOption("storyboard");
+    await scrub("1");
+    assert.equal(await shownSource(), "storyboard");
+    assert.equal(await viewportShows(), ON_MARKER, "the block under the playhead");
+    await row(L.away).click();
+    assert.equal(
+      await shownSource(),
+      "storyboard",
+      `${list}: the selector stays on the Storyboard`,
+    );
+    assert.equal(
+      await viewportShows(),
+      ON_MARKER,
+      `${list}: the picture stays on the Storyboard`,
+    );
+    assert.equal(
+      await storedActiveCamera(),
+      L.away,
+      `${list}: the stored write still happens`,
+    );
+    await stageUndo.click();
+    assert.equal(await storedActiveCamera(), L.onMarker);
+    assert.equal(
+      await stageUndo.isEnabled(),
+      false,
+      `${list}: one undo takes the write back`,
+    );
+  }
   const viewfinderButton = page.getByRole("button", {
     name: L.viewfinder,
     exact: true,
@@ -1714,6 +1834,7 @@ try {
         "viewfinder, camera preview, split Storyboard tab and still capture follow the preview source",
         "orbit, camera preset and viewfinder field of view edit the camera the preview shows",
         "camera deletion stays refused against the preview",
+        "a camera-list click moves a camera preview to that camera and leaves a Storyboard preview alone, still writing the stored active camera",
         "a project-history undo while the editor is open does not reach the open draft",
         "no page errors",
       ],
