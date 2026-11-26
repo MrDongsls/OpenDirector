@@ -253,7 +253,7 @@ node tests/browser/director_stage_entry.mjs     # 导演台创建、GLB 导入�
 DIRECTOR_STAGE_LOCALE=zh-CN node tests/browser/director_stage_entry.mjs  # 同一导演台与 GLB 流程走中文界面
 node tests/browser/director_stage_gizmo.mjs     # 预览窗口内拖动操作轴摆位，不写关键帧，单次撤销还原
 DIRECTOR_STAGE_LOCALE=zh-CN node tests/browser/director_stage_gizmo.mjs  # 同一摆位流程走中文界面
-node tests/browser/director_stage_storyboard.mjs  # 连续分镜：时间轴 `+` 上方的机位单选栏、共享追加命令、选中与播放头、撤销重做、保存重开与 HTTP 命令等价结果；以及预览来源：来源选择器、按分镜或固定机位预览与分镜末端保持、取景器／机位预览／分屏／定格同源、位姿提交落在预览机位、机位列表点击移动机位预览而保留分镜预览，且视图状态不弄脏草稿（默认 en-US）
+node tests/browser/director_stage_storyboard.mjs  # 连续分镜：时间轴 `+` 上方的机位单选栏、共享追加命令、选中与播放头、撤销重做、保存重开与 HTTP 命令等价结果；以及预览来源：来源选择器、按分镜或固定机位预览与分镜末端保持、取景器／机位预览／分屏／定格同源、位姿提交落在预览机位、机位列表点击移动机位预览而保留分镜预览，且视图状态不弄脏草稿；以及块展示：选中填充与播放头白框各自独立并可叠加、共享边界与终点的归属、按空闲时间异步生成并在机位或场景变化后刷新的缩略图、窄块先隐名称后隐缩略图、播放中缩略图刷新不影响视口与点击响应（默认 en-US；设置 DIRECTOR_STAGE_STORYBOARD_SCREENSHOT_DIR 可另存界面截图）
 DIRECTOR_STAGE_LOCALE=zh-CN node tests/browser/director_stage_storyboard.mjs  # 同一分镜流程走中文界面
 node tests/browser/director_stage_animation.mjs # 动画 GLB 导入、播放头采样与 MP4 同源合成
 node tests/browser/director_stage_output.mjs   # 定格与 MP4 登记为工程资产并被时间线引用
