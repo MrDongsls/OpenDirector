@@ -1707,7 +1707,9 @@ export function DirectorStage({
    * a model's load landing, a background texture arriving or failing. The Storyboard
    * pictures name it, so one made before such a change is made again. It is view
    * state: never written into the stage. */
-  const [sceneRevision] = useState(0);
+  const [sceneRevision, setSceneRevision] = useState(0);
+  /** Call where the scene itself changes and no document field does. */
+  const sceneGained = () => setSceneRevision((count) => count + 1);
   const mount = useRef<HTMLDivElement>(null),
     runtime = useRef<StageRuntime | null>(null),
     stageRef = useRef(stage),
@@ -3294,6 +3296,7 @@ export function DirectorStage({
             item.id,
             createImportedRuntime(group, loaded.animations),
           );
+          sceneGained();
           const needsThumbnail = !item.thumbnailCapture && !item.thumbnailSource;
           const thumbnailCapture = needsThumbnail
             ? renderStageObjectThumbnailNow(item, loaded)
@@ -3327,10 +3330,14 @@ export function DirectorStage({
             );
           displayPose(current, previewSampleNow());
         } catch {
-          if (!cancelled && active.current)
-            setError(
-              t("editors.stage.ui.assetLoadFailed", { name: item.name }),
-            );
+          if (cancelled || !active.current) return;
+          // The placeholder stays. A picture made before the load landed is made
+          // again for the scene as it stands now, and one that could not be made is
+          // asked for again instead of waiting for a document change that may not come.
+          setError(
+            t("editors.stage.ui.assetLoadFailed", { name: item.name }),
+          );
+          sceneGained();
         }
       }
     };
@@ -3356,8 +3363,14 @@ export function DirectorStage({
     let cancelled = false;
     const isCurrent = () =>
       !cancelled && runtime.current === current && stageEnvironmentRef.current === stageEnvironment;
+    // A background image is a texture the scene loads after the colour is in.
+    const loadsTexture = Boolean(stageEnvironment.backgroundAsset) && Boolean(resolveAssetUrl);
     void applyStageBackground(current.scene, stageEnvironment, resolveAssetUrl, isCurrent).then((available) => {
-      if (isCurrent() && stageEnvironment.backgroundAsset && !available)
+      if (!isCurrent()) return;
+      // Until the texture arrives the scene shows the plain colour, so a picture
+      // made meanwhile is made again, whether the texture arrived or could not.
+      if (loadsTexture) sceneGained();
+      if (stageEnvironment.backgroundAsset && !available)
         setAssetNotice(t("editors.stage.ui.backgroundAssetUnavailable"));
     });
     return () => { cancelled = true; };
@@ -3799,12 +3812,23 @@ export function DirectorStage({
         restoredEnvironment.ground.visible && viewRef.current.ground,
         current.renderer,
       );
+      const stillBackgroundIsCurrent = () =>
+        active.current && runtime.current === current && stageEnvironmentRef.current === restoredEnvironment;
       void applyStageBackground(
         current.scene,
         restoredEnvironment,
         resolveAssetUrl,
-        () => active.current && runtime.current === current && stageEnvironmentRef.current === restoredEnvironment,
-      );
+        stillBackgroundIsCurrent,
+      ).then(() => {
+        // The restore put the plain colour back for as long as the texture takes to
+        // load again, so a picture made either side of a still is made once more.
+        if (
+          stillBackgroundIsCurrent() &&
+          Boolean(restoredEnvironment.backgroundAsset) &&
+          Boolean(resolveAssetUrl)
+        )
+          sceneGained();
+      });
       current.grid.visible = previousGridVisible;
       const restoredGround = current.scene.getObjectByName(STAGE_GROUND_NAME);
       if (restoredGround instanceof THREE.Mesh) {

@@ -1,7 +1,8 @@
-/** GLB fixtures for Director Stage browser checks. */
+/** GLB and image fixtures for Director Stage browser checks. */
 import { Buffer } from "node:buffer";
 import { fileURLToPath } from "node:url";
 import { writeFileSync } from "node:fs";
+import { deflateSync } from "node:zlib";
 
 function baseDocument() {
   return {
@@ -144,6 +145,103 @@ export function makeAnimatedGlb() {
   binary.writeFloatLE(half, 76);
   binary.writeFloatLE(half, 80);
   return glbOf(document, binary);
+}
+
+/** A GLB whose one mesh is a square of `size` units to a side, centred where the
+ * object stands and facing +Z, in a plain diffuse colour given as linear red, green
+ * and blue. It is lit from both sides, so a camera on its +Z side sees it as that
+ * colour, and how much of the picture it fills is set by `size` alone. */
+export function makePanelGlb(size = 3, colour = [0.8, 0.05, 0.05]) {
+  const half = size / 2;
+  const positions = [-half, -half, 0, half, -half, 0, half, half, 0, -half, half, 0];
+  // Four vertices at three floats, four normals at three floats, six corners.
+  const [positionsAt, normalsAt, indicesAt] = [0, 48, 96];
+  const binary = Buffer.alloc(indicesAt + 12);
+  positions.forEach((value, index) => binary.writeFloatLE(value, positionsAt + index * 4));
+  for (let vertex = 0; vertex < 4; vertex += 1)
+    binary.writeFloatLE(1, normalsAt + vertex * 12 + 8);
+  [0, 1, 2, 0, 2, 3].forEach((vertex, index) =>
+    binary.writeUInt16LE(vertex, indicesAt + index * 2),
+  );
+  return glbOf(
+    {
+      ...baseDocument(),
+      buffers: [{ byteLength: binary.length }],
+      bufferViews: [
+        { buffer: 0, byteOffset: positionsAt, byteLength: 48, target: 34962 },
+        { buffer: 0, byteOffset: normalsAt, byteLength: 48, target: 34962 },
+        { buffer: 0, byteOffset: indicesAt, byteLength: 12, target: 34963 },
+      ],
+      accessors: [
+        {
+          bufferView: 0,
+          componentType: 5126,
+          count: 4,
+          type: "VEC3",
+          min: [-half, -half, 0],
+          max: [half, half, 0],
+        },
+        { bufferView: 1, componentType: 5126, count: 4, type: "VEC3" },
+        { bufferView: 2, componentType: 5123, count: 6, type: "SCALAR" },
+      ],
+      materials: [
+        {
+          pbrMetallicRoughness: {
+            baseColorFactor: [...colour, 1],
+            metallicFactor: 0,
+            roughnessFactor: 1,
+          },
+          doubleSided: true,
+        },
+      ],
+      meshes: [
+        {
+          primitives: [
+            { attributes: { POSITION: 0, NORMAL: 1 }, indices: 2, material: 0 },
+          ],
+        },
+      ],
+    },
+    binary,
+  );
+}
+
+/** A PNG of one plain colour, `width` by `height`, for a background an image makes. */
+export function makePng(width, height, [red, green, blue]) {
+  const row = Buffer.alloc(1 + width * 3);
+  for (let x = 0; x < width; x += 1) row.set([red, green, blue], 1 + x * 3);
+  const crc = (bytes) => {
+    let value = 0xffffffff;
+    for (const byte of bytes) {
+      value ^= byte;
+      for (let bit = 0; bit < 8; bit += 1)
+        value = (value >>> 1) ^ (0xedb88320 & -(value & 1));
+    }
+    return (value ^ 0xffffffff) >>> 0;
+  };
+  const section = (type, data) => {
+    const head = Buffer.alloc(4);
+    head.writeUInt32BE(data.length);
+    const body = Buffer.concat([Buffer.from(type, "latin1"), data]);
+    const tail = Buffer.alloc(4);
+    tail.writeUInt32BE(crc(body));
+    return Buffer.concat([head, body, tail]);
+  };
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(width, 0);
+  header.writeUInt32BE(height, 4);
+  // Eight bits to a channel, three channels, no interlace.
+  header[8] = 8;
+  header[9] = 2;
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    section("IHDR", header),
+    section(
+      "IDAT",
+      deflateSync(Buffer.concat(Array.from({ length: height }, () => row))),
+    ),
+    section("IEND", Buffer.alloc(0)),
+  ]);
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

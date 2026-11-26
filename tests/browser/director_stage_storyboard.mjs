@@ -9,6 +9,7 @@
 import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { makePanelGlb, makePng } from "./director_stage_fixture.mjs";
 const { chromium } = await import(
   process.env.PLAYWRIGHT_MODULE ?? "playwright-core"
 );
@@ -84,6 +85,17 @@ const L = {
     screenshot: "Capture camera still",
     deleteSelectedStills: "Delete selected",
     stillEmpty: "No shot materials yet; captures land here automatically.",
+    // What a load puts into the scene.
+    objectsTab: "Objects",
+    backgroundTab: "Background",
+    onModel: "On the model",
+    backgroundAdd: "Add background",
+    backgroundAsset: "Background image",
+    backgroundImported: "Added background “{name}”",
+    backgroundUnavailable:
+      "Background image unavailable; using the background color fallback.",
+    modelLoadFailed:
+      "Could not load “{name}”. The file may be corrupt or reference external resources.",
   },
   "zh-CN": {
     saved: "已保存到本机",
@@ -148,6 +160,15 @@ const L = {
     screenshot: "捕获镜头定格",
     deleteSelectedStills: "删除选中照片",
     stillEmpty: "暂无镜头素材，拍摄后自动入库。",
+    // 加载给场景带来的内容。
+    objectsTab: "物体",
+    backgroundTab: "背景",
+    onModel: "看向模型",
+    backgroundAdd: "添加背景",
+    backgroundAsset: "背景图片",
+    backgroundImported: "已添加背景「{name}」",
+    backgroundUnavailable: "背景图片不可用，已回退到背景颜色。",
+    modelLoadFailed: "无法加载「{name}」。文件可能损坏，或引用了外部资源。",
   },
 }[locale];
 assert.ok(L, `Unsupported DIRECTOR_STAGE_LOCALE: ${locale}`);
@@ -256,6 +277,35 @@ await page.addInitScript(() => {
     // Let in what was held, and hold nothing more: work that follows asks on its own.
     window.__storyboardHoldIdle = false;
     for (const run of held.splice(0)) run?.();
+  };
+});
+/** An imported model's bytes reach the open editor as a `blob:` URL, which no network
+ * hold can reach: the document's projection has already fetched them. While
+ * `__storyboardHoldModel` is set, a read of a `blob:` URL waits until
+ * `__storyboardReleaseModel()` is called; with `__storyboardFailModel` set first, the
+ * read fails instead. With nothing held, every call reaches the browser as it was. */
+await page.addInitScript(() => {
+  const read = window.fetch;
+  const held = [];
+  window.__storyboardHoldModel = false;
+  window.__storyboardFailModel = false;
+  window.__storyboardModelReads = 0;
+  window.fetch = (input, init) => {
+    const url = typeof input === "string" ? input : input.url;
+    if (!window.__storyboardHoldModel || !url.startsWith("blob:"))
+      return read(input, init);
+    window.__storyboardModelReads += 1;
+    return new Promise((resolve, reject) => {
+      held.push(() =>
+        window.__storyboardFailModel
+          ? reject(new TypeError("Failed to fetch"))
+          : resolve(read(input, init)),
+      );
+    });
+  };
+  window.__storyboardReleaseModel = () => {
+    window.__storyboardHoldModel = false;
+    for (const go of held.splice(0)) go();
   };
 });
 page.setDefaultTimeout(20000);
@@ -2899,6 +2949,454 @@ try {
     "a task makes at most one picture",
   );
 
+  // ─── What a load puts into the scene ───
+  // 12. A fifth Director Stage, stored through the HTTP command endpoint, holds an
+  //     imported model: a real GLB, registered as a project asset the way the stage's
+  //     own import registers one. It is a red square that fills the view of the camera
+  //     that faces it; the other camera faces away. The document cannot say whether
+  //     the model has loaded, nor whether a background image's texture has arrived. A
+  //     picture made before either lands would stand until the document changed. The
+  //     viewport counts each landing, and every picture is made again.
+  await stageUndo.click();
+  await page.getByRole("button", { name: L.closeEditor, exact: true }).click();
+  await apply.waitFor({ state: "detached" });
+
+  const MODEL = "panel";
+  const MODEL_NAME = "Panel";
+  const MODEL_VIEW = "cam-on-model";
+  const modelDocumentId = crypto.randomUUID();
+  const modelItemId = crypto.randomUUID();
+  const modelUpload = crypto.randomUUID();
+  const upload = await fetch(
+    `${api}/api/creation/projects/${projectId}/uploads/${modelUpload}`,
+    {
+      method: "PUT",
+      headers: {
+        ...headers,
+        "X-OpenDirector-Session": browserSession,
+        "Content-Type": "application/octet-stream",
+        "X-Asset-Name": encodeURIComponent("panel.glb"),
+        "X-Asset-Kind": "file",
+      },
+      body: makePanelGlb(),
+    },
+  );
+  assert.ok(upload.ok, `the model's upload: ${upload.status}`);
+  assert.equal(
+    (
+      await send("asset.import", {
+        uploadHandle: modelUpload,
+        name: "panel.glb",
+        expectedKind: "file",
+      })
+    ).status,
+    "applied",
+  );
+  const modelAsset = (await state()).assets.find(
+    (asset) => asset.name === "panel.glb",
+  );
+  assert.ok(modelAsset, "the model is registered as a project asset");
+  assert.equal(
+    (
+      await send("editor.create", {
+        document: {
+          ...payloadOf(markerStage),
+          id: modelDocumentId,
+          revision: 1,
+          inputConnections: [],
+          data: {
+            ...markerStage.data,
+            duration: 6,
+            // The stage's own stored camera must be one of its cameras.
+            activeCameraId: MODEL_VIEW,
+            cameras: [
+              rig(MODEL_VIEW, L.onModel, { x: 0, y: 1, z: 5 }, { x: 0, y: 1, z: 0 }),
+              rig(AWAY, L.away, { x: 4, y: 1, z: 5 }, { x: 8, y: 1, z: 5 }),
+            ],
+            shots: [
+              { id: "model", cameraId: MODEL_VIEW, start: 0, duration: 2 },
+              { id: "away", cameraId: AWAY, start: 2, duration: 2 },
+            ],
+            objects: [
+              {
+                id: MODEL,
+                kind: "gltf",
+                name: MODEL_NAME,
+                // The placeholder's own colour: a plain grey, neither of the two below.
+                color: "#808080",
+                visible: true,
+                locked: false,
+                opacity: 1,
+                position: { x: 0, y: 1, z: 0 },
+                rotation: { x: 0, y: 0, z: 0 },
+                scale: { x: 1, y: 1, z: 1 },
+                keyframes: [],
+                motionClips: [],
+                asset: {
+                  assetId: modelAsset.id,
+                  revision: modelAsset.revision,
+                  fingerprint: modelAsset.fingerprint,
+                  kind: modelAsset.kind,
+                },
+                role: "scene",
+                format: "glb",
+                animationNames: [],
+                hasAnimation: false,
+              },
+            ],
+            stills: [],
+          },
+        },
+      })
+    ).status,
+    "applied",
+  );
+  assert.equal(
+    (
+      await send("canvas.show", {
+        item: {
+          id: modelItemId,
+          projectId,
+          kind: "external",
+          title: "Model stage",
+          position: { x: 2380, y: 262 },
+          width: 340,
+          height: 180,
+          zIndex: 0,
+          locked: false,
+          parentId: null,
+          binding: {
+            role: "editor",
+            objectRef: {
+              objectType: "editor_document",
+              id: modelDocumentId,
+              kind: "director",
+            },
+          },
+        },
+      })
+    ).status,
+    "applied",
+  );
+  const modelNode = page.locator(
+    `.react-flow__node[data-id="${modelItemId}"]`,
+  );
+  const openModel = async () => {
+    await modelNode.click();
+    await page.getByRole("button", { name: L.openStage, exact: true }).click();
+    await apply.waitFor();
+    await dynamicPreview.click();
+    await timeline.waitFor();
+    await blocks.nth(1).waitFor();
+  };
+  /** The share of a picture that is the model's red and the share that is the
+   * background image's orange. The two are told apart by their green, of which the red
+   * has almost none. A grey of the stage leads with neither. */
+  const modelShares = (locator) =>
+    locator.evaluate(
+      (element) =>
+        new Promise((resolve, reject) => {
+          const image = new Image();
+          image.onload = () => {
+            const copy = document.createElement("canvas");
+            copy.width = image.naturalWidth;
+            copy.height = image.naturalHeight;
+            const context = copy.getContext("2d");
+            context.drawImage(image, 0, 0);
+            const { data } = context.getImageData(0, 0, copy.width, copy.height);
+            const found = { pixels: copy.width * copy.height, red: 0, orange: 0 };
+            for (let offset = 0; offset < data.length; offset += 4) {
+              const [red, green, blue] = [
+                data[offset],
+                data[offset + 1],
+                data[offset + 2],
+              ];
+              if (
+                red > 120 &&
+                green < 90 &&
+                blue < 90 &&
+                red - Math.max(green, blue) > 60
+              )
+                found.red += 1;
+              if (
+                red > 150 &&
+                green > 80 &&
+                green < 200 &&
+                blue < 80 &&
+                red - green > 60 &&
+                green - blue > 50
+              )
+                found.orange += 1;
+            }
+            resolve({
+              red: found.red / found.pixels,
+              orange: found.orange / found.pixels,
+            });
+          };
+          image.onerror = () => reject(new Error("the picture did not decode"));
+          image.src = element.src;
+        }),
+    );
+  const bothShares = () =>
+    Promise.all([0, 1].map((index) => modelShares(blocks.nth(index).locator("img"))));
+  const thumbnailStatesList = () =>
+    blocks.evaluateAll((elements) =>
+      elements.map((element) => element.dataset.thumbnailState),
+    );
+  /** Waits until block `index` is ready with a picture other than `before`. */
+  const pictureChanged = (index, before) =>
+    page.waitForFunction(
+      ({ index, before }) => {
+        const element = document.querySelectorAll(
+          '[data-testid="director-stage-storyboard-block"]',
+        )[index];
+        return (
+          element?.dataset.thumbnailState === "ready" &&
+          (element.querySelector("img")?.getAttribute("src") ?? null) !== before
+        );
+      },
+      { index, before },
+      { polling: 50 },
+    );
+  const modelDocument = JSON.stringify(director(await state(), modelItemId).document);
+
+  // The model's read is held from before the editor opens. Each block then shows the
+  // model's placeholder and settles ready: a picture is not kept waiting for a model.
+  await page.evaluate(() => {
+    window.__storyboardHoldModel = true;
+  });
+  await openModel();
+  await picturesSettled();
+  assert.ok(
+    (await page.evaluate(() => window.__storyboardModelReads)) >= 1,
+    "the model's read is held",
+  );
+  const placeholderPictures = await pictureSources();
+  const placeholderShares = await bothShares();
+  assert.deepEqual(
+    placeholderShares.map((share) => share.red < 0.01),
+    [true, true],
+    `a picture made of the placeholder shows no model: ${JSON.stringify(placeholderShares)}`,
+  );
+  // The editor is open and contentAnswers while the model is outstanding.
+  await blocks.nth(1).click();
+  assert.deepEqual(
+    (await blockStates()).map((block) => block.selected),
+    ["false", "true"],
+    "a block is selected while the model's read is held",
+  );
+  await pointerAway();
+
+  // The read is let in: the model loads, and the picture is made again and now shows
+  // it. The camera facing away gets a new picture too, and it still shows no model.
+  await page.evaluate(() => window.__storyboardReleaseModel());
+  await pictureChanged(0, placeholderPictures[0]);
+  await picturesSettled();
+  const loadedShares = await bothShares();
+  assert.ok(
+    loadedShares[0].red > 0.15,
+    `the block's new picture shows the loaded model: ${JSON.stringify(loadedShares[0])}`,
+  );
+  assert.ok(
+    loadedShares[1].red < 0.01,
+    `the camera facing away still shows none: ${JSON.stringify(loadedShares[1])}`,
+  );
+
+  // A background image is a texture the scene loads after the document names it. Its
+  // request is held back, as the append's reply was held: the blocks settle ready on
+  // the plain background colour, and are made again when the texture arrives.
+  const contentRoute = /\/assets\/[0-9a-f-]{36}\/content$/;
+  let contentAnswer = "pass";
+  const heldContent = [];
+  let reportContentHeld;
+  const contentRequestHeld = () =>
+    new Promise((resolve) => {
+      reportContentHeld = resolve;
+    });
+  await page.route(contentRoute, (route) => {
+    // Only the background's request is ever held; the model's is not asked for again.
+    if (contentAnswer === "pass" || route.request().url().includes(modelAsset.id))
+      return route.continue();
+    if (contentAnswer === "fail") return route.abort("failed");
+    return new Promise((done) => {
+      reportContentHeld?.();
+      heldContent.push({ route, done });
+    });
+  });
+  /** Answers every held request as `next` says, and returns once each is contentAnswered. */
+  const contentAnswerContent = async (next) => {
+    contentAnswer = next;
+    for (const { route, done } of heldContent.splice(0)) {
+      await (next === "fail" ? route.abort("failed") : route.continue());
+      done();
+    }
+  };
+  const ORANGE = "orange.png";
+  await page.getByRole("tab", { name: L.backgroundTab, exact: true }).click();
+  const orangeHeld = contentRequestHeld();
+  contentAnswer = "hold";
+  await page
+    .getByLabel(L.backgroundAdd, { exact: true })
+    .setInputFiles({
+      name: ORANGE,
+      mimeType: "image/png",
+      buffer: makePng(8, 8, [255, 128, 0]),
+    });
+  await orangeHeld;
+  await page
+    .getByText(text(L.backgroundImported, { name: ORANGE }), { exact: true })
+    .waitFor();
+  await picturesSettled();
+  const flatShares = await bothShares();
+  assert.deepEqual(
+    flatShares.map((share) => share.orange < 0.01),
+    [true, true],
+    `while the image's request is held, the pictures show the plain colour: ${JSON.stringify(flatShares)}`,
+  );
+  const flatPictures = await pictureSources();
+  await contentAnswerContent("pass");
+  await Promise.all(
+    [0, 1].map((index) => pictureChanged(index, flatPictures[index])),
+  );
+  await picturesSettled();
+  const textureShares = await bothShares();
+  assert.deepEqual(
+    textureShares.map((share) => share.orange > 0.2),
+    [true, true],
+    `once the texture arrives, every new picture shows it: ${JSON.stringify(textureShares)}`,
+  );
+  assert.equal(
+    await page.getByLabel(L.backgroundAsset, { exact: true }).inputValue(),
+    (await state()).assets.find((asset) => asset.name === ORANGE).id,
+    "and the stage names the image as its background",
+  );
+
+  // A background that cannot be loaded is the other way a load lands. The second
+  // image's request is held and then refused. The pictures made meanwhile are made
+  // again once the refusal is known, with nothing left waiting.
+  const BLUE = "missing.png";
+  const blueHeld = contentRequestHeld();
+  contentAnswer = "hold";
+  await page
+    .getByLabel(L.backgroundAdd, { exact: true })
+    .setInputFiles({
+      name: BLUE,
+      mimeType: "image/png",
+      buffer: makePng(8, 8, [0, 128, 255]),
+    });
+  await blueHeld;
+  await picturesSettled();
+  const beforeRefusal = await pictureSources();
+  await page.evaluate(() => {
+    window.__storyboardHoldIdle = true;
+  });
+  await contentAnswerContent("fail");
+  await page.waitForFunction(
+    () =>
+      [
+        ...document.querySelectorAll(
+          '[data-testid="director-stage-storyboard-block"]',
+        ),
+      ].every((element) => element.dataset.thumbnailState === "pending"),
+    null,
+    { polling: 50 },
+  );
+  // The refusal is reported where the stage reports a load that could not be made.
+  await page.getByRole("tab", { name: L.objectsTab, exact: true }).click();
+  await page.getByText(L.backgroundUnavailable, { exact: true }).waitFor();
+  await page.evaluate(() => window.__storyboardReleaseIdle());
+  await picturesSettled();
+  const refusedShares = await bothShares();
+  assert.deepEqual(
+    refusedShares.map((share) => share.orange < 0.01),
+    [true, true],
+    `the pictures made after the refusal show the plain colour: ${JSON.stringify(refusedShares)}`,
+  );
+  assert.deepEqual(
+    await thumbnailStatesList(),
+    ["ready", "ready"],
+    "no block is left pending",
+  );
+  assert.deepEqual(
+    await pictureSources(),
+    beforeRefusal,
+    "and each is the same picture that was made while the request was held",
+  );
+  contentAnswer = "pass";
+  await page.unroute(contentRoute);
+  assert.equal(
+    JSON.stringify(director(await state(), modelItemId).document),
+    modelDocument,
+    "none of that reached the stored document",
+  );
+  // The two backgrounds were the only edits: undone, the editor closes without asking
+  // to apply anything.
+  await stageUndo.click();
+  await stageUndo.click();
+  assert.equal(
+    await page.getByLabel(L.backgroundAsset, { exact: true }).inputValue(),
+    "",
+    "two undos take the stage back to no background image",
+  );
+  await page.getByRole("button", { name: L.closeEditor, exact: true }).click();
+  await apply.waitFor({ state: "detached" });
+
+  // The model's load can fail too. Opened again with the read made to fail, the
+  // placeholder's picture is made as before; once the failure is known every picture
+  // is made again and settles ready, and the failure is reported and writes nothing.
+  await page.evaluate(() => {
+    window.__storyboardHoldModel = true;
+    window.__storyboardFailModel = true;
+  });
+  await openModel();
+  await picturesSettled();
+  assert.ok(
+    (await page.evaluate(() => window.__storyboardModelReads)) >= 2,
+    "the model's read is held again",
+  );
+  assert.deepEqual(
+    await pictureSources(),
+    placeholderPictures,
+    "the placeholder gives the same pictures it did before",
+  );
+  await page.evaluate(() => {
+    window.__storyboardHoldIdle = true;
+  });
+  await page.evaluate(() => window.__storyboardReleaseModel());
+  await page
+    .getByRole("alert")
+    .filter({ hasText: text(L.modelLoadFailed, { name: MODEL_NAME }) })
+    .waitFor();
+  await page.waitForFunction(
+    () =>
+      [
+        ...document.querySelectorAll(
+          '[data-testid="director-stage-storyboard-block"]',
+        ),
+      ].every((element) => element.dataset.thumbnailState === "pending"),
+    null,
+    { polling: 50 },
+  );
+  await page.evaluate(() => window.__storyboardReleaseIdle());
+  await picturesSettled();
+  assert.deepEqual(
+    await thumbnailStatesList(),
+    ["ready", "ready"],
+    "after the failed load no block is left pending",
+  );
+  assert.deepEqual(
+    await pictureSources(),
+    placeholderPictures,
+    "and each shows the placeholder, as the scene still does",
+  );
+  assert.equal(
+    JSON.stringify(director(await state(), modelItemId).document),
+    modelDocument,
+    "a failed load writes nothing either",
+  );
+  await page.getByRole("button", { name: L.closeEditor, exact: true }).click();
+  await apply.waitFor({ state: "detached" });
+
   assert.deepEqual(errors, []);
   console.log(
     JSON.stringify({
@@ -2912,6 +3410,15 @@ try {
         slowestClickMs: slowestClick,
         clickMs: answeredIn,
         readyPerTask,
+      },
+      // The shares of each picture that are the model's red and the background
+      // image's orange, block by block, at every state of the loads.
+      loads: {
+        placeholder: placeholderShares,
+        loaded: loadedShares,
+        backgroundHeld: flatShares,
+        texture: textureShares,
+        textureRefused: refusedShares,
       },
       checks: [
     "chooser geometry, list, search and every way it closes",
@@ -2950,6 +3457,9 @@ try {
         "a picture made while an object is selected is the identical image: the viewport's marks are not in it",
         "narrow blocks give up the name first and the picture after, at their measured widths; each stays one whole target and names its camera in full in `title`",
         "while the playhead runs and pictures are made again, the viewport shows the marker where the playhead has it, never where a picture does, and every click is answered",
+        "a picture made of an imported model's placeholder settles ready without the model, and is made again when the model's load lands: it then shows the loaded model, read from the picture itself",
+        "a picture made before a background image's texture arrives settles ready on the plain colour, and is made again when the texture arrives and shows it",
+        "a background that cannot be loaded and a model whose load fails each make every picture again; each settles ready, nothing stays pending, and the failure writes nothing",
         "at a shared boundary the block on the right has the outline, at the endpoint the last block, beyond it none, and the playhead picks no block",
         "no page errors",
       ],
