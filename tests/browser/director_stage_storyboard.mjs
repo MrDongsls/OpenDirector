@@ -3046,11 +3046,10 @@ try {
         height,
       };
     });
-  // A block's first child is its picture and its last is its name.
   const pictureBox = (index) =>
-    childBox(blocks.nth(index).locator(":scope > :first-child"));
+    childBox(blocks.nth(index).locator(".cw-stage-storyboard-block-thumbnail"));
   const nameBox = (index) =>
-    childBox(blocks.nth(index).locator(":scope > :last-child"));
+    childBox(blocks.nth(index).locator(".cw-stage-storyboard-block-name"));
   assert.ok(
     (await pictureBox(0)).shown && (await nameBox(0)).shown,
     "an ordinary block shows its picture and its name",
@@ -3833,7 +3832,7 @@ try {
         "a picture stays the identical image through the playhead, the selection, the preview source and a camera rename",
         "a picture is made again after its camera's pose, an edited keyframe of it, or scene content at the block's start changes; other cameras' blocks keep their image; undo restores the same image",
         "a picture made while an object is selected is the identical image: the viewport's marks are not in it",
-        "narrow blocks give up the name first and the picture after, at their measured widths; each stays one whole target and names its camera in full in `title`",
+        "narrow blocks give up the name first and the picture after, at their measured widths; each keeps a selectable body and names its camera in full in `title`",
         "while the playhead runs and pictures are made again, the viewport shows the marker where the playhead has it, never where a picture does, and every click is answered",
         "a picture made of an imported model's placeholder settles ready without the model, and is made again when the model's load lands: it then shows the loaded model, read from the picture itself",
         "a picture made before a background image's texture arrives settles ready on the plain colour, and is made again when the texture arrives and shows it",
