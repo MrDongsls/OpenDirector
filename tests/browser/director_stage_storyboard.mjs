@@ -1879,6 +1879,56 @@ try {
     "`+` stays centered in the Storyboard label",
   );
 
+  // ─── Selected fill and playhead outline ───
+  /** An element's box as plain numbers. */
+  const rect = (locator) =>
+    locator.evaluate((element) => {
+      const { x, y, width, height } = element.getBoundingClientRect();
+      return { x, y, width, height };
+    });
+  /** An element's computed background colour as [red, green, blue]. */
+  const background = (locator) =>
+    locator
+      .evaluate((element) => getComputedStyle(element).backgroundColor)
+      .then((value) => value.match(/[\d.]+/g).slice(0, 3).map(Number));
+  const apart = (one, other) =>
+    Math.hypot(one[0] - other[0], one[1] - other[1], one[2] - other[2]);
+  /** Park the pointer away from the timeline and let what it left behind settle. */
+  const pointerAway = async () => {
+    await page.mouse.move(40, 40);
+    await settle();
+  };
+
+  // 7. A selected block carries a fill of its own, inside its box. It is shown
+  //    without a hover, it moves no edge, and the blocks that are not selected keep
+  //    the ordinary fill. The playhead is on the second block, so the first block
+  //    is the selected one and nothing else.
+  await scrub("3");
+  await pointerAway();
+  const ordinary = await background(blocks.nth(0));
+  const boxes = await Promise.all([0, 1].map((index) => rect(blocks.nth(index))));
+  await blocks.nth(0).click();
+  await pointerAway();
+  assert.deepEqual(
+    (await blockStates()).map((block) => block.selected),
+    ["true", "false"],
+  );
+  const filled = await background(blocks.nth(0));
+  assert.ok(
+    apart(filled, ordinary) >= 60,
+    `the selected fill stands out from the ordinary one: ${filled} against ${ordinary}`,
+  );
+  assert.deepEqual(
+    await rect(blocks.nth(0)),
+    boxes[0],
+    "the selected fill changes no geometry",
+  );
+  assert.deepEqual(
+    await background(blocks.nth(1)),
+    ordinary,
+    "a block that is not selected keeps the ordinary fill",
+  );
+
   assert.deepEqual(errors, []);
   console.log(
     JSON.stringify({
@@ -1915,6 +1965,7 @@ try {
         "a camera-list click moves a camera preview to that camera and leaves a Storyboard preview alone, still writing the stored active camera",
         "a project-history undo while the editor is open does not reach the open draft",
         "the Storyboard row is taller than an ordinary row, and one constant keeps the surface, the playhead lane, the grid and `+` aligned with it",
+        "a selected block carries a fill of its own without a hover and without moving an edge, while other blocks keep the ordinary fill",
         "no page errors",
       ],
     }),

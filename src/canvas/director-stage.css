@@ -3139,7 +3139,7 @@
 /* Storyboard track: the `+` in its label, the camera chooser above it, and the
  * blocks. The chooser is fixed to the viewport like the transition editor, so the
  * scrolling track surface can neither clip nor scroll it. A block shows its
- * camera's name and stays selectable; its selection look is a later ticket. */
+ * camera's name and stays selectable. */
 .cw-stage-console .cw-stage-bottom .cw-stage-storyboard-add {
   box-sizing: border-box;
   display: inline-grid;
@@ -3217,6 +3217,21 @@
   border-color: #161616;
   color: #ffffff;
   background: #565656;
+}
+/* The selected block: a fill inside its own box. It is shown without a hover and
+ * takes no space, so the block's edges stay where the track put them. */
+.cw-stage-console
+  .cw-stage-bottom
+  .cw-stage-storyboard-block[aria-pressed="true"] {
+  background: #5b4b9b;
+}
+.cw-stage-console
+  .cw-stage-bottom
+  .cw-stage-storyboard-block[aria-pressed="true"]:hover,
+.cw-stage-console
+  .cw-stage-bottom
+  .cw-stage-storyboard-block[aria-pressed="true"]:focus-visible {
+  background: #6b5bb0;
 }
 /* Above the grid layer, so a grid line does not run through a block's name; the
  * transparent lane still shows the grid where no block is, and the playhead stays on top.

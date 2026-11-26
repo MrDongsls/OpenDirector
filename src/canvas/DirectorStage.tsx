@@ -142,6 +142,7 @@ import {
   stageStoryboardIssueMessageKey,
 } from "./stageStoryboard.ts";
 import { StageStoryboardChooser } from "./StageStoryboardChooser.tsx";
+import { StageStoryboardTrack } from "./StageStoryboardTrack.tsx";
 import { StagePreviewSourceSelect } from "./StagePreviewSourceSelect.tsx";
 
 export interface DirectorStageProps {
@@ -6163,49 +6164,15 @@ export function DirectorStage({
                           );
                         }}
                       >
-                        {track.kind === "shots" &&
-                          intervals.map((interval) => {
-                            const block = interval as StageTimelineStoryboardInterval;
-                            // The block shows the camera's name as it is now, read from
-                            // the camera on every render; nothing is copied into the block.
-                            const name =
-                              stage.cameras.find(
-                                (camera) => camera.id === block.cameraId,
-                              )?.name ?? block.cameraId;
-                            const label = t(
-                              "editors.stage.ui.storyboardBlockAria",
-                              {
-                                name,
-                                start: interval.start.time.toFixed(2),
-                                end: interval.end.time.toFixed(2),
-                              },
-                            );
-                            return (
-                              <button
-                                className="cw-stage-storyboard-block"
-                                data-testid="director-stage-storyboard-block"
-                                data-block-id={interval.id}
-                                key={interval.id}
-                                type="button"
-                                style={{
-                                  left: `${(interval.start.time / timelineDuration) * 100}%`,
-                                  width: `${((interval.end.time - interval.start.time) / timelineDuration) * 100}%`,
-                                }}
-                                aria-label={label}
-                                aria-pressed={
-                                  selectedStoryboardBlockId === interval.id
-                                }
-                                onClick={(event) => {
-                                  event.stopPropagation();
-                                  selectStoryboardBlock(interval.id, block.cameraId);
-                                }}
-                              >
-                                <span className="cw-stage-storyboard-block-name">
-                                  {name}
-                                </span>
-                              </button>
-                            );
-                          })}
+                        {track.kind === "shots" && (
+                          <StageStoryboardTrack
+                            blocks={intervals as readonly StageTimelineStoryboardInterval[]}
+                            cameras={stage.cameras}
+                            duration={timelineDuration}
+                            selectedBlockId={selectedStoryboardBlockId}
+                            onSelect={selectStoryboardBlock}
+                          />
+                        )}
                         {track.kind !== "shots" &&
                           intervals.map((interval) => (
                             <button
