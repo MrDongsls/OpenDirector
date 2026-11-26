@@ -1801,6 +1801,84 @@ try {
   await page.getByRole("button", { name: L.closeEditor, exact: true }).click();
   await apply.waitFor({ state: "detached" });
 
+  // ─── Block presentation ───
+  // The same stage, read again from the project: two blocks. The page is reloaded
+  // first, because a change that arrives from outside while the editor is open
+  // reaches the canvas only after it has been notified and has read the project.
+  await page.reload();
+  await page.getByText(L.saved, { exact: true }).waitFor();
+  await openPreview();
+  assert.deepEqual(
+    (await blockStates()).map((block) => block.id),
+    storedIds(previewTwo),
+  );
+
+  // The Storyboard row is taller than an ordinary track row, so a thumbnail is
+  //    recognizable in it. One constant sizes the row and the surface together: the
+  //    surface still holds every row without scrolling, the playhead lane and the
+  //    grid lines span all of them, every other row keeps its height, and `+` stays
+  //    centered where the chooser anchors to it.
+  const height = (locator) =>
+    locator.evaluate((element) => element.getBoundingClientRect().height);
+  const ordinaryHeight = await height(
+    timeline
+      .locator('.cw-stage-track-row[data-track-kind="camera-channel"]')
+      .first(),
+  );
+  const storyboardHeight = await height(shotsRow);
+  assert.ok(
+    ordinaryHeight > 0 && storyboardHeight >= 28,
+    `room for a 24px thumbnail inside a block: the Storyboard row is ${storyboardHeight}px, an ordinary row ${ordinaryHeight}px`,
+  );
+  const laidOut = await timeline.evaluate((surface) => {
+    const box = (element) => element.getBoundingClientRect();
+    const rows = [...surface.querySelectorAll(".cw-stage-track-row")];
+    return {
+      scrolling: surface.scrollHeight > surface.clientHeight,
+      bottom: box(surface).bottom,
+      top: box(surface).top,
+      lastRow: box(rows.at(-1)).bottom,
+      lane: box(surface.querySelector(".cw-stage-track-playhead-lane")),
+      grid: box(surface.querySelector(".cw-stage-track-grid")),
+      rulerBottom: box(surface.querySelector(".cw-stage-track-ruler")).bottom,
+      others: rows
+        .filter((row) => row.dataset.trackKind !== "shots")
+        .map((row) => box(row).height),
+    };
+  });
+  assert.equal(laidOut.scrolling, false, "the surface holds every row without scrolling");
+  assert.ok(
+    Math.abs(laidOut.lastRow - laidOut.bottom) <= 1,
+    `the last row ends at the surface's bottom: ${laidOut.lastRow} vs ${laidOut.bottom}`,
+  );
+  for (const [what, band, top] of [
+    ["the playhead lane", laidOut.lane, laidOut.top],
+    ["the grid lines", laidOut.grid, laidOut.rulerBottom],
+  ])
+    assert.ok(
+      Math.abs(band.top - top) <= 1 && Math.abs(band.bottom - laidOut.bottom) <= 1,
+      `${what} span every row: ${band.top}-${band.bottom} vs ${top}-${laidOut.bottom}`,
+    );
+  assert.ok(
+    laidOut.others.length > 0 &&
+      laidOut.others.every((row) => Math.abs(row - ordinaryHeight) <= 0.5),
+    `every other row keeps its height: ${laidOut.others}`,
+  );
+  const anchored = await shotsRow.evaluate((row) => {
+    const center = (element) => {
+      const box = element.getBoundingClientRect();
+      return box.top + box.height / 2;
+    };
+    return {
+      label: center(row.querySelector(".cw-stage-track-label")),
+      add: center(row.querySelector(".cw-stage-storyboard-add")),
+    };
+  });
+  assert.ok(
+    Math.abs(anchored.label - anchored.add) <= 1,
+    "`+` stays centered in the Storyboard label",
+  );
+
   assert.deepEqual(errors, []);
   console.log(
     JSON.stringify({
@@ -1836,6 +1914,7 @@ try {
         "camera deletion stays refused against the preview",
         "a camera-list click moves a camera preview to that camera and leaves a Storyboard preview alone, still writing the stored active camera",
         "a project-history undo while the editor is open does not reach the open draft",
+        "the Storyboard row is taller than an ordinary row, and one constant keeps the surface, the playhead lane, the grid and `+` aligned with it",
         "no page errors",
       ],
     }),

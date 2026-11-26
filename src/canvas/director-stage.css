@@ -3219,9 +3219,22 @@
   background: #565656;
 }
 /* Above the grid layer, so a grid line does not run through a block's name; the
- * transparent lane still shows the grid where no block is, and the playhead stays on top. */
+ * transparent lane still shows the grid where no block is, and the playhead stays on top.
+ * Taller than an ordinary row by the one constant the track surface carries: the
+ * label, the lane and the surface's computed height agree on it. */
 .cw-stage-console .cw-stage-track-row[data-track-kind="shots"] {
   z-index: 3;
+  min-height: var(--stage-storyboard-row-height);
+}
+.cw-stage-console
+  .cw-stage-track-row[data-track-kind="shots"]
+  .cw-stage-track-label {
+  height: var(--stage-storyboard-row-height);
+}
+.cw-stage-console
+  .cw-stage-track-row[data-track-kind="shots"]
+  .cw-stage-track-lane {
+  height: calc(var(--stage-storyboard-row-height) - 1px);
 }
 .cw-stage-storyboard-block-name {
   display: block;

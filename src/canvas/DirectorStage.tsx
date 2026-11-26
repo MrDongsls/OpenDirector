@@ -176,6 +176,10 @@ export interface DirectorStageProps {
 const STAGE_TIMELINE_RULER_HEIGHT = 27;
 const STAGE_TIMELINE_GROUP_ROW_HEIGHT = 24;
 const STAGE_TIMELINE_TRACK_ROW_HEIGHT = 22;
+/** The Storyboard row is taller than an ordinary one, so a block can hold a thumbnail.
+ * The track surface receives it as a custom property: the rows the CSS lays out and
+ * the height this file computes for the surface are the same number. */
+const STAGE_TIMELINE_STORYBOARD_ROW_HEIGHT = 40;
 const STAGE_TIMELINE_SURFACE_PADDING = 0;
 /** What the split view's Storyboard tab samples: the Storyboard, whatever the preview
  * source is. */
@@ -1840,7 +1844,14 @@ export function DirectorStage({
           height +
           STAGE_TIMELINE_GROUP_ROW_HEIGHT +
           ((expandedTimelineGroups[group.id] ?? true)
-            ? group.tracks.length * STAGE_TIMELINE_TRACK_ROW_HEIGHT
+            ? group.tracks.reduce(
+                (height, track) =>
+                  height +
+                  (track.kind === "shots"
+                    ? STAGE_TIMELINE_STORYBOARD_ROW_HEIGHT
+                    : STAGE_TIMELINE_TRACK_ROW_HEIGHT),
+                0,
+              )
             : 0),
         STAGE_TIMELINE_RULER_HEIGHT + STAGE_TIMELINE_SURFACE_PADDING,
       ),
@@ -5911,10 +5922,13 @@ export function DirectorStage({
             className="cw-stage-track-surface"
             aria-label={t("editors.stage.ui.timelineAria")}
             data-testid="director-stage-timeline"
-            style={{
-              flexBasis: timelineTrackSurfaceHeight,
-              height: timelineTrackSurfaceHeight,
-            }}
+            style={
+              {
+                flexBasis: timelineTrackSurfaceHeight,
+                height: timelineTrackSurfaceHeight,
+                "--stage-storyboard-row-height": `${STAGE_TIMELINE_STORYBOARD_ROW_HEIGHT}px`,
+              } as React.CSSProperties
+            }
             onClick={(event) => {
               if (event.target !== event.currentTarget) return;
               const bounds = event.currentTarget.getBoundingClientRect();
