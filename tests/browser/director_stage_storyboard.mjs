@@ -7,11 +7,16 @@
  * save and reopen, and the same inputs through the HTTP command endpoint.
  * DIRECTOR_STAGE_LOCALE reruns the flow in another UI language (default en-US). */
 import assert from "node:assert/strict";
+import { mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 const { chromium } = await import(
   process.env.PLAYWRIGHT_MODULE ?? "playwright-core"
 );
 
 const locale = process.env.DIRECTOR_STAGE_LOCALE ?? "en-US";
+/** Where the Director Stage window is written as PNGs for a visual check, when a
+ * directory is named for it. Nothing is written without it. */
+const screenshotDir = process.env.DIRECTOR_STAGE_STORYBOARD_SCREENSHOT_DIR;
 const L = {
   "en-US": {
     saved: "Saved on this device",
@@ -372,6 +377,42 @@ try {
   });
   await dynamicPreview.click();
   const timeline = page.getByTestId("director-stage-timeline");
+  /** With DIRECTOR_STAGE_STORYBOARD_SCREENSHOT_DIR set, writes the timeline at twice
+   * its size, so a block can be looked at, as `<name>-<locale>.png`. Does nothing
+   * without it. Precedent: DIRECTOR_STAGE_SCREENSHOT in director_stage_entry.mjs. */
+  const shootTimeline = async (name) => {
+    if (!screenshotDir) return;
+    await mkdir(screenshotDir, { recursive: true });
+    const box = await timeline.boundingBox();
+    const session = await page.context().newCDPSession(page);
+    try {
+      const { data } = await session.send("Page.captureScreenshot", {
+        format: "png",
+        clip: {
+          x: box.x,
+          y: box.y - 4,
+          width: box.width,
+          height: Math.min(box.height, 150),
+          scale: 2,
+        },
+        captureBeyondViewport: true,
+      });
+      await writeFile(
+        join(screenshotDir, `${name}-${locale}.png`),
+        Buffer.from(data, "base64"),
+      );
+    } finally {
+      await session.detach();
+    }
+  };
+  /** The whole Director Stage window, as the user sees it. */
+  const shootWindow = async (name) => {
+    if (!screenshotDir) return;
+    await mkdir(screenshotDir, { recursive: true });
+    await page.screenshot({
+      path: join(screenshotDir, `${name}-${locale}.png`),
+    });
+  };
   await timeline.waitFor();
   assert.equal(await timeline.getAttribute("aria-label"), L.timeline);
 
@@ -2531,6 +2572,22 @@ try {
   await blocks.nth(2).waitFor();
   await picturesSettled();
   await pointerAway();
+  // Pictures for a visual check, when a directory is named for them. Nothing is
+  // selected and the playhead is on the first block: the outline is alone. Past the
+  // Storyboard's end no block has it, and the track is seen as it is. The first block
+  // selected there shows the fill alone; back under the playhead, both together.
+  await shootTimeline("outline-alone");
+  if (screenshotDir) {
+    await scrub("6");
+    await shootTimeline("ordinary-and-narrow");
+    await blocks.nth(0).click();
+    await pointerAway();
+    await shootTimeline("fill-alone");
+    await scrub("1");
+    await shootTimeline("both");
+    await shootWindow("window");
+    await scrub("0");
+  }
   assert.deepEqual(
     (await blockStates()).map((block) => block.label),
     [
