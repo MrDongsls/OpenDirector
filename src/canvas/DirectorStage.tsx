@@ -1803,6 +1803,14 @@ export function DirectorStage({
       onSelect={(source) => setView({ type: "setPreviewSource", source })}
     />
   );
+  /** A camera list keeps moving the preview. While the preview shows one camera, picking
+   * a camera in a list shows that one: the rows used to do it through the stored active
+   * camera they still write, which the viewport followed. A Storyboard preview stays on
+   * the Storyboard, as a camera-row click never overrode it. */
+  const followCameraRow = (cameraId: string) => {
+    if (resolvedPreviewSource.kind !== "camera") return;
+    setView({ type: "setPreviewSource", source: { kind: "camera", cameraId } });
+  };
   // The chooser belongs to the `+`; it cannot stay open without the track that holds it.
   const storyboardTrackShown =
     previewMode === "dynamic" && (expandedTimelineGroups.shots ?? true);
@@ -4420,6 +4428,7 @@ export function DirectorStage({
                           ...current,
                           activeCameraId: rig.id,
                         }));
+                        followCameraRow(rig.id);
                       }}
                     >
                       {rig.name}
@@ -5217,12 +5226,13 @@ export function DirectorStage({
                   <div className="cw-stage-camera-row" key={rig.id}>
                     <button
                       aria-pressed={stage.activeCameraId === rig.id}
-                      onClick={() =>
+                      onClick={() => {
                         edit((current) => ({
                           ...current,
                           activeCameraId: rig.id,
-                        }))
-                      }
+                        }));
+                        followCameraRow(rig.id);
+                      }}
                     >
                       {rig.name}
                     </button>
