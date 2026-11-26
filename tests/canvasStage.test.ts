@@ -12,6 +12,7 @@ import {
   editStageObjectPlacement,
   editStageCameraAt,
   captureStageFrame,
+  captureStagePreviewFrame,
   removeStageFrame,
   stageOutputSize,
   stageExportPlan,
@@ -1425,4 +1426,37 @@ test("the preview a stage opens with is read from what the document stores", () 
   storedStagePreviewSource(stage);
   assert.equal(stage.cameraSource, "camera");
   assert.equal(stage.activeCameraId, TIGHT);
+});
+
+test("a captured frame keys the camera the preview shows, not the one the stage stores", () => {
+  /** Times at which a camera's position channel holds a key. */
+  const positionKeys = (stage: LocalStageDocument, cameraId: string) =>
+    stage.cameras.find((camera) => camera.id === cameraId)!.channels!.position.map(
+      (frame) => frame.time,
+    );
+  const stage = withWalker(previewStage());
+  // Pinned to Wide while the stage's own source is Tight.
+  const pinned = captureStagePreviewFrame(stage, { kind: "camera", cameraId: WIDE } as const, 3);
+  assert.deepEqual(positionKeys(pinned, WIDE), [3]);
+  assert.deepEqual(positionKeys(pinned, TIGHT), [], "the stored camera gains no key");
+  // Under the Storyboard the keyed camera is the one of the block under the playhead.
+  const cut = captureStagePreviewFrame(stage, STORYBOARD, 3);
+  assert.deepEqual(positionKeys(cut, TIGHT), [3]);
+  assert.deepEqual(positionKeys(cut, WIDE), []);
+  // Naming another camera changes nothing the stage stores as its source.
+  for (const captured of [pinned, cut]) {
+    assert.equal(captured.cameraSource, "camera");
+    assert.equal(captured.activeCameraId, TIGHT);
+  }
+  // The objects are captured as before, and so is the stored sampler's own camera. A
+  // capture mints a key identity for each new key, so the keys are compared without them.
+  const keys = (frames: unknown) =>
+    JSON.stringify(frames, (key, value) => (key === "id" ? undefined : value));
+  assert.equal(
+    keys(pinned.objects[0]!.keyframes),
+    keys(captureStageFrame(stage, 3).objects[0]!.keyframes),
+  );
+  const stored = captureStageFrame(stage, 3);
+  assert.deepEqual(positionKeys(stored, TIGHT), [3]);
+  assert.deepEqual(positionKeys(stored, WIDE), []);
 });

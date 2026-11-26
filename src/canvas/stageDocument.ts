@@ -1490,7 +1490,37 @@ export function captureStageFrame(
   time: number,
   t: Translate = defaultTranslate,
 ): LocalStageDocument {
-  const pose = sampleStage(stage, time);
+  return captureFrameFor(stage, sampleStage(stage, time).cameraId, time, t);
+}
+/**
+ * The same capture for the camera a preview shows. The objects are captured at `time` as
+ * before; the camera that gains keys is the preview's and not the one the stage stores
+ * as its own source, which is left as it is.
+ */
+export function captureStagePreviewFrame(
+  stage: LocalStageDocument,
+  source: StagePreviewSource,
+  time: number,
+  t: Translate = defaultTranslate,
+): LocalStageDocument {
+  return captureFrameFor(
+    stage,
+    stagePreviewCameraId(stage, resolveStagePreviewSource(stage, source), time),
+    time,
+    t,
+  );
+}
+/** Key every unlocked object, and one named camera, where they are at `time`. */
+function captureFrameFor(
+  stage: LocalStageDocument,
+  cameraId: string | null,
+  time: number,
+  t: Translate,
+): LocalStageDocument {
+  const at = Math.max(0, Math.min(stage.duration, time));
+  const pose = sampleStageObjects(stage, at);
+  const camera =
+    cameraId === null ? undefined : sampleStageCamera(stage, cameraId, at, t);
   return parseLocalStageValue(
     {
       ...stage,
@@ -1501,7 +1531,7 @@ export function captureStageFrame(
           : putFrame(
               o.keyframes,
               time,
-              parseTransform(pose.objects.find((p) => p.id === o.id)!, t),
+              parseTransform(pose.find((p) => p.id === o.id)!, t),
             ).map((frame) =>
               // The captured frame keys every channel; pre-channel frames
               // also keyed every channel, so once per-channel keying enters
@@ -1513,14 +1543,14 @@ export function captureStageFrame(
             ),
       })),
       cameras: stage.cameras.map((c) =>
-        c.id === pose.cameraId
+        c.id === cameraId && camera
           ? {
               ...c,
               channels: {
-                position: putFrame(cameraChannelsOf(c).position, time, pose.camera.position),
-                target: putFrame(cameraChannelsOf(c).target, time, pose.camera.target),
+                position: putFrame(cameraChannelsOf(c).position, time, camera.position),
+                target: putFrame(cameraChannelsOf(c).target, time, camera.target),
                 up: putFrame(cameraChannelsOf(c).up, time, defaultCameraUp()),
-                focalLength: putFrame(cameraChannelsOf(c).focalLength, time, pose.camera.fov),
+                focalLength: putFrame(cameraChannelsOf(c).focalLength, time, camera.fov),
               },
             }
           : c,
