@@ -61,6 +61,7 @@ const L = {
     away: "Away",
     position: "Position",
     recordKeyframe: "Record a keyframe here",
+    pause: "Pause",
     renderMp4: "Render preview MP4",
     exportSourceLabel: "Camera source",
     exportSourceStoryboard: "Storyboard",
@@ -125,6 +126,7 @@ const L = {
     away: "看向别处",
     position: "位置",
     recordKeyframe: "在此记录关键帧",
+    pause: "暂停",
     renderMp4: "合成预演 MP4",
     exportSourceLabel: "机位来源",
     exportSourceStoryboard: "分镜编排",
@@ -2526,6 +2528,24 @@ try {
       data: {
         ...markerStage.data,
         duration: 12,
+        // Centred in the first camera's view at one second and at three, and out
+        // of it at two. Every block starts where the marker is centred.
+        objects: markerStage.data.objects.map((object) =>
+          object.id === "green"
+            ? {
+                ...object,
+                keyframes: [1, 2, 3].map((time, index) => ({
+                  id: `green-at-${time}`,
+                  time,
+                  value: {
+                    position: { x: index === 1 ? 6 : 0, y: 0, z: 0 },
+                    rotation: object.rotation,
+                    scale: object.scale,
+                  },
+                })),
+              }
+            : object,
+        ),
         shots: narrowShots,
         cameras: [
           ...markerStage.data.cameras,
@@ -2692,6 +2712,140 @@ try {
   }
   await pointerAway();
 
+  // ─── Pictures made while the playhead runs ───
+  // 11. Every picture is made with the green marker centred, because every block
+  //     starts there. While the playhead crosses the second in which the marker is
+  //     out of view, pictures are made again: a fourth block on the second camera is
+  //     added, and the scene is changed so that every picture waits. The viewport must
+  //     show the marker where the playhead has it, never where a picture does, and a
+  //     click on a block must still be answered at once.
+  await page.evaluate(() => {
+    window.__storyboardHoldIdle = true;
+  });
+  await openChooser();
+  await chooser.getByRole("button", { name: L.away, exact: true }).click();
+  await blocks.nth(3).waitFor();
+  await page
+    .locator(".cw-stage-right-tree")
+    .getByRole("button", { name: "Magenta marker", exact: true })
+    .click();
+  const magentaX = page.getByLabel(`${L.position} X`, { exact: true });
+  await magentaX.fill("7");
+  await magentaX.press("Enter");
+  await settle();
+  assert.deepEqual(
+    (await thumbnailStates()).map((thumbnail) => thumbnail.state),
+    ["pending", "pending", "pending", "pending"],
+    "every picture waits while idle time is held",
+  );
+  await scrub("0");
+  await page.getByRole("button", { name: L.playAction, exact: true }).click();
+  // The viewport is watched from this side for as long as the playhead needs to cross
+  // the gap: the share of the middle of the picture that is each marker's colour, at
+  // the time the transport reports.
+  const watching = page.evaluate(async (ms) => {
+    const canvas = document.querySelector(".cw-stage-scene canvas");
+    const slider = document.querySelector(".cw-stage-playhead-slider");
+    const copy = document.createElement("canvas");
+    copy.width = 32;
+    copy.height = 18;
+    const context = copy.getContext("2d", { willReadFrequently: true });
+    const sample = () => {
+      context.drawImage(canvas, 0, 0, 32, 18);
+      const { data } = context.getImageData(0, 0, 32, 18);
+      let green = 0;
+      let magenta = 0;
+      for (let y = 4; y < 14; y += 1)
+        for (let x = 8; x < 24; x += 1) {
+          const offset = (y * 32 + x) * 4;
+          const red = data[offset];
+          const g = data[offset + 1];
+          const b = data[offset + 2];
+          if (g - Math.max(red, b) > 40) green += 1;
+          if (Math.min(red, b) - g > 40) magenta += 1;
+        }
+      return { at: Number(slider.value), green: green / 160, magenta: magenta / 160 };
+    };
+    const samples = [];
+    const statesSeen = new Set();
+    let stop = false;
+    const look = () => {
+      for (const element of document.querySelectorAll(
+        '[data-testid="director-stage-storyboard-block"]',
+      ))
+        statesSeen.add(element.dataset.thumbnailState);
+    };
+    const frame = () => {
+      if (stop) return;
+      samples.push(sample());
+      look();
+      requestAnimationFrame(frame);
+    };
+    const tick = () => {
+      if (stop) return;
+      samples.push(sample());
+      setTimeout(tick, 0);
+    };
+    requestAnimationFrame(frame);
+    setTimeout(tick, 0);
+    await new Promise((done) => setTimeout(done, ms));
+    stop = true;
+    return { samples, statesSeen: [...statesSeen] };
+  }, 3600);
+  await page.evaluate(() => window.__storyboardReleaseIdle());
+  // Eight clicks on the timeline, each timed from here: from sending the click to the
+  // page having handled it, which includes any wait for the main thread.
+  const clickBoxes = await Promise.all(
+    [0, 1].map((index) => blocks.nth(index).boundingBox()),
+  );
+  const answeredIn = [];
+  for (let round = 0; round < 8; round += 1) {
+    const box = clickBoxes[round % 2];
+    const started = performance.now();
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+    answeredIn.push(Math.round(performance.now() - started));
+  }
+  const { samples, statesSeen } = await watching;
+  await page.getByRole("button", { name: L.pause, exact: true }).click();
+  await picturesSettled();
+  await pointerAway();
+  const inTime = (from, to) =>
+    samples.filter((sample) => sample.at >= from && sample.at <= to);
+  assert.ok(
+    inTime(0, 0.9).length >= 3 && inTime(1.5, 2.5).length >= 3,
+    `the playhead was watched on both sides of the gap: ${samples.length} samples`,
+  );
+  for (const [what, from, to, centred] of [
+    ["before the gap", 0, 0.9, true],
+    ["while the marker is out of view", 1.5, 2.5, false],
+    ["after the gap", 3.1, 12, true],
+  ])
+    for (const sample of inTime(from, to)) {
+      if (centred)
+        assert.ok(
+          sample.green > 0.5 && sample.magenta < 0.02,
+          `${what}, at ${sample.at} s, the viewport shows the marker centred in the first camera's view: ${JSON.stringify(sample)}`,
+        );
+      else
+        assert.equal(
+          sample.green,
+          0,
+          `${what}, at ${sample.at} s, the viewport shows the marker gone, as the playhead has it: ${JSON.stringify(sample)}`,
+        );
+    }
+  assert.ok(statesSeen.includes("pending"), "pictures waited while the playhead ran");
+  assert.deepEqual(
+    (await thumbnailStates()).map((thumbnail) => thumbnail.state),
+    ["ready", "ready", "ready", "ready"],
+    "and were all made by the end of it",
+  );
+  assert.equal(answeredIn.length, 8, "every click was sent");
+  const slowestClick = Math.max(...answeredIn);
+  assert.ok(
+    slowestClick < 400,
+    `the slowest of eight clicks took ${slowestClick} ms to select its block: ${answeredIn.join(", ")} ms`,
+  );
+
   assert.deepEqual(errors, []);
   console.log(
     JSON.stringify({
@@ -2700,6 +2854,7 @@ try {
       itemId,
       documentId,
       agentDocumentId,
+      playback: { samples: samples.length, slowestClickMs: slowestClick, clickMs: answeredIn },
       checks: [
     "chooser geometry, list, search and every way it closes",
     "first add through the shared command without Apply edits",
@@ -2736,6 +2891,7 @@ try {
         "a picture is made again after its camera's pose, an edited keyframe of it, or scene content at the block's start changes; other cameras' blocks keep their image; undo restores the same image",
         "a picture made while an object is selected is the identical image: the viewport's marks are not in it",
         "narrow blocks give up the name first and the picture after, at their measured widths; each stays one whole target and names its camera in full in `title`",
+        "while the playhead runs and pictures are made again, the viewport shows the marker where the playhead has it, never where a picture does, and every click is answered",
         "at a shared boundary the block on the right has the outline, at the endpoint the last block, beyond it none, and the playhead picks no block",
         "no page errors",
       ],
