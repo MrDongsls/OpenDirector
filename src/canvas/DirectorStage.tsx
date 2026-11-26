@@ -143,8 +143,13 @@ import {
   stageStoryboardIssueMessageKey,
 } from "./stageStoryboard.ts";
 import { StageStoryboardChooser } from "./StageStoryboardChooser.tsx";
-import { StageStoryboardTrack } from "./StageStoryboardTrack.tsx";
+import {
+  StageStoryboardTrack,
+  type StageStoryboardThumbnailShot,
+} from "./StageStoryboardTrack.tsx";
 import { StagePreviewSourceSelect } from "./StagePreviewSourceSelect.tsx";
+import { captureStageStoryboardThumbnail } from "./stageStoryboardThumbnailRender.ts";
+import { stageStoryboardThumbnailSize } from "./stageStoryboardThumbnail.ts";
 
 export interface DirectorStageProps {
   node: CanvasNode;
@@ -858,6 +863,12 @@ function applyRoll(camera: THREE.PerspectiveCamera, value: StageCamera) {
 }
 function displayPose(runtime: StageRuntime, pose: StageSample) {
   setCamera(runtime, pose.camera);
+  displayObjects(runtime, pose);
+}
+/** Pose the scene's objects as a sample has them at its time. The camera is not this
+ * function's: a thumbnail poses the objects for its own frame and then for the
+ * viewport's, and the viewport's camera is never moved. */
+function displayObjects(runtime: StageRuntime, pose: StageSample) {
   // The gizmo owns object transforms while a drag is in flight; an async
   // GLTF-load or undo re-pose must not stomp it.
   if (runtime.translate.dragging || runtime.rotate.dragging) return;
@@ -879,6 +890,20 @@ function displayPose(runtime: StageRuntime, pose: StageSample) {
       applyImportedAnimation(runtime.imported, data);
     }
   }
+}
+/** The one selected object glows faintly and nothing else does. It is a mark of the
+ * viewport, not of the scene: a thumbnail pictures the scene without it and puts it
+ * back by calling this again. */
+function tintStageSelection(root: THREE.Group, selectedId: string | null) {
+  root.traverse((child) => {
+    if (!(child instanceof THREE.Mesh)) return;
+    const material = child.material as THREE.MeshStandardMaterial;
+    let owner: THREE.Object3D | null = child;
+    while (owner && !owner.userData.objectId) owner = owner.parent;
+    material.emissive.set(
+      owner?.userData.objectId === selectedId ? "#1e1536" : "#000000",
+    );
+  });
 }
 const focalLength = (fov: number) =>
   35 / (16 / 9) / (2 * Math.tan(THREE.MathUtils.degToRad(fov) / 2));
@@ -1673,6 +1698,11 @@ export function DirectorStage({
   >(null);
   const [rendered, setRendered] = useState<Blob | null>(null);
   const exporting = useRef<AbortController | null>(null);
+  /** Pictures one Storyboard block's frame on the live scene. It exists only while the
+   * viewport does, and the track asks it for one picture at a time, in idle time. */
+  const storyboardThumbnail = useRef<
+    ((cameraId: string, start: number) => StageStoryboardThumbnailShot) | null
+  >(null);
   const mount = useRef<HTMLDivElement>(null),
     runtime = useRef<StageRuntime | null>(null),
     stageRef = useRef(stage),
@@ -1837,6 +1867,12 @@ export function DirectorStage({
    * playhead change moves the outline and selects nothing. */
   const activeStoryboardBlockId =
     stageStoryboardBlockAt(stage, time)?.id ?? null;
+  /** A block's thumbnail from the live viewport, or a request to come back later. */
+  const photographStoryboardBlock = (
+    cameraId: string,
+    start: number,
+  ): StageStoryboardThumbnailShot =>
+    storyboardThumbnail.current?.(cameraId, start) ?? { kind: "wait" };
   const timelineDuration = Math.max(timeline.duration, Number.EPSILON);
   const timelineRuler = useMemo(
     () => stageTimelineRuler(timelineDuration),
@@ -2854,7 +2890,10 @@ export function DirectorStage({
       pipCamera.updateMatrixWorld(true);
       return pipCamera;
     };
-    const render = () => {
+    /** One frame of the viewport, as it is now, without asking for the next. The loop
+     * below asks; a thumbnail pass draws the frame again itself, to put back what it
+     * borrowed from the canvas. */
+    const draw = () => {
       // The fullscreen overlay can finish its flex/layout pass after the
       // effect's first measurement. Reconcile before drawing so the camera,
       // gizmo and pointer projection always use the same visible CSS box.
@@ -2956,7 +2995,6 @@ export function DirectorStage({
         updateStageInfiniteGrid(grid, splitCamera);
         renderer.render(scene, splitCamera);
         renderer.setScissorTest(false);
-        frame = requestAnimationFrame(render);
         return;
       }
       // Viewfinder renders the camera the preview shows as the main view; the preview
@@ -3029,7 +3067,83 @@ export function DirectorStage({
         lastReadout = text;
         readout.textContent = text;
       }
+    };
+    // One pending frame at a time: each draw asks for the next.
+    const render = () => {
+      draw();
       frame = requestAnimationFrame(render);
+    };
+    /** Hide what only the viewport shows, and tell how to put it back. A thumbnail
+     * pictures the scene the way a still or an export does: without the gizmos, the
+     * motion paths and guides, the grid, the ground's reveal and the selection glow. */
+    const hideViewport = () => {
+      const gizmos = [translate, rotate, scale].map((gizmo) => {
+        const helper = gizmo.getHelper();
+        const visible = helper.visible;
+        helper.visible = false;
+        return () => {
+          helper.visible = visible;
+        };
+      });
+      const helpersVisible = helpers.visible;
+      const gridVisible = grid.visible;
+      const groundVisible = ground.visible;
+      const groundRevealed =
+        ground.material.transparent &&
+        ground.material.opacity === STAGE_UNDERGROUND_GROUND_OPACITY;
+      helpers.visible = false;
+      grid.visible = false;
+      ground.visible = stageEnvironmentRef.current.ground.visible;
+      setStageGroundReveal(ground, false);
+      tintStageSelection(root, null);
+      return () => {
+        for (const restore of gizmos) restore();
+        helpers.visible = helpersVisible;
+        grid.visible = gridVisible;
+        ground.visible = groundVisible;
+        setStageGroundReveal(ground, groundRevealed);
+        tintStageSelection(root, selectedRef.current);
+      };
+    };
+    storyboardThumbnail.current = (cameraId, start) => {
+      // A gizmo drag owns the objects' transforms until it ends. Posing them for a
+      // picture would take them from under the drag, so the picture waits for it.
+      if (translate.dragging || rotate.dragging || scale.dragging)
+        return { kind: "wait" };
+      const stage = stageRef.current;
+      // A block whose camera the document no longer holds has no picture to show.
+      if (!stage.cameras.some((camera) => camera.id === cameraId))
+        return { kind: "failed" };
+      // The picture is the block's camera at the block's start, sampled as a preview samples.
+      const sample = sampleStagePreview(
+        stage,
+        { kind: "camera", cameraId },
+        start,
+        t,
+      );
+      try {
+        return {
+          kind: "image",
+          image: captureStageStoryboardThumbnail(
+            {
+              renderer,
+              scene,
+              hideViewport,
+              pose: (frame) => displayObjects(current, frame),
+              show: () => {
+                displayObjects(current, previewSampleNow());
+                draw();
+              },
+            },
+            sample,
+            sampleStageCameraUp(stage, cameraId, start),
+            stageStoryboardThumbnailSize(stage.aspectRatio),
+          ),
+        };
+      } catch {
+        // Nothing could be made for this frame. The block says so until what it pictures changes.
+        return { kind: "failed" };
+      }
     };
     render();
     setReady(true);
@@ -3077,6 +3191,7 @@ export function DirectorStage({
       renderer.forceContextLoss();
       renderer.dispose();
       renderer.domElement.remove();
+      storyboardThumbnail.current = null;
       runtime.current = null;
     };
   }, []);
@@ -3297,16 +3412,7 @@ export function DirectorStage({
   useEffect(() => {
     const current = runtime.current;
     if (!current) return;
-    current.root.traverse((child) => {
-      if (child instanceof THREE.Mesh) {
-        const material = child.material as THREE.MeshStandardMaterial;
-        let owner: THREE.Object3D | null = child;
-        while (owner && !owner.userData.objectId) owner = owner.parent;
-        material.emissive.set(
-          owner?.userData.objectId === selected ? "#1e1536" : "#000000",
-        );
-      }
-    });
+    tintStageSelection(current.root, selected);
   }, [selected, stage.objects, ready]);
   useEffect(() => {
     if (!runtime.current) return;
@@ -6171,12 +6277,14 @@ export function DirectorStage({
                       >
                         {track.kind === "shots" && (
                           <StageStoryboardTrack
+                            stage={stage}
                             blocks={intervals as readonly StageTimelineStoryboardInterval[]}
-                            cameras={stage.cameras}
                             duration={timelineDuration}
                             selectedBlockId={selectedStoryboardBlockId}
                             activeBlockId={activeStoryboardBlockId}
                             onSelect={selectStoryboardBlock}
+                            thumbnail={photographStoryboardBlock}
+                            thumbnailReady={ready}
                           />
                         )}
                         {track.kind !== "shots" &&

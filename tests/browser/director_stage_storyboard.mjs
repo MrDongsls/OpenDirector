@@ -217,6 +217,36 @@ await page.addInitScript((value) => {
   localStorage.setItem("opendirector.modelSetup.v1", "dismissed");
   localStorage.setItem("opendirector.locale.v1", value);
 }, locale);
+/** Work that asks for idle time can be held back, so a step can see a block wait for
+ * its thumbnail before the picture is made. A held callback runs when it is let in.
+ * With nothing held, every call reaches the browser as it was. */
+await page.addInitScript(() => {
+  const request = window.requestIdleCallback?.bind(window);
+  const cancel = window.cancelIdleCallback?.bind(window);
+  const held = [];
+  window.__storyboardHoldIdle = false;
+  window.requestIdleCallback = (callback, options) => {
+    if (!window.__storyboardHoldIdle)
+      return request
+        ? request(callback, options)
+        : window.setTimeout(callback, 0);
+    const at = held.length;
+    held.push(() =>
+      (request ?? ((task) => window.setTimeout(task, 0)))(callback, options),
+    );
+    // Negative, so a held callback is never mistaken for the browser's own.
+    return -at - 1;
+  };
+  window.cancelIdleCallback = (id) => {
+    if (id >= 0) cancel?.(id);
+    else held[-id - 1] = null;
+  };
+  window.__storyboardReleaseIdle = () => {
+    // Let in what was held, and hold nothing more: work that follows asks on its own.
+    window.__storyboardHoldIdle = false;
+    for (const run of held.splice(0)) run?.();
+  };
+});
 page.setDefaultTimeout(20000);
 const errors = [];
 page.on("pageerror", (error) => errors.push(error.message));
@@ -1805,6 +1835,10 @@ try {
   // The same stage, read again from the project: two blocks. The page is reloaded
   // first, because a change that arrives from outside while the editor is open
   // reaches the canvas only after it has been notified and has read the project.
+  // Idle time is held from the start, so the blocks are seen before any thumbnail is made.
+  await page.addInitScript(() => {
+    window.__storyboardHoldIdle = true;
+  });
   await page.reload();
   await page.getByText(L.saved, { exact: true }).waitFor();
   await openPreview();
@@ -1877,6 +1911,28 @@ try {
   assert.ok(
     Math.abs(anchored.label - anchored.add) <= 1,
     "`+` stays centered in the Storyboard label",
+  );
+
+  // 9. A block's thumbnail is made in idle time, after the editor has drawn and
+  //    never on the way. While idle callbacks are held back, every block waits: it
+  //    names its state and shows no picture.
+  const thumbnailStates = () =>
+    blocks.evaluateAll((elements) =>
+      elements.map((element) => ({
+        state: element.dataset.thumbnailState,
+        image: element.querySelector("img")?.getAttribute("src") ?? null,
+      })),
+    );
+  const waiting = await thumbnailStates();
+  assert.deepEqual(
+    waiting.map((thumbnail) => thumbnail.state),
+    ["pending", "pending"],
+    "no thumbnail is made without idle time",
+  );
+  assert.deepEqual(
+    waiting.map((thumbnail) => thumbnail.image),
+    [null, null],
+    "a waiting block shows no picture",
   );
 
   // ─── Selected fill and playhead outline ───
@@ -2118,6 +2174,79 @@ try {
   assert.equal(focusRing.outlineOffset, "0px", "the playhead's ring stays on the edge");
   await page.evaluate(() => document.activeElement?.blur());
 
+  // Idle time is let in. Each block then shows a real picture of its own camera at
+  // the block's start, inside its box and at least 24px high. The cameras look at
+  // different markers, so the two pictures differ. A block's box does not move when
+  // its picture arrives.
+  const waitingBoxes = await Promise.all(
+    [0, 1].map((index) => rect(blocks.nth(index))),
+  );
+  await page.evaluate(() => window.__storyboardReleaseIdle());
+  await page.waitForFunction(
+    () =>
+      [
+        ...document.querySelectorAll(
+          '[data-testid="director-stage-storyboard-block"]',
+        ),
+      ].every(
+        (element) =>
+          element.dataset.thumbnailState === "ready" &&
+          element.querySelector("img")?.naturalWidth > 0,
+      ),
+    null,
+    { polling: 50 },
+  );
+  assert.deepEqual(
+    await Promise.all([0, 1].map((index) => rect(blocks.nth(index)))),
+    waitingBoxes,
+    "a block's box does not move when its picture arrives",
+  );
+  const picture = (index) =>
+    blocks
+      .nth(index)
+      .locator("img")
+      .evaluate((element) => {
+        const { x, y, width, height } = element.getBoundingClientRect();
+        return {
+          naturalWidth: element.naturalWidth,
+          naturalHeight: element.naturalHeight,
+          box: { x, y, width, height },
+          alt: element.alt,
+          src: element.src,
+        };
+      });
+  const pictures = [await picture(0), await picture(1)];
+  for (const [index, { naturalWidth, box, alt }] of pictures.entries()) {
+    assert.ok(naturalWidth > 0, `block ${index + 1} shows a real image`);
+    assert.ok(
+      box.height >= 24,
+      `block ${index + 1}'s thumbnail is ${box.height}px high`,
+    );
+    const block = waitingBoxes[index];
+    assert.ok(
+      box.x >= block.x &&
+        box.y >= block.y &&
+        box.x + box.width <= block.x + block.width &&
+        box.y + box.height <= block.y + block.height,
+      `block ${index + 1}'s thumbnail lies inside its box: ${JSON.stringify(box)} in ${JSON.stringify(block)}`,
+    );
+    assert.equal(alt, "", "the picture is decoration; the block names its camera");
+  }
+  assert.notEqual(pictures[0].src, pictures[1].src, "two cameras, two pictures");
+  assert.equal(
+    cameraOf(await markerPixels(blocks.nth(0).locator("img")), "the first block's thumbnail"),
+    ON_MARKER,
+  );
+  assert.equal(
+    cameraOf(await markerPixels(blocks.nth(1).locator("img")), "the second block's thumbnail"),
+    AWAY,
+  );
+  assert.deepEqual(
+    (await blockStates()).map((block) => block.name),
+    [L.onMarker, L.away],
+    "the picture replaces nothing: the block still shows its camera's name",
+  );
+
   assert.deepEqual(errors, []);
   console.log(
     JSON.stringify({
@@ -2157,6 +2286,7 @@ try {
         "a selected block carries a fill of its own without a hover and without moving an edge, while other blocks keep the ordinary fill",
         "the block under the playhead carries a white outline, alone and on a selected block, painted over the block beside it, and keyboard focus keeps its own ring",
         "a block is one target across its box: a click inside either edge selects it and moves no playhead",
+        "a block waits for idle time before its thumbnail is made, then shows a real picture of its own camera at the block's start, inside its box, without moving it",
         "at a shared boundary the block on the right has the outline, at the endpoint the last block, beyond it none, and the playhead picks no block",
         "no page errors",
       ],

@@ -47,6 +47,21 @@ export function stageStoryboardThumbnailKey(
 /** Whether a block's thumbnail is a picture, nothing yet, or nothing possible. */
 export type StageStoryboardThumbnailState = "pending" | "ready" | "failed";
 
+/** How tall a thumbnail's picture is, in pixels. It is shown at a third of this or
+ * smaller, so it stays sharp on a high-density screen and still costs little to make. */
+const THUMBNAIL_HEIGHT = 72;
+
+/** A thumbnail's picture in the stage's output frame: the output aspect ratio, small. */
+export function stageStoryboardThumbnailSize(
+  aspectRatio: LocalStageDocument["aspectRatio"],
+): { width: number; height: number } {
+  const [wide, tall] = aspectRatio.split(":").map(Number) as [number, number];
+  return {
+    width: Math.round((THUMBNAIL_HEIGHT * wide) / tall),
+    height: THUMBNAIL_HEIGHT,
+  };
+}
+
 /** The thumbnails of one open editor. It lives beside the document, never in it. */
 export class StageStoryboardThumbnailCache {
   private wanted = new Map<string, string>();

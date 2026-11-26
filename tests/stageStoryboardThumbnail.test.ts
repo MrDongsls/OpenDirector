@@ -2,12 +2,14 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   createLocalStage,
+  STAGE_RATIOS,
   type LocalStageDocument,
   type StageShot,
 } from "../src/canvas/stageDocument.ts";
 import {
   StageStoryboardThumbnailCache,
   stageStoryboardThumbnailKey,
+  stageStoryboardThumbnailSize,
 } from "../src/canvas/stageStoryboardThumbnail.ts";
 
 /** A stage with two cameras, one block for each, and one subject between them. */
@@ -403,4 +405,24 @@ test("a block that left the document is forgotten, and a late result for it is d
   assert.equal(cache.state("b"), "pending");
   assert.equal(cache.image("b"), null);
   assert.equal(cache.store("b", "key-b", "data:image/png;base64,b"), false);
+});
+
+test("a thumbnail is pictured in the stage's output frame: as wide as the output is", () => {
+  for (const ratio of STAGE_RATIOS) {
+    const [wide, tall] = ratio.split(":").map(Number) as [number, number];
+    const size = stageStoryboardThumbnailSize(ratio);
+    assert.ok(
+      Math.abs(size.width / size.height - wide / tall) < 0.02,
+      `${ratio}: ${size.width}x${size.height}`,
+    );
+    assert.ok(
+      Number.isInteger(size.width) && Number.isInteger(size.height),
+      `${ratio}: whole pixels, ${JSON.stringify(size)}`,
+    );
+  }
+  // A known frame: sixteen to nine at this height.
+  assert.deepEqual(stageStoryboardThumbnailSize("16:9"), { width: 128, height: 72 });
+  // Portrait stays portrait: the picture is never stretched to fit a landscape box.
+  const portrait = stageStoryboardThumbnailSize("9:16");
+  assert.ok(portrait.width < portrait.height, JSON.stringify(portrait));
 });
