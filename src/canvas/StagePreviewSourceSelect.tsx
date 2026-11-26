@@ -3,7 +3,8 @@ import { useI18n } from "../i18n/I18nProvider.tsx";
 import type { LocalStageDocument, StagePreviewSource } from "./stageDocument.ts";
 
 /** The option value of the Storyboard: a stable business value, never translated. */
-export const STAGE_PREVIEW_STORYBOARD = "storyboard";
+const STAGE_PREVIEW_STORYBOARD = "storyboard";
+const cameraOptionValue = (id: string) => `camera:${id}`;
 
 export interface StagePreviewSourceSelectProps {
   /** What the selector shows: the source as it resolves for the stage as it is now, so
@@ -32,8 +33,7 @@ export function StagePreviewSourceSelect({
 }: StagePreviewSourceSelectProps) {
   const { t } = useI18n();
   const reasonId = useId();
-  // The choice is read from the option's position, not its value: a camera id is free
-  // text and must never be mistaken for the Storyboard.
+  // Keep camera option values in their own namespace because camera IDs are free text.
   const sourceAt = (index: number): StagePreviewSource =>
     index === 0
       ? { kind: "storyboard" }
@@ -46,14 +46,14 @@ export function StagePreviewSourceSelect({
         // the selector itself names why the Storyboard cannot be chosen.
         aria-describedby={storyboardReason ? reasonId : undefined}
         title={storyboardReason ?? undefined}
-        value={value.kind === "storyboard" ? STAGE_PREVIEW_STORYBOARD : value.cameraId}
+        value={value.kind === "storyboard" ? STAGE_PREVIEW_STORYBOARD : cameraOptionValue(value.cameraId)}
         onChange={(event) => onSelect(sourceAt(event.target.selectedIndex))}
       >
         <option value={STAGE_PREVIEW_STORYBOARD} disabled={storyboardReason !== null}>
           {t("editors.stage.ui.storyboardCut")}
         </option>
         {cameras.map((camera) => (
-          <option key={camera.id} value={camera.id}>
+          <option key={camera.id} value={cameraOptionValue(camera.id)}>
             {camera.name}
           </option>
         ))}

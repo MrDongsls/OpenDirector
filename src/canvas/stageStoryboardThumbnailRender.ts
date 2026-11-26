@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import type { StageSample, Vector3Value } from "./stageDocument.ts";
+import type { StageCamera, StageSample, Vector3Value } from "./stageDocument.ts";
 
 /** The live viewport a thumbnail is pictured from. The pass borrows its canvas for
  * one frame and leaves everything as it found it. */
@@ -20,28 +20,31 @@ const FAR = 1000;
 
 /** Pose a camera as a sample has it, the way the viewport's preview cameras are
  * posed: the authored up vector first, then the look at its target, the roll on top. */
-function poseCamera(
+export function poseStagePreviewCamera(
   camera: THREE.PerspectiveCamera,
-  sample: StageSample,
+  pose: StageCamera,
   up: Vector3Value,
   aspect: number,
+  fov = pose.fov,
 ) {
   camera.aspect = aspect;
-  camera.fov = sample.camera.fov;
-  camera.position.set(
-    sample.camera.position.x,
-    sample.camera.position.y,
-    sample.camera.position.z,
-  );
+  camera.fov = fov;
+  camera.position.set(pose.position.x, pose.position.y, pose.position.z);
   camera.up.set(up.x, up.y, up.z);
-  camera.lookAt(
-    sample.camera.target.x,
-    sample.camera.target.y,
-    sample.camera.target.z,
-  );
-  camera.rotateZ(sample.camera.roll ?? 0);
+  camera.lookAt(pose.target.x, pose.target.y, pose.target.z);
+  camera.rotateZ(pose.roll ?? 0);
   camera.updateProjectionMatrix();
   camera.updateMatrixWorld(true);
+}
+
+/** Copy a WebGL viewport rectangle in device pixels into a 2D canvas. */
+export function copyStageViewportPixels(
+  source: HTMLCanvasElement,
+  context: CanvasRenderingContext2D,
+  rect: { x: number; y: number; width: number; height: number },
+) {
+  const { x, y, width, height } = rect;
+  context.drawImage(source, x, source.height - y - height, width, height, 0, 0, width, height);
 }
 
 /**
@@ -67,7 +70,7 @@ export function captureStageStoryboardThumbnail(
     NEAR,
     FAR,
   );
-  poseCamera(camera, sample, up, size.width / size.height);
+  poseStagePreviewCamera(camera, sample.camera, up, size.width / size.height);
   const previous = {
     viewport: renderer.getViewport(new THREE.Vector4()),
     scissor: renderer.getScissor(new THREE.Vector4()),
@@ -79,7 +82,6 @@ export function captureStageStoryboardThumbnail(
     // The corner in the canvas's own units. The drawing buffer is that times the
     // pixel ratio, so the picture comes out at `size` device pixels exactly.
     const ratio = renderer.getPixelRatio();
-    const height = Math.round(size.height * ratio);
     renderer.setScissorTest(true);
     renderer.setViewport(0, 0, size.width / ratio, size.height / ratio);
     renderer.setScissor(0, 0, size.width / ratio, size.height / ratio);
@@ -89,19 +91,7 @@ export function captureStageStoryboardThumbnail(
     picture.height = size.height;
     const context = picture.getContext("2d");
     if (!context) throw new Error("Stage thumbnail canvas is unavailable");
-    // WebGL counts from the bottom-left corner of the canvas, a 2D context from the top.
-    const source = renderer.domElement;
-    context.drawImage(
-      source,
-      0,
-      source.height - height,
-      Math.round(size.width * ratio),
-      height,
-      0,
-      0,
-      size.width,
-      size.height,
-    );
+    copyStageViewportPixels(renderer.domElement, context, { x: 0, y: 0, ...size });
     return picture.toDataURL("image/png");
   } finally {
     renderer.setViewport(previous.viewport);

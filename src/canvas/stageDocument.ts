@@ -1197,17 +1197,17 @@ export type StagePreviewSource =
  * The Storyboard names the camera of the block that owns the time, and after its end it
  * stays on the last block's camera: no further cut and no other camera, exactly like the
  * terminal time of the main timeline. A concrete camera names itself while it exists.
- * Nothing here reads what the stage stores as its own source: which source a preview
- * follows is decided by the caller.
+ * The chosen source uses the same fallback as the selector.
  */
 export function stagePreviewCameraId(
   stage: LocalStageDocument,
   source: StagePreviewSource,
   time: number,
 ): string | null {
+  const resolved = resolveStagePreviewSource(stage, source);
   const exists = (cameraId: string) =>
     stage.cameras.some((camera) => camera.id === cameraId);
-  if (source.kind === "camera") return exists(source.cameraId) ? source.cameraId : null;
+  if (resolved.kind === "camera") return exists(resolved.cameraId) ? resolved.cameraId : null;
   const last = stage.shots.at(-1);
   const held =
     last && normalizeStoryboardTime(time) > blockRange(last)[1] ? last : null;
@@ -1311,27 +1311,36 @@ export function sampleStage(
     objects: sampleStageObjects(stage, at),
   };
 }
-/**
- * A preview sample: the camera follows the preview source and the scene follows the time.
- *
- * The source is resolved first, so a source that names nothing shows the first existing
- * camera, like the selector that displays it. Under a Storyboard the camera is the one of
- * the block that owns the time, and after the Storyboard end it stays on the last block's
- * camera. Both that camera and the scene keep being sampled at `time` itself: nothing
- * freezes, loops or is shortened. The main timeline is not this function's to change.
- */
+/** The transport time a picture uses, with a Storyboard's final frame held. */
+export function stagePreviewFrameTime(
+  stage: LocalStageDocument,
+  source: StagePreviewSource,
+  time: number,
+): number {
+  const at = Math.max(0, Math.min(stage.duration, time));
+  const last = source.kind === "storyboard" ? stage.shots.at(-1) : undefined;
+  return last ? Math.min(at, blockRange(last)[1]) : at;
+}
+
+/** The frame shown in a preview pane or captured as a still. */
 export function sampleStagePreview(
   stage: LocalStageDocument,
   source: StagePreviewSource,
   time: number,
   t: Translate = defaultTranslate,
 ): StageSample {
+  return sampleStageEditingViewport(stage, source, stagePreviewFrameTime(stage, source, time), t);
+}
+
+/** Keep the viewport editable at the playhead through the preview's chosen camera. */
+export function sampleStageEditingViewport(
+  stage: LocalStageDocument,
+  source: StagePreviewSource,
+  time: number,
+  t: Translate = defaultTranslate,
+): StageSample {
   const at = Math.max(0, Math.min(stage.duration, time));
-  const cameraId = stagePreviewCameraId(
-    stage,
-    resolveStagePreviewSource(stage, source),
-    at,
-  );
+  const cameraId = stagePreviewCameraId(stage, source, at);
   if (cameraId === null) throw new Error(t("editors.stage.error.cameraMissing"));
   return {
     cameraId,
@@ -1485,18 +1494,7 @@ export function editStageCameraAt(
     t,
   );
 }
-export function captureStageFrame(
-  stage: LocalStageDocument,
-  time: number,
-  t: Translate = defaultTranslate,
-): LocalStageDocument {
-  return captureFrameFor(stage, sampleStage(stage, time).cameraId, time, t);
-}
-/**
- * The same capture for the camera a preview shows. The objects are captured at `time` as
- * before; the camera that gains keys is the preview's and not the one the stage stores
- * as its own source, which is left as it is.
- */
+/** Key the editable scene and the selected preview camera at the transport time. */
 export function captureStagePreviewFrame(
   stage: LocalStageDocument,
   source: StagePreviewSource,
@@ -1505,7 +1503,7 @@ export function captureStagePreviewFrame(
 ): LocalStageDocument {
   return captureFrameFor(
     stage,
-    stagePreviewCameraId(stage, resolveStagePreviewSource(stage, source), time),
+    stagePreviewCameraId(stage, source, time),
     time,
     t,
   );

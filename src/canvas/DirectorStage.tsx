@@ -52,6 +52,8 @@ import {
   storedStagePreviewSource,
   resolveStagePreviewSource,
   sampleStagePreview,
+  sampleStageEditingViewport,
+  stagePreviewFrameTime,
   stagePreviewCameraId,
   stageStoryboardBlockAt,
   STAGE_RATIOS,
@@ -148,7 +150,11 @@ import {
   type StageStoryboardThumbnailShot,
 } from "./StageStoryboardTrack.tsx";
 import { StagePreviewSourceSelect } from "./StagePreviewSourceSelect.tsx";
-import { captureStageStoryboardThumbnail } from "./stageStoryboardThumbnailRender.ts";
+import {
+  captureStageStoryboardThumbnail,
+  copyStageViewportPixels,
+  poseStagePreviewCamera,
+} from "./stageStoryboardThumbnailRender.ts";
 import { stageStoryboardThumbnailSize } from "./stageStoryboardThumbnail.ts";
 
 export interface DirectorStageProps {
@@ -871,7 +877,7 @@ function displayPose(runtime: StageRuntime, pose: StageSample) {
 function displayObjects(runtime: StageRuntime, pose: StageSample) {
   // The gizmo owns object transforms while a drag is in flight; an async
   // GLTF-load or undo re-pose must not stomp it.
-  if (runtime.translate.dragging || runtime.rotate.dragging) return;
+  if (runtime.translate.dragging || runtime.rotate.dragging || runtime.scale.dragging) return;
   for (const child of runtime.root.children) {
     const data = pose.objects.find(
       (item) => item.id === child.userData.objectId,
@@ -1809,18 +1815,20 @@ export function DirectorStage({
   );
   /** The preview as it is now, for the code that runs between renders: the viewport
    * loop, the transport and the flows that await. */
-  const previewSampleNow = (): StageSample =>
-    sampleStagePreview(stageRef.current, previewSourceRef.current, timeRef.current);
+  const editingSampleNow = (): StageSample =>
+    sampleStageEditingViewport(stageRef.current, previewSourceRef.current, timeRef.current);
   const previewCameraIdNow = () =>
     stagePreviewCameraId(
       stageRef.current,
-      resolveStagePreviewSource(stageRef.current, previewSourceRef.current),
+      previewSourceRef.current,
       timeRef.current,
     );
   const sampled = useMemo(
-    () => sampleStagePreview(stage, previewSource, time),
+    () => sampleStageEditingViewport(stage, previewSource, time),
     [stage, previewSource, time],
   );
+  const editingSampleRef = useRef(sampled);
+  editingSampleRef.current = sampled;
   const timeline = useMemo(() => projectStageTimeline(stage), [stage]);
   const timelineGroups = useMemo(() => groupStageTimelineTracks(timeline), [timeline]);
   /** What the draft's Storyboard stores and whether another block can follow. The
@@ -2325,7 +2333,7 @@ export function DirectorStage({
             number: current.cameras.length + 1,
           }),
           // The new camera starts from the pose the preview is showing.
-          pose: sampleStagePreview(current, previewSourceRef.current, timeRef.current)
+          pose: sampleStageEditingViewport(current, previewSourceRef.current, timeRef.current)
             .camera,
           keyframes: [],
         },
@@ -2584,7 +2592,7 @@ export function DirectorStage({
     };
     runtime.current = current;
     applyStageEnvironment(scene, stageEnvironmentRef.current, undefined, renderer);
-    setCamera(current, previewSampleNow().camera);
+    setCamera(current, editingSampleNow().camera);
     let viewportSize: { width: number; height: number } | null = null;
     const resize = () => {
       // Use the rendered CSS box as the source of truth. clientHeight can
@@ -2810,10 +2818,20 @@ export function DirectorStage({
         if (hit) placeRef.current(hit.x, hit.z);
         return;
       }
-      let found: THREE.Object3D | undefined = raycaster.intersectObjects(
-        root.children,
-        true,
-      )[0]?.object;
+      const pick = () => raycaster.intersectObjects(root.children, true)[0]?.object;
+      let found: THREE.Object3D | undefined;
+      const source = previewSourceRef.current;
+      const at = stagePreviewFrameTime(stageRef.current, source, timeRef.current);
+      if (viewfinderRef.current && !splitRef.current.open && at < timeRef.current && !gizmoOwnsObjects()) {
+        found = withHeldObjects(source, at, () => {
+          root.updateMatrixWorld(true);
+          raycaster.setFromCamera(pointer, poseCameraFor(source, at));
+          return pick();
+        });
+        root.updateMatrixWorld(true);
+      } else {
+        found = pick();
+      }
       while (found && !found.userData.objectId)
         found = found.parent ?? undefined;
       if (found) setSelected(found.userData.objectId as string);
@@ -2866,36 +2884,51 @@ export function DirectorStage({
     let frame = 0;
     /** Pose the picture-in-picture camera for a preview source at the playhead: the
      * camera a split tab names, or the one a Storyboard or a pinned camera shows. */
-    const poseCameraFor = (source: StagePreviewSource, aspect?: number) => {
+    const poseCameraFor = (source: StagePreviewSource, at: number, aspect?: number) => {
       const size = stageOutputSize(stageRef.current.aspectRatio);
       const stage = stageRef.current;
       const liveCameraId = stagePreviewCameraId(
         stage,
-        resolveStagePreviewSource(stage, source),
-        timeRef.current,
+        source,
+        at,
       );
       const pose = liveCameraId
-        ? sampleStageCamera(stage, liveCameraId, timeRef.current, t)
+        ? sampleStageCamera(stage, liveCameraId, at, t)
         : defaultStageCamera();
-      pipCamera.aspect = aspect ?? size.width / size.height;
-      pipCamera.fov = liveFovRef.current ?? pose.fov;
-      pipCamera.position.set(pose.position.x, pose.position.y, pose.position.z);
-      // The authored up channel is the camera's editable orientation input;
-      // apply it before lookAt so roll composes on the authored frame.
-      if (liveCameraId) {
-        const up = sampleStageCameraUp(
-          stageRef.current,
-          liveCameraId,
-          timeRef.current,
-        );
-        pipCamera.up.set(up.x, up.y, up.z);
-      } else {
-        pipCamera.up.set(0, 1, 0);
-      }
-      applyRoll(pipCamera, pose);
-      pipCamera.updateProjectionMatrix();
-      pipCamera.updateMatrixWorld(true);
+      const up = liveCameraId
+        ? sampleStageCameraUp(stage, liveCameraId, at)
+        : { x: 0, y: 1, z: 0 };
+      poseStagePreviewCamera(
+        pipCamera,
+        pose,
+        up,
+        aspect ?? size.width / size.height,
+        liveFovRef.current ?? pose.fov,
+      );
       return pipCamera;
+    };
+    // Reuse the sampled endpoint while the transport keeps running past it.
+    let held: { stage: LocalStageDocument; time: number; sample: StageSample } | undefined;
+    const gizmoOwnsObjects = () => translate.dragging || rotate.dragging || scale.dragging;
+    const withHeldObjects = <T,>(source: StagePreviewSource, at: number, run: () => T): T => {
+      const stage = stageRef.current;
+      if (!held || held.stage !== stage || held.time !== at)
+        held = { stage, time: at, sample: sampleStagePreview(stage, source, at, t) };
+      displayObjects(current, held.sample);
+      try {
+        return run();
+      } finally {
+        displayObjects(current, editingSampleRef.current);
+      }
+    };
+    const renderPreview = (source: StagePreviewSource, aspect?: number) => {
+      const at = stagePreviewFrameTime(stageRef.current, source, timeRef.current);
+      const previewCamera = poseCameraFor(source, at, aspect);
+      updateStageInfiniteGrid(grid, previewCamera);
+      const renderFrame = () => renderer.render(scene, previewCamera);
+      // The drag's live transforms take precedence until the gesture ends.
+      if (at === timeRef.current || gizmoOwnsObjects()) renderFrame();
+      else withHeldObjects(source, at, renderFrame);
     };
     /** One frame of the viewport, as it is now, without asking for the next. The loop
      * below asks; a thumbnail pass draws the frame again itself, to put back what it
@@ -2995,12 +3028,10 @@ export function DirectorStage({
         setStageGroundReveal(ground, false);
         // The right pane always shows the chosen tab; duplicating the working
         // camera there would waste the pane.
-        const splitCamera = poseCameraFor(
+        renderPreview(
           cameraId === null ? STORYBOARD_PREVIEW : { kind: "camera", cameraId },
           paneAspect,
         );
-        updateStageInfiniteGrid(grid, splitCamera);
-        renderer.render(scene, splitCamera);
         renderer.setScissorTest(false);
         return;
       }
@@ -3008,9 +3039,7 @@ export function DirectorStage({
       // pass keeps the orbit view so the working frame is never lost.
       if (viewfinderRef.current) {
         setStageGroundReveal(ground, false);
-        const stageCamera = poseCameraFor(previewSourceRef.current);
-        updateStageInfiniteGrid(grid, stageCamera);
-        renderer.render(scene, stageCamera);
+        renderPreview(previewSourceRef.current);
       } else {
         setStageGroundReveal(ground, revealUnderground);
         updateStageInfiniteGrid(grid, camera);
@@ -3018,13 +3047,13 @@ export function DirectorStage({
       }
       if (cameraPreviewRef.current && !viewfinderRef.current) {
         setStageGroundReveal(ground, false);
-        const previewCamera = poseCameraFor(previewSourceRef.current);
+        const output = stageOutputSize(stageRef.current.aspectRatio);
         const cssWidth = logicalWidth;
         const pixelRatio = renderer.getPixelRatio();
         const inspectorWidth = cssWidth >= 1100 ? 300 : 260;
         const inset = 16;
         const width = Math.min(320, logicalWidth * 0.25);
-        const height = width / (previewCamera.aspect || 16 / 9);
+        const height = (width * output.height) / output.width;
         const x = logicalWidth - inspectorWidth - inset - width;
         const y = logicalHeight - 68 - height;
         renderer.setScissorTest(true);
@@ -3033,13 +3062,8 @@ export function DirectorStage({
         // The main orbit pass populated the depth buffer. Clear only the
         // preview rectangle so the camera pass can draw its own scene.
         renderer.clearDepth();
-        updateStageInfiniteGrid(grid, previewCamera);
-        renderer.render(scene, previewCamera);
+        renderPreview(previewSourceRef.current);
         if (pipContext) {
-          const sourceX = Math.round(x * pixelRatio);
-          const sourceY = Math.round(
-            (logicalHeight - y - height) * pixelRatio,
-          );
           const sourceWidth = Math.round(width * pixelRatio);
           const sourceHeight = Math.round(height * pixelRatio);
           pipCanvas.width = sourceWidth;
@@ -3050,17 +3074,12 @@ export function DirectorStage({
           pipCanvas.style.width = `${width}px`;
           pipCanvas.style.height = `${height}px`;
           pipContext.clearRect(0, 0, sourceWidth, sourceHeight);
-          pipContext.drawImage(
-            renderer.domElement,
-            sourceX,
-            sourceY,
-            sourceWidth,
-            sourceHeight,
-            0,
-            0,
-            sourceWidth,
-            sourceHeight,
-          );
+          copyStageViewportPixels(renderer.domElement, pipContext, {
+            x: Math.round(x * pixelRatio),
+            y: Math.round(y * pixelRatio),
+            width: sourceWidth,
+            height: sourceHeight,
+          });
         }
         renderer.setScissorTest(false);
       }
@@ -3138,7 +3157,7 @@ export function DirectorStage({
               hideViewport,
               pose: (frame) => displayObjects(current, frame),
               show: () => {
-                displayObjects(current, previewSampleNow());
+                displayObjects(current, editingSampleNow());
                 draw();
               },
             },
@@ -3328,7 +3347,7 @@ export function DirectorStage({
             setAssetNotice(
               t("editors.stage.ui.thumbnailFailed", { name: item.name }),
             );
-          displayPose(current, previewSampleNow());
+          displayPose(current, editingSampleNow());
         } catch {
           if (cancelled || !active.current) return;
           // The placeholder stays. A picture made before the load landed is made
@@ -3458,7 +3477,7 @@ export function DirectorStage({
   useEffect(() => {
     if (!runtime.current) return;
     // The preview renderer stays in the visible fullscreen viewport. Output
-    // dimensions belong to captureStageFrame/export, not to stage edits;
+    // dimensions belong to still capture/export, not to stage edits;
     // changing the document or playhead must not stretch the pointer surface. The
     // sample changes with the document, the playhead and the preview source alike, so
     // choosing another source re-poses the view in the same render that shows it.
@@ -3684,7 +3703,7 @@ export function DirectorStage({
   const poseCommitCameraId = (doc: LocalStageDocument) =>
     stagePreviewCameraId(
       doc,
-      resolveStagePreviewSource(doc, previewSourceRef.current),
+      previewSourceRef.current,
       timeRef.current,
     ) ?? doc.activeCameraId;
   const applyCameraPreset = (preset: CameraPresetId) => {
@@ -3796,8 +3815,8 @@ export function DirectorStage({
       )
         current.scene.background = previousBackground;
       current.grid.visible = false;
-      // The still is taken through the preview, as the viewport shows it.
-      displayPose(current, previewSampleNow());
+      const frame = sampleStagePreview(stageRef.current, previewSourceRef.current, timeRef.current, t);
+      displayPose(current, frame);
       current.renderer.render(current.scene, current.camera);
       return dom.toDataURL("image/png");
     } finally {
@@ -3838,6 +3857,7 @@ export function DirectorStage({
       }
       for (const { helper, visible } of helpers) helper.visible = visible;
       current.helpers.visible = helpersVisible;
+      displayPose(current, editingSampleNow());
       updateStageInfiniteGridObjects(current.grid, current.root);
       updateStageInfiniteGrid(current.grid, current.camera);
       current.renderer.render(current.scene, current.camera);
@@ -4802,7 +4822,12 @@ export function DirectorStage({
               step={1}
               // Opens on the field of view of the camera the preview shows; a change
               // is committed to that same camera.
-              defaultValue={sampled.camera.fov}
+              defaultValue={sampleStageCamera(
+                stage,
+                sampled.cameraId,
+                stagePreviewFrameTime(stage, previewSource, time),
+                t,
+              ).fov}
               onInput={(event) => {
                 liveFov.current = Number(
                   (event.target as HTMLInputElement).value,
@@ -5377,7 +5402,7 @@ export function DirectorStage({
                 {stage.cameras.map((rig) => (
                   <div className="cw-stage-camera-row" key={rig.id}>
                     <button
-                      aria-pressed={stage.activeCameraId === rig.id}
+                      aria-pressed={resolvedPreviewSource.kind === "camera" && resolvedPreviewSource.cameraId === rig.id}
                       onClick={() => {
                         edit((current) => ({
                           ...current,

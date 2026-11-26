@@ -28,29 +28,27 @@ const picturedSubject = ({
  * picture made before such a change would otherwise stand until the document changed.
  * It is view state and never a field of the stage.
  */
-export function stageStoryboardThumbnailKey(
+export function prepareStageStoryboardThumbnailKeys(
   stage: LocalStageDocument,
-  block: StageShot,
   sceneRevision: number,
-): string {
-  const camera = stage.cameras.find((candidate) => candidate.id === block.cameraId);
-  // A camera's name is not part of its picture: the block reads it on every render.
-  const { name: _name, ...pictured } = camera ?? { name: "", id: block.cameraId };
-  return JSON.stringify([
-    block.id,
-    block.cameraId,
-    normalizeStoryboardTime(block.start),
-    pictured,
-    // The scene as the camera finds it at the block's start, in the frame it is output in.
-    {
-      aspectRatio: stage.aspectRatio,
-      background: stage.background,
-      environment: stage.environment,
-      lights: stage.lights,
-      objects: stage.objects.map(picturedSubject),
-    },
+): (block: StageShot) => string {
+  const scene = JSON.stringify({
+    aspectRatio: stage.aspectRatio,
+    background: stage.background,
+    environment: stage.environment,
+    lights: stage.lights,
+    objects: stage.objects.map(picturedSubject),
     sceneRevision,
-  ]);
+  });
+  const cameras = new Map(stage.cameras.map(({ name: _name, ...camera }) => [
+    camera.id,
+    JSON.stringify(camera),
+  ]));
+  return (block) => {
+    const interval = JSON.stringify([block.id, block.cameraId, normalizeStoryboardTime(block.start)]);
+    // JSON escapes newlines in values, so the three segments remain unambiguous.
+    return `${interval}\n${cameras.get(block.cameraId) ?? "null"}\n${scene}`;
+  };
 }
 
 /** Whether a block's thumbnail is a picture, nothing yet, or nothing possible. */

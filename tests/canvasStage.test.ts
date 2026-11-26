@@ -7,11 +7,11 @@ import {
   sameLocalStage,
   sampleStage,
   sampleStagePreview,
+  sampleStageEditingViewport,
   sampleStageCamera,
   editStageObjectAt,
   editStageObjectPlacement,
   editStageCameraAt,
-  captureStageFrame,
   captureStagePreviewFrame,
   removeStageFrame,
   stageOutputSize,
@@ -181,7 +181,7 @@ test("object state defaults, migrates, round-trips, and locked objects stay unch
     scale: { x: 1, y: 1, z: 1 },
   }), explicit);
   assert.deepEqual(
-    captureStageFrame(explicit, 2).objects[0]!.keyframes,
+    captureStagePreviewFrame(explicit, storedStagePreviewSource(explicit), 2).objects[0]!.keyframes,
     explicit.objects[0]!.keyframes,
   );
   for (const patch of [{ visible: 1 }, { locked: 0 }, { opacity: -0.1 }, { opacity: 1.1 }])
@@ -507,7 +507,7 @@ test("placement on keyframed subjects changes only their base transform", () => 
 test("current-frame capture and removal affect every sampled track, while history restores deleted objects and clips", () => {
   const stage = parseLocalStageValue(oldStage());
   let history = createStageHistory(stage);
-  history = commitStageHistory(history, captureStageFrame(stage, 3));
+  history = commitStageHistory(history, captureStagePreviewFrame(stage, storedStagePreviewSource(stage), 3));
   assert.equal(history.present.objects[0]!.keyframes.length, 3);
   history = commitStageHistory(history, { ...history.present, objects: [] });
   const restored = navigateStageHistory(history, "undo");
@@ -850,7 +850,7 @@ test("capturing a keyframe normalizes legacy unkeyed frames instead of dropping 
   const frames = stage.objects[0]!.keyframes;
   assert.ok(frames.length >= 2, "the migrated document keeps legacy frames");
   assert.ok(frames.every((frame) => !frame.keyedChannels));
-  const captured = captureStageFrame(stage, 3);
+  const captured = captureStagePreviewFrame(stage, storedStagePreviewSource(stage), 3);
   const mixed = captured.objects[0]!.keyframes;
   assert.equal(mixed.length, frames.length + 1);
   assert.ok(
@@ -1256,15 +1256,24 @@ test("after the Storyboard end a Storyboard preview stays on the last block's ca
   assert.equal(stagePreviewCameraId(stage, STORYBOARD, 6), TIGHT, "at the main duration");
 });
 
+test("after the Storyboard end the editing viewport continues to sample the live scene", () => {
+  const tightening = editStageCameraAt(previewStage(), TIGHT, 0, { fov: 20 });
+  const stage = withWalker(editStageCameraAt(tightening, TIGHT, 6, { fov: 50 }));
+  const live = sampleStageEditingViewport(stage, STORYBOARD, 5.5);
+  assert.equal(live.cameraId, TIGHT);
+  assert.equal(live.camera.fov, 47.5);
+  assert.equal(live.objects[0]!.position.x, 5.5);
+});
+
 test("a preview pinned to a camera shows that camera at every time", () => {
   const stage = previewStage();
   const pinned = { kind: "camera", cameraId: WIDE } as const;
   for (const at of [0, 1.5, 2, 3.5, 4, 5.5, 6])
     assert.equal(stagePreviewCameraId(stage, pinned, at), WIDE, `at ${at}`);
-  // A camera that no longer exists names none.
+  // A camera that no longer exists uses the selector fallback.
   assert.equal(
     stagePreviewCameraId(stage, { kind: "camera", cameraId: "removed" }, 1),
-    null,
+    WIDE,
   );
   // Nor does a block whose camera is gone.
   assert.equal(
@@ -1326,26 +1335,15 @@ test("a Storyboard preview samples the camera of the block under the playhead", 
   assert.equal(at(3).camera.fov, 20);
 });
 
-test("after the Storyboard end the preview holds the last camera, and both keep following the playhead", () => {
-  // The last block's camera widens across the whole main timeline, long past the
-  // Storyboard end at four seconds, and the walker keeps walking.
+test("after the Storyboard end the preview holds the last sampled camera and scene", () => {
   const tightening = editStageCameraAt(previewStage(), TIGHT, 0, { fov: 20 });
   const stage = withWalker(editStageCameraAt(tightening, TIGHT, 6, { fov: 50 }));
-  for (const at of [4, 5.5, 6]) {
-    const sample = sampleStagePreview(stage, STORYBOARD, at);
-    assert.equal(sample.cameraId, TIGHT, `the camera stays on the last block at ${at}`);
-    assert.deepEqual(
-      sample.camera,
-      sampleStageCamera(stage, TIGHT, at),
-      `the camera is sampled at ${at}`,
-    );
-    assert.equal(sample.objects[0]!.position.x, at, `the scene is sampled at ${at}`);
-  }
-  // Holding means no further cut: it does not freeze the pose the Storyboard ended with.
-  assert.notDeepEqual(
-    sampleStagePreview(stage, STORYBOARD, 5.5).camera,
-    sampleStagePreview(stage, STORYBOARD, 4).camera,
-  );
+  const endpoint = sampleStagePreview(stage, STORYBOARD, 4);
+  assert.equal(endpoint.cameraId, TIGHT);
+  assert.equal(endpoint.camera.fov, 40);
+  assert.equal(endpoint.objects[0]!.position.x, 4);
+  for (const at of [4.25, 5.5, 6])
+    assert.deepEqual(sampleStagePreview(stage, STORYBOARD, at), endpoint);
 });
 
 test("a preview pinned to a camera ignores the Storyboard and shows the scene at the playhead", () => {
@@ -1363,7 +1361,7 @@ test("a preview pinned to a camera ignores the Storyboard and shows the scene at
 test("the preview scene is the scene the stored sampler draws at the same time", () => {
   const stage = withWalker(previewStage());
   for (const source of [STORYBOARD, { kind: "camera", cameraId: WIDE } as const])
-    for (const at of [0, 1.5, 3, 5.5, 6])
+    for (const at of [0, 1.5, 3, 4])
       assert.deepEqual(
         sampleStagePreview(stage, source, at).objects,
         sampleStage(stage, at).objects,
@@ -1454,9 +1452,9 @@ test("a captured frame keys the camera the preview shows, not the one the stage 
     JSON.stringify(frames, (key, value) => (key === "id" ? undefined : value));
   assert.equal(
     keys(pinned.objects[0]!.keyframes),
-    keys(captureStageFrame(stage, 3).objects[0]!.keyframes),
+    keys(captureStagePreviewFrame(stage, storedStagePreviewSource(stage), 3).objects[0]!.keyframes),
   );
-  const stored = captureStageFrame(stage, 3);
+  const stored = captureStagePreviewFrame(stage, storedStagePreviewSource(stage), 3);
   assert.deepEqual(positionKeys(stored, TIGHT), [3]);
   assert.deepEqual(positionKeys(stored, WIDE), []);
 });

@@ -8,7 +8,7 @@ import {
 } from "../src/canvas/stageDocument.ts";
 import {
   StageStoryboardThumbnailCache,
-  stageStoryboardThumbnailKey,
+  prepareStageStoryboardThumbnailKeys,
   stageStoryboardThumbnailSize,
 } from "../src/canvas/stageStoryboardThumbnail.ts";
 
@@ -47,7 +47,7 @@ const blockOf = (stage: LocalStageDocument, id: string): StageShot =>
   stage.shots.find((shot) => shot.id === id)!;
 /** A block's key in a stage whose scene content stands as it was when it opened. */
 const thumbnailKey = (stage: LocalStageDocument, block: StageShot): string =>
-  stageStoryboardThumbnailKey(stage, block, 0);
+  prepareStageStoryboardThumbnailKeys(stage, 0)(block);
 
 test("a thumbnail key is its own block's: other blocks leave it alone", () => {
   const stage = storyboardStage();
@@ -316,14 +316,14 @@ test("the revision of the scene's content is part of the key: a picture follows 
   const stage = storyboardStage();
   for (const id of ["a", "b"]) {
     const block = blockOf(stage, id);
-    const key = stageStoryboardThumbnailKey(stage, block, 3);
+    const key = prepareStageStoryboardThumbnailKeys(stage, 3)(block);
     assert.equal(
-      stageStoryboardThumbnailKey(stage, block, 3),
+      prepareStageStoryboardThumbnailKeys(stage, 3)(block),
       key,
       `block ${id}: the same revision is the same key`,
     );
     assert.notEqual(
-      stageStoryboardThumbnailKey(stage, block, 4),
+      prepareStageStoryboardThumbnailKeys(stage, 4)(block),
       key,
       `block ${id}: another revision is another key`,
     );

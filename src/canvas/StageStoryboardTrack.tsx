@@ -3,7 +3,7 @@ import { useI18n } from "../i18n/I18nProvider.tsx";
 import type { LocalStageDocument } from "./stageDocument.ts";
 import {
   StageStoryboardThumbnailCache,
-  stageStoryboardThumbnailKey,
+  prepareStageStoryboardThumbnailKeys,
   stageStoryboardThumbnailSize,
 } from "./stageStoryboardThumbnail.ts";
 import type { StageTimelineStoryboardInterval } from "./stageTimeline.ts";
@@ -79,17 +79,15 @@ export function StageStoryboardTrack({
     [stage.aspectRatio],
   );
   /** What each block's thumbnail must show now. */
-  const wanted = useMemo(
-    () =>
-      blocks.map((block) => {
-        const shot = stage.shots.find((candidate) => candidate.id === block.id);
-        return {
-          block,
-          key: shot ? stageStoryboardThumbnailKey(stage, shot, sceneRevision) : null,
-        };
-      }),
-    [blocks, stage, sceneRevision],
-  );
+  const wanted = useMemo(() => {
+    if (!blocks.length) return [];
+    const keyFor = prepareStageStoryboardThumbnailKeys(stage, sceneRevision);
+    const shots = new Map(stage.shots.map((shot) => [shot.id, shot]));
+    return blocks.map((block) => {
+      const shot = shots.get(block.id);
+      return { block, key: shot ? keyFor(shot) : null };
+    });
+  }, [blocks, stage, sceneRevision]);
   // The cache is told in the same render that reads it, so a block reports that it
   // waits from the frame its picture goes stale, not from the frame after.
   for (const { block, key } of wanted)
