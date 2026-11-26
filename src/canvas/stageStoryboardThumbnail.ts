@@ -20,10 +20,18 @@ const picturedSubject = ({
   ...pictured
 }: StageObject) => pictured;
 
-/** What one Storyboard block's thumbnail pictures, as a comparable value. */
+/**
+ * What one Storyboard block's thumbnail pictures, as a comparable value.
+ *
+ * `sceneRevision` counts what the live scene gained that the document alone does not
+ * announce, such as a model that finished loading or a background that arrived. A
+ * picture made before such a change would otherwise stand until the document changed.
+ * It is view state and never a field of the stage.
+ */
 export function stageStoryboardThumbnailKey(
   stage: LocalStageDocument,
   block: StageShot,
+  sceneRevision: number,
 ): string {
   const camera = stage.cameras.find((candidate) => candidate.id === block.cameraId);
   // A camera's name is not part of its picture: the block reads it on every render.
@@ -41,6 +49,7 @@ export function stageStoryboardThumbnailKey(
       lights: stage.lights,
       objects: stage.objects.map(picturedSubject),
     },
+    sceneRevision,
   ]);
 }
 

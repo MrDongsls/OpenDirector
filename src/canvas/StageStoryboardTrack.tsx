@@ -25,6 +25,10 @@ export interface StageStoryboardTrackProps {
   /** The stage as it is now. A block reads its camera's name from it on every
    * render, and what its thumbnail must show is taken from it. */
   stage: LocalStageDocument;
+  /** How many times the live scene gained something the document alone does not
+   * announce, such as a loaded model or an arrived background. Every picture made
+   * before a change is stale, and is made again. */
+  sceneRevision: number;
   /** Every block of the Storyboard, in stored order. */
   blocks: readonly StageTimelineStoryboardInterval[];
   /** The main timeline's length: where a block starts and ends is a share of it. */
@@ -57,6 +61,7 @@ export interface StageStoryboardTrackProps {
  */
 export function StageStoryboardTrack({
   stage,
+  sceneRevision,
   blocks,
   duration,
   selectedBlockId,
@@ -80,10 +85,10 @@ export function StageStoryboardTrack({
         const shot = stage.shots.find((candidate) => candidate.id === block.id);
         return {
           block,
-          key: shot ? stageStoryboardThumbnailKey(stage, shot) : null,
+          key: shot ? stageStoryboardThumbnailKey(stage, shot, sceneRevision) : null,
         };
       }),
-    [blocks, stage],
+    [blocks, stage, sceneRevision],
   );
   // The cache is told in the same render that reads it, so a block reports that it
   // waits from the frame its picture goes stale, not from the frame after.

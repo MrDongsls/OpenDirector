@@ -1703,6 +1703,11 @@ export function DirectorStage({
   const storyboardThumbnail = useRef<
     ((cameraId: string, start: number) => StageStoryboardThumbnailShot) | null
   >(null);
+  /** How many times the live scene gained what the document alone does not announce:
+   * a model's load landing, a background texture arriving or failing. The Storyboard
+   * pictures name it, so one made before such a change is made again. It is view
+   * state: never written into the stage. */
+  const [sceneRevision] = useState(0);
   const mount = useRef<HTMLDivElement>(null),
     runtime = useRef<StageRuntime | null>(null),
     stageRef = useRef(stage),
@@ -6278,6 +6283,7 @@ export function DirectorStage({
                         {track.kind === "shots" && (
                           <StageStoryboardTrack
                             stage={stage}
+                            sceneRevision={sceneRevision}
                             blocks={intervals as readonly StageTimelineStoryboardInterval[]}
                             duration={timelineDuration}
                             selectedBlockId={selectedStoryboardBlockId}

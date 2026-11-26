@@ -45,11 +45,14 @@ function storyboardStage(): LocalStageDocument {
 }
 const blockOf = (stage: LocalStageDocument, id: string): StageShot =>
   stage.shots.find((shot) => shot.id === id)!;
+/** A block's key in a stage whose scene content stands as it was when it opened. */
+const thumbnailKey = (stage: LocalStageDocument, block: StageShot): string =>
+  stageStoryboardThumbnailKey(stage, block, 0);
 
 test("a thumbnail key is its own block's: other blocks leave it alone", () => {
   const stage = storyboardStage();
   const block = blockOf(stage, "a");
-  const key = stageStoryboardThumbnailKey(stage, block);
+  const key = thumbnailKey(stage, block);
   const other = blockOf(stage, "b");
   const tail: StageShot = { id: "c", cameraId: "camera-2", start: 4, duration: 1 };
   for (const shots of [
@@ -58,12 +61,12 @@ test("a thumbnail key is its own block's: other blocks leave it alone", () => {
     [block, { ...other, cameraId: "camera-1", start: 4 }],
   ])
     assert.equal(
-      stageStoryboardThumbnailKey({ ...stage, shots }, block),
+      thumbnailKey({ ...stage, shots }, block),
       key,
       `shots: ${JSON.stringify(shots)}`,
     );
   assert.notEqual(
-    stageStoryboardThumbnailKey(stage, { ...block, id: "another" }),
+    thumbnailKey(stage, { ...block, id: "another" }),
     key,
   );
 });
@@ -72,8 +75,8 @@ test("the camera a block shows is part of its key", () => {
   const stage = storyboardStage();
   const block = blockOf(stage, "a");
   assert.notEqual(
-    stageStoryboardThumbnailKey(stage, { ...block, cameraId: "camera-2" }),
-    stageStoryboardThumbnailKey(stage, block),
+    thumbnailKey(stage, { ...block, cameraId: "camera-2" }),
+    thumbnailKey(stage, block),
   );
 });
 
@@ -91,7 +94,7 @@ const withCamera = (
 test("the camera a block shows carries its revision: a pose or an animation change is a new key, another camera's change is not", () => {
   const stage = storyboardStage();
   const block = blockOf(stage, "a");
-  const key = stageStoryboardThumbnailKey(stage, block);
+  const key = thumbnailKey(stage, block);
   const [camera] = stage.cameras;
   const frame = (time: number, target: { x: number; y: number; z: number }) => ({
     id: `at-${time}`,
@@ -115,12 +118,12 @@ test("the camera a block shows carries its revision: a pose or an animation chan
   ];
   for (const [what, patch] of changes)
     assert.notEqual(
-      stageStoryboardThumbnailKey(withCamera(stage, "camera-1", patch), block),
+      thumbnailKey(withCamera(stage, "camera-1", patch), block),
       key,
       what,
     );
   assert.equal(
-    stageStoryboardThumbnailKey(
+    thumbnailKey(
       withCamera(stage, "camera-2", {
         pose: { ...camera!.pose, fov: 75 },
         keyframes: [{ id: "legacy", time: 1, value: camera!.pose }],
@@ -137,11 +140,11 @@ test("renaming a camera keeps the key: the block reads the name itself", () => {
   for (const id of ["a", "b"]) {
     const block = blockOf(stage, id);
     assert.equal(
-      stageStoryboardThumbnailKey(
+      thumbnailKey(
         withCamera(stage, block.cameraId, { name: "Renamed" }),
         block,
       ),
-      stageStoryboardThumbnailKey(stage, block),
+      thumbnailKey(stage, block),
       `block ${id}`,
     );
   }
@@ -150,15 +153,15 @@ test("renaming a camera keeps the key: the block reads the name itself", () => {
 test("a block's start is part of its key, compared after millisecond normalization", () => {
   const stage = storyboardStage();
   const block = blockOf(stage, "b");
-  const key = stageStoryboardThumbnailKey(stage, block);
+  const key = thumbnailKey(stage, block);
   assert.notEqual(
-    stageStoryboardThumbnailKey(stage, { ...block, start: 2.5 }),
+    thumbnailKey(stage, { ...block, start: 2.5 }),
     key,
   );
   // The same start written with sub-millisecond noise pictures the same frame.
   for (const start of [2, 2.0004, 1.9996])
     assert.equal(
-      stageStoryboardThumbnailKey(stage, { ...block, start }),
+      thumbnailKey(stage, { ...block, start }),
       key,
       `start ${start}`,
     );
@@ -179,11 +182,11 @@ const withObject = (
 test("a subject's keyframes are part of the key: the picture follows the scene at the block's start", () => {
   const stage = storyboardStage();
   const block = blockOf(stage, "a");
-  const key = stageStoryboardThumbnailKey(stage, block);
+  const key = thumbnailKey(stage, block);
   const [box] = stage.objects;
   const rest = { position: box!.position, rotation: box!.rotation, scale: box!.scale };
   assert.notEqual(
-    stageStoryboardThumbnailKey(
+    thumbnailKey(
       withObject(stage, "box", {
         keyframes: [
           { id: "k0", time: 0, value: rest },
@@ -200,7 +203,7 @@ test("a subject's motion clips are part of the key", () => {
   const stage = storyboardStage();
   const block = blockOf(stage, "a");
   assert.notEqual(
-    stageStoryboardThumbnailKey(
+    thumbnailKey(
       withObject(stage, "box", {
         motionClips: [
           {
@@ -213,7 +216,7 @@ test("a subject's motion clips are part of the key", () => {
       }),
       block,
     ),
-    stageStoryboardThumbnailKey(stage, block),
+    thumbnailKey(stage, block),
   );
 });
 
@@ -221,8 +224,8 @@ test("a subject's visibility is part of the key", () => {
   const stage = storyboardStage();
   const block = blockOf(stage, "a");
   assert.notEqual(
-    stageStoryboardThumbnailKey(withObject(stage, "box", { visible: false }), block),
-    stageStoryboardThumbnailKey(stage, block),
+    thumbnailKey(withObject(stage, "box", { visible: false }), block),
+    thumbnailKey(stage, block),
   );
 });
 
@@ -230,8 +233,8 @@ test("a subject's opacity is part of the key", () => {
   const stage = storyboardStage();
   const block = blockOf(stage, "a");
   assert.notEqual(
-    stageStoryboardThumbnailKey(withObject(stage, "box", { opacity: 0.4 }), block),
-    stageStoryboardThumbnailKey(stage, block),
+    thumbnailKey(withObject(stage, "box", { opacity: 0.4 }), block),
+    thumbnailKey(stage, block),
   );
 });
 
@@ -245,11 +248,11 @@ test("a subject's placement is part of the key", () => {
     ["scale", { scale: { x: 2, y: 2, z: 2 } }],
   ] as const)
     assert.notEqual(
-      stageStoryboardThumbnailKey(
+      thumbnailKey(
         withObject(stage, "box", { ...box!, ...patch }),
         block,
       ),
-      stageStoryboardThumbnailKey(stage, block),
+      thumbnailKey(stage, block),
       what,
     );
 });
@@ -257,7 +260,7 @@ test("a subject's placement is part of the key", () => {
 test("the environment and the background are part of the key", () => {
   const stage = storyboardStage();
   const block = blockOf(stage, "a");
-  const key = stageStoryboardThumbnailKey(stage, block);
+  const key = thumbnailKey(stage, block);
   for (const [what, changed] of [
     ["the background", { ...stage, background: "#ffffff" }],
     [
@@ -276,7 +279,7 @@ test("the environment and the background are part of the key", () => {
     ],
   ] as const)
     assert.notEqual(
-      stageStoryboardThumbnailKey(changed, block),
+      thumbnailKey(changed, block),
       key,
       what,
     );
@@ -287,8 +290,8 @@ test("the output aspect ratio is part of the key: it frames the picture", () => 
   const block = blockOf(stage, "a");
   assert.equal(stage.aspectRatio, "16:9");
   assert.notEqual(
-    stageStoryboardThumbnailKey({ ...stage, aspectRatio: "9:16" }, block),
-    stageStoryboardThumbnailKey(stage, block),
+    thumbnailKey({ ...stage, aspectRatio: "9:16" }, block),
+    thumbnailKey(stage, block),
   );
 });
 
@@ -296,7 +299,7 @@ test("the lights are part of the key: they light what the camera sees", () => {
   const stage = storyboardStage();
   const block = blockOf(stage, "a");
   assert.notEqual(
-    stageStoryboardThumbnailKey(
+    thumbnailKey(
       {
         ...stage,
         lights: stage.lights.map((light) =>
@@ -305,23 +308,42 @@ test("the lights are part of the key: they light what the camera sees", () => {
       },
       block,
     ),
-    stageStoryboardThumbnailKey(stage, block),
+    thumbnailKey(stage, block),
   );
+});
+
+test("the revision of the scene's content is part of the key: a picture follows what a load puts into the scene, which the document does not say", () => {
+  const stage = storyboardStage();
+  for (const id of ["a", "b"]) {
+    const block = blockOf(stage, id);
+    const key = stageStoryboardThumbnailKey(stage, block, 3);
+    assert.equal(
+      stageStoryboardThumbnailKey(stage, block, 3),
+      key,
+      `block ${id}: the same revision is the same key`,
+    );
+    assert.notEqual(
+      stageStoryboardThumbnailKey(stage, block, 4),
+      key,
+      `block ${id}: another revision is another key`,
+    );
+  }
 });
 
 test("what the stage stores as its preview source is not part of the key", () => {
   const stage = storyboardStage();
   for (const id of ["a", "b"]) {
     const block = blockOf(stage, id);
-    // The key takes a stage and a block and nothing else: no playhead, no
-    // selection and no hover reach it, and neither does the stored source.
+    // The key takes a stage, a block and the scene's content revision, and
+    // nothing else: no playhead, no selection and no hover reach it, and neither
+    // does the stored source.
     for (const source of [
       { cameraSource: "camera" as const, activeCameraId: "camera-2" },
       { cameraSource: "storyboard" as const, activeCameraId: "camera-1" },
     ])
       assert.equal(
-        stageStoryboardThumbnailKey({ ...stage, ...source }, block),
-        stageStoryboardThumbnailKey(stage, block),
+        thumbnailKey({ ...stage, ...source }, block),
+        thumbnailKey(stage, block),
         `block ${id}, source ${JSON.stringify(source)}`,
       );
   }
@@ -331,7 +353,7 @@ test("a subject's name, lock, card thumbnail and browser URL are not part of the
   const stage = storyboardStage();
   const block = blockOf(stage, "a");
   assert.equal(
-    stageStoryboardThumbnailKey(
+    thumbnailKey(
       withObject(stage, "box", {
         name: "Renamed",
         locked: true,
@@ -341,7 +363,7 @@ test("a subject's name, lock, card thumbnail and browser URL are not part of the
       }),
       block,
     ),
-    stageStoryboardThumbnailKey(stage, block),
+    thumbnailKey(stage, block),
   );
 });
 
