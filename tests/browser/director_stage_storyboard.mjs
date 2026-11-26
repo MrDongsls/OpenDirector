@@ -1929,6 +1929,121 @@ try {
     "a block that is not selected keeps the ordinary fill",
   );
 
+  /** The outline the browser reports for a block, or null when it has none. */
+  const outline = (locator) =>
+    locator.evaluate((element) => {
+      const style = getComputedStyle(element);
+      if (style.outlineStyle === "none" || style.outlineWidth === "0px")
+        return null;
+      return {
+        style: style.outlineStyle,
+        width: parseFloat(style.outlineWidth),
+        colour: style.outlineColor.match(/[\d.]+/g).slice(0, 3).map(Number),
+      };
+    });
+  const assertWhiteRing = (ring, what) => {
+    assert.equal(ring?.style, "solid", `${what}: it is a solid outline`);
+    assert.ok(ring.width >= 2, `${what}: the ring is ${ring.width}px wide`);
+    assert.ok(
+      ring.colour.every((channel) => channel >= 250),
+      `${what}: the ring is white, not ${ring.colour}`,
+    );
+  };
+
+  // The playhead sits on the second block, which is not selected, so its white
+  // outline is alone: the first block has its fill alone. The outline is a ring
+  // outside the box, so it adds no fill and moves no edge.
+  assertWhiteRing(await outline(blocks.nth(1)), "the block under the playhead");
+  assert.equal(await blocks.nth(1).getAttribute("aria-current"), "time");
+  assert.deepEqual(
+    await outline(blocks.nth(0)),
+    null,
+    "a block away from the playhead has no outline",
+  );
+  assert.equal(await blocks.nth(0).getAttribute("aria-current"), null);
+  assert.deepEqual(
+    await rect(blocks.nth(1)),
+    boxes[1],
+    "the outline moves no edge",
+  );
+  assert.deepEqual(
+    await background(blocks.nth(1)),
+    ordinary,
+    "an outline alone adds no fill",
+  );
+
+  // Both on one block, each still its own. Selecting this block unselects the
+  // other, as one selection does, so that one is ordinary again.
+  await blocks.nth(1).click();
+  await pointerAway();
+  assertWhiteRing(
+    await outline(blocks.nth(1)),
+    "the selected block under the playhead",
+  );
+  assert.ok(
+    apart(await background(blocks.nth(1)), ordinary) >= 60,
+    "the fill shows under the outline",
+  );
+  assert.deepEqual(
+    await outline(blocks.nth(0)),
+    null,
+    "the other block carries no outline",
+  );
+  assert.deepEqual(
+    await background(blocks.nth(0)),
+    ordinary,
+    "the block that lost the selection is ordinary again",
+  );
+
+  // 8. Exactly at a shared boundary the block on its right has the outline. Exactly
+  //    at the Storyboard's endpoint the last block still has it; beyond it no block
+  //    does. The playhead picks no block on the way.
+  const [onMarkerBlock, awayBlock] = storedIds(previewTwo);
+  const playheadBlocks = () =>
+    blocks.evaluateAll((elements) =>
+      elements
+        .filter((element) => element.getAttribute("aria-current") === "time")
+        .map((element) => element.dataset.blockId),
+    );
+  for (const [at, under] of [
+    ["2", [awayBlock]],
+    ["4", [awayBlock]],
+    ["5", []],
+    ["1", [onMarkerBlock]],
+  ]) {
+    await scrub(at);
+    assert.deepEqual(
+      await playheadBlocks(),
+      under,
+      `the blocks under the playhead at ${at} s`,
+    );
+    assert.deepEqual(
+      (await blockStates()).map((block) => block.selected),
+      ["false", "true"],
+      `the playhead at ${at} s changes no selection`,
+    );
+  }
+
+  // Keyboard focus keeps a ring of its own, outside the one the playhead draws.
+  await add.focus();
+  await page.keyboard.press("Tab");
+  assert.equal(
+    await page.evaluate(() => document.activeElement?.dataset.blockId),
+    onMarkerBlock,
+    "Tab from `+` reaches the first block",
+  );
+  assertWhiteRing(
+    await outline(blocks.nth(0)),
+    "the block under the playhead, holding keyboard focus",
+  );
+  const focusRing = await blocks.nth(0).evaluate((element) => {
+    const { boxShadow, outlineOffset } = getComputedStyle(element);
+    return { boxShadow, outlineOffset };
+  });
+  assert.notEqual(focusRing.boxShadow, "none", "keyboard focus is still shown");
+  assert.equal(focusRing.outlineOffset, "0px", "the playhead's ring stays on the edge");
+  await page.evaluate(() => document.activeElement?.blur());
+
   assert.deepEqual(errors, []);
   console.log(
     JSON.stringify({
@@ -1966,6 +2081,8 @@ try {
         "a project-history undo while the editor is open does not reach the open draft",
         "the Storyboard row is taller than an ordinary row, and one constant keeps the surface, the playhead lane, the grid and `+` aligned with it",
         "a selected block carries a fill of its own without a hover and without moving an edge, while other blocks keep the ordinary fill",
+        "the block under the playhead carries a white outline, alone and on a selected block, and keyboard focus keeps its own ring",
+        "at a shared boundary the block on the right has the outline, at the endpoint the last block, beyond it none, and the playhead picks no block",
         "no page errors",
       ],
     }),

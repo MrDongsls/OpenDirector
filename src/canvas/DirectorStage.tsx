@@ -53,6 +53,7 @@ import {
   resolveStagePreviewSource,
   sampleStagePreview,
   stagePreviewCameraId,
+  stageStoryboardBlockAt,
   STAGE_RATIOS,
   STAGE_ASSET_MAX_BYTES,
 } from "./stageDocument";
@@ -1832,6 +1833,10 @@ export function DirectorStage({
     setView({ type: "selectStoryboardBlock", blockId });
     setSelectedCamera(cameraId);
   };
+  /** The block the playhead is on, derived on every render. It is never stored: a
+   * playhead change moves the outline and selects nothing. */
+  const activeStoryboardBlockId =
+    stageStoryboardBlockAt(stage, time)?.id ?? null;
   const timelineDuration = Math.max(timeline.duration, Number.EPSILON);
   const timelineRuler = useMemo(
     () => stageTimelineRuler(timelineDuration),
@@ -6170,6 +6175,7 @@ export function DirectorStage({
                             cameras={stage.cameras}
                             duration={timelineDuration}
                             selectedBlockId={selectedStoryboardBlockId}
+                            activeBlockId={activeStoryboardBlockId}
                             onSelect={selectStoryboardBlock}
                           />
                         )}

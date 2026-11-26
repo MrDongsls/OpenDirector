@@ -3233,6 +3233,23 @@
   .cw-stage-storyboard-block[aria-pressed="true"]:focus-visible {
   background: #6b5bb0;
 }
+/* The block under the playhead: a white ring outside its box. An outline takes no
+ * space, and the block is lifted above its neighbours, so the ring is painted over
+ * them instead of being covered by the block on its right. */
+.cw-stage-console
+  .cw-stage-bottom
+  .cw-stage-storyboard-block[aria-current="time"] {
+  z-index: 1;
+  outline: 2px solid #ffffff;
+  outline-offset: 0;
+}
+/* Keyboard focus keeps a ring of its own. The ring above covers the focus outline
+ * every stage button has, so focus shows as a shadow under it, one ring further out. */
+.cw-stage-console
+  .cw-stage-bottom
+  .cw-stage-storyboard-block[aria-current="time"]:focus-visible {
+  box-shadow: 0 0 0 4px var(--stage-focus);
+}
 /* Above the grid layer, so a grid line does not run through a block's name; the
  * transparent lane still shows the grid where no block is, and the playhead stays on top.
  * Taller than an ordinary row by the one constant the track surface carries: the
