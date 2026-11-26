@@ -913,3 +913,153 @@ def test_storyboard_times_and_verdicts_match_the_typescript_domain_case_for_case
         if track['issue'] is None:
             assert appended_block(shots, track['duration']) == (
                 None if track['next'] is None else tuple(track['next'])), track['name']
+
+
+def test_storyboard_reorder_preserves_repeated_cameras_and_durations(project):
+    store, pid, session = project
+    document_id, _ = create_director_stage(
+        store, pid, session, duration=10,
+        shots=[shot('a', 'camera-1', 0, 2), shot('b', 'camera-1', 2, 1.25),
+               shot('c', 'camera-1', 3.25, 2), shot('d', 'camera-1', 5.25, 0.75)])
+    current = stored_stage(store, pid, document_id)
+    receipt = send(store, pid, 'director.storyboard.reorder', session=session,
+                   versions=[ver('editor_document', current)], documentId=document_id,
+                   blockIds=['d', 'a', 'b', 'c'])
+    assert receipt.status == 'applied'
+    state = read_storyboard(store, pid, document_id)
+    assert [(b['id'], b['cameraId'], b['start'], b['duration']) for b in state['blocks']] == [
+        ('d', 'camera-1', 0, 0.75), ('a', 'camera-1', 0.75, 2),
+        ('b', 'camera-1', 2.75, 1.25), ('c', 'camera-1', 4, 2)]
+
+
+def test_storyboard_resize_shifts_later_blocks_and_is_one_history_step(project):
+    store, pid, session = project
+    document_id, _ = create_director_stage(
+        store, pid, session, duration=10,
+        shots=[shot('a', 'camera-1', 0, 2), shot('b', 'camera-1', 2, 1), shot('c', 'camera-1', 3, 1)])
+    before = stored_stage(store, pid, document_id)
+    resized = send(store, pid, 'director.storyboard.resize', session=session,
+                   versions=[ver('editor_document', before)], documentId=document_id, blockId='b', duration=2.25)
+    assert resized.status == 'applied'
+    after = stored_stage(store, pid, document_id)
+    assert after.data.shots[-1].start == 4.25
+    assert after.data.shots[-1].duration == 1
+    assert before.data.model_dump(exclude={'shots'}) == after.data.model_dump(exclude={'shots'})
+    undone = send(store, pid, 'history.undo', session=session,
+                  versions=[ver('editor_document', after)], targetCommandId=resized.commandId)
+    assert undone.status == 'applied', undone
+    assert stored_stage(store, pid, document_id).data == before.data
+    restored = stored_stage(store, pid, document_id)
+    redone = send(store, pid, 'history.redo', session=session,
+                  versions=[ver('editor_document', restored)], targetCommandId=resized.commandId)
+    assert redone.status == 'applied'
+    assert stored_stage(store, pid, document_id).data == after.data
+    for duration, reason in ((0, 'storyboard_duration_invalid'), (8, 'storyboard_exceeds_duration')):
+        current = stored_stage(store, pid, document_id)
+        rejected = send(store, pid, 'director.storyboard.resize', session=session,
+                        versions=[ver('editor_document', current)], documentId=document_id, blockId='c', duration=duration)
+        assert rejected.status == 'rejected' and rejected.issues[0].code == reason
+        assert stored_stage(store, pid, document_id) == current
+    current = stored_stage(store, pid, document_id)
+    assert send(store, pid, 'director.storyboard.resize', session=session,
+                versions=[ver('editor_document', current)], documentId=document_id, blockId='c', duration=2).status == 'applied'
+    assert read_storyboard(store, pid, document_id)['storyboardEnd'] == 6.25
+
+
+@pytest.mark.parametrize('kind, first, different, invalid, code', [
+    ('reorder', {'blockIds': ['b', 'a']}, {'blockIds': ['a', 'b']},
+     {'blockIds': ['a', 'a']}, 'storyboard_order_invalid'),
+    ('resize', {'blockId': 'a', 'duration': 1}, {'blockId': 'a', 'duration': 3},
+     {'blockId': 'missing', 'duration': 1}, 'storyboard_block_unknown'),
+])
+def test_storyboard_edits_share_identity_version_and_lock_rules(project, kind, first, different, invalid, code):
+    store, pid, session = project
+    document_id, item_id = create_director_stage(
+        store, pid, session, shots=[shot('a', 'camera-1', 0, 2), shot('b', 'camera-1', 2, 2)])
+    before = stored_stage(store, pid, document_id)
+
+    def run(payload, document=before, command_id=None):
+        command = parse_command(dict(commandId=command_id or uuid4(), projectId=pid,
+            type=f'director.storyboard.{kind}', expectedVersions=[ver('editor_document', document)],
+            payload=dict(documentId=document_id, **payload)))
+        return store.execute(command, session=session)
+
+    identity = uuid4()
+    applied = run(first, command_id=identity)
+    assert applied.status == 'applied'
+    assert run(first, command_id=identity) == applied
+    with pytest.raises(ProjectError) as conflict:
+        run(different, command_id=identity)
+    assert conflict.value.code == 'command_conflict'
+    stale = run(different)
+    assert stale.status == 'rejected' and stale.issues[0].code == 'revision_conflict'
+    current = stored_stage(store, pid, document_id)
+    rejected = run(invalid, document=current)
+    assert rejected.status == 'rejected' and rejected.issues[0].code == code
+    item = next(i for i in store.snapshot(pid).canvasItems if i.id == item_id)
+    assert send(store, pid, 'canvas.update', session=session, versions=[ver('canvas_item', item)],
+                itemId=item_id, locked=True).status == 'applied'
+    locked = run(different, document=current)
+    assert locked.status == 'rejected' and locked.issues[0].code == 'role_restricted'
+    assert stored_stage(store, pid, document_id) == current
+
+
+def test_storyboard_batch_rolls_back_a_reorder_when_resize_fails(project):
+    store, pid, session = project
+    document_id, _ = create_director_stage(
+        store, pid, session, shots=[shot('a', 'camera-1', 0, 1), shot('b', 'camera-1', 1, 2)])
+    before = stored_stage(store, pid, document_id)
+    result = send(store, pid, 'creation.batch', session=session, versions=[ver('editor_document', before)],
+                  operations=[
+                      dict(type='director.storyboard.reorder', payload=dict(documentId=document_id, blockIds=['b', 'a'])),
+                      dict(type='director.storyboard.resize', payload=dict(documentId=document_id, blockId='b', duration=6)),
+                  ])
+    assert result.status == 'rejected' and result.issues[0].code == 'storyboard_exceeds_duration'
+    assert stored_stage(store, pid, document_id) == before
+
+
+def test_storyboard_reorder_and_resize_use_the_same_canvas_and_agent_contract(tmp_path):
+    from fastapi.testclient import TestClient
+    from opendirector.agent.tools import AgentTools
+    from opendirector_api.main import create_app
+
+    local = LocalProjects(tmp_path)
+    store = CreationProjects(local)
+    results = []
+    for source in ('ui', 'agent'):
+        pid = uuid4()
+        assert send(store, pid, 'project.create', name=f'Storyboard {source}').status == 'applied'
+        session = str(uuid4())
+        store.open(pid, session)
+        document_id, _ = create_director_stage(
+            store, pid, session, shots=[shot('a', 'camera-1', 0, 2), shot('b', 'camera-1', 2, 1)])
+        http = TestClient(create_app(local), headers={'X-OpenDirector-Request': '1', 'X-OpenDirector-Session': session})
+        tools = AgentTools(store, None, None)
+
+        receipts = []
+        for kind, payload in (
+            ('reorder', {'blockIds': ['b', 'a']}),
+            ('resize', {'blockId': 'b', 'duration': 2.25}),
+            ('resize', {'blockId': 'b', 'duration': 6}),
+        ):
+            current = stored_stage(store, pid, document_id)
+            command = dict(type=f'director.storyboard.{kind}',
+                           expectedVersions=[dict(objectType='editor_document', id=str(document_id), revision=current.revision)],
+                           payload=dict(documentId=str(document_id), **payload))
+            if source == 'ui':
+                response = http.post(f'/api/creation/projects/{pid}/commands',
+                                     json=dict(command, commandId=str(uuid4()), projectId=str(pid)))
+                assert response.status_code == 200, response.text
+                receipt = response.json()
+            else:
+                receipt = asyncio.run(tools.execute(
+                    pid, uuid4(), session, 'write', 'execute_command', command, [], None))
+            receipts.append((receipt['status'], [issue['code'] for issue in receipt['issues']],
+                             [change['revision'] for change in receipt['changed']]))
+        results.append((receipts, read_storyboard(store, pid, document_id)['blocks']))
+
+    expected = (
+        [('applied', [], [2]), ('applied', [], [3]), ('rejected', ['storyboard_exceeds_duration'], [])],
+        [dict(id='b', cameraId='camera-1', order=0, start=0, duration=2.25),
+         dict(id='a', cameraId='camera-1', order=1, start=2.25, duration=2)])
+    assert results == [expected, expected]

@@ -73,6 +73,16 @@ def storyboard_issue(shots, duration, camera_ids, *, object_id: UUID | None = No
     return None
 
 
+def pack_storyboard(shots):
+    """Place consecutive blocks from zero, preserving identities and stored durations."""
+    start = 0.0
+    packed = []
+    for shot in shots:
+        packed.append({**shot, 'start': start})
+        start = normalize_storyboard_time(start + normalize_storyboard_time(shot['duration']))
+    return packed
+
+
 def appended_block(shots, duration):
     """Start and duration of the block appended to a continuous shot list.
 

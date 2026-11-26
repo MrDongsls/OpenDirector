@@ -275,6 +275,18 @@ class DirectorStoryboardAppend(Contract):
     blockId: Identifier = Field(description='Stable identity of the new Storyboard block; it must not be in use.')
 
 
+class DirectorStoryboardReorder(Contract):
+    documentId: UUID = Field(description='Director Stage document that owns the Storyboard.')
+    blockIds: tuple[Identifier, ...] = Field(description='Every Storyboard block ID exactly once, in the desired order.')
+
+
+class DirectorStoryboardResize(Contract):
+    documentId: UUID = Field(description='Director Stage document that owns the Storyboard.')
+    blockId: Identifier = Field(description='Block that owns the boundary on its right.')
+    duration: Annotated[float, Field(strict=True, allow_inf_nan=False)] = Field(
+        description='New duration of that block in seconds; must leave the Storyboard continuous and within the timeline.')
+
+
 class DirectorStoryboardBlock(Contract):
     id: Identifier = Field(description='Stable block identity.')
     cameraId: Identifier = Field(description='Stage camera the block references.')
@@ -336,7 +348,13 @@ class CommandBase(Contract):
     def required_versions(self) -> list[tuple[str, UUID]]:
         payload = self.payload
         required = []
-        if self.type in {'project.rename', 'project.trash', 'project.restore'}:
+        if self.type == 'creation.batch':
+            created = {op.payload.document.id for op in payload.operations if op.type == 'editor.create'}
+            required = list(dict.fromkeys(
+                ('editor_document', op.payload.documentId) for op in payload.operations
+                if op.type in {'director.storyboard.reorder', 'director.storyboard.resize'}
+                and op.payload.documentId not in created))
+        elif self.type in {'project.rename', 'project.trash', 'project.restore'}:
             required = [('project', self.projectId)]
         elif self.type == 'canvas.publishMedia':
             required = [('canvas_item', payload.itemId), *[('asset', o.asset.assetId) for o in payload.outputs]]
@@ -370,7 +388,7 @@ class CommandBase(Contract):
             required = [('editor_document', payload.document.id)]
         elif self.type == 'director.apply':
             required = [('editor_document', payload.document.id)]
-        elif self.type == 'director.storyboard.append':
+        elif self.type in {'director.storyboard.append', 'director.storyboard.reorder', 'director.storyboard.resize'}:
             required = [('editor_document', payload.documentId)]
         return required
 
@@ -416,6 +434,8 @@ _COMMANDS = (
     ('EditorSaveCommand', 'editor.save', EditorWrite, 'Save an editable document.'),
     ('DirectorApplyCommand', 'director.apply', DirectorApply, 'Apply an authoritative Director Stage document atomically.'),
     ('DirectorStoryboardAppendCommand', 'director.storyboard.append', DirectorStoryboardAppend, 'Append an existing camera to the end of the continuous Director Stage Storyboard.'),
+    ('DirectorStoryboardReorderCommand', 'director.storyboard.reorder', DirectorStoryboardReorder, 'Reorder the continuous Storyboard by block ID, preserving durations and camera references.'),
+    ('DirectorStoryboardResizeCommand', 'director.storyboard.resize', DirectorStoryboardResize, 'Resize the given block and shift all subsequent blocks, preserving their durations.'),
     ('HistoryUndoCommand', 'history.undo', HistoryReplay, 'Undo a recorded reversible command.'),
     ('HistoryRedoCommand', 'history.redo', HistoryReplay, 'Reapply an undone command.'),
 )
@@ -428,7 +448,8 @@ for _name, _type, _payload, _description in _COMMANDS:
 
 _BATCH_TYPES = {'canvas.show', 'canvas.move', 'canvas.update', 'canvas.hide', 'canvas.materialize', 'canvas.applyEdit',
                 'canvas.configure', 'canvas.attachEditor', 'canvas.detachEditor', 'generationSpec.create', 'generationSpec.update',
-                'reference.add', 'reference.update', 'reference.restore', 'reference.remove', 'editor.create', 'editor.save', 'director.apply', 'result.select', 'generationSpec.setPrompt'}
+                'reference.add', 'reference.update', 'reference.restore', 'reference.remove', 'editor.create', 'editor.save', 'director.apply', 'director.storyboard.reorder', 'director.storyboard.resize',
+                'result.select', 'generationSpec.setPrompt'}
 _OPERATIONS = tuple(create_model(name + 'Operation', __base__=Contract,
                     __doc__=description, type=(Literal[kind], Field(description='Operation discriminator.')),
                     payload=(payload, Field(description=description)))

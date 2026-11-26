@@ -3378,3 +3378,26 @@
   color: #858585;
   font-size: 10px;
 }
+
+.cw-stage-storyboard-blocks {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.cw-stage-storyboard-blocks .cw-stage-storyboard-block {
+  pointer-events: auto;
+  touch-action: none;
+}
+.cw-stage-storyboard-resize-handle {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: min(5px, 25%);
+  cursor: ew-resize;
+}
+.cw-stage-storyboard-resize-handle.is-left {
+  left: 0;
+}
+.cw-stage-storyboard-resize-handle.is-right {
+  right: 0;
+}

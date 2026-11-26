@@ -20,7 +20,7 @@ from opendirector.domain.creation.models import ModelConfigPublic
 from opendirector.domain.creation.project import ProjectSnapshot, asset_references
 from opendirector.domain.creation.index import object_index
 from opendirector.domain.creation.storyboard import (
-    appended_block, normalize_storyboard_time, storyboard_issue, storyboard_rejection, storyboard_state)
+    appended_block, normalize_storyboard_time, pack_storyboard, storyboard_issue, storyboard_rejection, storyboard_state)
 from opendirector.domain.creation.validation import ContractError
 from opendirector.domain.input_rules import input_rules
 from opendirector.domain.rule_facts import FRAME_IMAGE_LIMIT
@@ -569,13 +569,39 @@ class CreationCanvas:
             if obj['kind'] == 'director':
                 self._write_director(obj)
             old.update(obj)
-        elif kind == 'director.storyboard.append':
+        elif kind in {'director.storyboard.append', 'director.storyboard.reorder', 'director.storyboard.resize'}:
             document = self._get(data, 'editor_document', payload.documentId)
             if document['kind'] != 'director':
-                raise ContractError('role_restricted', '只能向 Director Stage 文档追加分镜块。', payload.documentId)
+                raise ContractError('role_restricted', '只能编辑 Director Stage 文档的分镜。', payload.documentId)
             self._editable_document(data, payload.documentId)
             stage = document['data']
             camera_ids = [camera['id'] for camera in stage['cameras']]
+            if kind != 'director.storyboard.append':
+                stored = storyboard_issue(stage['shots'], stage['duration'], camera_ids, object_id=payload.documentId)
+                if stored is not None:
+                    raise stored
+                shots_by_id = {shot['id']: shot for shot in stage['shots']}
+                if kind == 'director.storyboard.reorder':
+                    if len(payload.blockIds) != len(shots_by_id) or set(payload.blockIds) != shots_by_id.keys():
+                        raise storyboard_rejection('storyboard_order_invalid', payload.documentId)
+                    shots = [shots_by_id[identity] for identity in payload.blockIds]
+                else:
+                    if payload.blockId not in shots_by_id:
+                        raise storyboard_rejection('storyboard_block_unknown', payload.documentId)
+                    # Reject grossly oversized input before multiplying in normalization.
+                    if payload.duration > stage['duration'] + 0.001:
+                        raise storyboard_rejection('storyboard_exceeds_duration', payload.documentId)
+                    if payload.duration < 0.0005:
+                        raise storyboard_rejection('storyboard_duration_invalid', payload.documentId)
+                    shots_by_id[payload.blockId] = {
+                        **shots_by_id[payload.blockId], 'duration': normalize_storyboard_time(payload.duration)}
+                    shots = shots_by_id.values()
+                packed = pack_storyboard(shots)
+                issue = storyboard_issue(packed, stage['duration'], camera_ids, object_id=payload.documentId)
+                if issue is not None:
+                    raise issue
+                stage['shots'] = packed
+                return
             if payload.cameraId not in camera_ids:
                 raise storyboard_rejection('storyboard_camera_unknown', payload.documentId)
             # The payload contract already requires a non-blank identity; the service keeps

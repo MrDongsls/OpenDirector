@@ -22,6 +22,21 @@ import {
   type StageShot,
 } from "./stageDocument.ts";
 
+export type StageStoryboardEdit =
+  | { type: "reorder"; blockIds: string[] }
+  | { type: "resize"; blockId: string; duration: number };
+
+export function sameStageStoryboard(
+  left: readonly StageShot[],
+  right: readonly StageShot[],
+): boolean {
+  return left.length === right.length && left.every((shot, index) => {
+    const other = right[index];
+    return shot.id === other.id && shot.cameraId === other.cameraId &&
+      shot.start === other.start && shot.duration === other.duration;
+  });
+}
+
 /**
  * Stable reasons a Storyboard is not continuous or cannot take another block. They are
  * business values shared with the backend catalog and are never translated; only the text
@@ -37,6 +52,8 @@ export const STAGE_STORYBOARD_ISSUES = [
   "storyboard_block_invalid",
   "storyboard_block_exists",
   "storyboard_exhausted",
+  "storyboard_order_invalid",
+  "storyboard_block_unknown",
 ] as const;
 
 export type StageStoryboardIssue = (typeof STAGE_STORYBOARD_ISSUES)[number];
@@ -184,6 +201,8 @@ const ISSUE_MESSAGE_KEYS = {
   storyboard_camera_unknown: "editors.stage.storyboard.reason.cameraUnknown",
   storyboard_block_invalid: "editors.stage.storyboard.reason.blockInvalid",
   storyboard_block_exists: "editors.stage.storyboard.reason.blockExists",
+  storyboard_order_invalid: "editors.stage.storyboard.reason.orderInvalid",
+  storyboard_block_unknown: "editors.stage.storyboard.reason.blockUnknown",
   storyboard_exhausted: "editors.stage.storyboard.reason.exhausted",
 } as const satisfies Record<StageStoryboardIssue, MessageKey>;
 

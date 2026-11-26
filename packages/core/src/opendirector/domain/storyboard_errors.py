@@ -19,6 +19,8 @@ StoryboardIssueCode = Literal[
     'storyboard_block_invalid',
     'storyboard_block_exists',
     'storyboard_exhausted',
+    'storyboard_order_invalid',
+    'storyboard_block_unknown',
 ]
 
 # Display copy is selected by code; business identity never depends on wording.
@@ -54,6 +56,14 @@ STORYBOARD_MESSAGES = {
     'storyboard_block_exists': (
         '该分镜块标识已被使用，请换一个标识。',
         'This Storyboard block identity is already in use; choose another one.',
+    ),
+    'storyboard_block_unknown': (
+        '要编辑的分镜块不存在。',
+        'The Storyboard block to edit could not be found.',
+    ),
+    'storyboard_order_invalid': (
+        '请在目标顺序中为每个分镜块提供且仅提供一个标识。',
+        'Include each Storyboard block ID exactly once in the desired order.',
     ),
     'storyboard_exhausted': (
         '主时间轴已没有可用时长，无法再添加分镜块。',
