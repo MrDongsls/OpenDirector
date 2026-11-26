@@ -246,6 +246,8 @@ export const editors = {
     "Every Storyboard block needs a duration greater than 0; lengthen this block.",
   "editors.stage.storyboard.reason.cameraUnknown":
     "A Storyboard block references a camera that does not exist; choose an existing camera.",
+  "editors.stage.storyboard.reason.orderInvalid": "Include each Storyboard block ID exactly once in the desired order.",
+  "editors.stage.storyboard.reason.blockUnknown": "The Storyboard block to edit could not be found.",
   "editors.stage.storyboard.reason.blockInvalid":
     "A Storyboard block needs a non-empty identity.",
   "editors.stage.storyboard.reason.blockExists":
@@ -618,6 +620,7 @@ export const editors = {
   "editors.stage.ui.storyboardCut": "Storyboard",
   // The Storyboard track: its `+`, the camera chooser above it, the blocks and the preview.
   "editors.stage.ui.storyboardAdd": "Add camera to Storyboard",
+  "editors.stage.ui.storyboardEditing": "Editing the Storyboard…",
   "editors.stage.ui.storyboardAdding": "Adding a Storyboard block…",
   "editors.stage.ui.storyboardEmpty": "Add a Storyboard block first.",
   "editors.stage.ui.storyboardChooser": "Choose a camera for the Storyboard",

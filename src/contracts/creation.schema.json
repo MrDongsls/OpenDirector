@@ -1507,6 +1507,8 @@
                   "canvas.show": "#/$defs/CanvasShowCommandOperation",
                   "canvas.update": "#/$defs/CanvasUpdateCommandOperation",
                   "director.apply": "#/$defs/DirectorApplyCommandOperation",
+                  "director.storyboard.reorder": "#/$defs/DirectorStoryboardReorderCommandOperation",
+                  "director.storyboard.resize": "#/$defs/DirectorStoryboardResizeCommandOperation",
                   "editor.create": "#/$defs/EditorCreateCommandOperation",
                   "editor.save": "#/$defs/EditorSaveCommandOperation",
                   "generationSpec.create": "#/$defs/SpecCreateCommandOperation",
@@ -1580,6 +1582,12 @@
                 },
                 {
                   "$ref": "#/$defs/DirectorApplyCommandOperation"
+                },
+                {
+                  "$ref": "#/$defs/DirectorStoryboardReorderCommandOperation"
+                },
+                {
+                  "$ref": "#/$defs/DirectorStoryboardResizeCommandOperation"
                 }
               ]
             },
@@ -3644,6 +3652,8 @@
               "storyboard_block_invalid",
               "storyboard_block_exists",
               "storyboard_exhausted",
+              "storyboard_order_invalid",
+              "storyboard_block_unknown",
               "invalid_input",
               "revision_conflict",
               "role_restricted",
@@ -3931,6 +3941,8 @@
                 "creation.batch": "#/$defs/BatchCommand",
                 "director.apply": "#/$defs/DirectorApplyCommand",
                 "director.storyboard.append": "#/$defs/DirectorStoryboardAppendCommand",
+                "director.storyboard.reorder": "#/$defs/DirectorStoryboardReorderCommand",
+                "director.storyboard.resize": "#/$defs/DirectorStoryboardResizeCommand",
                 "editor.create": "#/$defs/EditorCreateCommand",
                 "editor.save": "#/$defs/EditorSaveCommand",
                 "generation.submit": "#/$defs/GenerationSubmitCommand",
@@ -4073,6 +4085,12 @@
               },
               {
                 "$ref": "#/$defs/DirectorStoryboardAppendCommand"
+              },
+              {
+                "$ref": "#/$defs/DirectorStoryboardReorderCommand"
+              },
+              {
+                "$ref": "#/$defs/DirectorStoryboardResizeCommand"
               },
               {
                 "$ref": "#/$defs/HistoryUndoCommand"
@@ -5079,6 +5097,227 @@
         "title": "DirectorStoryboardQuery",
         "type": "object"
       },
+      "DirectorStoryboardReorder": {
+        "additionalProperties": false,
+        "properties": {
+          "documentId": {
+            "description": "Director Stage document that owns the Storyboard.",
+            "format": "uuid",
+            "title": "Documentid",
+            "type": "string"
+          },
+          "blockIds": {
+            "description": "Every Storyboard block ID exactly once, in the desired order.",
+            "items": {
+              "maxLength": 100,
+              "minLength": 1,
+              "pattern": "\\S",
+              "type": "string"
+            },
+            "title": "Blockids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "documentId",
+          "blockIds"
+        ],
+        "title": "DirectorStoryboardReorder",
+        "type": "object"
+      },
+      "DirectorStoryboardReorderCommand": {
+        "additionalProperties": false,
+        "description": "Reorder the continuous Storyboard by block ID, preserving durations and camera references.",
+        "properties": {
+          "commandId": {
+            "description": "Stable command ID for idempotent replay.",
+            "format": "uuid",
+            "title": "Commandid",
+            "type": "string"
+          },
+          "projectId": {
+            "description": "Owning project ID.",
+            "format": "uuid",
+            "title": "Projectid",
+            "type": "string"
+          },
+          "type": {
+            "const": "director.storyboard.reorder",
+            "description": "Command discriminator.",
+            "title": "Type",
+            "type": "string"
+          },
+          "expectedVersions": {
+            "default": [],
+            "description": "Current versions of mutated existing objects; payload revision fields do not replace these.",
+            "items": {
+              "$ref": "#/$defs/ObjectVersion"
+            },
+            "title": "Expectedversions",
+            "type": "array"
+          },
+          "expectedPreview": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Fingerprint of the confirmed impact preview.",
+            "title": "Expectedpreview"
+          },
+          "payload": {
+            "$ref": "#/$defs/DirectorStoryboardReorder",
+            "description": "Reorder the continuous Storyboard by block ID, preserving durations and camera references."
+          }
+        },
+        "required": [
+          "commandId",
+          "projectId",
+          "type",
+          "payload"
+        ],
+        "title": "DirectorStoryboardReorderCommand",
+        "type": "object"
+      },
+      "DirectorStoryboardReorderCommandOperation": {
+        "additionalProperties": false,
+        "description": "Reorder the continuous Storyboard by block ID, preserving durations and camera references.",
+        "properties": {
+          "type": {
+            "const": "director.storyboard.reorder",
+            "description": "Operation discriminator.",
+            "title": "Type",
+            "type": "string"
+          },
+          "payload": {
+            "$ref": "#/$defs/DirectorStoryboardReorder",
+            "description": "Reorder the continuous Storyboard by block ID, preserving durations and camera references."
+          }
+        },
+        "required": [
+          "type",
+          "payload"
+        ],
+        "title": "DirectorStoryboardReorderCommandOperation",
+        "type": "object"
+      },
+      "DirectorStoryboardResize": {
+        "additionalProperties": false,
+        "properties": {
+          "documentId": {
+            "description": "Director Stage document that owns the Storyboard.",
+            "format": "uuid",
+            "title": "Documentid",
+            "type": "string"
+          },
+          "blockId": {
+            "description": "Block that owns the boundary on its right.",
+            "maxLength": 100,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Blockid",
+            "type": "string"
+          },
+          "duration": {
+            "description": "New duration of that block in seconds; must leave the Storyboard continuous and within the timeline.",
+            "title": "Duration",
+            "type": "number"
+          }
+        },
+        "required": [
+          "documentId",
+          "blockId",
+          "duration"
+        ],
+        "title": "DirectorStoryboardResize",
+        "type": "object"
+      },
+      "DirectorStoryboardResizeCommand": {
+        "additionalProperties": false,
+        "description": "Resize the given block and shift all subsequent blocks, preserving their durations.",
+        "properties": {
+          "commandId": {
+            "description": "Stable command ID for idempotent replay.",
+            "format": "uuid",
+            "title": "Commandid",
+            "type": "string"
+          },
+          "projectId": {
+            "description": "Owning project ID.",
+            "format": "uuid",
+            "title": "Projectid",
+            "type": "string"
+          },
+          "type": {
+            "const": "director.storyboard.resize",
+            "description": "Command discriminator.",
+            "title": "Type",
+            "type": "string"
+          },
+          "expectedVersions": {
+            "default": [],
+            "description": "Current versions of mutated existing objects; payload revision fields do not replace these.",
+            "items": {
+              "$ref": "#/$defs/ObjectVersion"
+            },
+            "title": "Expectedversions",
+            "type": "array"
+          },
+          "expectedPreview": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Fingerprint of the confirmed impact preview.",
+            "title": "Expectedpreview"
+          },
+          "payload": {
+            "$ref": "#/$defs/DirectorStoryboardResize",
+            "description": "Resize the given block and shift all subsequent blocks, preserving their durations."
+          }
+        },
+        "required": [
+          "commandId",
+          "projectId",
+          "type",
+          "payload"
+        ],
+        "title": "DirectorStoryboardResizeCommand",
+        "type": "object"
+      },
+      "DirectorStoryboardResizeCommandOperation": {
+        "additionalProperties": false,
+        "description": "Resize the given block and shift all subsequent blocks, preserving their durations.",
+        "properties": {
+          "type": {
+            "const": "director.storyboard.resize",
+            "description": "Operation discriminator.",
+            "title": "Type",
+            "type": "string"
+          },
+          "payload": {
+            "$ref": "#/$defs/DirectorStoryboardResize",
+            "description": "Resize the given block and shift all subsequent blocks, preserving their durations."
+          }
+        },
+        "required": [
+          "type",
+          "payload"
+        ],
+        "title": "DirectorStoryboardResizeCommandOperation",
+        "type": "object"
+      },
       "DirectorStoryboardState": {
         "additionalProperties": false,
         "properties": {
@@ -5117,7 +5356,9 @@
                   "storyboard_camera_unknown",
                   "storyboard_block_invalid",
                   "storyboard_block_exists",
-                  "storyboard_exhausted"
+                  "storyboard_exhausted",
+                  "storyboard_order_invalid",
+                  "storyboard_block_unknown"
                 ],
                 "type": "string"
               },
@@ -16087,6 +16328,8 @@
             "creation.batch": "#/$defs/BatchCommand",
             "director.apply": "#/$defs/DirectorApplyCommand",
             "director.storyboard.append": "#/$defs/DirectorStoryboardAppendCommand",
+            "director.storyboard.reorder": "#/$defs/DirectorStoryboardReorderCommand",
+            "director.storyboard.resize": "#/$defs/DirectorStoryboardResizeCommand",
             "editor.create": "#/$defs/EditorCreateCommand",
             "editor.save": "#/$defs/EditorSaveCommand",
             "generation.submit": "#/$defs/GenerationSubmitCommand",
@@ -16229,6 +16472,12 @@
           },
           {
             "$ref": "#/$defs/DirectorStoryboardAppendCommand"
+          },
+          {
+            "$ref": "#/$defs/DirectorStoryboardReorderCommand"
+          },
+          {
+            "$ref": "#/$defs/DirectorStoryboardResizeCommand"
           },
           {
             "$ref": "#/$defs/HistoryUndoCommand"
@@ -17979,6 +18228,8 @@
                   "canvas.show": "#/$defs/CanvasShowCommandOperation",
                   "canvas.update": "#/$defs/CanvasUpdateCommandOperation",
                   "director.apply": "#/$defs/DirectorApplyCommandOperation",
+                  "director.storyboard.reorder": "#/$defs/DirectorStoryboardReorderCommandOperation",
+                  "director.storyboard.resize": "#/$defs/DirectorStoryboardResizeCommandOperation",
                   "editor.create": "#/$defs/EditorCreateCommandOperation",
                   "editor.save": "#/$defs/EditorSaveCommandOperation",
                   "generationSpec.create": "#/$defs/SpecCreateCommandOperation",
@@ -18052,6 +18303,12 @@
                 },
                 {
                   "$ref": "#/$defs/DirectorApplyCommandOperation"
+                },
+                {
+                  "$ref": "#/$defs/DirectorStoryboardReorderCommandOperation"
+                },
+                {
+                  "$ref": "#/$defs/DirectorStoryboardResizeCommandOperation"
                 }
               ]
             },
@@ -20178,6 +20435,8 @@
               "storyboard_block_invalid",
               "storyboard_block_exists",
               "storyboard_exhausted",
+              "storyboard_order_invalid",
+              "storyboard_block_unknown",
               "invalid_input",
               "revision_conflict",
               "role_restricted",
@@ -20467,6 +20726,8 @@
                 "creation.batch": "#/$defs/BatchCommand",
                 "director.apply": "#/$defs/DirectorApplyCommand",
                 "director.storyboard.append": "#/$defs/DirectorStoryboardAppendCommand",
+                "director.storyboard.reorder": "#/$defs/DirectorStoryboardReorderCommand",
+                "director.storyboard.resize": "#/$defs/DirectorStoryboardResizeCommand",
                 "editor.create": "#/$defs/EditorCreateCommand",
                 "editor.save": "#/$defs/EditorSaveCommand",
                 "generation.submit": "#/$defs/GenerationSubmitCommand",
@@ -20609,6 +20870,12 @@
               },
               {
                 "$ref": "#/$defs/DirectorStoryboardAppendCommand"
+              },
+              {
+                "$ref": "#/$defs/DirectorStoryboardReorderCommand"
+              },
+              {
+                "$ref": "#/$defs/DirectorStoryboardResizeCommand"
               },
               {
                 "$ref": "#/$defs/HistoryUndoCommand"
@@ -21654,6 +21921,231 @@
         "title": "DirectorStoryboardQuery",
         "type": "object"
       },
+      "DirectorStoryboardReorder": {
+        "additionalProperties": false,
+        "properties": {
+          "documentId": {
+            "description": "Director Stage document that owns the Storyboard.",
+            "format": "uuid",
+            "title": "Documentid",
+            "type": "string"
+          },
+          "blockIds": {
+            "description": "Every Storyboard block ID exactly once, in the desired order.",
+            "items": {
+              "maxLength": 100,
+              "minLength": 1,
+              "pattern": "\\S",
+              "type": "string"
+            },
+            "title": "Blockids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "documentId",
+          "blockIds"
+        ],
+        "title": "DirectorStoryboardReorder",
+        "type": "object"
+      },
+      "DirectorStoryboardReorderCommand": {
+        "additionalProperties": false,
+        "description": "Reorder the continuous Storyboard by block ID, preserving durations and camera references.",
+        "properties": {
+          "commandId": {
+            "description": "Stable command ID for idempotent replay.",
+            "format": "uuid",
+            "title": "Commandid",
+            "type": "string"
+          },
+          "projectId": {
+            "description": "Owning project ID.",
+            "format": "uuid",
+            "title": "Projectid",
+            "type": "string"
+          },
+          "type": {
+            "const": "director.storyboard.reorder",
+            "description": "Command discriminator.",
+            "title": "Type",
+            "type": "string"
+          },
+          "expectedVersions": {
+            "default": [],
+            "description": "Current versions of mutated existing objects; payload revision fields do not replace these.",
+            "items": {
+              "$ref": "#/$defs/ObjectVersion"
+            },
+            "title": "Expectedversions",
+            "type": "array"
+          },
+          "expectedPreview": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Fingerprint of the confirmed impact preview.",
+            "title": "Expectedpreview"
+          },
+          "payload": {
+            "$ref": "#/$defs/DirectorStoryboardReorder",
+            "description": "Reorder the continuous Storyboard by block ID, preserving durations and camera references."
+          }
+        },
+        "required": [
+          "commandId",
+          "projectId",
+          "type",
+          "expectedVersions",
+          "expectedPreview",
+          "payload"
+        ],
+        "title": "DirectorStoryboardReorderCommand",
+        "type": "object"
+      },
+      "DirectorStoryboardReorderCommandOperation": {
+        "additionalProperties": false,
+        "description": "Reorder the continuous Storyboard by block ID, preserving durations and camera references.",
+        "properties": {
+          "type": {
+            "const": "director.storyboard.reorder",
+            "description": "Operation discriminator.",
+            "title": "Type",
+            "type": "string"
+          },
+          "payload": {
+            "$ref": "#/$defs/DirectorStoryboardReorder",
+            "description": "Reorder the continuous Storyboard by block ID, preserving durations and camera references."
+          }
+        },
+        "required": [
+          "type",
+          "payload"
+        ],
+        "title": "DirectorStoryboardReorderCommandOperation",
+        "type": "object"
+      },
+      "DirectorStoryboardResize": {
+        "additionalProperties": false,
+        "properties": {
+          "documentId": {
+            "description": "Director Stage document that owns the Storyboard.",
+            "format": "uuid",
+            "title": "Documentid",
+            "type": "string"
+          },
+          "blockId": {
+            "description": "Block that owns the boundary on its right.",
+            "maxLength": 100,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Blockid",
+            "type": "string"
+          },
+          "duration": {
+            "description": "New duration of that block in seconds; must leave the Storyboard continuous and within the timeline.",
+            "title": "Duration",
+            "type": "number"
+          }
+        },
+        "required": [
+          "documentId",
+          "blockId",
+          "duration"
+        ],
+        "title": "DirectorStoryboardResize",
+        "type": "object"
+      },
+      "DirectorStoryboardResizeCommand": {
+        "additionalProperties": false,
+        "description": "Resize the given block and shift all subsequent blocks, preserving their durations.",
+        "properties": {
+          "commandId": {
+            "description": "Stable command ID for idempotent replay.",
+            "format": "uuid",
+            "title": "Commandid",
+            "type": "string"
+          },
+          "projectId": {
+            "description": "Owning project ID.",
+            "format": "uuid",
+            "title": "Projectid",
+            "type": "string"
+          },
+          "type": {
+            "const": "director.storyboard.resize",
+            "description": "Command discriminator.",
+            "title": "Type",
+            "type": "string"
+          },
+          "expectedVersions": {
+            "default": [],
+            "description": "Current versions of mutated existing objects; payload revision fields do not replace these.",
+            "items": {
+              "$ref": "#/$defs/ObjectVersion"
+            },
+            "title": "Expectedversions",
+            "type": "array"
+          },
+          "expectedPreview": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Fingerprint of the confirmed impact preview.",
+            "title": "Expectedpreview"
+          },
+          "payload": {
+            "$ref": "#/$defs/DirectorStoryboardResize",
+            "description": "Resize the given block and shift all subsequent blocks, preserving their durations."
+          }
+        },
+        "required": [
+          "commandId",
+          "projectId",
+          "type",
+          "expectedVersions",
+          "expectedPreview",
+          "payload"
+        ],
+        "title": "DirectorStoryboardResizeCommand",
+        "type": "object"
+      },
+      "DirectorStoryboardResizeCommandOperation": {
+        "additionalProperties": false,
+        "description": "Resize the given block and shift all subsequent blocks, preserving their durations.",
+        "properties": {
+          "type": {
+            "const": "director.storyboard.resize",
+            "description": "Operation discriminator.",
+            "title": "Type",
+            "type": "string"
+          },
+          "payload": {
+            "$ref": "#/$defs/DirectorStoryboardResize",
+            "description": "Resize the given block and shift all subsequent blocks, preserving their durations."
+          }
+        },
+        "required": [
+          "type",
+          "payload"
+        ],
+        "title": "DirectorStoryboardResizeCommandOperation",
+        "type": "object"
+      },
       "DirectorStoryboardState": {
         "additionalProperties": false,
         "properties": {
@@ -21692,7 +22184,9 @@
                   "storyboard_camera_unknown",
                   "storyboard_block_invalid",
                   "storyboard_block_exists",
-                  "storyboard_exhausted"
+                  "storyboard_exhausted",
+                  "storyboard_order_invalid",
+                  "storyboard_block_unknown"
                 ],
                 "type": "string"
               },
@@ -33129,6 +33623,8 @@
             "creation.batch": "#/$defs/BatchCommand",
             "director.apply": "#/$defs/DirectorApplyCommand",
             "director.storyboard.append": "#/$defs/DirectorStoryboardAppendCommand",
+            "director.storyboard.reorder": "#/$defs/DirectorStoryboardReorderCommand",
+            "director.storyboard.resize": "#/$defs/DirectorStoryboardResizeCommand",
             "editor.create": "#/$defs/EditorCreateCommand",
             "editor.save": "#/$defs/EditorSaveCommand",
             "generation.submit": "#/$defs/GenerationSubmitCommand",
@@ -33271,6 +33767,12 @@
           },
           {
             "$ref": "#/$defs/DirectorStoryboardAppendCommand"
+          },
+          {
+            "$ref": "#/$defs/DirectorStoryboardReorderCommand"
+          },
+          {
+            "$ref": "#/$defs/DirectorStoryboardResizeCommand"
           },
           {
             "$ref": "#/$defs/HistoryUndoCommand"

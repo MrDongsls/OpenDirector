@@ -1,3 +1,4 @@
+import type { BatchPayloadInput } from "../contracts/generated.ts";
 import type { CanvasDocument, CanvasNodeData } from "../canvas/model.ts";
 import { applyCommand } from "../canvas/model.ts";
 import { updateStack } from "../canvas/operations.ts";
@@ -69,9 +70,12 @@ export class CreationEditorSession {
       /* Do not invalidate a business operation on preference failure. */
     }
   }
-  async apply(data: Partial<CanvasNodeData>) {
+  async apply(
+    data: Partial<CanvasNodeData>,
+    afterDraft?: BatchPayloadInput["operations"][number],
+  ) {
     if (this.active) throw new Error(tNow("errors.backend.editSaving"));
-    const key = JSON.stringify(data);
+    const key = JSON.stringify(afterDraft ? { data, afterDraft } : data);
     const resolvingPrevious = !!this.pending && this.pending.key !== key;
     this.active = true;
     try {
@@ -102,6 +106,7 @@ export class CreationEditorSession {
           )
             plan.versions.push(version);
         }
+        if (afterDraft) plan.operations.push(afterDraft);
         if (!plan.operations.length) {
           plan.operations.push({
             type: "canvas.update",

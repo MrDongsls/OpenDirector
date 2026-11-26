@@ -221,6 +221,8 @@ export const editors = {
     "分镜的结束时间不能超过主时间轴时长，请缩短分镜块或延长主时间轴。",
   "editors.stage.storyboard.reason.durationInvalid": "每个分镜块的时长都必须大于 0，请延长该分镜块。",
   "editors.stage.storyboard.reason.cameraUnknown": "分镜块引用的机位不存在，请选择已有机位。",
+  "editors.stage.storyboard.reason.orderInvalid": "请在目标顺序中为每个分镜块提供且仅提供一个标识。",
+  "editors.stage.storyboard.reason.blockUnknown": "要编辑的分镜块不存在。",
   "editors.stage.storyboard.reason.blockInvalid": "分镜块标识不能为空。",
   "editors.stage.storyboard.reason.blockExists": "该分镜块标识已被使用，请换一个标识。",
   "editors.stage.storyboard.reason.exhausted": "主时间轴已没有可用时长，无法再添加分镜块。",
@@ -565,6 +567,7 @@ export const editors = {
   "editors.stage.ui.storyboardCut": "分镜",
   // The Storyboard track: its `+`, the camera chooser above it, the blocks and the preview.
   "editors.stage.ui.storyboardAdd": "向分镜添加机位",
+  "editors.stage.ui.storyboardEditing": "正在编辑分镜…",
   "editors.stage.ui.storyboardAdding": "正在添加分镜块…",
   "editors.stage.ui.storyboardEmpty": "请先添加分镜块。",
   "editors.stage.ui.storyboardChooser": "选择要添加到分镜的机位",

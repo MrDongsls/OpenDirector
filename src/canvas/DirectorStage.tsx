@@ -16,7 +16,7 @@ import {
 } from "three/addons/controls/TransformControls.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { clone as cloneSkinnedObject } from "three/addons/utils/SkeletonUtils.js";
-import type { CanvasNode, StageStillItem } from "./model";
+import type { CanvasNode, CanvasNodeData, StageStillItem } from "./model";
 import type {
   Asset,
   AssetRef,
@@ -142,6 +142,8 @@ import {
   assertStageStoryboard,
   mergeStageStoryboardBlock,
   readStageStoryboard,
+  sameStageStoryboard,
+  type StageStoryboardEdit,
   stageStoryboardIssueMessageKey,
 } from "./stageStoryboard.ts";
 import { StageStoryboardChooser } from "./StageStoryboardChooser.tsx";
@@ -178,6 +180,10 @@ export interface DirectorStageProps {
     /** An unsaved draft was just committed through `onApply` before this call. */
     savedDraft?: boolean;
   }) => Promise<StageShot>;
+  onEditStoryboard?: (input: StageStoryboardEdit & {
+    before: readonly StageShot[];
+    draft?: Pick<CanvasNodeData, "localStage" | "stills">;
+  }) => Promise<readonly StageShot[]>;
   /** Whether a pinned asset is registered in the currently open project;
    * stage JSON imports reject objects pinning assets it reports as absent. */
   isRegisteredAsset?: (asset: AssetRef) => boolean;
@@ -1430,6 +1436,7 @@ export function DirectorStage({
   onRender,
   onPrepareRender,
   onAppendStoryboard,
+  onEditStoryboard,
   isRegisteredAsset,
   backgroundAssets,
   resolveAssetUrl,
@@ -1551,6 +1558,14 @@ export function DirectorStage({
   /** One add at a time: the `+` cannot start a second command while one is in flight. */
   const [storyboardAppending, setStoryboardAppending] = useState(false);
   const storyboardAppendingRef = useRef(false);
+  const [storyboardEditPending, setStoryboardEditPending] = useState(false);
+  const storyboardEditPendingRef = useRef(false);
+  const [storyboardPreview, setStoryboardPreview] = useState<StageShot[] | null>(null);
+  const storyboardPreviewRef = useRef(storyboardPreview);
+  const previewStoryboard = (shots: StageShot[] | null) => {
+    storyboardPreviewRef.current = shots;
+    setStoryboardPreview(shots);
+  };
   const storyboardAddRef = useRef<HTMLButtonElement | null>(null);
   const storyboardChooserId = useId();
   const storyboardReasonId = useId();
@@ -1798,6 +1813,12 @@ export function DirectorStage({
     setLayoutSize(target, current + direction * (event.shiftKey ? 32 : 8));
   };
   stageRef.current = stage;
+  const previewStage = useMemo(
+    () => storyboardPreview ? { ...stage, shots: storyboardPreview } : stage,
+    [stage, storyboardPreview],
+  );
+  const previewStageRef = useRef(previewStage);
+  previewStageRef.current = previewStage;
   timeRef.current = time;
   playingRef.current = playing;
   /**
@@ -1816,7 +1837,7 @@ export function DirectorStage({
   /** The preview as it is now, for the code that runs between renders: the viewport
    * loop, the transport and the flows that await. */
   const editingSampleNow = (): StageSample =>
-    sampleStageEditingViewport(stageRef.current, previewSourceRef.current, timeRef.current);
+    sampleStageEditingViewport(previewStageRef.current, previewSourceRef.current, timeRef.current);
   const previewCameraIdNow = () =>
     stagePreviewCameraId(
       stageRef.current,
@@ -1824,8 +1845,8 @@ export function DirectorStage({
       timeRef.current,
     );
   const sampled = useMemo(
-    () => sampleStageEditingViewport(stage, previewSource, time),
-    [stage, previewSource, time],
+    () => sampleStageEditingViewport(previewStage, previewSource, time),
+    [previewStage, previewSource, time],
   );
   const editingSampleRef = useRef(sampled);
   editingSampleRef.current = sampled;
@@ -1836,7 +1857,9 @@ export function DirectorStage({
   const storyboard = useMemo(() => readStageStoryboard(stage), [stage]);
   const storyboardAddReason = storyboard.cannotAppendReason
     ? t(stageStoryboardIssueMessageKey(storyboard.cannotAppendReason))
-    : storyboardAppending
+    : storyboardEditPending || storyboardPreview !== null
+      ? t("editors.stage.ui.storyboardEditing")
+      : storyboardAppending
       ? t("editors.stage.ui.storyboardAdding")
       : commit.saving
         ? t("canvas.workspace.error.editorSaving")
@@ -1881,13 +1904,14 @@ export function DirectorStage({
   /** The block the playhead is on, derived on every render. It is never stored: a
    * playhead change moves the outline and selects nothing. */
   const activeStoryboardBlockId =
-    stageStoryboardBlockAt(stage, time)?.id ?? null;
+    stageStoryboardBlockAt(previewStage, time)?.id ?? null;
   /** A block's thumbnail from the live viewport, or a request to come back later. */
   const photographStoryboardBlock = (
     cameraId: string,
     start: number,
   ): StageStoryboardThumbnailShot =>
-    storyboardThumbnail.current?.(cameraId, start) ?? { kind: "wait" };
+    storyboardPreviewRef.current ? { kind: "wait" } :
+      storyboardThumbnail.current?.(cameraId, start) ?? { kind: "wait" };
   const timelineDuration = Math.max(timeline.duration, Number.EPSILON);
   const timelineRuler = useMemo(
     () => stageTimelineRuler(timelineDuration),
@@ -2209,7 +2233,7 @@ export function DirectorStage({
     }));
   };
   const navigate = (direction: "undo" | "redo") => {
-    if (renderProgress !== null) return;
+    if (renderProgress !== null || storyboardEditPendingRef.current || storyboardPreviewRef.current) return;
     if (
       runtime.current?.translate.dragging ||
       runtime.current?.rotate.dragging
@@ -2821,7 +2845,7 @@ export function DirectorStage({
       const pick = () => raycaster.intersectObjects(root.children, true)[0]?.object;
       let found: THREE.Object3D | undefined;
       const source = previewSourceRef.current;
-      const at = stagePreviewFrameTime(stageRef.current, source, timeRef.current);
+      const at = stagePreviewFrameTime(previewStageRef.current, source, timeRef.current);
       if (viewfinderRef.current && !splitRef.current.open && at < timeRef.current && !gizmoOwnsObjects()) {
         found = withHeldObjects(source, at, () => {
           root.updateMatrixWorld(true);
@@ -2886,7 +2910,7 @@ export function DirectorStage({
      * camera a split tab names, or the one a Storyboard or a pinned camera shows. */
     const poseCameraFor = (source: StagePreviewSource, at: number, aspect?: number) => {
       const size = stageOutputSize(stageRef.current.aspectRatio);
-      const stage = stageRef.current;
+      const stage = previewStageRef.current;
       const liveCameraId = stagePreviewCameraId(
         stage,
         source,
@@ -2911,7 +2935,7 @@ export function DirectorStage({
     let held: { stage: LocalStageDocument; time: number; sample: StageSample } | undefined;
     const gizmoOwnsObjects = () => translate.dragging || rotate.dragging || scale.dragging;
     const withHeldObjects = <T,>(source: StagePreviewSource, at: number, run: () => T): T => {
-      const stage = stageRef.current;
+      const stage = previewStageRef.current;
       if (!held || held.stage !== stage || held.time !== at)
         held = { stage, time: at, sample: sampleStagePreview(stage, source, at, t) };
       displayObjects(current, held.sample);
@@ -2922,7 +2946,7 @@ export function DirectorStage({
       }
     };
     const renderPreview = (source: StagePreviewSource, aspect?: number) => {
-      const at = stagePreviewFrameTime(stageRef.current, source, timeRef.current);
+      const at = stagePreviewFrameTime(previewStageRef.current, source, timeRef.current);
       const previewCamera = poseCameraFor(source, at, aspect);
       updateStageInfiniteGrid(grid, previewCamera);
       const renderFrame = () => renderer.render(scene, previewCamera);
@@ -4444,7 +4468,7 @@ export function DirectorStage({
    */
   const appendStoryboardCamera = async (cameraId: string) => {
     setStoryboardChooserOpen(false);
-    if (!onAppendStoryboard || storyboardAppendingRef.current) return;
+    if (!onAppendStoryboard || storyboardAppendingRef.current || storyboardEditPendingRef.current || storyboardPreviewRef.current) return;
     storyboardAppendingRef.current = true;
     setStoryboardAppending(true);
     setError("");
@@ -4493,6 +4517,49 @@ export function DirectorStage({
     } finally {
       storyboardAppendingRef.current = false;
       if (active.current) setStoryboardAppending(false);
+    }
+  };
+  const commitStoryboardEdit = async (
+    operation: StageStoryboardEdit,
+    block: StageShot,
+    before: readonly StageShot[],
+  ) => {
+    if (!onEditStoryboard || storyboardEditPendingRef.current ||
+        storyboardAppendingRef.current || !sameStageStoryboard(stageRef.current.shots, before)) {
+      previewStoryboard(null);
+      return;
+    }
+    storyboardEditPendingRef.current = true;
+    setStoryboardEditPending(true);
+    setError("");
+    try {
+      const saved = committedStage.current ?? loadedStage.current;
+      const starting = stageRef.current;
+      const needsDraft = starting.duration !== saved.duration ||
+        !sameStageStoryboard(starting.shots, saved.shots);
+      const draftData = needsDraft
+        ? { localStage: parseLocalStageValue(starting, t), stills }
+        : undefined;
+      const shots = await onEditStoryboard({ ...operation, before, draft: draftData });
+      if (!active.current) return;
+      committedStage.current = { ...(needsDraft ? starting : saved), shots: [...shots] };
+      if (needsDraft) committedStills.current = stills;
+      // Other draft edits can continue while the command is in flight. Install
+      // the acknowledged shots only if that part of the draft is still current.
+      const draft = stageRef.current;
+      if (sameStageStoryboard(draft.shots, before)) {
+        installHistory(commitStageHistory(history.current, { ...draft, shots: [...shots] }));
+        if (operation.type === "reorder") selectStoryboardBlock(block.id, block.cameraId);
+      }
+    } catch (reason) {
+      if (active.current)
+        setError(reason instanceof Error ? reason.message : t("editors.stage.ui.editFailed"));
+    } finally {
+      storyboardEditPendingRef.current = false;
+      if (active.current) {
+        previewStoryboard(null);
+        setStoryboardEditPending(false);
+      }
     }
   };
   const requestClose = () => {
@@ -6253,6 +6320,8 @@ export function DirectorStage({
                               disabled={
                                 !storyboard.canAppend ||
                                 storyboardAppending ||
+                                storyboardEditPending ||
+                                storyboardPreview !== null ||
                                 commit.saving
                               }
                               aria-haspopup="dialog"
@@ -6338,6 +6407,12 @@ export function DirectorStage({
                             selectedBlockId={selectedStoryboardBlockId}
                             activeBlockId={activeStoryboardBlockId}
                             onSelect={selectStoryboardBlock}
+                            displayedShots={storyboardPreview}
+                            editable={Boolean(onEditStoryboard) && !storyboardAppending &&
+                              !storyboardEditPending && !commit.saving && (!storyboard.cannotAppendReason || storyboard.cannotAppendReason === "storyboard_exhausted") &&
+                              renderProgress === null}
+                            onPreview={previewStoryboard}
+                            onCommit={commitStoryboardEdit}
                             thumbnail={photographStoryboardBlock}
                             thumbnailReady={ready}
                           />
