@@ -671,6 +671,14 @@ try {
     [firstId, secondId, thirdId],
     "redo restores the same block",
   );
+  // The undone step removed the selected block, so its selection went with it. The
+  // block that redo brings back is not selected again without the user's action, and
+  // nothing else is selected in its place.
+  assert.deepEqual(
+    (await blockStates()).map((block) => block.selected),
+    ["false", "false", "false"],
+    "a block restored by redo is not selected again",
+  );
   assert.equal(
     director(await state(), itemId).document.revision,
     third.revision,

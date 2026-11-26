@@ -1763,6 +1763,9 @@ export function DirectorStage({
     if (!storyboardTrackShown) setStoryboardChooserOpen(false);
   }, [storyboardTrackShown]);
   const selectedStoryboardBlockId = viewState.selectedStoryboardBlockId;
+  /** Read by the history paths that install a document outside a render. */
+  const selectedStoryboardBlockRef = useRef(selectedStoryboardBlockId);
+  selectedStoryboardBlockRef.current = selectedStoryboardBlockId;
   /** Selecting a block also selects its camera, ephemerally. It moves no playhead and
    * writes neither the persisted active camera nor the preview source. */
   const selectStoryboardBlock = (blockId: string, cameraId: string) => {
@@ -1972,6 +1975,15 @@ export function DirectorStage({
     setInserted(false);
     setError("");
     setAssetNotice("");
+    // An undo, a redo or a merge can remove the selected block. A block that is no
+    // longer in the document cannot stay selected, and nothing takes its place: a
+    // block that redo brings back is not selected again without the user's action.
+    const selectedBlock = selectedStoryboardBlockRef.current;
+    if (
+      selectedBlock !== null &&
+      !next.present.shots.some((shot) => shot.id === selectedBlock)
+    )
+      setView({ type: "selectStoryboardBlock", blockId: null });
   };
   const edit = (
     operation: (value: LocalStageDocument) => LocalStageDocument,
