@@ -1,0 +1,94 @@
+import {
+  normalizeStoryboardTime,
+  type LocalStageDocument,
+  type StageObject,
+  type StageShot,
+} from "./stageDocument.ts";
+
+/**
+ * A subject as the cameras see it. Its name, its lock, the card thumbnail the
+ * editor shows for it and the browser URL its model is served from are editor
+ * business: the model is pinned by its asset, and the picture follows that.
+ */
+const picturedSubject = ({
+  name: _name,
+  locked: _locked,
+  thumbnailCapture: _capture,
+  thumbnailSource: _thumbnailSource,
+  thumbnailAsset: _thumbnailAsset,
+  source: _source,
+  ...pictured
+}: StageObject) => pictured;
+
+/** What one Storyboard block's thumbnail pictures, as a comparable value. */
+export function stageStoryboardThumbnailKey(
+  stage: LocalStageDocument,
+  block: StageShot,
+): string {
+  const camera = stage.cameras.find((candidate) => candidate.id === block.cameraId);
+  // A camera's name is not part of its picture: the block reads it on every render.
+  const { name: _name, ...pictured } = camera ?? { name: "", id: block.cameraId };
+  return JSON.stringify([
+    block.id,
+    block.cameraId,
+    normalizeStoryboardTime(block.start),
+    pictured,
+    // The scene as the camera finds it at the block's start, in the frame it is output in.
+    {
+      aspectRatio: stage.aspectRatio,
+      background: stage.background,
+      environment: stage.environment,
+      lights: stage.lights,
+      objects: stage.objects.map(picturedSubject),
+    },
+  ]);
+}
+
+/** Whether a block's thumbnail is a picture, nothing yet, or nothing possible. */
+export type StageStoryboardThumbnailState = "pending" | "ready" | "failed";
+
+/** The thumbnails of one open editor. It lives beside the document, never in it. */
+export class StageStoryboardThumbnailCache {
+  private wanted = new Map<string, string>();
+  private entries = new Map<string, { key: string; image: string | null }>();
+
+  /** The key a block's thumbnail must show now. */
+  want(blockId: string, key: string): void {
+    this.wanted.set(blockId, key);
+  }
+
+  /** Forget every block that is not named, and with it what was made for it. */
+  retain(blockIds: readonly string[]): void {
+    for (const blockId of [...this.wanted.keys()])
+      if (!blockIds.includes(blockId)) {
+        this.wanted.delete(blockId);
+        this.entries.delete(blockId);
+      }
+  }
+
+  /** Keep what was made for one key. A result whose key the block has already
+   * left is dropped, so a late picture never stands in for a newer one. */
+  store(blockId: string, key: string, image: string | null): boolean {
+    if (this.wanted.get(blockId) !== key) return false;
+    this.entries.set(blockId, { key, image });
+    return true;
+  }
+
+  state(blockId: string): StageStoryboardThumbnailState {
+    const entry = this.entries.get(blockId);
+    if (!entry || entry.key !== this.wanted.get(blockId)) return "pending";
+    return entry.image === null ? "failed" : "ready";
+  }
+
+  image(blockId: string): string | null {
+    const entry = this.entries.get(blockId);
+    return entry && entry.key === this.wanted.get(blockId) ? entry.image : null;
+  }
+
+  /** The blocks still waiting for the key they show. */
+  pending(): { blockId: string; key: string }[] {
+    return [...this.wanted]
+      .filter(([blockId, key]) => this.entries.get(blockId)?.key !== key)
+      .map(([blockId, key]) => ({ blockId, key }));
+  }
+}
