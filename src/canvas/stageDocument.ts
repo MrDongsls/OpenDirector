@@ -1149,6 +1149,40 @@ export function sampleStageCameraUp(
     mixVector,
   );
 }
+/**
+ * Seconds rounded to milliseconds: half toward positive infinity, which is what
+ * `Math.round` does. The Python service reproduces this exact rule on the same double
+ * `value * 1000`, because its own `round` would send 1000.5 down where this sends it up.
+ */
+export function normalizeStoryboardTime(value: number): number {
+  return Math.round(value * 1000) / 1000;
+}
+/**
+ * The Storyboard block that owns `time`, or null when none does.
+ *
+ * A block owns the half-open interval from its start to its end, so a time that is
+ * exactly a shared boundary belongs to the block on its right. The exact final endpoint
+ * belongs to the last block. Times are compared after millisecond normalization, as the
+ * continuity rule judges them.
+ */
+export function stageStoryboardBlockAt(
+  stage: LocalStageDocument,
+  time: number,
+): StageShot | null {
+  const at = normalizeStoryboardTime(time);
+  const owning = stage.shots.find((shot) => {
+    const [start, end] = blockRange(shot);
+    return at >= start && at < end;
+  });
+  if (owning) return owning;
+  const last = stage.shots.at(-1);
+  return last && at === blockRange(last)[1] ? last : null;
+}
+/** A stored block's start and end in millisecond-normalized seconds. */
+const blockRange = (shot: StageShot): readonly [number, number] => {
+  const start = normalizeStoryboardTime(shot.start);
+  return [start, normalizeStoryboardTime(start + normalizeStoryboardTime(shot.duration))];
+};
 /** Same global timeline and half-open cut boundaries for editor, screenshots and MP4. */
 export function sampleStage(
   stage: LocalStageDocument,

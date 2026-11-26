@@ -14,6 +14,7 @@ import {
   removeStageFrame,
   stageOutputSize,
   stageExportPlan,
+  stageStoryboardBlockAt,
   STAGE_FPS,
   STAGE_RATIOS,
   type LocalStageDocument,
@@ -1117,4 +1118,61 @@ test("storyboard times and verdicts match the Python service case for case", () 
       cannotAppendReason: track.cannotAppendReason,
     }, track.name);
   }
+});
+
+// --- Preview source: which block owns a time, independent of what the stage stores ---
+
+test("the block under a time: a shared boundary belongs to the block on its right", () => {
+  const stage = stageOf([block("a", 0, 2), block("b", 2, 2)]);
+  assert.equal(stageStoryboardBlockAt(stage, 0)?.id, "a");
+  assert.equal(stageStoryboardBlockAt(stage, 1.5)?.id, "a");
+  assert.equal(stageStoryboardBlockAt(stage, 2 - 1 / 30)?.id, "a");
+  assert.equal(stageStoryboardBlockAt(stage, 2)?.id, "b");
+  assert.equal(stageStoryboardBlockAt(stage, 3.5)?.id, "b");
+});
+
+test("the exact final Storyboard endpoint belongs to the last block", () => {
+  const stage = stageOf([block("a", 0, 2), block("b", 2, 2)], 6);
+  assert.equal(stageStoryboardBlockAt(stage, 4 - 1 / 30)?.id, "b");
+  assert.equal(stageStoryboardBlockAt(stage, 4)?.id, "b");
+});
+
+test("no block owns a time before zero, after the Storyboard endpoint, or on an empty track", () => {
+  const stage = stageOf([block("a", 0, 2), block("b", 2, 2)], 6);
+  assert.equal(stageStoryboardBlockAt(stage, 4.001), null);
+  assert.equal(
+    stageStoryboardBlockAt(stage, 6),
+    null,
+    "the main duration is not the Storyboard endpoint",
+  );
+  assert.equal(stageStoryboardBlockAt(stage, -1), null);
+  for (const at of [0, 2, 4, 6])
+    assert.equal(stageStoryboardBlockAt(stageOf([]), at), null, `empty track at ${at}`);
+});
+
+test("a stored track that is not continuous answers with the block that contains the time", () => {
+  // Written before the continuity rule. Reading it neither throws nor repairs the gaps.
+  const shots = [block("a", 1, 1), block("b", 4, 0.5)];
+  const sparse = parseLocalStageValue({ ...createLocalStage(), duration: 6, shots });
+  assert.equal(stageStoryboardBlockAt(sparse, 0.5), null, "before the first block");
+  assert.equal(stageStoryboardBlockAt(sparse, 1)?.id, "a");
+  assert.equal(stageStoryboardBlockAt(sparse, 1.5)?.id, "a");
+  assert.equal(stageStoryboardBlockAt(sparse, 2), null, "the gap between the blocks");
+  assert.equal(stageStoryboardBlockAt(sparse, 3.9), null);
+  assert.equal(stageStoryboardBlockAt(sparse, 4)?.id, "b");
+  assert.equal(stageStoryboardBlockAt(sparse, 4.5)?.id, "b", "the final endpoint");
+  assert.equal(stageStoryboardBlockAt(sparse, 5), null);
+  assert.deepEqual(sparse.shots, shots, "nothing was repaired");
+});
+
+test("block ownership is judged after millisecond normalization", () => {
+  // Raw, the first block ends at 1.2346 and the next starts at 1.235; a millisecond track
+  // has them meet at 1.235, so nothing falls between them.
+  const stage = stageOf([block("a", 0, 1.2346), block("b", 1.235, 1)]);
+  assert.equal(stageStoryboardBlockAt(stage, 1.2344)?.id, "a");
+  assert.equal(
+    stageStoryboardBlockAt(stage, 1.2349)?.id,
+    "b",
+    "1.2349 s is the millisecond where the second block starts",
+  );
 });
