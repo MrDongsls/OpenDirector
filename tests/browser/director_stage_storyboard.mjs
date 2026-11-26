@@ -54,6 +54,8 @@ const L = {
     renamedAway: "Reverse",
     onMarker: "On marker",
     away: "Away",
+    position: "Position",
+    recordKeyframe: "Record a keyframe here",
     renderMp4: "Render preview MP4",
     exportSourceLabel: "Camera source",
     exportSourceStoryboard: "Storyboard",
@@ -116,6 +118,8 @@ const L = {
     renamedAway: "反打",
     onMarker: "看向标记",
     away: "看向别处",
+    position: "位置",
+    recordKeyframe: "在此记录关键帧",
     renderMp4: "合成预演 MP4",
     exportSourceLabel: "机位来源",
     exportSourceStoryboard: "分镜编排",
@@ -2247,6 +2251,214 @@ try {
     "the picture replaces nothing: the block still shows its camera's name",
   );
 
+  // ─── What a picture follows and what it keeps ───
+  const pictureSources = () =>
+    blocks.evaluateAll((elements) =>
+      elements.map(
+        (element) => element.querySelector("img")?.getAttribute("src") ?? null,
+      ),
+    );
+  /** Waits until every block holds a picture made for what it shows now. */
+  const picturesSettled = () =>
+    page.waitForFunction(
+      () => {
+        const elements = [
+          ...document.querySelectorAll(
+            '[data-testid="director-stage-storyboard-block"]',
+          ),
+        ];
+        return (
+          elements.length > 0 &&
+          elements.every((element) => element.dataset.thumbnailState === "ready")
+        );
+      },
+      null,
+      { polling: 50 },
+    );
+  /** The share of a picture that is each marker's colour. */
+  const markerShares = async (locator) => {
+    const { pixels, green, magenta } = await markerPixels(locator);
+    return { green: green / pixels, magenta: magenta / pixels };
+  };
+  const originals = await pictureSources();
+
+  // A picture is of the camera and the scene at the block's start, and of nothing
+  // else. The playhead, the selection and the preview source are not part of it.
+  for (const at of ["0", "2.5", "4", "5.5"]) await scrub(at);
+  await blocks.nth(0).click();
+  for (const source of ["storyboard", AWAY, ON_MARKER])
+    await previewSource.first().selectOption(source);
+  assert.deepEqual(
+    await pictureSources(),
+    originals,
+    "the playhead, the selection and the preview source leave every picture as it was",
+  );
+
+  // Nor is a camera's name. Renaming a camera renames its block and no picture.
+  await blocks.nth(1).click();
+  await cameraNameInput.fill(L.renamedAway);
+  assert.deepEqual(
+    (await blockStates()).map((block) => block.name),
+    [L.onMarker, L.renamedAway],
+    "the block shows the camera's new name",
+  );
+  assert.deepEqual(
+    await pictureSources(),
+    originals,
+    "a rename changes no picture",
+  );
+  await stageUndo.click();
+  assert.equal((await blockStates())[1].name, L.away);
+
+  // The camera is. Turn the second camera away from the marker it looks at: its
+  // block waits for a new picture and then shows one without that marker, while the
+  // first camera's block keeps the very image it had.
+  const awayTarget = page.getByLabel(`${L.target} X`, { exact: true });
+  await page.evaluate(() => {
+    window.__storyboardHoldIdle = true;
+  });
+  await awayTarget.fill("-4");
+  await awayTarget.press("Enter");
+  await settle();
+  assert.deepEqual(
+    await thumbnailStates(),
+    [
+      { state: "ready", image: originals[0] },
+      { state: "pending", image: null },
+    ],
+    "the block of the camera that changed waits; the other keeps its image",
+  );
+  await page.evaluate(() => window.__storyboardReleaseIdle());
+  await picturesSettled();
+  const turned = await pictureSources();
+  assert.notEqual(
+    turned[1],
+    originals[1],
+    "the camera that turned gives its block a new picture",
+  );
+  assert.equal(turned[0], originals[0], "the other block keeps its image");
+  assert.ok(
+    (await markerShares(blocks.nth(1).locator("img"))).magenta < 0.05,
+    "the marker it looked at has left the second camera's picture",
+  );
+  await stageUndo.click();
+  await picturesSettled();
+  assert.deepEqual(
+    await pictureSources(),
+    originals,
+    "one undo puts the picture back, as the same image",
+  );
+
+  // An animation change reaches it the same way. A keyframe is recorded on the
+  // second camera at its block's start, and the same field now edits that keyframe.
+  await previewSource.first().selectOption(AWAY);
+  await scrub("2");
+  await page
+    .getByRole("button", { name: L.recordKeyframe, exact: true })
+    .click();
+  await picturesSettled();
+  assert.deepEqual(
+    await pictureSources(),
+    originals,
+    "a keyframe that moves nothing changes no picture",
+  );
+  await awayTarget.fill("-4");
+  await awayTarget.press("Enter");
+  await picturesSettled();
+  assert.notEqual(
+    (await pictureSources())[1],
+    originals[1],
+    "an edited keyframe gives the block a new picture",
+  );
+  assert.equal(
+    (await pictureSources())[0],
+    originals[0],
+    "a keyframe of another camera changes no picture of it",
+  );
+  await stageUndo.click();
+  await stageUndo.click();
+  await picturesSettled();
+  assert.deepEqual(
+    await pictureSources(),
+    originals,
+    "undoing the keyframe and the record puts every picture back",
+  );
+
+  // Scene content at the block's start is part of its picture. The first camera's
+  // marker is moved out of its view. Made at two seconds, the edit writes a keyframe
+  // there and keeps the opening pose, so the block that starts at zero keeps its
+  // picture; made at zero, the same edit changes that block's picture and no other.
+  const greenRow = page
+    .locator(".cw-stage-right-tree")
+    .getByRole("button", { name: "Green marker", exact: true });
+  await greenRow.click();
+  const positionX = page.getByLabel(`${L.position} X`, { exact: true });
+  // The playhead is still at two seconds, from the keyframe above.
+  await positionX.fill("6");
+  await positionX.press("Enter");
+  await picturesSettled();
+  assert.deepEqual(
+    await pictureSources(),
+    originals,
+    "a change made after a block's start leaves its picture as it was",
+  );
+  await stageUndo.click();
+  await picturesSettled();
+  await scrub("0");
+  await positionX.fill("6");
+  await positionX.press("Enter");
+  await picturesSettled();
+  assert.notEqual(
+    (await pictureSources())[0],
+    originals[0],
+    "the block whose camera saw the marker gets a new picture",
+  );
+  assert.equal(
+    (await pictureSources())[1],
+    originals[1],
+    "the block of a camera that does not see it keeps its image",
+  );
+  assert.ok(
+    (await markerShares(blocks.nth(0).locator("img"))).green < 0.05,
+    "the marker has left the first camera's picture",
+  );
+  await stageUndo.click();
+  await picturesSettled();
+  assert.deepEqual(
+    await pictureSources(),
+    originals,
+    "one undo puts the picture back, as the same image",
+  );
+
+  // A picture is of the scene, not of what the viewport marks in it. The marker is
+  // still selected: it glows and the gizmo stands on it. The track is closed and
+  // opened again, so every picture is made anew, and comes out the identical image.
+  const shotsToggle = timeline
+    .locator(".cw-stage-track-group-toggle")
+    .first();
+  await page.evaluate(() => {
+    window.__storyboardHoldIdle = true;
+  });
+  await shotsToggle.click();
+  await blocks.first().waitFor({ state: "detached" });
+  await shotsToggle.click();
+  await blocks.first().waitFor();
+  assert.deepEqual(
+    await thumbnailStates(),
+    [
+      { state: "pending", image: null },
+      { state: "pending", image: null },
+    ],
+    "a track shown again makes its pictures again",
+  );
+  await page.evaluate(() => window.__storyboardReleaseIdle());
+  await picturesSettled();
+  assert.deepEqual(
+    await pictureSources(),
+    originals,
+    "a selected object leaves no mark on the pictures",
+  );
+
   assert.deepEqual(errors, []);
   console.log(
     JSON.stringify({
@@ -2287,6 +2499,9 @@ try {
         "the block under the playhead carries a white outline, alone and on a selected block, painted over the block beside it, and keyboard focus keeps its own ring",
         "a block is one target across its box: a click inside either edge selects it and moves no playhead",
         "a block waits for idle time before its thumbnail is made, then shows a real picture of its own camera at the block's start, inside its box, without moving it",
+        "a picture stays the identical image through the playhead, the selection, the preview source and a camera rename",
+        "a picture is made again after its camera's pose, an edited keyframe of it, or scene content at the block's start changes; other cameras' blocks keep their image; undo restores the same image",
+        "a picture made while an object is selected is the identical image: the viewport's marks are not in it",
         "at a shared boundary the block on the right has the outline, at the endpoint the last block, beyond it none, and the playhead picks no block",
         "no page errors",
       ],
