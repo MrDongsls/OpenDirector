@@ -6223,47 +6223,53 @@ export function DirectorStage({
                               )}
                             </button>
                           ))}
-                        {track.points.map((point) => (
-                          <Fragment key={point.id}>
-                          <button
-                            className={`cw-stage-track-point is-${point.kind}`}
-                            type="button"
-                            style={{ left: `${(point.time / timelineDuration) * 100}%` }}
-                            title={t("editors.stage.ui.timelinePointAria", {
-                              label: timelineTrackLabel(track),
-                              time: point.time.toFixed(2),
-                            })}
-                            aria-label={t("editors.stage.ui.timelinePointAria", {
-                              label: timelineTrackLabel(track),
-                              time: point.time.toFixed(2),
-                            })}
-                            aria-pressed={selectedTimelinePoint?.trackId === track.id && selectedTimelinePoint?.pointId === point.id}
-                            onClick={(event) => {
-                              event.stopPropagation();
-                              setSelectedTimelineInterval(null);
-                              setSelectedTimelinePoint({ trackId: track.id, pointId: point.id });
-                              setPlayhead(point.time);
-                            }}
-                          />
-                          {selectedTimelinePoint?.trackId === track.id && selectedTimelinePoint?.pointId === point.id && (
+                        {/* A Storyboard block is one target across its whole box and
+                         * the block on its own says where it ends. The track's boundary
+                         * points are drawn on every other lane; here each would sit on
+                         * a block's edge, over the playhead's ring, and take the clicks
+                         * of the block it belongs to. */}
+                        {track.kind !== "shots" &&
+                          track.points.map((point) => (
+                            <Fragment key={point.id}>
                             <button
-                              className="cw-stage-track-point-delete"
+                              className={`cw-stage-track-point is-${point.kind}`}
                               type="button"
-                              style={{ left: `calc(${(point.time / timelineDuration) * 100}% + 9px)` }}
-                              aria-label={t("editors.stage.ui.deleteTrackKeyframe", {
+                              style={{ left: `${(point.time / timelineDuration) * 100}%` }}
+                              title={t("editors.stage.ui.timelinePointAria", {
                                 label: timelineTrackLabel(track),
                                 time: point.time.toFixed(2),
                               })}
+                              aria-label={t("editors.stage.ui.timelinePointAria", {
+                                label: timelineTrackLabel(track),
+                                time: point.time.toFixed(2),
+                              })}
+                              aria-pressed={selectedTimelinePoint?.trackId === track.id && selectedTimelinePoint?.pointId === point.id}
                               onClick={(event) => {
                                 event.stopPropagation();
-                                removeTimelineKeyframe(track, point.id);
+                                setSelectedTimelineInterval(null);
+                                setSelectedTimelinePoint({ trackId: track.id, pointId: point.id });
+                                setPlayhead(point.time);
                               }}
-                            >
-                              ×
-                            </button>
-                          )}
-                          </Fragment>
-                        ))}
+                            />
+                            {selectedTimelinePoint?.trackId === track.id && selectedTimelinePoint?.pointId === point.id && (
+                              <button
+                                className="cw-stage-track-point-delete"
+                                type="button"
+                                style={{ left: `calc(${(point.time / timelineDuration) * 100}% + 9px)` }}
+                                aria-label={t("editors.stage.ui.deleteTrackKeyframe", {
+                                  label: timelineTrackLabel(track),
+                                  time: point.time.toFixed(2),
+                                })}
+                                onClick={(event) => {
+                                  event.stopPropagation();
+                                  removeTimelineKeyframe(track, point.id);
+                                }}
+                              >
+                                ×
+                              </button>
+                            )}
+                            </Fragment>
+                          ))}
                       </div>
                     </div>
                   );

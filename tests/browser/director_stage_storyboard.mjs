@@ -1995,6 +1995,80 @@ try {
     "the block that lost the selection is ordinary again",
   );
 
+  /** The pixels of a screenshot of a box: rows of [red, green, blue]. */
+  const pixels = async (clip) => {
+    const png = await page.screenshot({ clip });
+    return page.evaluate(async (base64) => {
+      const image = new Image();
+      image.src = `data:image/png;base64,${base64}`;
+      await image.decode();
+      const canvas = document.createElement("canvas");
+      canvas.width = image.naturalWidth;
+      canvas.height = image.naturalHeight;
+      const context = canvas.getContext("2d");
+      context.drawImage(image, 0, 0);
+      const { data } = context.getImageData(0, 0, canvas.width, canvas.height);
+      return Array.from({ length: canvas.height }, (_, y) =>
+        Array.from({ length: canvas.width }, (_, x) => {
+          const offset = (y * canvas.width + x) * 4;
+          return [data[offset], data[offset + 1], data[offset + 2]];
+        }),
+      );
+    }, png.toString("base64"));
+  };
+
+  // The ring is painted over the block beside it, so a neighbour cannot cover it.
+  // At the height of the lane, the column just right of the first block's edge
+  // belongs to the second block: it is white while the first block is under the
+  // playhead, and the second block's fill otherwise.
+  const edge = boxes[0].x + boxes[0].width;
+  const laneHeight = Math.floor(boxes[0].y + boxes[0].height / 2);
+  const overTheNeighbour = async () => {
+    const [strip] = await pixels({
+      x: Math.floor(edge) - 4,
+      y: laneHeight,
+      width: 8,
+      height: 1,
+    });
+    return strip[5];
+  };
+  await scrub("1");
+  const ringColumn = await overTheNeighbour();
+  assert.ok(
+    ringColumn.every((channel) => channel >= 240),
+    `the ring is painted over the next block: ${ringColumn}`,
+  );
+  await scrub("3");
+  const fillColumn = await overTheNeighbour();
+  assert.ok(
+    apart(fillColumn, ringColumn) >= 100,
+    `without the playhead the same column is the next block's fill: ${fillColumn}`,
+  );
+
+  // A block is one target across its whole box. Two pixels inside either edge, at
+  // the height of the lane, a click selects that block and moves no playhead.
+  await scrub("1");
+  const edges = await Promise.all(
+    [0, 1].map(async (index) => {
+      const { x, width } = await rect(blocks.nth(index));
+      return index === 0 ? x + width - 2 : x + 2;
+    }),
+  );
+  for (const [index, at] of [[0, edges[0]], [1, edges[1]]]) {
+    await page.mouse.click(at, laneHeight);
+    assert.deepEqual(
+      (await blockStates()).map((block) => block.selected),
+      index === 0 ? ["true", "false"] : ["false", "true"],
+      `a click inside the edge selects block ${index + 1}`,
+    );
+    assert.equal(
+      await playhead(),
+      "1",
+      `the click inside block ${index + 1} moves no playhead`,
+    );
+  }
+  await pointerAway();
+
   // 8. Exactly at a shared boundary the block on its right has the outline. Exactly
   //    at the Storyboard's endpoint the last block still has it; beyond it no block
   //    does. The playhead picks no block on the way.
@@ -2081,7 +2155,8 @@ try {
         "a project-history undo while the editor is open does not reach the open draft",
         "the Storyboard row is taller than an ordinary row, and one constant keeps the surface, the playhead lane, the grid and `+` aligned with it",
         "a selected block carries a fill of its own without a hover and without moving an edge, while other blocks keep the ordinary fill",
-        "the block under the playhead carries a white outline, alone and on a selected block, and keyboard focus keeps its own ring",
+        "the block under the playhead carries a white outline, alone and on a selected block, painted over the block beside it, and keyboard focus keeps its own ring",
+        "a block is one target across its box: a click inside either edge selects it and moves no playhead",
         "at a shared boundary the block on the right has the outline, at the endpoint the last block, beyond it none, and the playhead picks no block",
         "no page errors",
       ],
