@@ -1,4 +1,8 @@
-import type { StageAssetRole, StageObject } from "./stageDocument.ts";
+import type {
+  StageAssetRole,
+  StageObject,
+  StagePreviewSource,
+} from "./stageDocument.ts";
 
 export type DirectorStageLeftTab =
   | "characters"
@@ -88,6 +92,9 @@ export interface DirectorStageViewState {
   /** The explicitly selected Storyboard block. View state only: it is never saved with the
    * stage, and it is neither the block under the playhead nor the camera preview source. */
   selectedStoryboardBlockId: string | null;
+  /** What the camera surfaces show. View state only: switching it is not an edit, and it
+   * names a camera by identity without holding anything of the camera or the stage. */
+  previewSource: StagePreviewSource;
   focusedSurface: DirectorStageFocusedSurface;
   interactionMode: DirectorStageInteractionMode;
   cameraPreview: boolean;
@@ -112,6 +119,7 @@ export type DirectorStageViewAction =
   | { type: "selectObject"; objectId: string | null }
   | { type: "selectCamera"; cameraId: string | null }
   | { type: "selectStoryboardBlock"; blockId: string | null }
+  | { type: "setPreviewSource"; source: StagePreviewSource }
   | { type: "focusSurface"; surface: DirectorStageFocusedSurface }
   | { type: "toggleCameraPreview" }
   | { type: "setCameraPreview"; enabled: boolean }
@@ -212,14 +220,19 @@ function clampLayoutSize(
   return Math.min(limits.max, Math.max(limits.min, value));
 }
 
+/** The second parameter is the preview source the stage opens with, which the caller
+ * reads from the stored document once. It is required on purpose: view state has no
+ * sensible default for what a preview shows. */
 export function createDirectorStageViewState(
   selectedObjectId: string | null,
+  previewSource: StagePreviewSource,
 ): DirectorStageViewState {
   return {
     selection: selectedObjectId
       ? { kind: "object", objectId: selectedObjectId }
       : null,
     selectedStoryboardBlockId: null,
+    previewSource,
     focusedSurface: "console",
     interactionMode: { kind: "edit" },
     cameraPreview: false,
@@ -270,6 +283,8 @@ export function directorStageViewReducer(
       };
     case "selectStoryboardBlock":
       return { ...state, selectedStoryboardBlockId: action.blockId };
+    case "setPreviewSource":
+      return { ...state, previewSource: action.source };
     case "focusSurface":
       return { ...state, focusedSurface: action.surface };
     case "toggleCameraPreview":

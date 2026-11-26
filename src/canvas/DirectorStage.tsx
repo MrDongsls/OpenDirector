@@ -49,6 +49,7 @@ import {
   unregisteredStageAssets,
   sameLocalStage,
   defaultStageCamera,
+  storedStagePreviewSource,
   STAGE_RATIOS,
   STAGE_ASSET_MAX_BYTES,
 } from "./stageDocument";
@@ -1407,7 +1408,11 @@ export function DirectorStage({
   const history = useRef(historyState);
   const [viewState, dispatchView] = useReducer(
     directorStageViewReducer,
-    createDirectorStageViewState(stage.objects[0]?.id ?? null),
+    // What the preview opens on is read from the stored document this one time.
+    createDirectorStageViewState(
+      stage.objects[0]?.id ?? null,
+      storedStagePreviewSource(stage),
+    ),
   );
   const selection = viewState.selection;
   const selected = selection?.kind === "object" ? selection.objectId : null;
