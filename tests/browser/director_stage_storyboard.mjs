@@ -25,6 +25,7 @@ const L = {
     addStage: "Add Director Stage",
     apply: "Apply edits",
     closeEditor: "Close editor",
+    discardClose: "Discard and close",
     timeline: "Director Stage timeline tracks",
     previewMode: "Preview mode",
     dynamicPreview: "Dynamic",
@@ -103,6 +104,7 @@ const L = {
     addStage: "添加导演台",
     apply: "应用编辑",
     closeEditor: "关闭编辑器",
+    discardClose: "直接关闭",
     timeline: "导演舞台时间线轨道",
     previewMode: "预演模式",
     dynamicPreview: "动态",
@@ -1137,12 +1139,247 @@ try {
     "the refusal writes nothing",
   );
   assert.equal(await addStage.count(), 1, "the canvas keeps its creation entry");
-  // The continuous stage beside it still opens.
-  await page.locator(`.react-flow__node[data-id="${itemId}"]`).click();
-  await page.getByRole("button", { name: L.openStage, exact: true }).click();
-  await apply.waitFor();
+  // Edit the continuous stage beside it, then read the result back from the API.
+  await reopenEditor();
+  const readEditedStage = (snapshot) => director(snapshot, itemId).document;
+  await playheadSlider.fill("1.5");
+  await page.getByRole("button", { name: L.recordKeyframe, exact: true }).click();
+  await apply.click();
+  await apply.waitFor({ state: "detached" });
+  const startingStage = readEditedStage(await until(
+    (snapshot) => readEditedStage(snapshot).data.cameras.some(
+      ({ keyframes }) => keyframes.some(({ time }) => time === 1.5),
+    ),
+    "camera keyframe persisted before Storyboard editing",
+  ));
+  await reopenEditor();
+  const startingIds = storedIds(startingStage);
+  assert.deepEqual(startingIds, [firstId, secondId, thirdId]);
+  const [firstShot, secondShot, lastShot] = startingStage.data.shots;
+  const shape = (document) =>
+    document.data.shots.map(({ id, cameraId, start, duration }) => [
+      id, cameraId, start, duration,
+    ]);
+  const storedWithoutShots = ({ data: { shots, ...data } }) => data;
+  const assertOnlyShotsChanged = (document) =>
+    assert.deepEqual(storedWithoutShots(document), storedWithoutShots(startingStage));
+  const resizeHandle = (index, edge) =>
+    blocks.nth(index)
+      .getByTestId("director-stage-storyboard-resize-handle")
+      .and(page.locator(`[data-edge="${edge}"]`));
+  const center = async (locator) => {
+    const box = await locator.boundingBox();
+    assert.ok(box, "the gesture target is visible");
+    return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  };
+  const gestureCommands = [];
+  const observeMoves = (request) => {
+    if (!request.url().endsWith("/commands") || request.method() !== "POST") return;
+    const command = request.postDataJSON();
+    const operations = command.type === "creation.batch" ? command.payload.operations : [command];
+    if (operations.some(({ payload }) =>
+      payload.documentId === documentId || payload.document?.id === documentId
+    )) gestureCommands.push(command.type);
+  };
+  page.on("request", observeMoves);
+  const expectSavedShape = async (expected, label) => {
+    const snapshot = await until(
+      (snapshot) => JSON.stringify(shape(readEditedStage(snapshot))) === JSON.stringify(expected),
+      label,
+    );
+    const document = readEditedStage(snapshot);
+    assertOnlyShotsChanged(document);
+    return document;
+  };
+  const moveInFrames = async (x, y) => {
+    await page.mouse.move(x, y, { steps: 4 });
+    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(resolve)));
+  };
+
+  await playheadSlider.fill("1");
+  const activeBlock = () => shotsRow.locator('[data-block-id][aria-current="time"]');
+  assert.equal(await activeBlock().getAttribute("data-block-id"), firstId);
+  const from = await center(blocks.first());
+  const to = await center(blocks.last());
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await moveInFrames(from.x + 2, from.y);
+  await page.mouse.up();
+  assert.deepEqual(gestureCommands, [], "a move below the threshold only selects");
+  assert.equal(await blocks.first().getAttribute("aria-pressed"), "true");
+
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await moveInFrames(to.x + 8, to.y);
+  assert.equal(await activeBlock().getAttribute("data-block-id"), secondId);
+  assert.deepEqual(readEditedStage(await state()), startingStage);
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+  assert.deepEqual((await blockStates()).map(({ id }) => id), startingIds);
+  assert.equal(await activeBlock().getAttribute("data-block-id"), firstId);
+  assert.deepEqual(gestureCommands, [], "Escape writes nothing");
+
+  assert.equal(await resizeHandle(0, "left").count(), 0, "time zero has no resize handle");
+  const beforeCancel = await resizeHandle(0, "right").boundingBox();
+  const internal = await center(resizeHandle(0, "right"));
+  await page.mouse.move(internal.x, internal.y);
+  await page.mouse.down();
+  await moveInFrames(internal.x - 20, internal.y);
+  assert.ok((await resizeHandle(0, "right").boundingBox()).x < beforeCancel.x);
+  await page.evaluate(() => {
+    document.querySelector('[data-testid="director-stage-storyboard-resize-handle"][data-edge="right"]')
+      .dispatchEvent(new PointerEvent("pointercancel", {
+        bubbles: true, pointerId: 1, pointerType: "mouse", isPrimary: true,
+      }));
+  });
+  await page.mouse.up();
+  assert.deepEqual(await resizeHandle(0, "right").boundingBox(), beforeCancel);
+  assert.deepEqual(gestureCommands, [], "pointer cancellation writes nothing");
+  assert.deepEqual(readEditedStage(await state()), startingStage);
+
+  const fullEnd = await center(resizeHandle(2, "right"));
+  const trackStart = (await blocks.first().boundingBox()).x;
+  for (const [handle, offset] of [
+    [internal, trackStart - internal.x - 20],
+    [fullEnd, 32],
+  ]) {
+    await page.mouse.move(handle.x, handle.y);
+    await page.mouse.down();
+    await moveInFrames(handle.x + offset, handle.y);
+    await page.mouse.up();
+  }
+  assert.deepEqual(gestureCommands, [], "zero length and timeline overflow write nothing");
+  assert.deepEqual(readEditedStage(await state()), startingStage);
+
+  // The shared command saves these cuts even if a different stage edit is pending.
+  await blocks.last().click();
+  const draftCameraName = "Unsaved camera name";
+  await cameraNameInput.fill(draftCameraName);
+  await cameraNameInput.press("Tab");
+  await blocks.last().getByText(draftCameraName, { exact: true }).waitFor();
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await moveInFrames(to.x + 8, to.y);
+  assert.deepEqual(gestureCommands, [], "drag feedback writes nothing");
+  await moveInFrames(to.x + 8, 2);
+  await page.mouse.up();
+  const reordered = [
+    [secondId, secondShot.cameraId, 0, 2],
+    [thirdId, lastShot.cameraId, 2, 1],
+    [firstId, firstShot.cameraId, 3, 2],
+  ];
+  await expectSavedShape(reordered, "outside release saves the reordered Storyboard");
+  assert.deepEqual(gestureCommands, ["director.storyboard.reorder"]);
+  await blocks.last().and(page.locator('[aria-pressed="true"]')).waitFor();
+  assert.equal(await blocks.last().getAttribute("data-block-id"), firstId);
+  assert.equal((await blockStates())[1].name, draftCameraName, "the unsaved camera name stays in the editor");
+  assert.equal(await playhead(), "1");
+  assert.equal(await activeBlock().getAttribute("data-block-id"), secondId);
+
+  const unit = (await blocks.first().boundingBox()).width / 2;
+  await resizeHandle(1, "left").waitFor();
+  const leftEdge = await center(resizeHandle(1, "left"));
+  await page.mouse.move(leftEdge.x, leftEdge.y);
+  await page.mouse.down();
+  await moveInFrames(leftEdge.x - unit / 2, leftEdge.y);
+  assert.deepEqual(gestureCommands, ["director.storyboard.reorder"]);
+  await page.mouse.up();
+  const closeToShape = (document, expected) => {
+    const actual = shape(document);
+    return actual.length === expected.length && actual.every(
+      ([id, cameraId, start, duration], index) => {
+        const [expectedId, expectedCamera, expectedStart, expectedDuration] = expected[index];
+        return id === expectedId && cameraId === expectedCamera &&
+          Math.abs(start - expectedStart) < 0.01 &&
+          Math.abs(duration - expectedDuration) < 0.01;
+      },
+    );
+  };
+  const expectNearSavedShape = async (expected, label) => {
+    const snapshot = await until(
+      (snapshot) => closeToShape(readEditedStage(snapshot), expected),
+      label,
+    );
+    const document = readEditedStage(snapshot);
+    assertOnlyShotsChanged(document);
+    return document;
+  };
+  const resized = [
+    [secondId, secondShot.cameraId, 0, 1.5],
+    [thirdId, lastShot.cameraId, 1.5, 1],
+    [firstId, firstShot.cameraId, 2.5, 2],
+  ];
+  const insideSaved = await expectNearSavedShape(resized, "left handle ripples the blocks to its right");
+
+  await resizeHandle(2, "right").waitFor();
+  const beforeTerminal = await blockStates();
+  const endEdge = await center(resizeHandle(2, "right"));
+  await page.mouse.move(endEdge.x, endEdge.y);
+  await page.mouse.down();
+  await moveInFrames(endEdge.x + unit / 4, endEdge.y);
+  await page.mouse.up();
+  const extended = [...resized.slice(0, 2), [firstId, firstShot.cameraId, 2.5, 2.25]];
+  const endSaved = await expectNearSavedShape(extended, "last edge extends the Storyboard");
+  assert.deepEqual(gestureCommands, [
+    "director.storyboard.reorder", "director.storyboard.resize", "director.storyboard.resize",
+  ]);
+  await resizeHandle(2, "right").waitFor();
+  assert.equal(await playhead(), "1");
+  const afterTerminal = await blockStates();
+  await stageUndo.click();
+  assert.deepEqual(await blockStates(), beforeTerminal);
+  await stageRedo.click();
+  assert.deepEqual(await blockStates(), afterTerminal);
+  assert.equal(gestureCommands.length, 3, "local undo and redo stay in the draft");
+  page.off("request", observeMoves);
+
+  await page.getByRole("button", { name: L.closeEditor, exact: true }).click();
+  await page.getByRole("button", { name: L.discardClose, exact: true }).click();
+  await apply.waitFor({ state: "detached" });
+  await toolbarUndo.click();
+  await expectSavedShape(shape(insideSaved), "a single undo restores the terminal resize");
+  await toolbarUndo.click();
+  await expectSavedShape(reordered, "a single undo restores all rippled positions");
+  await toolbarUndo.click();
+  await expectSavedShape(shape(startingStage), "a single undo restores the original order");
+  await toolbarRedo.click();
+  await expectSavedShape(reordered, "a single redo reapplies the reorder");
+  await toolbarRedo.click();
+  await expectSavedShape(shape(insideSaved), "a single redo reapplies the ripple");
+  await toolbarRedo.click();
+  await expectSavedShape(shape(endSaved), "a single redo reapplies the terminal resize");
+  await reopenEditor();
+  assert.deepEqual((await blockStates()).map(({ id }) => id), storedIds(endSaved));
+
+  // A resize that depends on an unsaved main-duration change commits both together.
+  gestureCommands.length = 0;
+  page.on("request", observeMoves);
+  await durationInput.fill("6");
+  await durationInput.press("Tab");
+  const longerUnit = (await blocks.nth(1).boundingBox()).width;
+  const longerEnd = await center(resizeHandle(2, "right"));
+  await page.mouse.move(longerEnd.x, longerEnd.y);
+  await page.mouse.down();
+  await moveInFrames(longerEnd.x + longerUnit / 2, longerEnd.y);
+  await page.mouse.up();
+  const batchSaved = await until(
+    (snapshot) => {
+      const { data } = readEditedStage(snapshot);
+      return data.duration === 6 && Math.abs(data.shots[2].duration - 2.75) < 0.01;
+    },
+    "draft timeline duration and terminal resize saved together",
+  );
+  assert.deepEqual(gestureCommands, ["creation.batch"]);
+  assert.deepEqual(
+    storedWithoutShots(readEditedStage(batchSaved)),
+    { ...storedWithoutShots(startingStage), duration: 6 },
+  );
+  page.off("request", observeMoves);
+  await resizeHandle(2, "right").waitFor();
   await page.getByRole("button", { name: L.closeEditor, exact: true }).click();
   await apply.waitFor({ state: "detached" });
+  await toolbarUndo.click();
+  await expectSavedShape(shape(endSaved), "one undo restores both the prior duration and cut");
 
   // ─── The preview source ───
   // A third Director Stage, stored through the HTTP command endpoint the way an Agent
@@ -2300,13 +2537,13 @@ try {
     `without the playhead the same column is the next block's fill: ${fillColumn}`,
   );
 
-  // A block is one target across its whole box. Two pixels inside either edge, at
-  // the height of the lane, a click selects that block and moves no playhead.
+  // The body on either side of a shared resize boundary selects its own block
+  // without moving the playhead.
   await scrub("1");
   const edges = await Promise.all(
     [0, 1].map(async (index) => {
       const { x, width } = await rect(blocks.nth(index));
-      return index === 0 ? x + width - 2 : x + 2;
+      return index === 0 ? x + width - 12 : x + 12;
     }),
   );
   for (const [index, at] of [[0, edges[0]], [1, edges[1]]]) {
@@ -2854,17 +3091,14 @@ try {
     "a block names its camera in full in `title`, whatever it can show",
   );
 
-  // Whatever a block hides, it stays one whole target. A click anywhere in a narrow
-  // block, at its middle or two pixels inside either edge, selects it and its camera
-  // and moves no playhead.
+  // A narrow block still leaves a body target that selects it and its camera
+  // without moving the playhead.
   const narrowLaneHeight = Math.floor(
     narrowBoxes[2].y + narrowBoxes[2].height / 2,
   );
   for (const [index, fromLeft] of [
     [1, widths[1] / 2],
     [2, widths[2] / 2],
-    [2, 2],
-    [2, widths[2] - 2],
   ]) {
     await page.mouse.click(narrowBoxes[index].x + fromLeft, narrowLaneHeight);
     assert.deepEqual(
@@ -3594,7 +3828,7 @@ try {
         "the Storyboard row is taller than an ordinary row, and one constant keeps the surface, the playhead lane, the grid and `+` aligned with it",
         "a selected block carries a fill of its own without a hover and without moving an edge, while other blocks keep the ordinary fill",
         "the block under the playhead carries a white outline, alone and on a selected block, painted over the block beside it, and keyboard focus keeps its own ring",
-        "a block is one target across its box: a click inside either edge selects it and moves no playhead",
+        "a body click beside either side of a shared boundary selects its own block and moves no playhead",
         "a block waits for idle time before its thumbnail is made, then shows a real picture of its own camera at the block's start, inside its box, without moving it",
         "a picture stays the identical image through the playhead, the selection, the preview source and a camera rename",
         "a picture is made again after its camera's pose, an edited keyframe of it, or scene content at the block's start changes; other cameras' blocks keep their image; undo restores the same image",
@@ -3605,6 +3839,7 @@ try {
         "a picture made before a background image's texture arrives settles ready on the plain colour, and is made again when the texture arrives and shows it",
         "a background that cannot be loaded and a model whose load fails each make every picture again; each settles ready, nothing stays pending, and the failure writes nothing",
         "at a shared boundary the block on the right has the outline, at the endpoint the last block, beyond it none, and the playhead picks no block",
+        "Storyboard drag cancellation and outside release, persisted reorder and ripple timing, and one-step undo and redo",
         "no page errors",
       ],
     }),
