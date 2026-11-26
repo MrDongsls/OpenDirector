@@ -255,7 +255,7 @@
       "lanes": [
         "gate"
       ],
-      "note": "Director Stage Storyboard acceptance: the camera chooser above the timeline `+`, the add through the shared append command, selection and playhead, undo and redo, save and reopen, the same inputs through the HTTP command endpoint, and a stored discontinuous track refused on open. Isolated: its own project on an isolated creation server with real project storage and model stubs; no real model, GLB or MP4 is needed. DIRECTOR_STAGE_LOCALE reruns the flow in another UI language."
+      "note": "Director Stage Storyboard acceptance: the camera chooser above the timeline `+`, the add through the shared append command, selection and playhead, undo and redo, save and reopen, the same inputs through the HTTP command endpoint, a stored discontinuous track refused on open, and the preview source: the selector, a Storyboard preview that holds the last camera after the Storyboard end, a pinned camera that ignores the Storyboard, the viewfinder, camera preview, split tab and still that follow the preview, pose commits that land on the previewed camera, and that none of it dirties the draft. Isolated: its own project on an isolated creation server with real project storage and model stubs; no real model, GLB or MP4 is needed. DIRECTOR_STAGE_LOCALE reruns the flow in another UI language."
     },
     {
       "file": "director_stage_animation.mjs",
