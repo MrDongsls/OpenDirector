@@ -1507,6 +1507,8 @@
                   "canvas.show": "#/$defs/CanvasShowCommandOperation",
                   "canvas.update": "#/$defs/CanvasUpdateCommandOperation",
                   "director.apply": "#/$defs/DirectorApplyCommandOperation",
+                  "director.camera.delete": "#/$defs/DirectorCameraDeleteCommandOperation",
+                  "director.storyboard.delete": "#/$defs/DirectorStoryboardDeleteCommandOperation",
                   "director.storyboard.reorder": "#/$defs/DirectorStoryboardReorderCommandOperation",
                   "director.storyboard.resize": "#/$defs/DirectorStoryboardResizeCommandOperation",
                   "editor.create": "#/$defs/EditorCreateCommandOperation",
@@ -1588,6 +1590,12 @@
                 },
                 {
                   "$ref": "#/$defs/DirectorStoryboardResizeCommandOperation"
+                },
+                {
+                  "$ref": "#/$defs/DirectorStoryboardDeleteCommandOperation"
+                },
+                {
+                  "$ref": "#/$defs/DirectorCameraDeleteCommandOperation"
                 }
               ]
             },
@@ -3654,6 +3662,8 @@
               "storyboard_exhausted",
               "storyboard_order_invalid",
               "storyboard_block_unknown",
+              "director_camera_unknown",
+              "director_camera_required",
               "invalid_input",
               "revision_conflict",
               "role_restricted",
@@ -3940,7 +3950,9 @@
                 "canvas.update": "#/$defs/CanvasUpdateCommand",
                 "creation.batch": "#/$defs/BatchCommand",
                 "director.apply": "#/$defs/DirectorApplyCommand",
+                "director.camera.delete": "#/$defs/DirectorCameraDeleteCommand",
                 "director.storyboard.append": "#/$defs/DirectorStoryboardAppendCommand",
+                "director.storyboard.delete": "#/$defs/DirectorStoryboardDeleteCommand",
                 "director.storyboard.reorder": "#/$defs/DirectorStoryboardReorderCommand",
                 "director.storyboard.resize": "#/$defs/DirectorStoryboardResizeCommand",
                 "editor.create": "#/$defs/EditorCreateCommand",
@@ -4091,6 +4103,12 @@
               },
               {
                 "$ref": "#/$defs/DirectorStoryboardResizeCommand"
+              },
+              {
+                "$ref": "#/$defs/DirectorStoryboardDeleteCommand"
+              },
+              {
+                "$ref": "#/$defs/DirectorCameraDeleteCommand"
               },
               {
                 "$ref": "#/$defs/HistoryUndoCommand"
@@ -4368,6 +4386,112 @@
           "payload"
         ],
         "title": "DirectorApplyCommandOperation",
+        "type": "object"
+      },
+      "DirectorCameraDelete": {
+        "additionalProperties": false,
+        "properties": {
+          "documentId": {
+            "description": "Director Stage document that owns the camera.",
+            "format": "uuid",
+            "title": "Documentid",
+            "type": "string"
+          },
+          "cameraId": {
+            "description": "Camera to delete with its Storyboard blocks.",
+            "maxLength": 100,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Cameraid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "documentId",
+          "cameraId"
+        ],
+        "title": "DirectorCameraDelete",
+        "type": "object"
+      },
+      "DirectorCameraDeleteCommand": {
+        "additionalProperties": false,
+        "description": "Delete a non-final Director Stage camera and its Storyboard blocks atomically.",
+        "properties": {
+          "commandId": {
+            "description": "Stable command ID for idempotent replay.",
+            "format": "uuid",
+            "title": "Commandid",
+            "type": "string"
+          },
+          "projectId": {
+            "description": "Owning project ID.",
+            "format": "uuid",
+            "title": "Projectid",
+            "type": "string"
+          },
+          "type": {
+            "const": "director.camera.delete",
+            "description": "Command discriminator.",
+            "title": "Type",
+            "type": "string"
+          },
+          "expectedVersions": {
+            "default": [],
+            "description": "Current versions of mutated existing objects; payload revision fields do not replace these.",
+            "items": {
+              "$ref": "#/$defs/ObjectVersion"
+            },
+            "title": "Expectedversions",
+            "type": "array"
+          },
+          "expectedPreview": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Fingerprint of the confirmed impact preview.",
+            "title": "Expectedpreview"
+          },
+          "payload": {
+            "$ref": "#/$defs/DirectorCameraDelete",
+            "description": "Delete a non-final Director Stage camera and its Storyboard blocks atomically."
+          }
+        },
+        "required": [
+          "commandId",
+          "projectId",
+          "type",
+          "payload"
+        ],
+        "title": "DirectorCameraDeleteCommand",
+        "type": "object"
+      },
+      "DirectorCameraDeleteCommandOperation": {
+        "additionalProperties": false,
+        "description": "Delete a non-final Director Stage camera and its Storyboard blocks atomically.",
+        "properties": {
+          "type": {
+            "const": "director.camera.delete",
+            "description": "Operation discriminator.",
+            "title": "Type",
+            "type": "string"
+          },
+          "payload": {
+            "$ref": "#/$defs/DirectorCameraDelete",
+            "description": "Delete a non-final Director Stage camera and its Storyboard blocks atomically."
+          }
+        },
+        "required": [
+          "type",
+          "payload"
+        ],
+        "title": "DirectorCameraDeleteCommandOperation",
         "type": "object"
       },
       "DirectorCanvasItem": {
@@ -5060,6 +5184,112 @@
         "title": "DirectorStoryboardBlock",
         "type": "object"
       },
+      "DirectorStoryboardDelete": {
+        "additionalProperties": false,
+        "properties": {
+          "documentId": {
+            "description": "Director Stage document that owns the Storyboard.",
+            "format": "uuid",
+            "title": "Documentid",
+            "type": "string"
+          },
+          "blockId": {
+            "description": "Storyboard block to delete.",
+            "maxLength": 100,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Blockid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "documentId",
+          "blockId"
+        ],
+        "title": "DirectorStoryboardDelete",
+        "type": "object"
+      },
+      "DirectorStoryboardDeleteCommand": {
+        "additionalProperties": false,
+        "description": "Delete a Storyboard block and shift later blocks without changing their durations.",
+        "properties": {
+          "commandId": {
+            "description": "Stable command ID for idempotent replay.",
+            "format": "uuid",
+            "title": "Commandid",
+            "type": "string"
+          },
+          "projectId": {
+            "description": "Owning project ID.",
+            "format": "uuid",
+            "title": "Projectid",
+            "type": "string"
+          },
+          "type": {
+            "const": "director.storyboard.delete",
+            "description": "Command discriminator.",
+            "title": "Type",
+            "type": "string"
+          },
+          "expectedVersions": {
+            "default": [],
+            "description": "Current versions of mutated existing objects; payload revision fields do not replace these.",
+            "items": {
+              "$ref": "#/$defs/ObjectVersion"
+            },
+            "title": "Expectedversions",
+            "type": "array"
+          },
+          "expectedPreview": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Fingerprint of the confirmed impact preview.",
+            "title": "Expectedpreview"
+          },
+          "payload": {
+            "$ref": "#/$defs/DirectorStoryboardDelete",
+            "description": "Delete a Storyboard block and shift later blocks without changing their durations."
+          }
+        },
+        "required": [
+          "commandId",
+          "projectId",
+          "type",
+          "payload"
+        ],
+        "title": "DirectorStoryboardDeleteCommand",
+        "type": "object"
+      },
+      "DirectorStoryboardDeleteCommandOperation": {
+        "additionalProperties": false,
+        "description": "Delete a Storyboard block and shift later blocks without changing their durations.",
+        "properties": {
+          "type": {
+            "const": "director.storyboard.delete",
+            "description": "Operation discriminator.",
+            "title": "Type",
+            "type": "string"
+          },
+          "payload": {
+            "$ref": "#/$defs/DirectorStoryboardDelete",
+            "description": "Delete a Storyboard block and shift later blocks without changing their durations."
+          }
+        },
+        "required": [
+          "type",
+          "payload"
+        ],
+        "title": "DirectorStoryboardDeleteCommandOperation",
+        "type": "object"
+      },
       "DirectorStoryboardQuery": {
         "additionalProperties": false,
         "properties": {
@@ -5358,7 +5588,9 @@
                   "storyboard_block_exists",
                   "storyboard_exhausted",
                   "storyboard_order_invalid",
-                  "storyboard_block_unknown"
+                  "storyboard_block_unknown",
+                  "director_camera_unknown",
+                  "director_camera_required"
                 ],
                 "type": "string"
               },
@@ -16327,7 +16559,9 @@
             "canvas.update": "#/$defs/CanvasUpdateCommand",
             "creation.batch": "#/$defs/BatchCommand",
             "director.apply": "#/$defs/DirectorApplyCommand",
+            "director.camera.delete": "#/$defs/DirectorCameraDeleteCommand",
             "director.storyboard.append": "#/$defs/DirectorStoryboardAppendCommand",
+            "director.storyboard.delete": "#/$defs/DirectorStoryboardDeleteCommand",
             "director.storyboard.reorder": "#/$defs/DirectorStoryboardReorderCommand",
             "director.storyboard.resize": "#/$defs/DirectorStoryboardResizeCommand",
             "editor.create": "#/$defs/EditorCreateCommand",
@@ -16478,6 +16712,12 @@
           },
           {
             "$ref": "#/$defs/DirectorStoryboardResizeCommand"
+          },
+          {
+            "$ref": "#/$defs/DirectorStoryboardDeleteCommand"
+          },
+          {
+            "$ref": "#/$defs/DirectorCameraDeleteCommand"
           },
           {
             "$ref": "#/$defs/HistoryUndoCommand"
@@ -18228,6 +18468,8 @@
                   "canvas.show": "#/$defs/CanvasShowCommandOperation",
                   "canvas.update": "#/$defs/CanvasUpdateCommandOperation",
                   "director.apply": "#/$defs/DirectorApplyCommandOperation",
+                  "director.camera.delete": "#/$defs/DirectorCameraDeleteCommandOperation",
+                  "director.storyboard.delete": "#/$defs/DirectorStoryboardDeleteCommandOperation",
                   "director.storyboard.reorder": "#/$defs/DirectorStoryboardReorderCommandOperation",
                   "director.storyboard.resize": "#/$defs/DirectorStoryboardResizeCommandOperation",
                   "editor.create": "#/$defs/EditorCreateCommandOperation",
@@ -18309,6 +18551,12 @@
                 },
                 {
                   "$ref": "#/$defs/DirectorStoryboardResizeCommandOperation"
+                },
+                {
+                  "$ref": "#/$defs/DirectorStoryboardDeleteCommandOperation"
+                },
+                {
+                  "$ref": "#/$defs/DirectorCameraDeleteCommandOperation"
                 }
               ]
             },
@@ -20437,6 +20685,8 @@
               "storyboard_exhausted",
               "storyboard_order_invalid",
               "storyboard_block_unknown",
+              "director_camera_unknown",
+              "director_camera_required",
               "invalid_input",
               "revision_conflict",
               "role_restricted",
@@ -20725,7 +20975,9 @@
                 "canvas.update": "#/$defs/CanvasUpdateCommand",
                 "creation.batch": "#/$defs/BatchCommand",
                 "director.apply": "#/$defs/DirectorApplyCommand",
+                "director.camera.delete": "#/$defs/DirectorCameraDeleteCommand",
                 "director.storyboard.append": "#/$defs/DirectorStoryboardAppendCommand",
+                "director.storyboard.delete": "#/$defs/DirectorStoryboardDeleteCommand",
                 "director.storyboard.reorder": "#/$defs/DirectorStoryboardReorderCommand",
                 "director.storyboard.resize": "#/$defs/DirectorStoryboardResizeCommand",
                 "editor.create": "#/$defs/EditorCreateCommand",
@@ -20876,6 +21128,12 @@
               },
               {
                 "$ref": "#/$defs/DirectorStoryboardResizeCommand"
+              },
+              {
+                "$ref": "#/$defs/DirectorStoryboardDeleteCommand"
+              },
+              {
+                "$ref": "#/$defs/DirectorCameraDeleteCommand"
               },
               {
                 "$ref": "#/$defs/HistoryUndoCommand"
@@ -21155,6 +21413,114 @@
           "payload"
         ],
         "title": "DirectorApplyCommandOperation",
+        "type": "object"
+      },
+      "DirectorCameraDelete": {
+        "additionalProperties": false,
+        "properties": {
+          "documentId": {
+            "description": "Director Stage document that owns the camera.",
+            "format": "uuid",
+            "title": "Documentid",
+            "type": "string"
+          },
+          "cameraId": {
+            "description": "Camera to delete with its Storyboard blocks.",
+            "maxLength": 100,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Cameraid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "documentId",
+          "cameraId"
+        ],
+        "title": "DirectorCameraDelete",
+        "type": "object"
+      },
+      "DirectorCameraDeleteCommand": {
+        "additionalProperties": false,
+        "description": "Delete a non-final Director Stage camera and its Storyboard blocks atomically.",
+        "properties": {
+          "commandId": {
+            "description": "Stable command ID for idempotent replay.",
+            "format": "uuid",
+            "title": "Commandid",
+            "type": "string"
+          },
+          "projectId": {
+            "description": "Owning project ID.",
+            "format": "uuid",
+            "title": "Projectid",
+            "type": "string"
+          },
+          "type": {
+            "const": "director.camera.delete",
+            "description": "Command discriminator.",
+            "title": "Type",
+            "type": "string"
+          },
+          "expectedVersions": {
+            "default": [],
+            "description": "Current versions of mutated existing objects; payload revision fields do not replace these.",
+            "items": {
+              "$ref": "#/$defs/ObjectVersion"
+            },
+            "title": "Expectedversions",
+            "type": "array"
+          },
+          "expectedPreview": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Fingerprint of the confirmed impact preview.",
+            "title": "Expectedpreview"
+          },
+          "payload": {
+            "$ref": "#/$defs/DirectorCameraDelete",
+            "description": "Delete a non-final Director Stage camera and its Storyboard blocks atomically."
+          }
+        },
+        "required": [
+          "commandId",
+          "projectId",
+          "type",
+          "expectedVersions",
+          "expectedPreview",
+          "payload"
+        ],
+        "title": "DirectorCameraDeleteCommand",
+        "type": "object"
+      },
+      "DirectorCameraDeleteCommandOperation": {
+        "additionalProperties": false,
+        "description": "Delete a non-final Director Stage camera and its Storyboard blocks atomically.",
+        "properties": {
+          "type": {
+            "const": "director.camera.delete",
+            "description": "Operation discriminator.",
+            "title": "Type",
+            "type": "string"
+          },
+          "payload": {
+            "$ref": "#/$defs/DirectorCameraDelete",
+            "description": "Delete a non-final Director Stage camera and its Storyboard blocks atomically."
+          }
+        },
+        "required": [
+          "type",
+          "payload"
+        ],
+        "title": "DirectorCameraDeleteCommandOperation",
         "type": "object"
       },
       "DirectorCanvasItem": {
@@ -21884,6 +22250,114 @@
         "title": "DirectorStoryboardBlock",
         "type": "object"
       },
+      "DirectorStoryboardDelete": {
+        "additionalProperties": false,
+        "properties": {
+          "documentId": {
+            "description": "Director Stage document that owns the Storyboard.",
+            "format": "uuid",
+            "title": "Documentid",
+            "type": "string"
+          },
+          "blockId": {
+            "description": "Storyboard block to delete.",
+            "maxLength": 100,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Blockid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "documentId",
+          "blockId"
+        ],
+        "title": "DirectorStoryboardDelete",
+        "type": "object"
+      },
+      "DirectorStoryboardDeleteCommand": {
+        "additionalProperties": false,
+        "description": "Delete a Storyboard block and shift later blocks without changing their durations.",
+        "properties": {
+          "commandId": {
+            "description": "Stable command ID for idempotent replay.",
+            "format": "uuid",
+            "title": "Commandid",
+            "type": "string"
+          },
+          "projectId": {
+            "description": "Owning project ID.",
+            "format": "uuid",
+            "title": "Projectid",
+            "type": "string"
+          },
+          "type": {
+            "const": "director.storyboard.delete",
+            "description": "Command discriminator.",
+            "title": "Type",
+            "type": "string"
+          },
+          "expectedVersions": {
+            "default": [],
+            "description": "Current versions of mutated existing objects; payload revision fields do not replace these.",
+            "items": {
+              "$ref": "#/$defs/ObjectVersion"
+            },
+            "title": "Expectedversions",
+            "type": "array"
+          },
+          "expectedPreview": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Fingerprint of the confirmed impact preview.",
+            "title": "Expectedpreview"
+          },
+          "payload": {
+            "$ref": "#/$defs/DirectorStoryboardDelete",
+            "description": "Delete a Storyboard block and shift later blocks without changing their durations."
+          }
+        },
+        "required": [
+          "commandId",
+          "projectId",
+          "type",
+          "expectedVersions",
+          "expectedPreview",
+          "payload"
+        ],
+        "title": "DirectorStoryboardDeleteCommand",
+        "type": "object"
+      },
+      "DirectorStoryboardDeleteCommandOperation": {
+        "additionalProperties": false,
+        "description": "Delete a Storyboard block and shift later blocks without changing their durations.",
+        "properties": {
+          "type": {
+            "const": "director.storyboard.delete",
+            "description": "Operation discriminator.",
+            "title": "Type",
+            "type": "string"
+          },
+          "payload": {
+            "$ref": "#/$defs/DirectorStoryboardDelete",
+            "description": "Delete a Storyboard block and shift later blocks without changing their durations."
+          }
+        },
+        "required": [
+          "type",
+          "payload"
+        ],
+        "title": "DirectorStoryboardDeleteCommandOperation",
+        "type": "object"
+      },
       "DirectorStoryboardQuery": {
         "additionalProperties": false,
         "properties": {
@@ -22186,7 +22660,9 @@
                   "storyboard_block_exists",
                   "storyboard_exhausted",
                   "storyboard_order_invalid",
-                  "storyboard_block_unknown"
+                  "storyboard_block_unknown",
+                  "director_camera_unknown",
+                  "director_camera_required"
                 ],
                 "type": "string"
               },
@@ -33622,7 +34098,9 @@
             "canvas.update": "#/$defs/CanvasUpdateCommand",
             "creation.batch": "#/$defs/BatchCommand",
             "director.apply": "#/$defs/DirectorApplyCommand",
+            "director.camera.delete": "#/$defs/DirectorCameraDeleteCommand",
             "director.storyboard.append": "#/$defs/DirectorStoryboardAppendCommand",
+            "director.storyboard.delete": "#/$defs/DirectorStoryboardDeleteCommand",
             "director.storyboard.reorder": "#/$defs/DirectorStoryboardReorderCommand",
             "director.storyboard.resize": "#/$defs/DirectorStoryboardResizeCommand",
             "editor.create": "#/$defs/EditorCreateCommand",
@@ -33773,6 +34251,12 @@
           },
           {
             "$ref": "#/$defs/DirectorStoryboardResizeCommand"
+          },
+          {
+            "$ref": "#/$defs/DirectorStoryboardDeleteCommand"
+          },
+          {
+            "$ref": "#/$defs/DirectorCameraDeleteCommand"
           },
           {
             "$ref": "#/$defs/HistoryUndoCommand"

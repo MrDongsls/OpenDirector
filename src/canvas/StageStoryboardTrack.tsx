@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { CanvasIcon } from "./CanvasIcon.tsx";
 import { useI18n } from "../i18n/I18nProvider.tsx";
 import type { LocalStageDocument, StageShot } from "./stageDocument.ts";
 import {
@@ -54,7 +55,7 @@ export interface StageStoryboardTrackProps {
 /**
  * The blocks of the Storyboard lane.
  *
- * Each block is one button: it selects the block and its camera, moves no playhead
+ * The block body selects the block and its camera, moves no playhead
  * and writes nothing. Its name is read from the referenced camera on every render,
  * so a rename reaches every block that shows that camera. The selected block shows
  * it as a fill inside its own box; the block under the playhead as a white outline.
@@ -299,57 +300,80 @@ export function StageStoryboardTrack({
           block.cameraId;
         const image = cache.image(block.id);
         return (
-          <button
-            className="cw-stage-storyboard-block"
-            data-testid="director-stage-storyboard-block"
-            data-block-id={block.id}
-            data-thumbnail-state={cache.state(block.id)}
+          <div
             key={block.id}
-            // A narrow block hides its name, and only the stylesheet knows when: so
-            // every block names its camera here, in full.
-            title={name}
-            type="button"
-            style={
-              {
-                left: `${(block.start / duration) * 100}%`,
-                width: `${(block.duration / duration) * 100}%`,
-                "--stage-thumbnail-ratio": `${size.width} / ${size.height}`,
-              } as React.CSSProperties
-            }
-            aria-label={t("editors.stage.ui.storyboardBlockAria", {
-              name,
-              start: block.start.toFixed(2),
-              end: (block.start + block.duration).toFixed(2),
-            })}
-            aria-pressed={selectedBlockId === block.id}
-            // "time" is the one value that says "the item at the current position".
-            aria-current={activeBlockId === block.id ? "time" : undefined}
-            onPointerDown={(event) => {
-              const handle = (event.target as HTMLElement).closest<HTMLElement>("[data-boundary-owner]");
-              startGesture(event, block, handle?.dataset.boundaryOwner);
-            }}
-            onClick={(event) => {
-              event.stopPropagation();
-              // Pointer selection is handled by the gesture. Keyboard activation
-              // and activation from a disabled gesture still select the block.
-              if (event.detail === 0 || !editable) onSelect(block.id, block.cameraId);
+            className="cw-stage-storyboard-block-shell"
+            style={{
+              left: `${(block.start / duration) * 100}%`,
+              width: `${(block.duration / duration) * 100}%`,
             }}
           >
-            <span className="cw-stage-storyboard-block-thumbnail">
-              {image && <img src={image} alt="" />}
-            </span>
-            <span className="cw-stage-storyboard-block-name">{name}</span>
-            {editable && (index === 0 ? ["right"] : ["left", "right"]).map((edge) => (
-              <span
-                aria-hidden="true"
-                className={`cw-stage-storyboard-resize-handle is-${edge}`}
-                data-testid="director-stage-storyboard-resize-handle"
-                data-edge={edge}
-                data-boundary-owner={edge === "left" ? layout[index - 1].id : block.id}
-                key={edge}
-              />
-            ))}
-          </button>
+            <button
+              className="cw-stage-storyboard-block"
+              data-testid="director-stage-storyboard-block"
+              data-block-id={block.id}
+              data-thumbnail-state={cache.state(block.id)}
+              // A narrow block hides its name, and only the stylesheet knows when: so
+              // every block names its camera here, in full.
+              title={name}
+              type="button"
+              style={
+                {
+                  "--stage-thumbnail-ratio": `${size.width} / ${size.height}`,
+                } as React.CSSProperties
+              }
+              aria-label={t("editors.stage.ui.storyboardBlockAria", {
+                name,
+                start: block.start.toFixed(2),
+                end: (block.start + block.duration).toFixed(2),
+              })}
+              aria-pressed={selectedBlockId === block.id}
+              // "time" is the one value that says "the item at the current position".
+              aria-current={activeBlockId === block.id ? "time" : undefined}
+              onPointerDown={(event) => {
+                const handle = (event.target as HTMLElement).closest<HTMLElement>("[data-boundary-owner]");
+                startGesture(event, block, handle?.dataset.boundaryOwner);
+              }}
+              onClick={(event) => {
+                event.stopPropagation();
+                // Pointer selection is handled by the gesture. Keyboard activation
+                // and activation from a disabled gesture still select the block.
+                if (event.detail === 0 || !editable) onSelect(block.id, block.cameraId);
+              }}
+            >
+              <span className="cw-stage-storyboard-block-thumbnail">
+                {image && <img src={image} alt="" />}
+              </span>
+              <span className="cw-stage-storyboard-block-name">{name}</span>
+              {editable && (index === 0 ? ["right"] : ["left", "right"]).map((edge) => (
+                <span
+                  aria-hidden="true"
+                  className={`cw-stage-storyboard-resize-handle is-${edge}`}
+                  data-testid="director-stage-storyboard-resize-handle"
+                  data-edge={edge}
+                  data-boundary-owner={edge === "left" ? layout[index - 1].id : block.id}
+                  key={edge}
+                />
+              ))}
+            </button>
+            {editable && !displayedShots && (
+              <button
+                className="cw-stage-storyboard-delete"
+                data-testid="director-stage-storyboard-delete-block"
+                data-block-id={block.id}
+                type="button"
+                aria-label={t("editors.stage.ui.storyboardDeleteBlock")}
+                title={t("editors.stage.ui.storyboardDeleteBlock")}
+                onPointerDown={(event) => event.stopPropagation()}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  if (!gesture.current) onCommit({ type: "delete", blockId: block.id }, block, stage.shots);
+                }}
+              >
+                <CanvasIcon name="trash" size={12} />
+              </button>
+            )}
+          </div>
         );
       })}
     </div>

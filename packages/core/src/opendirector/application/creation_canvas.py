@@ -20,7 +20,7 @@ from opendirector.domain.creation.models import ModelConfigPublic
 from opendirector.domain.creation.project import ProjectSnapshot, asset_references
 from opendirector.domain.creation.index import object_index
 from opendirector.domain.creation.storyboard import (
-    appended_block, normalize_storyboard_time, pack_storyboard, storyboard_issue, storyboard_rejection, storyboard_state)
+    appended_block, delete_storyboard_blocks, normalize_storyboard_time, pack_storyboard, storyboard_issue, storyboard_rejection, storyboard_state)
 from opendirector.domain.creation.validation import ContractError
 from opendirector.domain.input_rules import input_rules
 from opendirector.domain.rule_facts import FRAME_IMAGE_LIMIT
@@ -569,7 +569,7 @@ class CreationCanvas:
             if obj['kind'] == 'director':
                 self._write_director(obj)
             old.update(obj)
-        elif kind in {'director.storyboard.append', 'director.storyboard.reorder', 'director.storyboard.resize'}:
+        elif kind in {'director.storyboard.append', 'director.storyboard.reorder', 'director.storyboard.resize', 'director.storyboard.delete', 'director.camera.delete'}:
             document = self._get(data, 'editor_document', payload.documentId)
             if document['kind'] != 'director':
                 raise ContractError('role_restricted', '只能编辑 Director Stage 文档的分镜。', payload.documentId)
@@ -585,6 +585,18 @@ class CreationCanvas:
                     if len(payload.blockIds) != len(shots_by_id) or set(payload.blockIds) != shots_by_id.keys():
                         raise storyboard_rejection('storyboard_order_invalid', payload.documentId)
                     shots = [shots_by_id[identity] for identity in payload.blockIds]
+                elif kind == 'director.storyboard.delete':
+                    if payload.blockId not in shots_by_id:
+                        raise storyboard_rejection('storyboard_block_unknown', payload.documentId)
+                    shots = delete_storyboard_blocks(stage['shots'], {payload.blockId})
+                elif kind == 'director.camera.delete':
+                    if payload.cameraId not in camera_ids:
+                        raise storyboard_rejection('director_camera_unknown', payload.documentId)
+                    if len(camera_ids) == 1:
+                        raise storyboard_rejection('director_camera_required', payload.documentId)
+                    removed = {shot['id'] for shot in stage['shots'] if shot['cameraId'] == payload.cameraId}
+                    shots = delete_storyboard_blocks(stage['shots'], removed)
+                    camera_ids.remove(payload.cameraId)
                 else:
                     if payload.blockId not in shots_by_id:
                         raise storyboard_rejection('storyboard_block_unknown', payload.documentId)
@@ -601,6 +613,13 @@ class CreationCanvas:
                 if issue is not None:
                     raise issue
                 stage['shots'] = packed
+                if kind == 'director.camera.delete':
+                    stage['cameras'] = [camera for camera in stage['cameras'] if camera['id'] != payload.cameraId]
+                if stage['activeCameraId'] not in camera_ids:
+                    stage['activeCameraId'] = camera_ids[0]
+                if not packed and stage['cameraSource'] == 'storyboard':
+                    stage['cameraSource'] = 'camera'
+                    stage['activeCameraId'] = camera_ids[0]
                 return
             if payload.cameraId not in camera_ids:
                 raise storyboard_rejection('storyboard_camera_unknown', payload.documentId)

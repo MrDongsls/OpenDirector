@@ -143,7 +143,8 @@ import {
   mergeStageStoryboardBlock,
   readStageStoryboard,
   sameStageStoryboard,
-  type StageStoryboardEdit,
+  type StageCutEdit,
+  type StageCutReceipt,
   stageStoryboardIssueMessageKey,
 } from "./stageStoryboard.ts";
 import { StageStoryboardChooser } from "./StageStoryboardChooser.tsx";
@@ -180,10 +181,10 @@ export interface DirectorStageProps {
     /** An unsaved draft was just committed through `onApply` before this call. */
     savedDraft?: boolean;
   }) => Promise<StageShot>;
-  onEditStoryboard?: (input: StageStoryboardEdit & {
+  onEditStoryboard?: (input: StageCutEdit & {
     before: readonly StageShot[];
     draft?: Pick<CanvasNodeData, "localStage" | "stills">;
-  }) => Promise<readonly StageShot[]>;
+  }) => Promise<StageCutReceipt>;
   /** Whether a pinned asset is registered in the currently open project;
    * stage JSON imports reject objects pinning assets it reports as absent. */
   isRegisteredAsset?: (asset: AssetRef) => boolean;
@@ -1470,6 +1471,8 @@ export function DirectorStage({
   const selected = selection?.kind === "object" ? selection.objectId : null;
   const selectedCameraId =
     selection?.kind === "camera" ? selection.cameraId : null;
+  const selectedCameraRef = useRef(selectedCameraId);
+  selectedCameraRef.current = selectedCameraId;
   const cameraPreview = viewState.cameraPreview;
   const previewMode = viewState.previewMode;
   const splitView = viewState.splitView.kind === "open";
@@ -1821,15 +1824,25 @@ export function DirectorStage({
   previewStageRef.current = previewStage;
   timeRef.current = time;
   playingRef.current = playing;
-  /**
-   * What the camera surfaces show, as chosen and as it resolves for the stage as it is
-   * now. Only the resolved source is shown and sampled, in the same render. The choice
-   * itself is kept as it is, so it applies again by itself once it names something
-   * again, for example after an undo; nothing here corrects it.
-   */
   const previewSource = viewState.previewSource;
   const previewSourceRef = useRef(previewSource);
   previewSourceRef.current = previewSource;
+  const previewChoiceRevision = useRef(0);
+  // Restore a preview on undo only while the automatic fallback is still in effect.
+  const previewFallbacks = useRef(new WeakMap<LocalStageDocument, {
+    before: LocalStageDocument;
+    previousSource: StagePreviewSource;
+    fallback: StagePreviewSource;
+    choiceRevision: number;
+  }>());
+  const installPreviewSource = (source: StagePreviewSource) => {
+    previewSourceRef.current = source;
+    setView({ type: "setPreviewSource", source });
+  };
+  const choosePreviewSource = (source: StagePreviewSource) => {
+    previewChoiceRevision.current += 1;
+    installPreviewSource(source);
+  };
   const resolvedPreviewSource = useMemo(
     () => resolveStagePreviewSource(stage, previewSource),
     [stage, previewSource],
@@ -1874,7 +1887,7 @@ export function DirectorStage({
       storyboardReason={
         storyboard.blocks.length ? null : t("editors.stage.ui.storyboardEmpty")
       }
-      onSelect={(source) => setView({ type: "setPreviewSource", source })}
+      onSelect={choosePreviewSource}
     />
   );
   /** A camera list keeps moving the preview. While the preview shows one camera, picking
@@ -1883,7 +1896,7 @@ export function DirectorStage({
    * the Storyboard, as a camera-row click never overrode it. */
   const followCameraRow = (cameraId: string) => {
     if (resolvedPreviewSource.kind !== "camera") return;
-    setView({ type: "setPreviewSource", source: { kind: "camera", cameraId } });
+    choosePreviewSource({ kind: "camera", cameraId });
   };
   // The chooser belongs to the `+`; it cannot stay open without the track that holds it.
   const storyboardTrackShown =
@@ -2111,8 +2124,29 @@ export function DirectorStage({
   const selectedTransition = selectedIntervalTarget
     ? stageTimelineIntervalTransition(stage, selectedIntervalTarget)
     : undefined;
-  const installHistory = (next: StageHistory) => {
+  const installHistory = (next: StageHistory, transition?: "delete" | "undo" | "redo") => {
     if (next === history.current) return;
+    const before = history.current.present;
+    const source = previewSourceRef.current;
+    const choiceRevision = previewChoiceRevision.current;
+    if (transition === "undo") {
+      const previous = previewFallbacks.current.get(before);
+      if (previous?.before === next.present && previous.choiceRevision === choiceRevision &&
+          previous.fallback === source) {
+        installPreviewSource(previous.previousSource);
+      }
+    } else if (transition === "delete" || transition === "redo") {
+      const fallback = resolveStagePreviewSource(next.present, source);
+      if (fallback !== source) {
+        previewFallbacks.current.set(next.present, {
+          before,
+          previousSource: source,
+          fallback,
+          choiceRevision,
+        });
+        installPreviewSource(fallback);
+      }
+    }
     history.current = next;
     stageRef.current = next.present;
     setHistoryState(next);
@@ -2131,6 +2165,9 @@ export function DirectorStage({
       !next.present.shots.some((shot) => shot.id === selectedBlock)
     )
       setView({ type: "selectStoryboardBlock", blockId: null });
+    const selectedCamera = selectedCameraRef.current;
+    if (selectedCamera && !next.present.cameras.some((camera) => camera.id === selectedCamera))
+      setSelectedCamera(next.present.cameras[0]?.id ?? null);
   };
   const edit = (
     operation: (value: LocalStageDocument) => LocalStageDocument,
@@ -2239,7 +2276,7 @@ export function DirectorStage({
       runtime.current?.rotate.dragging
     )
       return;
-    installHistory(navigateStageHistory(history.current, direction));
+    installHistory(navigateStageHistory(history.current, direction), direction);
   };
   const editObject = (patch: Partial<StageObject>) => {
     if (selected)
@@ -2367,29 +2404,13 @@ export function DirectorStage({
     // The preview follows the camera that was added. It did so before through the
     // stored active camera this edit still writes; the preview source is now view state,
     // so it is told here, and nothing is written beyond the camera and its keys.
-    setView({ type: "setPreviewSource", source: { kind: "camera", cameraId: id } });
+    choosePreviewSource({ kind: "camera", cameraId: id });
   };
   const removeCamera = () => {
-    // The inspector presents the selected camera, so the delete action must
-    // target it — not the active camera — and re-point selection afterwards.
     const current = stageRef.current;
-    if (current.cameras.length === 1) {
-      setError(t("editors.stage.ui.keepCamera"));
-      return;
-    }
-    const id = selectedCameraId ?? current.activeCameraId;
-    if (current.shots.some((shot) => shot.cameraId === id)) {
-      setError(t("editors.stage.ui.cameraInUse"));
-      return;
-    }
-    const remaining = current.cameras.filter((camera) => camera.id !== id);
-    edit((doc) => ({
-      ...doc,
-      cameras: doc.cameras.filter((camera) => camera.id !== id),
-      activeCameraId:
-        doc.activeCameraId === id ? remaining[0]!.id : doc.activeCameraId,
-    }));
-    setSelectedCamera(remaining[0]!.id);
+    if (current.cameras.length <= 1 || storyboardPreviewRef.current) return;
+    const cameraId = selectedCameraId ?? current.activeCameraId;
+    void commitStoryboardEdit({ type: "deleteCamera", cameraId }, undefined, current.shots);
   };
   const gestureEdit = useRef(edit);
   gestureEdit.current = edit;
@@ -4061,10 +4082,7 @@ export function DirectorStage({
         setSelected(next.objects[0]?.id ?? null);
         // The imported document replaces the one being edited, so the preview opens on
         // what that document stores as its source, as it does when the editor opens.
-        setView({
-          type: "setPreviewSource",
-          source: storedStagePreviewSource(next),
-        });
+        choosePreviewSource(storedStagePreviewSource(next));
       }
     } catch (reason) {
       if (active.current)
@@ -4520,8 +4538,8 @@ export function DirectorStage({
     }
   };
   const commitStoryboardEdit = async (
-    operation: StageStoryboardEdit,
-    block: StageShot,
+    operation: StageCutEdit,
+    block: StageShot | undefined,
     before: readonly StageShot[],
   ) => {
     if (!onEditStoryboard || storyboardEditPendingRef.current ||
@@ -4535,21 +4553,36 @@ export function DirectorStage({
     try {
       const saved = committedStage.current ?? loadedStage.current;
       const starting = stageRef.current;
-      const needsDraft = starting.duration !== saved.duration ||
-        !sameStageStoryboard(starting.shots, saved.shots);
+      const deleting = operation.type === "deleteCamera" || operation.type === "delete";
+      const needsDraft = deleting
+        ? dirtyRef.current
+        : starting.duration !== saved.duration || !sameStageStoryboard(starting.shots, saved.shots);
       const draftData = needsDraft
         ? { localStage: parseLocalStageValue(starting, t), stills }
         : undefined;
-      const shots = await onEditStoryboard({ ...operation, before, draft: draftData });
+      const receipt = await onEditStoryboard({ ...operation, before, draft: draftData });
       if (!active.current) return;
-      committedStage.current = { ...(needsDraft ? starting : saved), shots: [...shots] };
+      const cameraId = operation.type === "deleteCamera" ? operation.cameraId : null;
+      const basis = needsDraft ? starting : saved;
+      const applyReceipt = (stage: LocalStageDocument): LocalStageDocument => ({
+        ...stage,
+        shots: receipt.shots,
+        ...(cameraId ? { cameras: stage.cameras.filter((camera) => camera.id !== cameraId) } : {}),
+        activeCameraId: stage.activeCameraId === basis.activeCameraId || stage.activeCameraId === cameraId
+          ? receipt.activeCameraId : stage.activeCameraId,
+        cameraSource: stage.cameraSource === basis.cameraSource || !receipt.shots.length
+          ? receipt.cameraSource : stage.cameraSource,
+      });
+      committedStage.current = applyReceipt(basis);
       if (needsDraft) committedStills.current = stills;
-      // Other draft edits can continue while the command is in flight. Install
-      // the acknowledged shots only if that part of the draft is still current.
+      // Keep unrelated draft changes made while the command was in flight.
       const draft = stageRef.current;
       if (sameStageStoryboard(draft.shots, before)) {
-        installHistory(commitStageHistory(history.current, { ...draft, shots: [...shots] }));
-        if (operation.type === "reorder") selectStoryboardBlock(block.id, block.cameraId);
+        installHistory(
+          commitStageHistory(history.current, applyReceipt(draft)),
+          deleting ? "delete" : undefined,
+        );
+        if (operation.type === "reorder" && block) selectStoryboardBlock(block.id, block.cameraId);
       }
     } catch (reason) {
       if (active.current)
@@ -5930,11 +5963,11 @@ export function DirectorStage({
                 </button>
                 <button
                   disabled={
-                    stage.cameras.length === 1 ||
-                    // A camera a block needs cannot be deleted while the Storyboard is
-                    // what the preview shows; the cascade is a later ticket.
-                    resolvedPreviewSource.kind === "storyboard"
+                    stage.cameras.length <= 1 || !onEditStoryboard ||
+                    storyboardAppending || storyboardEditPending || storyboardPreview !== null ||
+                    commit.saving || renderProgress !== null
                   }
+                  title={stage.cameras.length === 1 ? t("editors.stage.ui.keepCamera") : undefined}
                   onClick={removeCamera}
                 >
                   {t("editors.stage.ui.deleteCamera")}

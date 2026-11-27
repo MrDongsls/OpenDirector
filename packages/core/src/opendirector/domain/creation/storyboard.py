@@ -83,6 +83,11 @@ def pack_storyboard(shots):
     return packed
 
 
+def delete_storyboard_blocks(shots, block_ids):
+    """Remove blocks in stored time order; packing applies the cumulative ripple."""
+    return (shot for shot in shots if shot['id'] not in block_ids)
+
+
 def appended_block(shots, duration):
     """Start and duration of the block appended to a continuous shot list.
 

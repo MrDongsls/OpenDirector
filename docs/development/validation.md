@@ -247,9 +247,9 @@ CREATION_WEB_URL=http://127.0.0.1:5179 CREATION_API_URL=http://127.0.0.1:8019 \
 
 同一套隔离服务下的浏览器检查：
 
-分镜测试在中英文界面验证拖拽重排、波纹调整、取消、松手后持久化及单步撤销重做。
+分镜测试在中英文界面验证拖拽重排、波纹调整、取消、松手后持久化及单步撤销重做。删除流程覆盖波纹删除、机位级联、最后机位保护、预览回退和保存重开。
 
-The Storyboard test covers drag reorder, ripple resize, cancellation, persistence on release, and single-step undo and redo in both locales.
+The Storyboard test covers drag reorder, ripple resize, cancellation, persistence on release, and single-step undo and redo in both locales. Deletion coverage includes ripple deletion, camera cascades, final-camera protection, preview fallback, and reopening.
 
 ```sh
 node scripts/verify_creation_browser.mjs       # UI/API 主流程与重载

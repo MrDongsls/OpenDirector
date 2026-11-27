@@ -24,7 +24,12 @@ import {
 
 export type StageStoryboardEdit =
   | { type: "reorder"; blockIds: string[] }
-  | { type: "resize"; blockId: string; duration: number };
+  | { type: "resize"; blockId: string; duration: number }
+  | { type: "delete"; blockId: string };
+
+export type StageCutEdit = StageStoryboardEdit | { type: "deleteCamera"; cameraId: string };
+
+export type StageCutReceipt = Pick<LocalStageDocument, "shots" | "activeCameraId" | "cameraSource">;
 
 export function sameStageStoryboard(
   left: readonly StageShot[],
