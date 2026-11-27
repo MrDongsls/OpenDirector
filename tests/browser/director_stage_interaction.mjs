@@ -207,6 +207,7 @@ try {
         button.classList.contains("cw-stage-transport-play") ||
         button.classList.contains("cw-stage-record-keyframe") ||
         button.classList.contains("cw-stage-track-add") ||
+        button.classList.contains("cw-stage-storyboard-add") ||
         button.classList.contains("cw-stage-track-interval") ||
         button.classList.contains("cw-stage-track-point");
       return {

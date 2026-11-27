@@ -66,6 +66,7 @@ export interface AssetProvenanceInput extends ContractInput {
   readonly sourceItemId?: string | null;
   readonly editorDocumentId?: string | null;
   readonly editorRevision?: number | null;
+  readonly directorRender?: DirectorRenderEvidenceInput | null;
   readonly sources?: ReadonlyArray<AssetRefInput>;
   readonly inputFingerprint?: string | null;
   readonly agentRunId?: string | null;
@@ -147,7 +148,7 @@ export interface BatchCommandInput extends CommandBaseInput {
 }
 
 export interface BatchPayloadInput extends ContractInput {
-  readonly operations: ReadonlyArray<CanvasShowCommandOperationInput | CanvasMoveCommandOperationInput | CanvasUpdateCommandOperationInput | CanvasHideCommandOperationInput | CanvasMaterializeCommandOperationInput | CanvasApplyEditCommandOperationInput | CanvasConfigureCommandOperationInput | CanvasEditorAttachCommandOperationInput | CanvasEditorDetachCommandOperationInput | SpecCreateCommandOperationInput | SpecUpdateCommandOperationInput | SpecPromptCommandOperationInput | ReferenceAddCommandOperationInput | ReferenceUpdateCommandOperationInput | ReferenceRestoreCommandOperationInput | ReferenceRemoveCommandOperationInput | ResultSelectCommandOperationInput | EditorCreateCommandOperationInput | EditorSaveCommandOperationInput | DirectorApplyCommandOperationInput>;
+  readonly operations: ReadonlyArray<CanvasShowCommandOperationInput | CanvasMoveCommandOperationInput | CanvasUpdateCommandOperationInput | CanvasHideCommandOperationInput | CanvasMaterializeCommandOperationInput | CanvasApplyEditCommandOperationInput | CanvasConfigureCommandOperationInput | CanvasEditorAttachCommandOperationInput | CanvasEditorDetachCommandOperationInput | SpecCreateCommandOperationInput | SpecUpdateCommandOperationInput | SpecPromptCommandOperationInput | ReferenceAddCommandOperationInput | ReferenceUpdateCommandOperationInput | ReferenceRestoreCommandOperationInput | ReferenceRemoveCommandOperationInput | ResultSelectCommandOperationInput | EditorCreateCommandOperationInput | EditorSaveCommandOperationInput | DirectorApplyCommandOperationInput | DirectorStoryboardReorderCommandOperationInput | DirectorStoryboardResizeCommandOperationInput | DirectorStoryboardDeleteCommandOperationInput | DirectorSetDurationCommandOperationInput | DirectorCameraDeleteCommandOperationInput>;
 }
 
 export interface CameraChannelsInput extends ContractInput {
@@ -337,6 +338,7 @@ export interface CanvasPublishMediaInput extends ContractInput {
   readonly sourceEditorId?: string | null;
   readonly document: TimelineDocumentInput | SubjectDocumentInput | LayerDocumentInput | ImageCropDocumentInput | StackDocumentInput | ToolDocumentInput | DirectorDocumentInput | MediaEditDocumentInput;
   readonly directorPlan?: DirectorOutputPlanInput | null;
+  readonly directorAcceptedAt?: number | null;
   readonly outputs: ReadonlyArray<MediaPublicationOutputInput>;
 }
 
@@ -401,6 +403,8 @@ export interface CommandReceiptInput extends ContractInput {
   readonly changed?: ReadonlyArray<ObjectVersionInput>;
   readonly jobIds?: ReadonlyArray<string>;
   readonly issues?: ReadonlyArray<ContractIssueInput>;
+  readonly directorDurations?: ReadonlyArray<DirectorDurationResultInput>;
+  readonly directorStoryboard?: ReadonlyArray<DirectorStoryboardResultInput>;
   readonly eventCursor?: number | null;
 }
 
@@ -412,7 +416,7 @@ export interface ContractInput {
 }
 
 export interface ContractIssueInput extends ContractInput {
-  readonly code: "timeline_package_invalid" | "timeline_package_too_large" | "timeline_revision_missing" | "timeline_import_missing" | "timeline_import_conflict" | "timeline_registration_rejected" | "timeline_font_too_large" | "timeline_font_unavailable" | "timeline_font_unsupported" | "timeline_font_invalid" | "timeline_font_fingerprint" | "timeline_font_coverage" | "timeline_font_total_bytes" | "timeline_font_unverified" | "timeline_font_mime" | "timeline_bundled_font_fingerprint" | "timeline_bundled_font_unavailable" | "invalid_input" | "revision_conflict" | "role_restricted" | "missing_object" | "reference_invalid" | "image_quality_unsupported" | "bigmodel_video_model" | "bigmodel_video_output" | "bigmodel_video_image" | "bigmodel_video_frames" | "bigmodel_video_prompt" | "bigmodel_video_cancel" | "kling_model" | "kling_mode" | "kling_image" | "kling_frames" | "kling_prompt" | "kling_aspect" | "kling_output" | "kling_cancel" | "capability_unsupported" | "preview_expired" | "storage_unavailable" | "submission_unknown" | "provider_error" | "moss_speech_text" | "moss_speech_voice" | "moss_speech_reference" | "moss_prompt_limit" | "moss_image_size" | "moss_image_reference" | "moss_layout_reference" | "bigmodel_image_size" | "bigmodel_image_reference" | "bigmodel_image_prompt" | "minimax_image_reference" | "minimax_image_count" | "minimax_image_bytes" | "minimax_speech_text" | "minimax_speech_voice" | "minimax_speech_reference" | "minimax_speech_model" | "zhipu_speech_text" | "zhipu_speech_voice" | "zhipu_speech_reference" | "voice_library_unsupported" | "voice_connection_changed" | "voice_reference_required" | "voice_transcript_required" | "voice_transcript_too_long" | "voice_description_too_long" | "voice_not_found" | "voice_delete_unsupported" | "voice_consent_required" | "voice_name_invalid" | "voice_audio_invalid" | "voice_format" | "voice_size" | "voice_duration" | "voice_provider_protocol" | "voice_provider_error" | "voice_provider_timeout" | "voice_model_unsupported" | "voice_name_taken" | "voice_provider_quota";
+  readonly code: "timeline_package_invalid" | "timeline_package_too_large" | "timeline_revision_missing" | "timeline_import_missing" | "timeline_import_conflict" | "timeline_registration_rejected" | "timeline_font_too_large" | "timeline_font_unavailable" | "timeline_font_unsupported" | "timeline_font_invalid" | "timeline_font_fingerprint" | "timeline_font_coverage" | "timeline_font_total_bytes" | "timeline_font_unverified" | "timeline_font_mime" | "timeline_bundled_font_fingerprint" | "timeline_bundled_font_unavailable" | "storyboard_leading_gap" | "storyboard_internal_gap" | "storyboard_overlap" | "storyboard_exceeds_duration" | "storyboard_duration_invalid" | "storyboard_camera_unknown" | "storyboard_block_invalid" | "storyboard_block_exists" | "storyboard_exhausted" | "storyboard_order_invalid" | "storyboard_block_unknown" | "director_camera_unknown" | "director_camera_required" | "invalid_input" | "revision_conflict" | "role_restricted" | "missing_object" | "reference_invalid" | "image_quality_unsupported" | "bigmodel_video_model" | "bigmodel_video_output" | "bigmodel_video_image" | "bigmodel_video_frames" | "bigmodel_video_prompt" | "bigmodel_video_cancel" | "kling_model" | "kling_mode" | "kling_image" | "kling_frames" | "kling_prompt" | "kling_aspect" | "kling_output" | "kling_cancel" | "capability_unsupported" | "preview_expired" | "storage_unavailable" | "submission_unknown" | "provider_error" | "moss_speech_text" | "moss_speech_voice" | "moss_speech_reference" | "moss_prompt_limit" | "moss_image_size" | "moss_image_reference" | "moss_layout_reference" | "bigmodel_image_size" | "bigmodel_image_reference" | "bigmodel_image_prompt" | "minimax_image_reference" | "minimax_image_count" | "minimax_image_bytes" | "minimax_speech_text" | "minimax_speech_voice" | "minimax_speech_reference" | "minimax_speech_model" | "zhipu_speech_text" | "zhipu_speech_voice" | "zhipu_speech_reference" | "voice_library_unsupported" | "voice_connection_changed" | "voice_reference_required" | "voice_transcript_required" | "voice_transcript_too_long" | "voice_description_too_long" | "voice_not_found" | "voice_delete_unsupported" | "voice_consent_required" | "voice_name_invalid" | "voice_audio_invalid" | "voice_format" | "voice_size" | "voice_duration" | "voice_provider_protocol" | "voice_provider_error" | "voice_provider_timeout" | "voice_model_unsupported" | "voice_name_taken" | "voice_provider_quota";
   readonly message: string;
   readonly objectId?: string | null;
   readonly field?: string | null;
@@ -424,9 +428,9 @@ export interface CreationContractsInput extends ContractInput {
   readonly generationSpec: TextGenerationSpecInput | ImageGenerationSpecInput | VideoGenerationSpecInput | AudioGenerationSpecInput;
   readonly reference: PinnedReferenceInput | FollowingReferenceInput;
   readonly editorDocument: TimelineDocumentInput | SubjectDocumentInput | LayerDocumentInput | ImageCropDocumentInput | StackDocumentInput | ToolDocumentInput | DirectorDocumentInput | MediaEditDocumentInput;
-  readonly command: ProjectCreateCommandInput | ProjectRenameCommandInput | ProjectTrashCommandInput | ProjectRestoreCommandInput | AssetImportCommandInput | ArtifactPublishCommandInput | AssetWriteTextCommandInput | AssetMetadataCommandInput | AssetDeleteCommandInput | CanvasCreateGenerationCommandInput | CanvasShowCommandInput | CanvasMoveCommandInput | CanvasUpdateCommandInput | CanvasHideCommandInput | CanvasMaterializeCommandInput | CanvasApplyEditCommandInput | CanvasPublishMediaCommandInput | TimelinePublishRenderCommandInput | NodeVersionApplyCommandInput | CanvasConfigureCommandInput | CanvasEditorAttachCommandInput | CanvasEditorDetachCommandInput | SpecCreateCommandInput | SpecUpdateCommandInput | SpecRestoreCommandInput | SpecPromptCommandInput | ReferenceAddCommandInput | ReferenceUpdateCommandInput | ReferenceRestoreCommandInput | ReferenceRemoveCommandInput | GenerationSubmitCommandInput | JobCancelCommandInput | JobRecoverCommandInput | JobCheckpointCommandInput | ResultSelectCommandInput | EditorCreateCommandInput | EditorSaveCommandInput | DirectorApplyCommandInput | HistoryUndoCommandInput | HistoryRedoCommandInput | BatchCommandInput;
+  readonly command: ProjectCreateCommandInput | ProjectRenameCommandInput | ProjectTrashCommandInput | ProjectRestoreCommandInput | AssetImportCommandInput | ArtifactPublishCommandInput | AssetWriteTextCommandInput | AssetMetadataCommandInput | AssetDeleteCommandInput | CanvasCreateGenerationCommandInput | CanvasShowCommandInput | CanvasMoveCommandInput | CanvasUpdateCommandInput | CanvasHideCommandInput | CanvasMaterializeCommandInput | CanvasApplyEditCommandInput | CanvasPublishMediaCommandInput | TimelinePublishRenderCommandInput | NodeVersionApplyCommandInput | CanvasConfigureCommandInput | CanvasEditorAttachCommandInput | CanvasEditorDetachCommandInput | SpecCreateCommandInput | SpecUpdateCommandInput | SpecRestoreCommandInput | SpecPromptCommandInput | ReferenceAddCommandInput | ReferenceUpdateCommandInput | ReferenceRestoreCommandInput | ReferenceRemoveCommandInput | GenerationSubmitCommandInput | JobCancelCommandInput | JobRecoverCommandInput | JobCheckpointCommandInput | ResultSelectCommandInput | EditorCreateCommandInput | EditorSaveCommandInput | DirectorApplyCommandInput | DirectorStoryboardAppendCommandInput | DirectorStoryboardReorderCommandInput | DirectorStoryboardResizeCommandInput | DirectorStoryboardDeleteCommandInput | DirectorSetDurationCommandInput | DirectorCameraDeleteCommandInput | HistoryUndoCommandInput | HistoryRedoCommandInput | BatchCommandInput;
   readonly receipt: CommandReceiptInput;
-  readonly query: ProjectQueryInput | ObjectQueryInput | VersionsQueryInput | AssetSearchQueryInput | AssetUsageQueryInput | CanvasStatusQueryInput | AssetPreviewQueryInput;
+  readonly query: ProjectQueryInput | ObjectQueryInput | VersionsQueryInput | AssetSearchQueryInput | AssetUsageQueryInput | CanvasStatusQueryInput | AssetPreviewQueryInput | DirectorStoryboardQueryInput;
   readonly event: ProjectEventInput;
   readonly job: JobInput;
   readonly result: ResultVersionInput;
@@ -444,7 +448,7 @@ export interface CreationContractsInput extends ContractInput {
 }
 
 export interface DirectorApplyInput extends ContractInput {
-  readonly document: DirectorDocumentInput;
+  readonly document: DirectorDocumentWriteInput;
 }
 
 export interface DirectorApplyCommandInput extends CommandBaseInput {
@@ -455,6 +459,21 @@ export interface DirectorApplyCommandInput extends CommandBaseInput {
 export interface DirectorApplyCommandOperationInput {
   readonly type: "director.apply";
   readonly payload: DirectorApplyInput;
+}
+
+export interface DirectorCameraDeleteInput extends ContractInput {
+  readonly documentId: string;
+  readonly cameraId: string;
+}
+
+export interface DirectorCameraDeleteCommandInput extends CommandBaseInput {
+  readonly type: "director.camera.delete";
+  readonly payload: DirectorCameraDeleteInput;
+}
+
+export interface DirectorCameraDeleteCommandOperationInput {
+  readonly type: "director.camera.delete";
+  readonly payload: DirectorCameraDeleteInput;
 }
 
 export interface DirectorCanvasItemInput extends EditorCanvasItemInput {
@@ -477,9 +496,24 @@ export interface DirectorDataInput extends ContractInput {
   readonly stills?: ReadonlyArray<AssetRefInput>;
 }
 
+export interface DirectorDataWriteInput extends DirectorDataInput {
+}
+
 export interface DirectorDocumentInput extends EditorDocumentBaseInput {
   readonly kind: "director";
   readonly data: DirectorDataInput;
+}
+
+export interface DirectorDocumentWriteInput extends EditorDocumentBaseInput {
+  readonly kind: "director";
+  readonly data: DirectorDataWriteInput;
+}
+
+export interface DirectorDurationResultInput extends ContractInput {
+  readonly documentId: string;
+  readonly requestedDuration: number;
+  readonly appliedDuration: number;
+  readonly clampReason: "storyboard_end" | null;
 }
 
 export interface DirectorOutputPlanInput extends ContractInput {
@@ -489,6 +523,120 @@ export interface DirectorOutputPlanInput extends ContractInput {
   readonly height: number;
   readonly durationSeconds: number;
   readonly frameRate: number;
+}
+
+export interface DirectorRenderEvidenceInput extends ContractInput {
+  readonly acceptedProjectCursor: number;
+  readonly sourceEditorId: string;
+  readonly sourceEditorRevision: number;
+  readonly plan: DirectorOutputPlanInput;
+}
+
+export interface DirectorSetDurationInput extends ContractInput {
+  readonly documentId: string;
+  readonly duration: number;
+}
+
+export interface DirectorSetDurationCommandInput extends CommandBaseInput {
+  readonly type: "director.duration.set";
+  readonly payload: DirectorSetDurationInput;
+}
+
+export interface DirectorSetDurationCommandOperationInput {
+  readonly type: "director.duration.set";
+  readonly payload: DirectorSetDurationInput;
+}
+
+export interface DirectorStoryboardAppendInput extends ContractInput {
+  readonly documentId: string;
+  readonly cameraId: string;
+  readonly blockId: string;
+}
+
+export interface DirectorStoryboardAppendCommandInput extends CommandBaseInput {
+  readonly type: "director.storyboard.append";
+  readonly payload: DirectorStoryboardAppendInput;
+}
+
+export interface DirectorStoryboardBlockInput extends ContractInput {
+  readonly id: string;
+  readonly cameraId: string;
+  readonly order: number;
+  readonly start: number;
+  readonly duration: number;
+}
+
+export interface DirectorStoryboardDeleteInput extends ContractInput {
+  readonly documentId: string;
+  readonly blockId: string;
+}
+
+export interface DirectorStoryboardDeleteCommandInput extends CommandBaseInput {
+  readonly type: "director.storyboard.delete";
+  readonly payload: DirectorStoryboardDeleteInput;
+}
+
+export interface DirectorStoryboardDeleteCommandOperationInput {
+  readonly type: "director.storyboard.delete";
+  readonly payload: DirectorStoryboardDeleteInput;
+}
+
+export interface DirectorStoryboardQueryInput extends QueryBaseInput {
+  readonly type: "director.storyboard.get";
+  readonly objectId: string;
+}
+
+export interface DirectorStoryboardReorderInput extends ContractInput {
+  readonly documentId: string;
+  readonly blockIds: ReadonlyArray<string>;
+}
+
+export interface DirectorStoryboardReorderCommandInput extends CommandBaseInput {
+  readonly type: "director.storyboard.reorder";
+  readonly payload: DirectorStoryboardReorderInput;
+}
+
+export interface DirectorStoryboardReorderCommandOperationInput {
+  readonly type: "director.storyboard.reorder";
+  readonly payload: DirectorStoryboardReorderInput;
+}
+
+export interface DirectorStoryboardResizeInput extends ContractInput {
+  readonly documentId: string;
+  readonly blockId: string;
+  readonly duration: number;
+}
+
+export interface DirectorStoryboardResizeCommandInput extends CommandBaseInput {
+  readonly type: "director.storyboard.resize";
+  readonly payload: DirectorStoryboardResizeInput;
+}
+
+export interface DirectorStoryboardResizeCommandOperationInput {
+  readonly type: "director.storyboard.resize";
+  readonly payload: DirectorStoryboardResizeInput;
+}
+
+export interface DirectorStoryboardResultInput extends ContractInput {
+  readonly operationIndex: number;
+  readonly operation: "director.storyboard.append" | "director.storyboard.reorder" | "director.storyboard.resize" | "director.storyboard.delete" | "director.camera.delete" | "director.duration.set";
+  readonly documentId: string;
+  readonly version: number;
+  readonly blocks: ReadonlyArray<DirectorStoryboardBlockInput>;
+  readonly affectedBlockIds: ReadonlyArray<string>;
+  readonly removedBlockIds: ReadonlyArray<string>;
+  readonly blockId?: string | null;
+  readonly cameraId?: string | null;
+  readonly appendLimitReason?: "storyboard_tail" | null;
+}
+
+export interface DirectorStoryboardStateInput extends ContractInput {
+  readonly documentId: string;
+  readonly version: number;
+  readonly storyboardEnd: number;
+  readonly canAppend: boolean;
+  readonly cannotAppendReason?: "storyboard_leading_gap" | "storyboard_internal_gap" | "storyboard_overlap" | "storyboard_exceeds_duration" | "storyboard_duration_invalid" | "storyboard_camera_unknown" | "storyboard_block_invalid" | "storyboard_block_exists" | "storyboard_exhausted" | "storyboard_order_invalid" | "storyboard_block_unknown" | "director_camera_unknown" | "director_camera_required" | null;
+  readonly blocks: ReadonlyArray<DirectorStoryboardBlockInput>;
 }
 
 export interface EditorBindingInput extends ContractInput {
@@ -539,7 +687,7 @@ export interface EditorSaveCommandOperationInput {
 }
 
 export interface EditorWriteInput extends ContractInput {
-  readonly document: TimelineDocumentInput | SubjectDocumentInput | LayerDocumentInput | ImageCropDocumentInput | StackDocumentInput | ToolDocumentInput | DirectorDocumentInput | MediaEditDocumentInput;
+  readonly document: TimelineDocumentInput | SubjectDocumentInput | LayerDocumentInput | ImageCropDocumentInput | StackDocumentInput | ToolDocumentInput | DirectorDocumentWriteInput | MediaEditDocumentInput;
 }
 
 export interface EmptyBindingInput extends ContractInput {
@@ -853,6 +1001,7 @@ export interface MediaMetadataInput extends ContractInput {
   readonly height?: number | null;
   readonly durationSeconds?: number | null;
   readonly frameRate?: number | null;
+  readonly frameCount?: number | null;
   readonly hasAudio?: boolean | null;
   readonly sampleRate?: number | null;
   readonly channels?: number | null;
@@ -1660,7 +1809,7 @@ export type ReferenceInput = PinnedReferenceInput | FollowingReferenceInput;
 
 export type EditorDocumentInput = TimelineDocumentInput | SubjectDocumentInput | LayerDocumentInput | ImageCropDocumentInput | StackDocumentInput | ToolDocumentInput | DirectorDocumentInput | MediaEditDocumentInput;
 
-export type CommandInput = ProjectCreateCommandInput | ProjectRenameCommandInput | ProjectTrashCommandInput | ProjectRestoreCommandInput | AssetImportCommandInput | ArtifactPublishCommandInput | AssetWriteTextCommandInput | AssetMetadataCommandInput | AssetDeleteCommandInput | CanvasCreateGenerationCommandInput | CanvasShowCommandInput | CanvasMoveCommandInput | CanvasUpdateCommandInput | CanvasHideCommandInput | CanvasMaterializeCommandInput | CanvasApplyEditCommandInput | CanvasPublishMediaCommandInput | TimelinePublishRenderCommandInput | NodeVersionApplyCommandInput | CanvasConfigureCommandInput | CanvasEditorAttachCommandInput | CanvasEditorDetachCommandInput | SpecCreateCommandInput | SpecUpdateCommandInput | SpecRestoreCommandInput | SpecPromptCommandInput | ReferenceAddCommandInput | ReferenceUpdateCommandInput | ReferenceRestoreCommandInput | ReferenceRemoveCommandInput | GenerationSubmitCommandInput | JobCancelCommandInput | JobRecoverCommandInput | JobCheckpointCommandInput | ResultSelectCommandInput | EditorCreateCommandInput | EditorSaveCommandInput | DirectorApplyCommandInput | HistoryUndoCommandInput | HistoryRedoCommandInput | BatchCommandInput;
+export type CommandInput = ProjectCreateCommandInput | ProjectRenameCommandInput | ProjectTrashCommandInput | ProjectRestoreCommandInput | AssetImportCommandInput | ArtifactPublishCommandInput | AssetWriteTextCommandInput | AssetMetadataCommandInput | AssetDeleteCommandInput | CanvasCreateGenerationCommandInput | CanvasShowCommandInput | CanvasMoveCommandInput | CanvasUpdateCommandInput | CanvasHideCommandInput | CanvasMaterializeCommandInput | CanvasApplyEditCommandInput | CanvasPublishMediaCommandInput | TimelinePublishRenderCommandInput | NodeVersionApplyCommandInput | CanvasConfigureCommandInput | CanvasEditorAttachCommandInput | CanvasEditorDetachCommandInput | SpecCreateCommandInput | SpecUpdateCommandInput | SpecRestoreCommandInput | SpecPromptCommandInput | ReferenceAddCommandInput | ReferenceUpdateCommandInput | ReferenceRestoreCommandInput | ReferenceRemoveCommandInput | GenerationSubmitCommandInput | JobCancelCommandInput | JobRecoverCommandInput | JobCheckpointCommandInput | ResultSelectCommandInput | EditorCreateCommandInput | EditorSaveCommandInput | DirectorApplyCommandInput | DirectorStoryboardAppendCommandInput | DirectorStoryboardReorderCommandInput | DirectorStoryboardResizeCommandInput | DirectorStoryboardDeleteCommandInput | DirectorSetDurationCommandInput | DirectorCameraDeleteCommandInput | HistoryUndoCommandInput | HistoryRedoCommandInput | BatchCommandInput;
 
 export type ExecutionParametersInput = TextExecutionInput | ImageExecutionInput | VideoExecutionInput | AudioExecutionInput;
 
@@ -1738,6 +1887,7 @@ export interface AssetProvenance extends Contract {
   readonly sourceItemId: string | null;
   readonly editorDocumentId: string | null;
   readonly editorRevision: number | null;
+  readonly directorRender?: DirectorRenderEvidence | null;
   readonly sources: ReadonlyArray<AssetRef>;
   readonly inputFingerprint: string | null;
   readonly agentRunId: string | null;
@@ -1819,7 +1969,7 @@ export interface BatchCommand extends CommandBase {
 }
 
 export interface BatchPayload extends Contract {
-  readonly operations: ReadonlyArray<CanvasShowCommandOperation | CanvasMoveCommandOperation | CanvasUpdateCommandOperation | CanvasHideCommandOperation | CanvasMaterializeCommandOperation | CanvasApplyEditCommandOperation | CanvasConfigureCommandOperation | CanvasEditorAttachCommandOperation | CanvasEditorDetachCommandOperation | SpecCreateCommandOperation | SpecUpdateCommandOperation | SpecPromptCommandOperation | ReferenceAddCommandOperation | ReferenceUpdateCommandOperation | ReferenceRestoreCommandOperation | ReferenceRemoveCommandOperation | ResultSelectCommandOperation | EditorCreateCommandOperation | EditorSaveCommandOperation | DirectorApplyCommandOperation>;
+  readonly operations: ReadonlyArray<CanvasShowCommandOperation | CanvasMoveCommandOperation | CanvasUpdateCommandOperation | CanvasHideCommandOperation | CanvasMaterializeCommandOperation | CanvasApplyEditCommandOperation | CanvasConfigureCommandOperation | CanvasEditorAttachCommandOperation | CanvasEditorDetachCommandOperation | SpecCreateCommandOperation | SpecUpdateCommandOperation | SpecPromptCommandOperation | ReferenceAddCommandOperation | ReferenceUpdateCommandOperation | ReferenceRestoreCommandOperation | ReferenceRemoveCommandOperation | ResultSelectCommandOperation | EditorCreateCommandOperation | EditorSaveCommandOperation | DirectorApplyCommandOperation | DirectorStoryboardReorderCommandOperation | DirectorStoryboardResizeCommandOperation | DirectorStoryboardDeleteCommandOperation | DirectorSetDurationCommandOperation | DirectorCameraDeleteCommandOperation>;
 }
 
 export interface CameraChannels extends Contract {
@@ -2009,6 +2159,7 @@ export interface CanvasPublishMedia extends Contract {
   readonly sourceEditorId: string | null;
   readonly document: TimelineDocument | SubjectDocument | LayerDocument | ImageCropDocument | StackDocument | ToolDocument | DirectorDocument | MediaEditDocument;
   readonly directorPlan: DirectorOutputPlan | null;
+  readonly directorAcceptedAt?: number | null;
   readonly outputs: ReadonlyArray<MediaPublicationOutput>;
 }
 
@@ -2073,6 +2224,8 @@ export interface CommandReceipt extends Contract {
   readonly changed: ReadonlyArray<ObjectVersion>;
   readonly jobIds: ReadonlyArray<string>;
   readonly issues: ReadonlyArray<ContractIssue>;
+  readonly directorDurations?: ReadonlyArray<DirectorDurationResult>;
+  readonly directorStoryboard?: ReadonlyArray<DirectorStoryboardResult>;
   readonly eventCursor: number | null;
 }
 
@@ -2084,7 +2237,7 @@ export interface Contract {
 }
 
 export interface ContractIssue extends Contract {
-  readonly code: "timeline_package_invalid" | "timeline_package_too_large" | "timeline_revision_missing" | "timeline_import_missing" | "timeline_import_conflict" | "timeline_registration_rejected" | "timeline_font_too_large" | "timeline_font_unavailable" | "timeline_font_unsupported" | "timeline_font_invalid" | "timeline_font_fingerprint" | "timeline_font_coverage" | "timeline_font_total_bytes" | "timeline_font_unverified" | "timeline_font_mime" | "timeline_bundled_font_fingerprint" | "timeline_bundled_font_unavailable" | "invalid_input" | "revision_conflict" | "role_restricted" | "missing_object" | "reference_invalid" | "image_quality_unsupported" | "bigmodel_video_model" | "bigmodel_video_output" | "bigmodel_video_image" | "bigmodel_video_frames" | "bigmodel_video_prompt" | "bigmodel_video_cancel" | "kling_model" | "kling_mode" | "kling_image" | "kling_frames" | "kling_prompt" | "kling_aspect" | "kling_output" | "kling_cancel" | "capability_unsupported" | "preview_expired" | "storage_unavailable" | "submission_unknown" | "provider_error" | "moss_speech_text" | "moss_speech_voice" | "moss_speech_reference" | "moss_prompt_limit" | "moss_image_size" | "moss_image_reference" | "moss_layout_reference" | "bigmodel_image_size" | "bigmodel_image_reference" | "bigmodel_image_prompt" | "minimax_image_reference" | "minimax_image_count" | "minimax_image_bytes" | "minimax_speech_text" | "minimax_speech_voice" | "minimax_speech_reference" | "minimax_speech_model" | "zhipu_speech_text" | "zhipu_speech_voice" | "zhipu_speech_reference" | "voice_library_unsupported" | "voice_connection_changed" | "voice_reference_required" | "voice_transcript_required" | "voice_transcript_too_long" | "voice_description_too_long" | "voice_not_found" | "voice_delete_unsupported" | "voice_consent_required" | "voice_name_invalid" | "voice_audio_invalid" | "voice_format" | "voice_size" | "voice_duration" | "voice_provider_protocol" | "voice_provider_error" | "voice_provider_timeout" | "voice_model_unsupported" | "voice_name_taken" | "voice_provider_quota";
+  readonly code: "timeline_package_invalid" | "timeline_package_too_large" | "timeline_revision_missing" | "timeline_import_missing" | "timeline_import_conflict" | "timeline_registration_rejected" | "timeline_font_too_large" | "timeline_font_unavailable" | "timeline_font_unsupported" | "timeline_font_invalid" | "timeline_font_fingerprint" | "timeline_font_coverage" | "timeline_font_total_bytes" | "timeline_font_unverified" | "timeline_font_mime" | "timeline_bundled_font_fingerprint" | "timeline_bundled_font_unavailable" | "storyboard_leading_gap" | "storyboard_internal_gap" | "storyboard_overlap" | "storyboard_exceeds_duration" | "storyboard_duration_invalid" | "storyboard_camera_unknown" | "storyboard_block_invalid" | "storyboard_block_exists" | "storyboard_exhausted" | "storyboard_order_invalid" | "storyboard_block_unknown" | "director_camera_unknown" | "director_camera_required" | "invalid_input" | "revision_conflict" | "role_restricted" | "missing_object" | "reference_invalid" | "image_quality_unsupported" | "bigmodel_video_model" | "bigmodel_video_output" | "bigmodel_video_image" | "bigmodel_video_frames" | "bigmodel_video_prompt" | "bigmodel_video_cancel" | "kling_model" | "kling_mode" | "kling_image" | "kling_frames" | "kling_prompt" | "kling_aspect" | "kling_output" | "kling_cancel" | "capability_unsupported" | "preview_expired" | "storage_unavailable" | "submission_unknown" | "provider_error" | "moss_speech_text" | "moss_speech_voice" | "moss_speech_reference" | "moss_prompt_limit" | "moss_image_size" | "moss_image_reference" | "moss_layout_reference" | "bigmodel_image_size" | "bigmodel_image_reference" | "bigmodel_image_prompt" | "minimax_image_reference" | "minimax_image_count" | "minimax_image_bytes" | "minimax_speech_text" | "minimax_speech_voice" | "minimax_speech_reference" | "minimax_speech_model" | "zhipu_speech_text" | "zhipu_speech_voice" | "zhipu_speech_reference" | "voice_library_unsupported" | "voice_connection_changed" | "voice_reference_required" | "voice_transcript_required" | "voice_transcript_too_long" | "voice_description_too_long" | "voice_not_found" | "voice_delete_unsupported" | "voice_consent_required" | "voice_name_invalid" | "voice_audio_invalid" | "voice_format" | "voice_size" | "voice_duration" | "voice_provider_protocol" | "voice_provider_error" | "voice_provider_timeout" | "voice_model_unsupported" | "voice_name_taken" | "voice_provider_quota";
   readonly message: string;
   readonly objectId: string | null;
   readonly field: string | null;
@@ -2096,9 +2249,9 @@ export interface CreationContracts extends Contract {
   readonly generationSpec: TextGenerationSpec | ImageGenerationSpec | VideoGenerationSpec | AudioGenerationSpec;
   readonly reference: PinnedReference | FollowingReference;
   readonly editorDocument: TimelineDocument | SubjectDocument | LayerDocument | ImageCropDocument | StackDocument | ToolDocument | DirectorDocument | MediaEditDocument;
-  readonly command: ProjectCreateCommand | ProjectRenameCommand | ProjectTrashCommand | ProjectRestoreCommand | AssetImportCommand | ArtifactPublishCommand | AssetWriteTextCommand | AssetMetadataCommand | AssetDeleteCommand | CanvasCreateGenerationCommand | CanvasShowCommand | CanvasMoveCommand | CanvasUpdateCommand | CanvasHideCommand | CanvasMaterializeCommand | CanvasApplyEditCommand | CanvasPublishMediaCommand | TimelinePublishRenderCommand | NodeVersionApplyCommand | CanvasConfigureCommand | CanvasEditorAttachCommand | CanvasEditorDetachCommand | SpecCreateCommand | SpecUpdateCommand | SpecRestoreCommand | SpecPromptCommand | ReferenceAddCommand | ReferenceUpdateCommand | ReferenceRestoreCommand | ReferenceRemoveCommand | GenerationSubmitCommand | JobCancelCommand | JobRecoverCommand | JobCheckpointCommand | ResultSelectCommand | EditorCreateCommand | EditorSaveCommand | DirectorApplyCommand | HistoryUndoCommand | HistoryRedoCommand | BatchCommand;
+  readonly command: ProjectCreateCommand | ProjectRenameCommand | ProjectTrashCommand | ProjectRestoreCommand | AssetImportCommand | ArtifactPublishCommand | AssetWriteTextCommand | AssetMetadataCommand | AssetDeleteCommand | CanvasCreateGenerationCommand | CanvasShowCommand | CanvasMoveCommand | CanvasUpdateCommand | CanvasHideCommand | CanvasMaterializeCommand | CanvasApplyEditCommand | CanvasPublishMediaCommand | TimelinePublishRenderCommand | NodeVersionApplyCommand | CanvasConfigureCommand | CanvasEditorAttachCommand | CanvasEditorDetachCommand | SpecCreateCommand | SpecUpdateCommand | SpecRestoreCommand | SpecPromptCommand | ReferenceAddCommand | ReferenceUpdateCommand | ReferenceRestoreCommand | ReferenceRemoveCommand | GenerationSubmitCommand | JobCancelCommand | JobRecoverCommand | JobCheckpointCommand | ResultSelectCommand | EditorCreateCommand | EditorSaveCommand | DirectorApplyCommand | DirectorStoryboardAppendCommand | DirectorStoryboardReorderCommand | DirectorStoryboardResizeCommand | DirectorStoryboardDeleteCommand | DirectorSetDurationCommand | DirectorCameraDeleteCommand | HistoryUndoCommand | HistoryRedoCommand | BatchCommand;
   readonly receipt: CommandReceipt;
-  readonly query: ProjectQuery | ObjectQuery | VersionsQuery | AssetSearchQuery | AssetUsageQuery | CanvasStatusQuery | AssetPreviewQuery;
+  readonly query: ProjectQuery | ObjectQuery | VersionsQuery | AssetSearchQuery | AssetUsageQuery | CanvasStatusQuery | AssetPreviewQuery | DirectorStoryboardQuery;
   readonly event: ProjectEvent;
   readonly job: Job;
   readonly result: ResultVersion;
@@ -2116,7 +2269,7 @@ export interface CreationContracts extends Contract {
 }
 
 export interface DirectorApply extends Contract {
-  readonly document: DirectorDocument;
+  readonly document: DirectorDocumentWrite;
 }
 
 export interface DirectorApplyCommand extends CommandBase {
@@ -2127,6 +2280,21 @@ export interface DirectorApplyCommand extends CommandBase {
 export interface DirectorApplyCommandOperation {
   readonly type: "director.apply";
   readonly payload: DirectorApply;
+}
+
+export interface DirectorCameraDelete extends Contract {
+  readonly documentId: string;
+  readonly cameraId: string;
+}
+
+export interface DirectorCameraDeleteCommand extends CommandBase {
+  readonly type: "director.camera.delete";
+  readonly payload: DirectorCameraDelete;
+}
+
+export interface DirectorCameraDeleteCommandOperation {
+  readonly type: "director.camera.delete";
+  readonly payload: DirectorCameraDelete;
 }
 
 export interface DirectorCanvasItem extends EditorCanvasItem {
@@ -2149,9 +2317,24 @@ export interface DirectorData extends Contract {
   readonly stills: ReadonlyArray<AssetRef>;
 }
 
+export interface DirectorDataWrite extends DirectorData {
+}
+
 export interface DirectorDocument extends EditorDocumentBase {
   readonly kind: "director";
   readonly data: DirectorData;
+}
+
+export interface DirectorDocumentWrite extends EditorDocumentBase {
+  readonly kind: "director";
+  readonly data: DirectorDataWrite;
+}
+
+export interface DirectorDurationResult extends Contract {
+  readonly documentId: string;
+  readonly requestedDuration: number;
+  readonly appliedDuration: number;
+  readonly clampReason: "storyboard_end" | null;
 }
 
 export interface DirectorOutputPlan extends Contract {
@@ -2161,6 +2344,120 @@ export interface DirectorOutputPlan extends Contract {
   readonly height: number;
   readonly durationSeconds: number;
   readonly frameRate: number;
+}
+
+export interface DirectorRenderEvidence extends Contract {
+  readonly acceptedProjectCursor: number;
+  readonly sourceEditorId: string;
+  readonly sourceEditorRevision: number;
+  readonly plan: DirectorOutputPlan;
+}
+
+export interface DirectorSetDuration extends Contract {
+  readonly documentId: string;
+  readonly duration: number;
+}
+
+export interface DirectorSetDurationCommand extends CommandBase {
+  readonly type: "director.duration.set";
+  readonly payload: DirectorSetDuration;
+}
+
+export interface DirectorSetDurationCommandOperation {
+  readonly type: "director.duration.set";
+  readonly payload: DirectorSetDuration;
+}
+
+export interface DirectorStoryboardAppend extends Contract {
+  readonly documentId: string;
+  readonly cameraId: string;
+  readonly blockId: string;
+}
+
+export interface DirectorStoryboardAppendCommand extends CommandBase {
+  readonly type: "director.storyboard.append";
+  readonly payload: DirectorStoryboardAppend;
+}
+
+export interface DirectorStoryboardBlock extends Contract {
+  readonly id: string;
+  readonly cameraId: string;
+  readonly order: number;
+  readonly start: number;
+  readonly duration: number;
+}
+
+export interface DirectorStoryboardDelete extends Contract {
+  readonly documentId: string;
+  readonly blockId: string;
+}
+
+export interface DirectorStoryboardDeleteCommand extends CommandBase {
+  readonly type: "director.storyboard.delete";
+  readonly payload: DirectorStoryboardDelete;
+}
+
+export interface DirectorStoryboardDeleteCommandOperation {
+  readonly type: "director.storyboard.delete";
+  readonly payload: DirectorStoryboardDelete;
+}
+
+export interface DirectorStoryboardQuery extends QueryBase {
+  readonly type: "director.storyboard.get";
+  readonly objectId: string;
+}
+
+export interface DirectorStoryboardReorder extends Contract {
+  readonly documentId: string;
+  readonly blockIds: ReadonlyArray<string>;
+}
+
+export interface DirectorStoryboardReorderCommand extends CommandBase {
+  readonly type: "director.storyboard.reorder";
+  readonly payload: DirectorStoryboardReorder;
+}
+
+export interface DirectorStoryboardReorderCommandOperation {
+  readonly type: "director.storyboard.reorder";
+  readonly payload: DirectorStoryboardReorder;
+}
+
+export interface DirectorStoryboardResize extends Contract {
+  readonly documentId: string;
+  readonly blockId: string;
+  readonly duration: number;
+}
+
+export interface DirectorStoryboardResizeCommand extends CommandBase {
+  readonly type: "director.storyboard.resize";
+  readonly payload: DirectorStoryboardResize;
+}
+
+export interface DirectorStoryboardResizeCommandOperation {
+  readonly type: "director.storyboard.resize";
+  readonly payload: DirectorStoryboardResize;
+}
+
+export interface DirectorStoryboardResult extends Contract {
+  readonly operationIndex: number;
+  readonly operation: "director.storyboard.append" | "director.storyboard.reorder" | "director.storyboard.resize" | "director.storyboard.delete" | "director.camera.delete" | "director.duration.set";
+  readonly documentId: string;
+  readonly version: number;
+  readonly blocks: ReadonlyArray<DirectorStoryboardBlock>;
+  readonly affectedBlockIds: ReadonlyArray<string>;
+  readonly removedBlockIds: ReadonlyArray<string>;
+  readonly blockId: string | null;
+  readonly cameraId: string | null;
+  readonly appendLimitReason: "storyboard_tail" | null;
+}
+
+export interface DirectorStoryboardState extends Contract {
+  readonly documentId: string;
+  readonly version: number;
+  readonly storyboardEnd: number;
+  readonly canAppend: boolean;
+  readonly cannotAppendReason: "storyboard_leading_gap" | "storyboard_internal_gap" | "storyboard_overlap" | "storyboard_exceeds_duration" | "storyboard_duration_invalid" | "storyboard_camera_unknown" | "storyboard_block_invalid" | "storyboard_block_exists" | "storyboard_exhausted" | "storyboard_order_invalid" | "storyboard_block_unknown" | "director_camera_unknown" | "director_camera_required" | null;
+  readonly blocks: ReadonlyArray<DirectorStoryboardBlock>;
 }
 
 export interface EditorBinding extends Contract {
@@ -2211,7 +2508,7 @@ export interface EditorSaveCommandOperation {
 }
 
 export interface EditorWrite extends Contract {
-  readonly document: TimelineDocument | SubjectDocument | LayerDocument | ImageCropDocument | StackDocument | ToolDocument | DirectorDocument | MediaEditDocument;
+  readonly document: TimelineDocument | SubjectDocument | LayerDocument | ImageCropDocument | StackDocument | ToolDocument | DirectorDocumentWrite | MediaEditDocument;
 }
 
 export interface EmptyBinding extends Contract {
@@ -2525,6 +2822,7 @@ export interface MediaMetadata extends Contract {
   readonly height: number | null;
   readonly durationSeconds: number | null;
   readonly frameRate: number | null;
+  readonly frameCount?: number | null;
   readonly hasAudio: boolean | null;
   readonly sampleRate: number | null;
   readonly channels: number | null;
@@ -3331,7 +3629,7 @@ export type Reference = PinnedReference | FollowingReference;
 
 export type EditorDocument = TimelineDocument | SubjectDocument | LayerDocument | ImageCropDocument | StackDocument | ToolDocument | DirectorDocument | MediaEditDocument;
 
-export type Command = ProjectCreateCommand | ProjectRenameCommand | ProjectTrashCommand | ProjectRestoreCommand | AssetImportCommand | ArtifactPublishCommand | AssetWriteTextCommand | AssetMetadataCommand | AssetDeleteCommand | CanvasCreateGenerationCommand | CanvasShowCommand | CanvasMoveCommand | CanvasUpdateCommand | CanvasHideCommand | CanvasMaterializeCommand | CanvasApplyEditCommand | CanvasPublishMediaCommand | TimelinePublishRenderCommand | NodeVersionApplyCommand | CanvasConfigureCommand | CanvasEditorAttachCommand | CanvasEditorDetachCommand | SpecCreateCommand | SpecUpdateCommand | SpecRestoreCommand | SpecPromptCommand | ReferenceAddCommand | ReferenceUpdateCommand | ReferenceRestoreCommand | ReferenceRemoveCommand | GenerationSubmitCommand | JobCancelCommand | JobRecoverCommand | JobCheckpointCommand | ResultSelectCommand | EditorCreateCommand | EditorSaveCommand | DirectorApplyCommand | HistoryUndoCommand | HistoryRedoCommand | BatchCommand;
+export type Command = ProjectCreateCommand | ProjectRenameCommand | ProjectTrashCommand | ProjectRestoreCommand | AssetImportCommand | ArtifactPublishCommand | AssetWriteTextCommand | AssetMetadataCommand | AssetDeleteCommand | CanvasCreateGenerationCommand | CanvasShowCommand | CanvasMoveCommand | CanvasUpdateCommand | CanvasHideCommand | CanvasMaterializeCommand | CanvasApplyEditCommand | CanvasPublishMediaCommand | TimelinePublishRenderCommand | NodeVersionApplyCommand | CanvasConfigureCommand | CanvasEditorAttachCommand | CanvasEditorDetachCommand | SpecCreateCommand | SpecUpdateCommand | SpecRestoreCommand | SpecPromptCommand | ReferenceAddCommand | ReferenceUpdateCommand | ReferenceRestoreCommand | ReferenceRemoveCommand | GenerationSubmitCommand | JobCancelCommand | JobRecoverCommand | JobCheckpointCommand | ResultSelectCommand | EditorCreateCommand | EditorSaveCommand | DirectorApplyCommand | DirectorStoryboardAppendCommand | DirectorStoryboardReorderCommand | DirectorStoryboardResizeCommand | DirectorStoryboardDeleteCommand | DirectorSetDurationCommand | DirectorCameraDeleteCommand | HistoryUndoCommand | HistoryRedoCommand | BatchCommand;
 
 export type ExecutionParameters = TextExecution | ImageExecution | VideoExecution | AudioExecution;
 

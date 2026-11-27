@@ -1,3 +1,10 @@
+import {
+  normalizeStoryboardTime, storyboardBlockEnd, stageStoryboardIssue,
+  stageStoryboardIssueMessageKey, STORYBOARD_TIME_TOLERANCE,
+} from "./stageStoryboardRules.ts";
+
+export { normalizeStoryboardTime } from "./stageStoryboardRules.ts";
+
 import type { Translate } from "../i18n/I18nProvider.tsx";
 import { defaultTranslate } from "./assistantTranslate.ts";
 import { parseStageMotion, type StageMotion } from "./stageMotion.ts";
@@ -407,33 +414,32 @@ function cameraChannelsOf(camera: StageCameraRig): StageCameraChannels {
 function parseCameraChannels(
   raw: unknown,
   legacy: { id: string; time: number; value: StageCamera }[],
-  duration: number,
   t: Translate,
 ): StageCameraChannels {
   if (raw === undefined) return cameraChannelsFromKeyframes(legacy);
   if (!record(raw)) throw new Error(t("editors.stage.error.invalidCamera"));
-  const position = frames(raw.position, duration, (v) => {
+  const position = frames(raw.position, undefined, (v) => {
     if (!vector(v)) throw new Error(t("editors.stage.error.invalidCamera"));
     return { ...v };
   }, t, (frame) => {
     const value = transition(frame.transition);
     return value ? { transition: value } : {};
   });
-  const target = frames(raw.target, duration, (v) => {
+  const target = frames(raw.target, undefined, (v) => {
     if (!vector(v)) throw new Error(t("editors.stage.error.invalidCamera"));
     return { ...v };
   }, t, (frame) => {
     const value = transition(frame.transition);
     return value ? { transition: value } : {};
   });
-  const up = frames(raw.up, duration, (v) => {
+  const up = frames(raw.up, undefined, (v) => {
     if (!vector(v)) throw new Error(t("editors.stage.error.invalidCamera"));
     return { ...v };
   }, t, (frame) => {
     const value = transition(frame.transition);
     return value ? { transition: value } : {};
   });
-  const focalLength = frames(raw.focalLength, duration, (v) => {
+  const focalLength = frames(raw.focalLength, undefined, (v) => {
     if (!finite(v) || v <= 0) throw new Error(t("editors.stage.error.invalidCamera"));
     return v;
   }, t, (frame) => {
@@ -548,7 +554,7 @@ export function createLocalStage(
 }
 function frames<T, E extends object = Record<string, never>>(
   raw: unknown,
-  duration: number,
+  duration: number | undefined,
   parse: (v: unknown) => T,
   t: Translate = defaultTranslate,
   extras: (frame: Record<string, unknown>) => E = (() => ({} as E)),
@@ -565,7 +571,7 @@ function frames<T, E extends object = Record<string, never>>(
         ids.has(v.id) ||
         !finite(v.time) ||
         v.time < 0 ||
-        v.time > duration ||
+        (duration !== undefined && v.time > duration) ||
         times.has(v.time)
       )
         throw new Error(t("editors.stage.error.invalidKeyframeTime"));
@@ -577,7 +583,7 @@ function frames<T, E extends object = Record<string, never>>(
 }
 function intervals<T extends { id: string; start: number; duration: number }>(
   items: T[],
-  duration: number,
+  duration: number | undefined,
   label: string,
   t: Translate = defaultTranslate,
 ): T[] {
@@ -591,7 +597,7 @@ function intervals<T extends { id: string; start: number; duration: number }>(
       !finite(v.duration) ||
       v.start < 0 ||
       v.duration <= 0 ||
-      v.start + v.duration > duration + 1e-8
+      (duration !== undefined && v.start + v.duration > duration + 1e-8)
     )
       throw new Error(t("editors.stage.error.intervalInvalid", { label }));
     if (i && sorted[i - 1]!.start + sorted[i - 1]!.duration > v.start + 1e-8)
@@ -683,10 +689,21 @@ function migrateV1(
     }),
   };
 }
+export function parseImportedStageValue(
+  input: unknown,
+  t: Translate = defaultTranslate,
+): LocalStageDocument {
+  return parseStageValue(input, t, "import");
+}
+
 export function parseLocalStageValue(
   input: unknown,
   t: Translate = defaultTranslate,
 ): LocalStageDocument {
+  return parseStageValue(input, t, "stored");
+}
+
+function parseStageValue(input: unknown, t: Translate, source: "stored" | "import"): LocalStageDocument {
   let v = input;
   if (record(v) && v.format === "opendirector-local-stage" && v.version === 1)
     v = migrateV1(v, t);
@@ -840,7 +857,7 @@ export function parseLocalStageValue(
       ...parseTransform(o, t),
       keyframes: frames(
         o.keyframes,
-        duration,
+        undefined,
         (v) => parseTransform(v, t),
         t,
         (frame) => {
@@ -863,7 +880,7 @@ export function parseLocalStageValue(
             motion: parseStageMotion(c.motion),
           };
         }),
-        duration,
+        undefined,
         t("editors.stage.label.motionClip"),
         t,
       ),
@@ -892,8 +909,8 @@ export function parseLocalStageValue(
       throw new Error(t("editors.stage.error.invalidCameraId"));
     cameraIds.add(c.id);
     const pose = parseCamera(c.pose, t);
-    const keyframes = frames(c.keyframes, duration, (v) => parseCamera(v, t), t);
-    const channels = parseCameraChannels(c.channels, keyframes, duration, t);
+    const keyframes = frames(c.keyframes, undefined, (v) => parseCamera(v, t), t);
+    const channels = parseCameraChannels(c.channels, keyframes, t);
     const aspectRatio = c.aspectRatio ?? v.aspectRatio;
     if (!STAGE_RATIOS.includes(aspectRatio as LocalStageDocument["aspectRatio"]))
       throw new Error(t("editors.stage.error.invalidCamera"));
@@ -908,21 +925,22 @@ export function parseLocalStageValue(
   });
   if (!cameras.length || !cameraIds.has(v.activeCameraId as string))
     throw new Error(t("editors.stage.error.cameraRequired"));
-  const shots = intervals(
-    v.shots.map((s) => {
-      if (!record(s) || !cameraIds.has(s.cameraId as string))
-        throw new Error(t("editors.stage.error.shotCamera"));
-      return {
-        id: s.id as string,
-        cameraId: s.cameraId as string,
-        start: s.start as number,
-        duration: s.duration as number,
-      };
-    }),
-    duration,
-    t("editors.stage.label.shot"),
-    t,
-  );
+  const shots: StageShot[] = v.shots.map((shot) => {
+    if (!record(shot) || !nonempty(shot.id) || !finite(shot.start) || shot.start < 0)
+      throw new Error(t(stageStoryboardIssueMessageKey("storyboard_block_invalid")));
+    if (!finite(shot.duration) || shot.duration <= 0)
+      throw new Error(t(stageStoryboardIssueMessageKey("storyboard_duration_invalid")));
+    if (typeof shot.cameraId !== "string" || !cameraIds.has(shot.cameraId))
+      throw new Error(t(stageStoryboardIssueMessageKey("storyboard_camera_unknown")));
+    return { id: shot.id, cameraId: shot.cameraId, start: shot.start, duration: shot.duration };
+  });
+  const issue = stageStoryboardIssue({ shots, duration, cameras });
+  if (issue && source === "import")
+    throw new Error(t(stageStoryboardIssueMessageKey(issue)));
+  if (issue)
+    intervals([...shots], duration, t("editors.stage.label.shot"), t);
+  if (shots.some((shot) => shot.start + shot.duration > duration + STORYBOARD_TIME_TOLERANCE))
+    throw new Error(t(stageStoryboardIssueMessageKey("storyboard_exceeds_duration")));
   return {
     format: "opendirector-local-stage",
     version: 2,
@@ -1149,59 +1167,185 @@ export function sampleStageCameraUp(
     mixVector,
   );
 }
+/**
+ * The Storyboard block that owns `time`, or null when none does.
+ *
+ * A block owns the half-open interval from its start to its end, so a time that is
+ * exactly a shared boundary belongs to the block on its right. The exact final endpoint
+ * belongs to the last block. Saved boundaries are millisecond-normalized.
+ */
+export function stageStoryboardBlockAt(
+  stage: LocalStageDocument,
+  time: number,
+): StageShot | null {
+  const owning = stage.shots.find((shot) => {
+    const [start, end] = blockRange(shot);
+    return time >= start && time < end;
+  });
+  if (owning) return owning;
+  const last = stage.shots.at(-1);
+  return last && time === blockRange(last)[1] ? last : null;
+}
+/** A stored block's start and end in millisecond-normalized seconds. */
+const blockRange = (shot: StageShot): readonly [number, number] => {
+  const start = normalizeStoryboardTime(shot.start);
+  return [start, storyboardBlockEnd(shot)];
+};
+/**
+ * What a preview shows: the Storyboard, whose camera is the one of the block under the
+ * playhead, or one camera held for the whole timeline. It is view state and is never
+ * saved with the stage.
+ */
+export type StagePreviewSource =
+  | { kind: "storyboard" }
+  | { kind: "camera"; cameraId: string };
+/**
+ * The camera a preview source shows at `time`, or null when it names none.
+ *
+ * The Storyboard names the camera of the block that owns the time, and after its end it
+ * stays on the last block's camera: no further cut and no other camera, exactly like the
+ * terminal time of the main timeline. A concrete camera names itself while it exists.
+ * The chosen source uses the same fallback as the selector.
+ */
+export function stagePreviewCameraId(
+  stage: LocalStageDocument,
+  source: StagePreviewSource,
+  time: number,
+): string | null {
+  const resolved = resolveStagePreviewSource(stage, source);
+  const exists = (cameraId: string) =>
+    stage.cameras.some((camera) => camera.id === cameraId);
+  if (resolved.kind === "camera") return exists(resolved.cameraId) ? resolved.cameraId : null;
+  const last = stage.shots.at(-1);
+  const held =
+    last && time > blockRange(last)[1] ? last : null;
+  const block = stageStoryboardBlockAt(stage, time) ?? held;
+  return block && exists(block.cameraId) ? block.cameraId : null;
+}
+/**
+ * The one fallback rule for a preview source. A Storyboard with no blocks and a camera
+ * that no longer exists resolve to the first existing camera; a source that names
+ * something is returned as it was chosen.
+ *
+ * It only derives. The chosen source is kept as it is, so it applies again by itself
+ * once it names something again, for example after an undo.
+ */
+export function resolveStagePreviewSource(
+  stage: LocalStageDocument,
+  source: StagePreviewSource,
+): StagePreviewSource {
+  const usable =
+    source.kind === "storyboard"
+      ? stage.shots.length > 0
+      : stage.cameras.some((camera) => camera.id === source.cameraId);
+  if (usable) return source;
+  // Nothing can be shown without a camera; a stage that holds none has none to offer.
+  const first = stage.cameras[0];
+  return first ? { kind: "camera", cameraId: first.id } : source;
+}
+/**
+ * The preview source a stored document opens with: its Storyboard when the document
+ * stores that as its source, otherwise the camera it stores as the active one.
+ *
+ * A document becomes the draft when the editor opens and when one is imported, and these
+ * are the only moments the preview reads what it stores. The result is kept as chosen;
+ * `resolveStagePreviewSource` settles whatever it fails to name.
+ */
+export function storedStagePreviewSource(
+  stage: LocalStageDocument,
+): StagePreviewSource {
+  return stage.cameraSource === "storyboard"
+    ? { kind: "storyboard" }
+    : { kind: "camera", cameraId: stage.activeCameraId };
+}
+/** The scene at a time: every object as its keyframes and motion clips have it there. */
+const sampleStageObjects = (
+  stage: LocalStageDocument,
+  at: number,
+): StageSampleObject[] =>
+  stage.objects.map((o) => {
+    const channel = (name: StageTransformChannel) =>
+      sample(
+        o[name],
+        o.keyframes
+          .filter((frame) =>
+            !o.keyframes.some((candidate) => candidate.keyedChannels) || frame.keyedChannels?.includes(name),
+          )
+          .map((frame) => ({
+            time: frame.time,
+            value: frame.value[name],
+            transition: frame.transitions?.[name],
+          })),
+        at,
+        mixVector,
+      );
+    const transform: StageTransform = {
+      position: channel("position"),
+      rotation: channel("rotation"),
+      scale: channel("scale"),
+    };
+    const clip = o.motionClips.find(
+      (c) =>
+        at >= c.start &&
+        (at < c.start + c.duration ||
+          (at === stage.duration && at === c.start + c.duration)),
+    );
+    return {
+      ...o,
+      ...transform,
+      motion: clip?.motion,
+      motionTime: clip ? at - clip.start : 0,
+    };
+  });
 /** Same global timeline and half-open cut boundaries for editor, screenshots and MP4. */
 export function sampleStage(
   stage: LocalStageDocument,
   time: number,
 ): StageSample {
   const at = Math.max(0, Math.min(stage.duration, time));
-  const shot =
-    stage.cameraSource === "storyboard"
-      ? stage.shots.find(
-          (s) =>
-            at >= s.start &&
-            (at < s.start + s.duration ||
-              (at === stage.duration && at === s.start + s.duration)),
-        )
-      : undefined;
+  const shot = stage.cameraSource === "storyboard" ? stageStoryboardBlockAt(stage, at) : null;
   const cameraId = shot?.cameraId ?? stage.activeCameraId;
   return {
     cameraId,
     camera: sampleStageCamera(stage, cameraId, at),
-    objects: stage.objects.map((o) => {
-      const channel = (name: StageTransformChannel) =>
-        sample(
-          o[name],
-          o.keyframes
-            .filter((frame) =>
-              !o.keyframes.some((candidate) => candidate.keyedChannels) || frame.keyedChannels?.includes(name),
-            )
-            .map((frame) => ({
-              time: frame.time,
-              value: frame.value[name],
-              transition: frame.transitions?.[name],
-            })),
-          at,
-          mixVector,
-        );
-      const transform: StageTransform = {
-        position: channel("position"),
-        rotation: channel("rotation"),
-        scale: channel("scale"),
-      };
-      const clip = o.motionClips.find(
-        (c) =>
-          at >= c.start &&
-          (at < c.start + c.duration ||
-            (at === stage.duration && at === c.start + c.duration)),
-      );
-      return {
-        ...o,
-        ...transform,
-        motion: clip?.motion,
-        motionTime: clip ? at - clip.start : 0,
-      };
-    }),
+    objects: sampleStageObjects(stage, at),
+  };
+}
+/** The transport time a picture uses, with a Storyboard's final frame held. */
+export function stagePreviewFrameTime(
+  stage: LocalStageDocument,
+  source: StagePreviewSource,
+  time: number,
+): number {
+  const at = Math.max(0, Math.min(stage.duration, time));
+  const last = source.kind === "storyboard" ? stage.shots.at(-1) : undefined;
+  return last ? Math.min(at, blockRange(last)[1]) : at;
+}
+
+/** The frame shown in a preview pane or captured as a still. */
+export function sampleStagePreview(
+  stage: LocalStageDocument,
+  source: StagePreviewSource,
+  time: number,
+  t: Translate = defaultTranslate,
+): StageSample {
+  return sampleStageEditingViewport(stage, source, stagePreviewFrameTime(stage, source, time), t);
+}
+
+/** Keep the viewport editable at the playhead through the preview's chosen camera. */
+export function sampleStageEditingViewport(
+  stage: LocalStageDocument,
+  source: StagePreviewSource,
+  time: number,
+  t: Translate = defaultTranslate,
+): StageSample {
+  const at = Math.max(0, Math.min(stage.duration, time));
+  const cameraId = stagePreviewCameraId(stage, source, at);
+  if (cameraId === null) throw new Error(t("editors.stage.error.cameraMissing"));
+  return {
+    cameraId,
+    camera: sampleStageCamera(stage, cameraId, at, t),
+    objects: sampleStageObjects(stage, at),
   };
 }
 const putFrame = <F extends { id: string; time: number; value: unknown }>(
@@ -1350,12 +1494,31 @@ export function editStageCameraAt(
     t,
   );
 }
-export function captureStageFrame(
+/** Key the editable scene and the selected preview camera at the transport time. */
+export function captureStagePreviewFrame(
   stage: LocalStageDocument,
+  source: StagePreviewSource,
   time: number,
   t: Translate = defaultTranslate,
 ): LocalStageDocument {
-  const pose = sampleStage(stage, time);
+  return captureFrameFor(
+    stage,
+    stagePreviewCameraId(stage, source, time),
+    time,
+    t,
+  );
+}
+/** Key every unlocked object, and one named camera, where they are at `time`. */
+function captureFrameFor(
+  stage: LocalStageDocument,
+  cameraId: string | null,
+  time: number,
+  t: Translate,
+): LocalStageDocument {
+  const at = Math.max(0, Math.min(stage.duration, time));
+  const pose = sampleStageObjects(stage, at);
+  const camera =
+    cameraId === null ? undefined : sampleStageCamera(stage, cameraId, at, t);
   return parseLocalStageValue(
     {
       ...stage,
@@ -1366,7 +1529,7 @@ export function captureStageFrame(
           : putFrame(
               o.keyframes,
               time,
-              parseTransform(pose.objects.find((p) => p.id === o.id)!, t),
+              parseTransform(pose.find((p) => p.id === o.id)!, t),
             ).map((frame) =>
               // The captured frame keys every channel; pre-channel frames
               // also keyed every channel, so once per-channel keying enters
@@ -1378,14 +1541,14 @@ export function captureStageFrame(
             ),
       })),
       cameras: stage.cameras.map((c) =>
-        c.id === pose.cameraId
+        c.id === cameraId && camera
           ? {
               ...c,
               channels: {
-                position: putFrame(cameraChannelsOf(c).position, time, pose.camera.position),
-                target: putFrame(cameraChannelsOf(c).target, time, pose.camera.target),
+                position: putFrame(cameraChannelsOf(c).position, time, camera.position),
+                target: putFrame(cameraChannelsOf(c).target, time, camera.target),
                 up: putFrame(cameraChannelsOf(c).up, time, defaultCameraUp()),
-                focalLength: putFrame(cameraChannelsOf(c).focalLength, time, pose.camera.fov),
+                focalLength: putFrame(cameraChannelsOf(c).focalLength, time, camera.fov),
               },
             }
           : c,
@@ -1445,47 +1608,4 @@ export function unregisteredStageAssets(
       object.thumbnailAsset && !isRegistered(object.thumbnailAsset);
     return Boolean(modelMissing || thumbnailMissing);
   });
-}
-/** The camera plan an export run follows. "storyboard" concatenates the
- * shot list into the exported timeline, skipping uncovered gaps; a camera
- * id plays that rig through the whole document. The draft itself stays
- * untouched — the plan is a projection for one render. */
-export function stageExportPlan(
-  stage: LocalStageDocument,
-  source: string,
-  t: Translate = defaultTranslate,
-): {
-  stage: LocalStageDocument;
-  duration: number;
-  timeAt: (at: number) => number;
-} {
-  const storyboard = source === "storyboard";
-  if (storyboard && !stage.shots.length)
-    throw new Error(t("editors.stage.error.exportStoryboardEmpty"));
-  const plan = parseLocalStageValue(
-    storyboard
-      ? { ...stage, cameraSource: "storyboard" as const }
-      : {
-          ...stage,
-          cameraSource: "camera" as const,
-          activeCameraId: source,
-        },
-    t,
-  );
-  if (!storyboard && !plan.cameras.some((camera) => camera.id === source))
-    throw new Error(t("editors.stage.error.cameraMissing"));
-  const duration = storyboard
-    ? plan.shots.reduce((total, shot) => total + shot.duration, 0)
-    : plan.duration;
-  const timeAt = (at: number) => {
-    if (!storyboard) return at;
-    let offset = 0;
-    for (const shot of plan.shots) {
-      if (at < offset + shot.duration) return shot.start + (at - offset);
-      offset += shot.duration;
-    }
-    const last = plan.shots.at(-1)!;
-    return last.start + last.duration;
-  };
-  return { stage: plan, duration, timeAt };
 }

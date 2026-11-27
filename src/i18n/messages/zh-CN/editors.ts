@@ -209,6 +209,23 @@ export const editors = {
   "editors.stage.error.shotCamera": "分镜引用了不存在的摄像机。",
   "editors.stage.error.cameraMissing": "摄像机不存在。",
   "editors.stage.error.exportStoryboardEmpty": "按分镜编排导出时至少需要一个分镜。",
+  // Why the Storyboard is not continuous or cannot take another block. The stable codes
+  // never change and are not translated; this is display copy only, worded like the
+  // backend storyboard_errors catalog so a precheck and a server rejection read the same.
+  "editors.stage.storyboard.reason.leadingGap": "分镜必须从 0 秒开始，第一个分镜块之前不能留空。",
+  "editors.stage.storyboard.reason.internalGap":
+    "分镜块之间不能留有空隙，请让每个分镜块从前一个分镜块结束的位置开始。",
+  "editors.stage.storyboard.reason.overlap":
+    "分镜块之间不能重叠，请让每个分镜块从前一个分镜块结束的位置开始。",
+  "editors.stage.storyboard.reason.exceedsDuration":
+    "分镜的结束时间不能超过主时间轴时长，请缩短分镜块或延长主时间轴。",
+  "editors.stage.storyboard.reason.durationInvalid": "每个分镜块的时长都必须大于 0，请延长该分镜块。",
+  "editors.stage.storyboard.reason.cameraUnknown": "分镜块引用的机位不存在，请选择已有机位。",
+  "editors.stage.storyboard.reason.orderInvalid": "请在目标顺序中为每个分镜块提供且仅提供一个标识。",
+  "editors.stage.storyboard.reason.blockUnknown": "要编辑的分镜块不存在。",
+  "editors.stage.storyboard.reason.blockInvalid": "分镜块标识不能为空。",
+  "editors.stage.storyboard.reason.blockExists": "该分镜块标识已被使用，请换一个标识。",
+  "editors.stage.storyboard.reason.exhausted": "主时间轴已没有可用时长，无法再添加分镜块。",
 
   "editors.layerDocument.defaultName": "原始图片",
   "editors.layerDocument.error.size":
@@ -295,7 +312,6 @@ export const editors = {
   "editors.stage.ui.editFailed": "舞台修改失败。",
   "editors.stage.ui.cameraName": "摄像机 {number}",
   "editors.stage.ui.keepCamera": "至少保留一个摄像机。",
-  "editors.stage.ui.cameraInUse": "此机位仍被分镜引用，请先更换或删除对应分镜。",
   "editors.stage.ui.webglInit": "无法初始化 WebGL：{reason}。请确认浏览器已启用硬件加速（chrome://gpu 可查看 WebGL 状态）并重启浏览器后重试；仍失败时关闭其他占用 WebGL 的标签页。",
   "editors.stage.ui.webglLost": "WebGL 上下文已丢失。可先保存舞台数据，重新打开编辑器后继续。",
   "editors.stage.ui.rendererNotReady": "舞台渲染器尚未就绪。",
@@ -382,7 +398,7 @@ export const editors = {
   "editors.stage.ui.exportClarityHigh": "高清 · 长边 1920 px",
   "editors.stage.ui.exportFpsLabel": "帧率",
   "editors.stage.ui.exportFpsOption": "{fps} FPS",
-  "editors.stage.ui.exportNoteStoryboard": "按分镜编排，保留完整动态预演。",
+  "editors.stage.ui.exportNoteStoryboard": "按分镜块硬切，导出到最后一个分镜块结束。",
   "editors.stage.ui.exportNoteCamera":
     "全程使用{name}，保留该机位的运镜和角色动作。",
   "editors.stage.ui.exportNoteClean":
@@ -486,6 +502,7 @@ export const editors = {
   "editors.stage.ui.time": "{time} / {duration} 秒",
   "editors.stage.ui.totalDuration": "总时长",
   "editors.stage.ui.stageDurationAria": "舞台总时长",
+  "editors.stage.ui.stageDurationClamped": "请求时长 {requested} 秒。为保留全部分镜块，实际应用 {applied} 秒。",
   "editors.stage.ui.recordKeyframe": "在此记录关键帧",
   "editors.stage.ui.addTrackKeyframe": "在 {time} 秒为{label}添加关键帧",
   "editors.stage.ui.playheadAria": "舞台播放位置",
@@ -544,10 +561,19 @@ export const editors = {
   "editors.stage.ui.deleteCamera": "删除当前机位",
   "editors.stage.ui.outputAspect": "输出画幅",
   "editors.stage.ui.outputAspectAria": "导演输出画幅",
-  "editors.stage.ui.source": "预览与导出来源",
-  "editors.stage.ui.sourceAria": "导演镜头来源",
-  "editors.stage.ui.currentCamera": "当前机位全程",
-  "editors.stage.ui.storyboardCut": "分镜硬切",
+  "editors.stage.ui.source": "预览来源",
+  "editors.stage.ui.sourceAria": "导演预览来源",
+  "editors.stage.ui.storyboardCut": "分镜",
+  // The Storyboard track: its `+`, the camera chooser above it, the blocks and the preview.
+  "editors.stage.ui.storyboardAdd": "向分镜添加机位",
+  "editors.stage.ui.storyboardEditing": "正在编辑分镜…",
+  "editors.stage.ui.storyboardAdding": "正在添加分镜块…",
+  "editors.stage.ui.storyboardEmpty": "请先添加分镜块。",
+  "editors.stage.ui.storyboardChooser": "选择要添加到分镜的机位",
+  "editors.stage.ui.storyboardSearch": "搜索机位",
+  "editors.stage.ui.storyboardSearchEmpty": "没有匹配的机位。",
+  "editors.stage.ui.storyboardDeleteBlock": "删除分镜块",
+  "editors.stage.ui.storyboardBlockAria": "分镜块 {name}，{start} 秒到 {end} 秒",
   "editors.stage.ui.cameraShort": "机位",
   "editors.stage.ui.target": "目标",
   "editors.stage.ui.focal": "焦距（35mm 胶片，16:9 等效）",

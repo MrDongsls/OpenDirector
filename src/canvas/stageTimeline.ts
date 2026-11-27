@@ -49,12 +49,21 @@ export interface StageTimelineTrack {
   readonly sourceId?: string;
   readonly channel?: StageTimelineChannel;
   readonly points: readonly StageTimelinePoint[];
+  readonly intervals?: readonly StageTimelineStoryboardInterval[];
 }
 
 export interface StageTimelineInterval {
   readonly id: string;
   readonly start: StageTimelinePoint;
   readonly end: StageTimelinePoint;
+  readonly cameraId?: string;
+  readonly duration?: number;
+}
+
+export interface StageTimelineStoryboardInterval extends StageTimelineInterval {
+  /** The interval id is the persisted Storyboard block id. */
+  readonly cameraId: string;
+  readonly duration: number;
 }
 
 export interface StageTimelineProjection {
@@ -286,12 +295,13 @@ export function groupStageTimelineTracks(
 
 /**
  * Projects the directly interpolated spans in a track. Keyframe tracks use
- * adjacent keyframes; interval-only tracks such as motion and shots use
- * boundary pairs.
+ * adjacent keyframes, motion tracks use boundary pairs, and Storyboard tracks
+ * expose the identity-bearing intervals projected from their persisted blocks.
  */
 export function stageTimelineIntervals(
   track: StageTimelineTrack,
 ): readonly StageTimelineInterval[] {
+  if (track.kind === "shots") return track.intervals ?? [];
   const keyframes = track.points.filter((point) => point.kind === "keyframe");
   if (keyframes.length >= 2) {
     return keyframes.flatMap((start, index) => {
@@ -351,9 +361,23 @@ export function stageTimelineRuler(duration: number): StageTimelineRuler {
 }
 
 export function projectStageTimeline(stage: LocalStageDocument): StageTimelineProjection {
-  const shotPoints = stage.shots.flatMap((shot) => [
-    point(`${shot.id}:start`, shot.start, "boundary", shot.id),
-    point(`${shot.id}:end`, shot.start + shot.duration, "boundary", shot.id),
+  const shotIntervals = [...stage.shots]
+    .sort((left, right) => left.start - right.start || left.id.localeCompare(right.id))
+    .map((shot) => ({
+      id: shot.id,
+      cameraId: shot.cameraId,
+      duration: shot.duration,
+      start: point(`${shot.id}:start`, shot.start, "boundary", shot.id),
+      end: point(
+        `${shot.id}:end`,
+        shot.start + shot.duration,
+        "boundary",
+        shot.id,
+      ),
+    }));
+  const shotPoints = shotIntervals.flatMap((interval) => [
+    interval.start,
+    interval.end,
   ]);
   return {
     duration: stage.duration,
@@ -364,6 +388,7 @@ export function projectStageTimeline(stage: LocalStageDocument): StageTimelinePr
         kind: "shots",
         label: { kind: "shots" },
         points: ordered(shotPoints),
+        intervals: shotIntervals,
       },
       ...cameraTracks(stage),
       ...objectTracks(stage),

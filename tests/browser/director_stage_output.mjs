@@ -122,6 +122,8 @@ try {
     .getByRole("button", { name: "Dynamic", exact: true })
     .click();
   await page.getByLabel("Stage duration", { exact: true }).fill("1");
+  await page.getByLabel("Stage duration", { exact: true }).press("Enter");
+  await until((snapshot) => stageDoc(snapshot)?.data.duration === 1, "stage duration saved");
 
   const capture = page.getByRole("button", {
     name: "Capture camera still",

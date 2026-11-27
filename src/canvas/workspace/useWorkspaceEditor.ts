@@ -1,7 +1,8 @@
 import { useEffect, useMemo } from "react";
 
-import { currentAsset } from "../../backend/creationClient";
+import { currentAsset, objectVersion } from "../../backend/creationClient";
 import { creationClient } from "../../backend/creationClient.ts";
+import { errorMessage } from "../../backend/api.ts";
 
 import { CreationEditorSession } from "../../backend/creationEditorSession";
 import { MediaPublication } from "../../backend/mediaPublication";
@@ -9,6 +10,8 @@ import { backendModel } from "../../backend/rules.ts";
 import { workspaceProjection } from "../../backend/workspace";
 
 import { lockedNodeIds } from "../hierarchy";
+import { assertStageStoryboard, sameStageStoryboard, type StageCutEdit, type StageCutReceipt } from "../stageStoryboard";
+import type { StageShot } from "../stageDocument";
 import { captureEditorSource, validateNodeActionSource, type LinkedMediaResult, type ResultSource } from "../linkedResults";
 import { type CanvasDocument, type CanvasNode, type CanvasNodeData } from "../model";
 import type { DirectorOutputPlanInput } from "../../contracts/generated.ts";
@@ -99,6 +102,18 @@ export function useWorkspaceEditor(rt: WorkspaceRuntime) {
       if (current.id !== projectId) return;
       node = current.nodes.find((item) => item.id === node.id)!;
       if (!node || lockedNodeIds(current.nodes).has(node.id)) return;
+      // A Director Stage whose stored Storyboard is not continuous cannot be edited.
+      // It is refused here, with the reason, before the editor mounts: the editor
+      // builds its draft while rendering, and the canvas and the rest of the project
+      // stay usable.
+      if (node.type === "external" && node.data.localStage) {
+        try {
+          assertStageStoryboard(node.data.localStage, t);
+        } catch (reason) {
+          notify(errorMessage(reason));
+          return;
+        }
+      }
       editorSession.current = new CreationEditorSession(
         creationClient(projectId),
         current,
@@ -162,6 +177,146 @@ export function useWorkspaceEditor(rt: WorkspaceRuntime) {
       session.projection.client.install(session.projection.client.snapshot);
     }
   };
+  /** Run one shared Storyboard command within the open editor's transaction.
+   * A just-saved draft already flushed the canvas. Flushing again before React
+   * installs that save would compare the previous draft against the new basis. */
+  const applyStageStoryboard = async (input: (
+    | { type: "append"; cameraId: string; blockId: string }
+    | (StageCutEdit & {
+        before: readonly StageShot[];
+        draft?: Pick<CanvasNodeData, "localStage" | "stills">;
+      })
+  ) & { savedDraft?: boolean }): Promise<StageCutReceipt & { appendedBlock?: StageShot }> => {
+    const session: CreationEditorSession | null = editorSession.current;
+    if (!session || editorSaving.current)
+      throw new Error(t("canvas.workspace.error.editorUnavailable"));
+    const client = session.projection.client,
+      projection = session.projection;
+    const projectId = client.id;
+    if (historyRef.current.present.id !== projectId)
+      throw new Error(t("canvas.workspace.error.editNotCommitted"));
+    /** The Director Stage document bound to the edited item, at the session's basis. */
+    const boundDocument = () => {
+      const binding = projection.basis.canvasItems.find(
+        (item) => item.id === session.itemId,
+      )?.binding;
+      const boundId =
+        binding?.role === "editor" ? binding.objectRef.id : undefined;
+      return projection.basis.editorDocuments.find((doc) => doc.id === boundId);
+    };
+    const initial = boundDocument();
+    if (initial?.kind !== "director")
+      throw new Error(t("canvas.workspace.error.editorUnavailable"));
+    invalidateScheduledAutosave();
+    editorSaving.current = true;
+    try {
+      if (!input.savedDraft) {
+        await saveQueue.current!.wait();
+        if (historyRef.current.present.id !== projectId)
+          throw new Error(t("canvas.workspace.error.editNotCommitted"));
+        if (!(await persist(historyRef.current.present)))
+          throw new Error(t("canvas.workspace.error.editorDraftSaveFailed"));
+      }
+      const document = boundDocument();
+      if (document?.kind !== "director" || document.revision !== initial.revision ||
+          (input.type !== "append" && !input.draft &&
+            !sameStageStoryboard(document.data.shots ?? [], input.before)))
+        throw new Error(t("canvas.workspace.error.editNotCommitted"));
+      const documentId = document.id;
+      const versions = [objectVersion("editor_document", document)];
+      let durationChange: StageCutReceipt["durationChange"];
+      let appendedBlock: StageShot | undefined;
+      if (input.type === "append") {
+        const receipt = await client.command("director.storyboard.append",
+          { documentId, cameraId: input.cameraId, blockId: input.blockId }, versions);
+        const operation = receipt.directorStoryboard?.find((result) =>
+          result.operation === "director.storyboard.append" && result.documentId === documentId &&
+          result.blockId === input.blockId);
+        const accepted = operation?.blocks.find((block) => block.id === input.blockId);
+        if (!accepted) throw new Error(t("canvas.workspace.error.editorRefreshFailed"));
+        const { id, cameraId, start, duration } = accepted;
+        appendedBlock = { id, cameraId, start, duration };
+      } else {
+        const operation = input.type === "reorder" ? {
+          type: "director.storyboard.reorder",
+          payload: { documentId, blockIds: input.blockIds },
+        } as const : input.type === "resize" ? {
+          type: "director.storyboard.resize",
+          payload: { documentId, blockId: input.blockId, duration: input.duration },
+        } as const : input.type === "delete" ? {
+          type: "director.storyboard.delete",
+          payload: { documentId, blockId: input.blockId },
+        } as const : input.type === "setDuration" ? {
+          type: "director.duration.set",
+          payload: { documentId, duration: input.duration },
+        } as const : {
+          type: "director.camera.delete",
+          payload: { documentId, cameraId: input.cameraId },
+        } as const;
+        const receipt = input.draft
+          // The gesture was based on locally edited times. Apply that draft and
+          // its Storyboard edit together or leave both uncommitted.
+          ? await session.apply(input.draft, operation)
+          : await client.command(operation.type, operation.payload, versions);
+        if (input.type === "setDuration") {
+          durationChange = receipt.directorDurations?.find((result) => result.documentId === documentId);
+          if (!durationChange)
+            throw new Error(t("canvas.workspace.error.editorRefreshFailed"));
+        }
+      }
+      const snapshot = client.snapshot;
+      // Follow the acknowledged version before any subsequent editor save.
+      projection.basis = snapshot;
+      const stored = snapshot.editorDocuments.find((doc) => doc.id === documentId);
+      if (stored?.kind !== "director")
+        throw new Error(t("canvas.workspace.error.editorRefreshFailed"));
+      // The canvas is re-read from the refreshed snapshot, as after any editor save.
+      const workspace = workspaceProjection(projectId);
+      let next: CanvasDocument;
+      try {
+        next = await workspace.read(snapshot);
+      } catch {
+        throw new Error(t("canvas.workspace.error.editorRefreshFailed"));
+      }
+      if (historyRef.current.present.id === projectId) {
+        const current = historyRef.current.present;
+        const merged = {
+          ...next,
+          viewport: current.viewport,
+          settings: current.settings,
+        };
+        workspace.baseline = merged;
+        workspace.basis = snapshot;
+        projection.baseline = merged;
+        setHistory((history) => ({ ...history, present: merged }));
+        const node = merged.nodes.find((item) => item.id === session.itemId);
+        if (node) editorOrigin.current = captureEditorSource(projectId, node);
+      }
+      return {
+        shots: [...(stored.data.shots ?? [])],
+        activeCameraId: stored.data.activeCameraId,
+        cameraSource: stored.data.cameraSource ?? "camera",
+        durationChange,
+        appendedBlock,
+      };
+    } finally {
+      editorSaving.current = false;
+      client.install(client.snapshot);
+    }
+  };
+  const appendStageStoryboard = async (input: {
+    cameraId: string;
+    blockId: string;
+    savedDraft?: boolean;
+  }): Promise<StageShot> => {
+    const { appendedBlock } = await applyStageStoryboard({ ...input, type: "append" });
+    if (!appendedBlock) throw new Error(t("canvas.workspace.error.editorRefreshFailed"));
+    return appendedBlock;
+  };
+  const editStageStoryboard = (input: StageCutEdit & {
+    before: readonly StageShot[];
+    draft?: Pick<CanvasNodeData, "localStage" | "stills">;
+  }) => applyStageStoryboard(input);
   const addLinkedOutputs = async (
     source: ResultSource,
     outputs: readonly LinkedMediaResult[],
@@ -371,6 +526,8 @@ export function useWorkspaceEditor(rt: WorkspaceRuntime) {
   rt.openEditor = openEditor;
   rt.closeEditor = closeEditor;
   rt.commitEditorData = commitEditorData;
+  rt.appendStageStoryboard = appendStageStoryboard;
+  rt.editStageStoryboard = editStageStoryboard;
   rt.addLinkedOutputs = addLinkedOutputs;
   rt.editorOutputs = editorOutputs;
   rt.sourceFor = sourceFor;

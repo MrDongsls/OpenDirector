@@ -176,6 +176,12 @@ Editable JSON describes the timeline within the same project and does not embed 
 
 Keep the page and editor open while rendering. Closing the editor or canceling stops the current render. MP4 rendering requires the browser; the assistant cannot render a final video after the browser is closed.
 
+### Export a Director Stage Storyboard
+
+In the Director Stage, choose **Render preview MP4** and select **Storyboard**. The video starts at zero, cuts directly between cameras, and ends with the last block. The first output frame at or after a cut uses the next block's camera. Changing the output frame rate leaves the saved cut times intact. Camera and subject animation continue on the same timeline even if a camera appears in several blocks.
+
+If a shorter **Stage duration** would cut through the Storyboard, the stage ends at the last block. The editor shows the requested and applied durations. Storyboard blocks and keyframes keep their saved times.
+
 ## Save, back up, and download
 
 - Use a node's download control to save its asset.

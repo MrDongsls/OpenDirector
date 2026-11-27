@@ -282,6 +282,7 @@ try {
     }, { id: f.id, stageId: f.stage });
     await page.waitForFunction(() => window.__stageProjection.held() === 1);
     await page.getByLabel("Stage duration", { exact: true }).fill("0.5");
+    await page.getByLabel("Stage duration", { exact: true }).press("Enter");
     await page
       .getByRole("button", { name: "Render preview MP4", exact: true })
       .click();

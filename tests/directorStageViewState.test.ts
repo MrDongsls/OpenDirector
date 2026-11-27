@@ -5,6 +5,9 @@ import {
   directorStageViewReducer,
 } from "../src/canvas/directorStageViewState.ts";
 
+/** What a stage with one camera opens with: that camera. */
+const CAMERA_1 = { kind: "camera", cameraId: "camera-1" } as const;
+
 function reduce(
   state: ReturnType<typeof createDirectorStageViewState>,
   ...actions: Parameters<typeof directorStageViewReducer>[1][]
@@ -13,7 +16,7 @@ function reduce(
 }
 
 test("initial view state contains only ephemeral stage-session concerns", () => {
-  const state = createDirectorStageViewState("person");
+  const state = createDirectorStageViewState("person", CAMERA_1);
 
   assert.deepEqual(state.selection, { kind: "object", objectId: "person" });
   assert.equal(state.interactionMode.kind, "edit");
@@ -40,7 +43,7 @@ test("initial view state contains only ephemeral stage-session concerns", () => 
 });
 
 test("viewfinder remains an exclusive interaction mode", () => {
-  const initial = createDirectorStageViewState(null);
+  const initial = createDirectorStageViewState(null, CAMERA_1);
   const viewfinder = reduce(initial, { type: "toggleViewfinder" });
 
   assert.deepEqual(viewfinder.interactionMode, { kind: "viewfinder" });
@@ -59,7 +62,7 @@ test("viewfinder remains an exclusive interaction mode", () => {
 });
 
 test("placement is a cancellable two-step interaction mode", () => {
-  const initial = createDirectorStageViewState(null);
+  const initial = createDirectorStageViewState(null, CAMERA_1);
   const armed = reduce(initial, {
     type: "armPlacement",
     objectKind: "person",
@@ -80,7 +83,7 @@ test("placement is a cancellable two-step interaction mode", () => {
 });
 
 test("placement can retain the preview object's source identity", () => {
-  const armed = reduce(createDirectorStageViewState(null), {
+  const armed = reduce(createDirectorStageViewState(null, CAMERA_1), {
     type: "armPlacement",
     objectKind: "gltf",
     sourceObjectId: "imported-character",
@@ -93,7 +96,7 @@ test("placement can retain the preview object's source identity", () => {
   });
 });
 test("split view owns its ratio and camera without changing selection", () => {
-  const initial = createDirectorStageViewState("person");
+  const initial = createDirectorStageViewState("person", CAMERA_1);
   const split = reduce(initial, {
     type: "openSplit",
     cameraId: "camera-2",
@@ -124,7 +127,7 @@ test("split view owns its ratio and camera without changing selection", () => {
 
 test("view flags, focus, panels, drawer selection, export, and gizmo mode reduce explicitly", () => {
   const state = reduce(
-    createDirectorStageViewState(null),
+    createDirectorStageViewState(null, CAMERA_1),
     { type: "focusSurface", surface: "drawer" },
     { type: "toggleViewFlag", flag: "motionPaths" },
     { type: "setViewFlag", flag: "ground", enabled: false },
@@ -179,7 +182,7 @@ test("view flags, focus, panels, drawer selection, export, and gizmo mode reduce
 
 test("explicit setters cover the remaining session boundaries", () => {
   const state = reduce(
-    createDirectorStageViewState(null),
+    createDirectorStageViewState(null, CAMERA_1),
     { type: "selectObject", objectId: "object-1" },
     { type: "focusSurface", surface: "inspector" },
     { type: "setCameraPreview", enabled: true },
@@ -201,7 +204,7 @@ test("explicit setters cover the remaining session boundaries", () => {
 });
 
 test("preview mode is ephemeral and preserves the current selection", () => {
-  const initial = createDirectorStageViewState("object-1");
+  const initial = createDirectorStageViewState("object-1", CAMERA_1);
   const dynamic = directorStageViewReducer(initial, {
     type: "setPreviewMode",
     mode: "dynamic",
@@ -212,7 +215,7 @@ test("preview mode is ephemeral and preserves the current selection", () => {
 });
 
 test("object and camera selection are mutually exclusive", () => {
-  const initial = createDirectorStageViewState("object-1");
+  const initial = createDirectorStageViewState("object-1", CAMERA_1);
   const camera = directorStageViewReducer(initial, {
     type: "selectCamera",
     cameraId: "camera-1",
@@ -242,8 +245,47 @@ test("object and camera selection are mutually exclusive", () => {
   );
 });
 
+test("a Storyboard block is selected on its own, apart from the camera it references", () => {
+  const initial = createDirectorStageViewState(null, CAMERA_1);
+  assert.equal(initial.selectedStoryboardBlockId, null);
+
+  const selected = reduce(
+    initial,
+    { type: "selectCamera", cameraId: "camera-1" },
+    { type: "selectStoryboardBlock", blockId: "block-a" },
+  );
+  assert.equal(selected.selectedStoryboardBlockId, "block-a");
+  // Selecting a block is its own decision: it writes no camera, object or preview choice.
+  assert.deepEqual(selected.selection, { kind: "camera", cameraId: "camera-1" });
+  assert.equal(selected.cameraPreview, initial.cameraPreview);
+  assert.equal(selected.previewMode, "static");
+
+  // Moving between cameras, objects and preview modes leaves the selected block alone.
+  for (const action of [
+    { type: "selectCamera", cameraId: "camera-2" },
+    { type: "selectObject", objectId: "person" },
+    { type: "setPreviewMode", mode: "dynamic" },
+  ] as const) {
+    assert.equal(
+      reduce(selected, action).selectedStoryboardBlockId,
+      "block-a",
+      action.type,
+    );
+  }
+  assert.equal(
+    reduce(selected, { type: "selectStoryboardBlock", blockId: "block-b" })
+      .selectedStoryboardBlockId,
+    "block-b",
+  );
+  assert.equal(
+    reduce(selected, { type: "selectStoryboardBlock", blockId: null })
+      .selectedStoryboardBlockId,
+    null,
+  );
+});
+
 test("layout resizing clamps each surface without changing the others", () => {
-  const initial = createDirectorStageViewState(null);
+  const initial = createDirectorStageViewState(null, CAMERA_1);
   const resized = reduce(
     initial,
     { type: "setLayoutSize", target: "left", value: 999 },
@@ -261,4 +303,59 @@ test("layout resizing clamps each surface without changing the others", () => {
     rightWidth: 232,
     timelineHeight: 176,
   });
+});
+
+test("the preview source is view state: choosing one changes that field and nothing else", () => {
+  const pinned = { kind: "camera", cameraId: "camera-2" } as const;
+  const initial = createDirectorStageViewState("person", pinned);
+  assert.deepEqual(initial.previewSource, pinned);
+
+  const storyboard = directorStageViewReducer(initial, {
+    type: "setPreviewSource",
+    source: { kind: "storyboard" },
+  });
+  assert.deepEqual(storyboard.previewSource, { kind: "storyboard" });
+  const { previewSource, ...rest } = storyboard;
+  const { previewSource: before, ...beforeRest } = initial;
+  assert.deepEqual(rest, beforeRest);
+});
+
+test("selecting a block leaves the preview source as it was chosen", () => {
+  const pinned = { kind: "camera", cameraId: "camera-2" } as const;
+  const selected = reduce(
+    createDirectorStageViewState("person", pinned),
+    { type: "selectStoryboardBlock", blockId: "block-a" },
+    { type: "selectCamera", cameraId: "camera-1" },
+  );
+  assert.equal(selected.selectedStoryboardBlockId, "block-a");
+  assert.deepEqual(selected.selection, { kind: "camera", cameraId: "camera-1" });
+  assert.deepEqual(selected.previewSource, pinned);
+  // Choosing the preview source selects and deselects nothing either.
+  const switched = reduce(selected, {
+    type: "setPreviewSource",
+    source: { kind: "storyboard" },
+  });
+  assert.deepEqual(switched.selection, { kind: "camera", cameraId: "camera-1" });
+  assert.equal(switched.selectedStoryboardBlockId, "block-a");
+});
+
+test("no action of the preview puts a document into the view state", () => {
+  const state = reduce(
+    createDirectorStageViewState(null, CAMERA_1),
+    { type: "setPreviewSource", source: { kind: "storyboard" } },
+    { type: "selectStoryboardBlock", blockId: "block-a" },
+    { type: "selectCamera", cameraId: "camera-1" },
+    { type: "setPreviewSource", source: { kind: "camera", cameraId: "camera-2" } },
+  );
+  for (const key of [
+    "objects",
+    "cameras",
+    "shots",
+    "duration",
+    "activeCameraId",
+    "cameraSource",
+  ])
+    assert.equal(key in state, false, key);
+  // A pinned source names a camera by identity and carries nothing of the camera.
+  assert.deepEqual(Object.keys(state.previewSource).sort(), ["cameraId", "kind"]);
 });
