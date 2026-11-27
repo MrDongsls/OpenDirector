@@ -1,10 +1,11 @@
 """Atomic publication of browser-produced media with a fixed editing basis."""
-from math import isclose
+from math import ceil, isclose
 
 from pydantic import TypeAdapter
 
 from opendirector.domain.creation.canvas import CanvasItem
-from opendirector.domain.creation.commands import DirectorOutputPlan
+from opendirector.domain.creation.director_output import DirectorOutputPlan
+from opendirector.domain.creation.storyboard import storyboard_end, storyboard_issue
 from opendirector.domain.creation.project import ProjectSnapshot, asset_references
 from opendirector.domain.creation.validation import ContractError
 from .creation_canvas import current_asset, asset_ref
@@ -28,7 +29,11 @@ def _director_plan_duration(doc, plan: DirectorOutputPlan):
                 '导演预演的分镜执行计划无效。 The Director storyboard execution plan is invalid.',
                 doc.id,
             )
-        expected_duration = sum(shot.duration for shot in doc.data.shots)
+        shots = [shot.model_dump() for shot in doc.data.shots]
+        issue = storyboard_issue(shots, doc.data.duration, [camera.id for camera in doc.data.cameras], object_id=doc.id)
+        if issue is not None:
+            raise issue
+        expected_duration = storyboard_end(shots)
     else:
         if plan.cameraId is None or not any(camera.id == plan.cameraId for camera in doc.data.cameras):
             raise ContractError(
@@ -62,6 +67,8 @@ def publish_media(service, data, payload):
         raise ContractError('invalid_input', '编辑执行快照必须使用新的工程内身份。', doc.id)
     if doc.inputConnections:
         raise ContractError('invalid_input', '编辑输出不能伪造装配关系。', doc.id)
+    history = service.projects.history(snapshot.project.id)
+    director_evidence = None
     if doc.kind == 'director':
         if owner.kind != 'external' or owner.binding.role != 'editor' or owner.binding.objectRef.id != payload.sourceEditorId:
             raise ContractError('reference_invalid', '导演预演来源已变化。', owner.id)
@@ -73,6 +80,17 @@ def publish_media(service, data, payload):
         director_duration = None
         if payload.directorPlan is not None:
             director_duration = _director_plan_duration(doc, payload.directorPlan)
+            accepted_cursor = payload.directorAcceptedAt or snapshot.eventCursor
+            accepted = snapshot if accepted_cursor == snapshot.eventCursor else next(
+                (record.snapshot for record in history if record.snapshot.eventCursor == accepted_cursor), None)
+            if accepted is None or original not in accepted.editorDocuments or owner not in accepted.canvasItems:
+                raise ContractError(
+                    'revision_conflict',
+                    '导演预演来源与接受版本不一致。 The Director source differs from the accepted version.',
+                    owner.id,
+                )
+            director_evidence = dict(acceptedProjectCursor=accepted_cursor, sourceEditorId=original.id,
+                                     sourceEditorRevision=original.revision, plan=payload.directorPlan)
         elif any(output.asset.kind == 'video' for output in payload.outputs):
             raise ContractError(
                 'invalid_input',
@@ -103,7 +121,7 @@ def publish_media(service, data, payload):
             raise ContractError('invalid_input', '编辑操作与来源媒体类型不匹配。', actual.id)
         sources = list(asset_references(doc))
     used = {r.assetId for r in asset_references(snapshot)}
-    historical = {r.assetId for record in service.projects.history(snapshot.project.id) for r in asset_references(record.snapshot)}
+    historical = {r.assetId for record in history for r in asset_references(record.snapshot)}
     for ref in sources:
         service._available(service.assets._reference(snapshot, ref))
     for output in payload.outputs:
@@ -111,9 +129,7 @@ def publish_media(service, data, payload):
         if asset.kind not in allowed or asset.provenance.source != 'upload' or asset.id in used | historical:
             raise ContractError('role_restricted', '输出必须是尚未发布且类型匹配的真实素材。', asset.id)
         service._available(asset)
-        # A storyboard export concatenates its shot list and a camera export
-        # runs the selected camera through the document. The actual bytes must
-        # match the frozen plan before the asset becomes a rendered result.
+        # Verify the actual render matches the frozen plan before publishing it.
         if doc.kind == 'director' and asset.kind == 'video':
             plan = payload.directorPlan
             if plan is None or director_duration is None:
@@ -128,15 +144,33 @@ def publish_media(service, data, payload):
                     '预演视频实际尺寸与执行计划不一致。 The preview video dimensions do not match the execution plan.',
                     asset.id,
                 )
-            if asset.metadata.frameRate is None or not isclose(asset.metadata.frameRate, plan.frameRate, rel_tol=0, abs_tol=0.01):
+            # The probe reports average FPS. A shortened final Storyboard frame
+            # keeps the requested cadence but raises the whole-file average.
+            expected_fps = plan.frameRate
+            fps_tolerance = 0.01
+            storyboard = plan.cameraSource == 'storyboard'
+            if storyboard:
+                expected_frames = ceil(round(director_duration * 1000) * plan.frameRate / 1000)
+                expected_fps = expected_frames / director_duration
+                # The MP4 track timebase can represent the end to within 10 microseconds.
+                fps_tolerance = max(fps_tolerance, expected_fps * 0.00001 / (director_duration - 0.00001))
+                if asset.metadata.frameCount not in {None, expected_frames}:
+                    raise ContractError(
+                        'invalid_input',
+                        '预演视频实际帧数与执行计划不一致。 The preview video frame count does not match the execution plan.',
+                        asset.id,
+                    )
+            if asset.metadata.frameRate is None or not isclose(
+                asset.metadata.frameRate, expected_fps, rel_tol=0, abs_tol=fps_tolerance
+            ):
                 raise ContractError(
                     'invalid_input',
                     '预演视频实际帧率与执行计划不一致。 The preview video frame rate does not match the execution plan.',
                     asset.id,
                 )
-            if asset.metadata.durationSeconds is None or not (
-                0 < asset.metadata.durationSeconds and
-                director_duration - .15 <= asset.metadata.durationSeconds <= director_duration + .15
+            tolerance = 0.00002 if storyboard else 0.15
+            if asset.metadata.durationSeconds is None or not isclose(
+                asset.metadata.durationSeconds, director_duration, rel_tol=0, abs_tol=tolerance
             ):
                 raise ContractError(
                     'invalid_input',
@@ -153,6 +187,8 @@ def publish_media(service, data, payload):
         record = service._get(data, 'asset', asset.id)
         record['provenance'] = dict(source='rendered' if doc.kind == 'director' else 'edited', sourceItemId=str(owner.id),
             editorDocumentId=str(doc.id), editorRevision=1, sources=[r.model_dump(mode='json') for r in dict((r.assetId, r) for r in sources).values()])
+        if doc.kind == 'director' and asset.kind == 'video':
+            record['provenance']['directorRender'] = director_evidence
         result = TypeAdapter(CanvasItem).validate_python(dict(id=output.itemId, projectId=snapshot.project.id, kind=asset.kind,
             title=output.title, position=output.position, width=output.width, height=output.height, binding=dict(role='material', objectRef=output.asset)))
         data['canvasItems'].append(result.model_dump(mode='json'))

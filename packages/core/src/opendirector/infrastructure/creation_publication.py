@@ -42,7 +42,7 @@ class CommitPublication:
 
     def commit(self, command: Command,
                apply: Callable[[ProjectSnapshot], ProjectSnapshot] | Callable[[ProjectSnapshot, tuple[CommitRecord, ...]], ProjectSnapshot], *,
-               session=None, source='ui', files=(), deletes=(), with_history=False):
+               session=None, source='ui', files=(), deletes=(), with_history=False, director_durations=()):
         if source not in {'ui', 'agent', 'background', 'external'}:
             raise ProjectError('无效的命令来源。')
         self._await_current_warm(command.projectId)
@@ -89,21 +89,22 @@ class CommitPublication:
                 snapshot, changed = before, []
             elif changed:
                 snapshot = ProjectSnapshot.model_validate({**snapshot.model_dump(), 'eventCursor': before.eventCursor + 1})
-            record = self._make_record(command, manifest.head, snapshot, changed, source, issue)
+            record = self._make_record(command, manifest.head, snapshot, changed, source, issue, director_durations)
             to_name = snapshot.project.name if command.type == 'project.rename' and changed else path.name
             return self._publish(CommitIntent(fromName=path.name, toName=to_name,
                                 beforeFingerprint=digest(before), record=record, files=files if changed and issue is None else (),
                                 deletes=deletes if changed and issue is None else ()), validated_history=True)
 
     @staticmethod
-    def _make_record(command, head, snapshot, changed, source, issue=None):
+    def _make_record(command, head, snapshot, changed, source, issue=None, director_durations=()):
         job_ids = tuple(item['version'].id for item in changed if item['version'].objectType == 'job' and item['change'] == 'created'
                         and next(job for job in snapshot.jobs if job.id == item['version'].id).status == 'queued')
         event = ProjectEvent(projectId=command.projectId, cursor=snapshot.eventCursor, commandId=command.commandId,
                              source=source, changed=changed, jobIds=job_ids) if changed else None
         receipt = CommandReceipt(commandId=command.commandId, projectId=command.projectId,
             inputFingerprint=command_fingerprint(command), status='rejected' if issue else 'accepted' if job_ids else 'applied' if changed else 'noop',
-            changed=[item['version'] for item in changed], jobIds=job_ids, issues=[issue] if issue else [], eventCursor=snapshot.eventCursor)
+            changed=[item['version'] for item in changed], jobIds=job_ids, issues=[issue] if issue else [],
+            directorDurations=() if issue else director_durations, eventCursor=snapshot.eventCursor)
         return CommitRecord(command=command, previousHead=head, snapshot=snapshot, receipt=receipt, event=event)
 
     def _journal(self, project_id):

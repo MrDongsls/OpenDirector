@@ -401,7 +401,7 @@ export const editors = {
   "editors.stage.ui.exportClarityHigh": "高清 · 长边 1920 px",
   "editors.stage.ui.exportFpsLabel": "帧率",
   "editors.stage.ui.exportFpsOption": "{fps} FPS",
-  "editors.stage.ui.exportNoteStoryboard": "按分镜编排，保留完整动态预演。",
+  "editors.stage.ui.exportNoteStoryboard": "按分镜块硬切，导出到最后一个分镜块结束。",
   "editors.stage.ui.exportNoteCamera":
     "全程使用{name}，保留该机位的运镜和角色动作。",
   "editors.stage.ui.exportNoteClean":
@@ -503,6 +503,7 @@ export const editors = {
   "editors.stage.ui.time": "{time} / {duration} 秒",
   "editors.stage.ui.totalDuration": "总时长",
   "editors.stage.ui.stageDurationAria": "舞台总时长",
+  "editors.stage.ui.stageDurationClamped": "请求时长 {requested} 秒。为保留全部分镜块，实际应用 {applied} 秒。",
   "editors.stage.ui.recordKeyframe": "在此记录关键帧",
   "editors.stage.ui.addTrackKeyframe": "在 {time} 秒为{label}添加关键帧",
   "editors.stage.ui.playheadAria": "舞台播放位置",

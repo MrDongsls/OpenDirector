@@ -224,6 +224,7 @@ export function useWorkspaceEditor(rt: WorkspaceRuntime) {
         throw new Error(t("canvas.workspace.error.editNotCommitted"));
       const documentId = document.id;
       const versions = [objectVersion("editor_document", document)];
+      let durationChange: StageCutReceipt["durationChange"];
       if (input.type === "append") {
         await client.command("director.storyboard.append",
           { documentId, cameraId: input.cameraId, blockId: input.blockId }, versions);
@@ -237,16 +238,22 @@ export function useWorkspaceEditor(rt: WorkspaceRuntime) {
         } as const : input.type === "delete" ? {
           type: "director.storyboard.delete",
           payload: { documentId, blockId: input.blockId },
+        } as const : input.type === "setDuration" ? {
+          type: "director.duration.set",
+          payload: { documentId, duration: input.duration },
         } as const : {
           type: "director.camera.delete",
           payload: { documentId, cameraId: input.cameraId },
         } as const;
-        if (input.draft) {
+        const receipt = input.draft
           // The gesture was based on locally edited times. Apply that draft and
           // its Storyboard edit together or leave both uncommitted.
-          await session.apply(input.draft, operation);
-        } else {
-          await client.command(operation.type, operation.payload, versions);
+          ? await session.apply(input.draft, operation)
+          : await client.command(operation.type, operation.payload, versions);
+        if (input.type === "setDuration") {
+          durationChange = receipt.directorDurations?.find((result) => result.documentId === documentId);
+          if (!durationChange)
+            throw new Error(t("canvas.workspace.error.editorRefreshFailed"));
         }
       }
       const snapshot = client.snapshot;
@@ -281,6 +288,7 @@ export function useWorkspaceEditor(rt: WorkspaceRuntime) {
         shots: [...(stored.data.shots ?? [])],
         activeCameraId: stored.data.activeCameraId,
         cameraSource: stored.data.cameraSource ?? "camera",
+        durationChange,
       };
     } finally {
       editorSaving.current = false;

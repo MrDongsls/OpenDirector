@@ -66,6 +66,7 @@ export interface AssetProvenanceInput extends ContractInput {
   readonly sourceItemId?: string | null;
   readonly editorDocumentId?: string | null;
   readonly editorRevision?: number | null;
+  readonly directorRender?: DirectorRenderEvidenceInput | null;
   readonly sources?: ReadonlyArray<AssetRefInput>;
   readonly inputFingerprint?: string | null;
   readonly agentRunId?: string | null;
@@ -147,7 +148,7 @@ export interface BatchCommandInput extends CommandBaseInput {
 }
 
 export interface BatchPayloadInput extends ContractInput {
-  readonly operations: ReadonlyArray<CanvasShowCommandOperationInput | CanvasMoveCommandOperationInput | CanvasUpdateCommandOperationInput | CanvasHideCommandOperationInput | CanvasMaterializeCommandOperationInput | CanvasApplyEditCommandOperationInput | CanvasConfigureCommandOperationInput | CanvasEditorAttachCommandOperationInput | CanvasEditorDetachCommandOperationInput | SpecCreateCommandOperationInput | SpecUpdateCommandOperationInput | SpecPromptCommandOperationInput | ReferenceAddCommandOperationInput | ReferenceUpdateCommandOperationInput | ReferenceRestoreCommandOperationInput | ReferenceRemoveCommandOperationInput | ResultSelectCommandOperationInput | EditorCreateCommandOperationInput | EditorSaveCommandOperationInput | DirectorApplyCommandOperationInput | DirectorStoryboardReorderCommandOperationInput | DirectorStoryboardResizeCommandOperationInput | DirectorStoryboardDeleteCommandOperationInput | DirectorCameraDeleteCommandOperationInput>;
+  readonly operations: ReadonlyArray<CanvasShowCommandOperationInput | CanvasMoveCommandOperationInput | CanvasUpdateCommandOperationInput | CanvasHideCommandOperationInput | CanvasMaterializeCommandOperationInput | CanvasApplyEditCommandOperationInput | CanvasConfigureCommandOperationInput | CanvasEditorAttachCommandOperationInput | CanvasEditorDetachCommandOperationInput | SpecCreateCommandOperationInput | SpecUpdateCommandOperationInput | SpecPromptCommandOperationInput | ReferenceAddCommandOperationInput | ReferenceUpdateCommandOperationInput | ReferenceRestoreCommandOperationInput | ReferenceRemoveCommandOperationInput | ResultSelectCommandOperationInput | EditorCreateCommandOperationInput | EditorSaveCommandOperationInput | DirectorApplyCommandOperationInput | DirectorStoryboardReorderCommandOperationInput | DirectorStoryboardResizeCommandOperationInput | DirectorStoryboardDeleteCommandOperationInput | DirectorSetDurationCommandOperationInput | DirectorCameraDeleteCommandOperationInput>;
 }
 
 export interface CameraChannelsInput extends ContractInput {
@@ -337,6 +338,7 @@ export interface CanvasPublishMediaInput extends ContractInput {
   readonly sourceEditorId?: string | null;
   readonly document: TimelineDocumentInput | SubjectDocumentInput | LayerDocumentInput | ImageCropDocumentInput | StackDocumentInput | ToolDocumentInput | DirectorDocumentInput | MediaEditDocumentInput;
   readonly directorPlan?: DirectorOutputPlanInput | null;
+  readonly directorAcceptedAt?: number | null;
   readonly outputs: ReadonlyArray<MediaPublicationOutputInput>;
 }
 
@@ -401,6 +403,7 @@ export interface CommandReceiptInput extends ContractInput {
   readonly changed?: ReadonlyArray<ObjectVersionInput>;
   readonly jobIds?: ReadonlyArray<string>;
   readonly issues?: ReadonlyArray<ContractIssueInput>;
+  readonly directorDurations?: ReadonlyArray<DirectorDurationResultInput>;
   readonly eventCursor?: number | null;
 }
 
@@ -424,7 +427,7 @@ export interface CreationContractsInput extends ContractInput {
   readonly generationSpec: TextGenerationSpecInput | ImageGenerationSpecInput | VideoGenerationSpecInput | AudioGenerationSpecInput;
   readonly reference: PinnedReferenceInput | FollowingReferenceInput;
   readonly editorDocument: TimelineDocumentInput | SubjectDocumentInput | LayerDocumentInput | ImageCropDocumentInput | StackDocumentInput | ToolDocumentInput | DirectorDocumentInput | MediaEditDocumentInput;
-  readonly command: ProjectCreateCommandInput | ProjectRenameCommandInput | ProjectTrashCommandInput | ProjectRestoreCommandInput | AssetImportCommandInput | ArtifactPublishCommandInput | AssetWriteTextCommandInput | AssetMetadataCommandInput | AssetDeleteCommandInput | CanvasCreateGenerationCommandInput | CanvasShowCommandInput | CanvasMoveCommandInput | CanvasUpdateCommandInput | CanvasHideCommandInput | CanvasMaterializeCommandInput | CanvasApplyEditCommandInput | CanvasPublishMediaCommandInput | TimelinePublishRenderCommandInput | NodeVersionApplyCommandInput | CanvasConfigureCommandInput | CanvasEditorAttachCommandInput | CanvasEditorDetachCommandInput | SpecCreateCommandInput | SpecUpdateCommandInput | SpecRestoreCommandInput | SpecPromptCommandInput | ReferenceAddCommandInput | ReferenceUpdateCommandInput | ReferenceRestoreCommandInput | ReferenceRemoveCommandInput | GenerationSubmitCommandInput | JobCancelCommandInput | JobRecoverCommandInput | JobCheckpointCommandInput | ResultSelectCommandInput | EditorCreateCommandInput | EditorSaveCommandInput | DirectorApplyCommandInput | DirectorStoryboardAppendCommandInput | DirectorStoryboardReorderCommandInput | DirectorStoryboardResizeCommandInput | DirectorStoryboardDeleteCommandInput | DirectorCameraDeleteCommandInput | HistoryUndoCommandInput | HistoryRedoCommandInput | BatchCommandInput;
+  readonly command: ProjectCreateCommandInput | ProjectRenameCommandInput | ProjectTrashCommandInput | ProjectRestoreCommandInput | AssetImportCommandInput | ArtifactPublishCommandInput | AssetWriteTextCommandInput | AssetMetadataCommandInput | AssetDeleteCommandInput | CanvasCreateGenerationCommandInput | CanvasShowCommandInput | CanvasMoveCommandInput | CanvasUpdateCommandInput | CanvasHideCommandInput | CanvasMaterializeCommandInput | CanvasApplyEditCommandInput | CanvasPublishMediaCommandInput | TimelinePublishRenderCommandInput | NodeVersionApplyCommandInput | CanvasConfigureCommandInput | CanvasEditorAttachCommandInput | CanvasEditorDetachCommandInput | SpecCreateCommandInput | SpecUpdateCommandInput | SpecRestoreCommandInput | SpecPromptCommandInput | ReferenceAddCommandInput | ReferenceUpdateCommandInput | ReferenceRestoreCommandInput | ReferenceRemoveCommandInput | GenerationSubmitCommandInput | JobCancelCommandInput | JobRecoverCommandInput | JobCheckpointCommandInput | ResultSelectCommandInput | EditorCreateCommandInput | EditorSaveCommandInput | DirectorApplyCommandInput | DirectorStoryboardAppendCommandInput | DirectorStoryboardReorderCommandInput | DirectorStoryboardResizeCommandInput | DirectorStoryboardDeleteCommandInput | DirectorSetDurationCommandInput | DirectorCameraDeleteCommandInput | HistoryUndoCommandInput | HistoryRedoCommandInput | BatchCommandInput;
   readonly receipt: CommandReceiptInput;
   readonly query: ProjectQueryInput | ObjectQueryInput | VersionsQueryInput | AssetSearchQueryInput | AssetUsageQueryInput | CanvasStatusQueryInput | AssetPreviewQueryInput | DirectorStoryboardQueryInput;
   readonly event: ProjectEventInput;
@@ -505,6 +508,13 @@ export interface DirectorDocumentWriteInput extends EditorDocumentBaseInput {
   readonly data: DirectorDataWriteInput;
 }
 
+export interface DirectorDurationResultInput extends ContractInput {
+  readonly documentId: string;
+  readonly requestedDuration: number;
+  readonly appliedDuration: number;
+  readonly clampReason: "storyboard_end" | null;
+}
+
 export interface DirectorOutputPlanInput extends ContractInput {
   readonly cameraSource: "camera" | "storyboard";
   readonly cameraId?: string | null;
@@ -512,6 +522,28 @@ export interface DirectorOutputPlanInput extends ContractInput {
   readonly height: number;
   readonly durationSeconds: number;
   readonly frameRate: number;
+}
+
+export interface DirectorRenderEvidenceInput extends ContractInput {
+  readonly acceptedProjectCursor: number;
+  readonly sourceEditorId: string;
+  readonly sourceEditorRevision: number;
+  readonly plan: DirectorOutputPlanInput;
+}
+
+export interface DirectorSetDurationInput extends ContractInput {
+  readonly documentId: string;
+  readonly duration: number;
+}
+
+export interface DirectorSetDurationCommandInput extends CommandBaseInput {
+  readonly type: "director.duration.set";
+  readonly payload: DirectorSetDurationInput;
+}
+
+export interface DirectorSetDurationCommandOperationInput {
+  readonly type: "director.duration.set";
+  readonly payload: DirectorSetDurationInput;
 }
 
 export interface DirectorStoryboardAppendInput extends ContractInput {
@@ -955,6 +987,7 @@ export interface MediaMetadataInput extends ContractInput {
   readonly height?: number | null;
   readonly durationSeconds?: number | null;
   readonly frameRate?: number | null;
+  readonly frameCount?: number | null;
   readonly hasAudio?: boolean | null;
   readonly sampleRate?: number | null;
   readonly channels?: number | null;
@@ -1762,7 +1795,7 @@ export type ReferenceInput = PinnedReferenceInput | FollowingReferenceInput;
 
 export type EditorDocumentInput = TimelineDocumentInput | SubjectDocumentInput | LayerDocumentInput | ImageCropDocumentInput | StackDocumentInput | ToolDocumentInput | DirectorDocumentInput | MediaEditDocumentInput;
 
-export type CommandInput = ProjectCreateCommandInput | ProjectRenameCommandInput | ProjectTrashCommandInput | ProjectRestoreCommandInput | AssetImportCommandInput | ArtifactPublishCommandInput | AssetWriteTextCommandInput | AssetMetadataCommandInput | AssetDeleteCommandInput | CanvasCreateGenerationCommandInput | CanvasShowCommandInput | CanvasMoveCommandInput | CanvasUpdateCommandInput | CanvasHideCommandInput | CanvasMaterializeCommandInput | CanvasApplyEditCommandInput | CanvasPublishMediaCommandInput | TimelinePublishRenderCommandInput | NodeVersionApplyCommandInput | CanvasConfigureCommandInput | CanvasEditorAttachCommandInput | CanvasEditorDetachCommandInput | SpecCreateCommandInput | SpecUpdateCommandInput | SpecRestoreCommandInput | SpecPromptCommandInput | ReferenceAddCommandInput | ReferenceUpdateCommandInput | ReferenceRestoreCommandInput | ReferenceRemoveCommandInput | GenerationSubmitCommandInput | JobCancelCommandInput | JobRecoverCommandInput | JobCheckpointCommandInput | ResultSelectCommandInput | EditorCreateCommandInput | EditorSaveCommandInput | DirectorApplyCommandInput | DirectorStoryboardAppendCommandInput | DirectorStoryboardReorderCommandInput | DirectorStoryboardResizeCommandInput | DirectorStoryboardDeleteCommandInput | DirectorCameraDeleteCommandInput | HistoryUndoCommandInput | HistoryRedoCommandInput | BatchCommandInput;
+export type CommandInput = ProjectCreateCommandInput | ProjectRenameCommandInput | ProjectTrashCommandInput | ProjectRestoreCommandInput | AssetImportCommandInput | ArtifactPublishCommandInput | AssetWriteTextCommandInput | AssetMetadataCommandInput | AssetDeleteCommandInput | CanvasCreateGenerationCommandInput | CanvasShowCommandInput | CanvasMoveCommandInput | CanvasUpdateCommandInput | CanvasHideCommandInput | CanvasMaterializeCommandInput | CanvasApplyEditCommandInput | CanvasPublishMediaCommandInput | TimelinePublishRenderCommandInput | NodeVersionApplyCommandInput | CanvasConfigureCommandInput | CanvasEditorAttachCommandInput | CanvasEditorDetachCommandInput | SpecCreateCommandInput | SpecUpdateCommandInput | SpecRestoreCommandInput | SpecPromptCommandInput | ReferenceAddCommandInput | ReferenceUpdateCommandInput | ReferenceRestoreCommandInput | ReferenceRemoveCommandInput | GenerationSubmitCommandInput | JobCancelCommandInput | JobRecoverCommandInput | JobCheckpointCommandInput | ResultSelectCommandInput | EditorCreateCommandInput | EditorSaveCommandInput | DirectorApplyCommandInput | DirectorStoryboardAppendCommandInput | DirectorStoryboardReorderCommandInput | DirectorStoryboardResizeCommandInput | DirectorStoryboardDeleteCommandInput | DirectorSetDurationCommandInput | DirectorCameraDeleteCommandInput | HistoryUndoCommandInput | HistoryRedoCommandInput | BatchCommandInput;
 
 export type ExecutionParametersInput = TextExecutionInput | ImageExecutionInput | VideoExecutionInput | AudioExecutionInput;
 
@@ -1840,6 +1873,7 @@ export interface AssetProvenance extends Contract {
   readonly sourceItemId: string | null;
   readonly editorDocumentId: string | null;
   readonly editorRevision: number | null;
+  readonly directorRender?: DirectorRenderEvidence | null;
   readonly sources: ReadonlyArray<AssetRef>;
   readonly inputFingerprint: string | null;
   readonly agentRunId: string | null;
@@ -1921,7 +1955,7 @@ export interface BatchCommand extends CommandBase {
 }
 
 export interface BatchPayload extends Contract {
-  readonly operations: ReadonlyArray<CanvasShowCommandOperation | CanvasMoveCommandOperation | CanvasUpdateCommandOperation | CanvasHideCommandOperation | CanvasMaterializeCommandOperation | CanvasApplyEditCommandOperation | CanvasConfigureCommandOperation | CanvasEditorAttachCommandOperation | CanvasEditorDetachCommandOperation | SpecCreateCommandOperation | SpecUpdateCommandOperation | SpecPromptCommandOperation | ReferenceAddCommandOperation | ReferenceUpdateCommandOperation | ReferenceRestoreCommandOperation | ReferenceRemoveCommandOperation | ResultSelectCommandOperation | EditorCreateCommandOperation | EditorSaveCommandOperation | DirectorApplyCommandOperation | DirectorStoryboardReorderCommandOperation | DirectorStoryboardResizeCommandOperation | DirectorStoryboardDeleteCommandOperation | DirectorCameraDeleteCommandOperation>;
+  readonly operations: ReadonlyArray<CanvasShowCommandOperation | CanvasMoveCommandOperation | CanvasUpdateCommandOperation | CanvasHideCommandOperation | CanvasMaterializeCommandOperation | CanvasApplyEditCommandOperation | CanvasConfigureCommandOperation | CanvasEditorAttachCommandOperation | CanvasEditorDetachCommandOperation | SpecCreateCommandOperation | SpecUpdateCommandOperation | SpecPromptCommandOperation | ReferenceAddCommandOperation | ReferenceUpdateCommandOperation | ReferenceRestoreCommandOperation | ReferenceRemoveCommandOperation | ResultSelectCommandOperation | EditorCreateCommandOperation | EditorSaveCommandOperation | DirectorApplyCommandOperation | DirectorStoryboardReorderCommandOperation | DirectorStoryboardResizeCommandOperation | DirectorStoryboardDeleteCommandOperation | DirectorSetDurationCommandOperation | DirectorCameraDeleteCommandOperation>;
 }
 
 export interface CameraChannels extends Contract {
@@ -2111,6 +2145,7 @@ export interface CanvasPublishMedia extends Contract {
   readonly sourceEditorId: string | null;
   readonly document: TimelineDocument | SubjectDocument | LayerDocument | ImageCropDocument | StackDocument | ToolDocument | DirectorDocument | MediaEditDocument;
   readonly directorPlan: DirectorOutputPlan | null;
+  readonly directorAcceptedAt?: number | null;
   readonly outputs: ReadonlyArray<MediaPublicationOutput>;
 }
 
@@ -2175,6 +2210,7 @@ export interface CommandReceipt extends Contract {
   readonly changed: ReadonlyArray<ObjectVersion>;
   readonly jobIds: ReadonlyArray<string>;
   readonly issues: ReadonlyArray<ContractIssue>;
+  readonly directorDurations?: ReadonlyArray<DirectorDurationResult>;
   readonly eventCursor: number | null;
 }
 
@@ -2198,7 +2234,7 @@ export interface CreationContracts extends Contract {
   readonly generationSpec: TextGenerationSpec | ImageGenerationSpec | VideoGenerationSpec | AudioGenerationSpec;
   readonly reference: PinnedReference | FollowingReference;
   readonly editorDocument: TimelineDocument | SubjectDocument | LayerDocument | ImageCropDocument | StackDocument | ToolDocument | DirectorDocument | MediaEditDocument;
-  readonly command: ProjectCreateCommand | ProjectRenameCommand | ProjectTrashCommand | ProjectRestoreCommand | AssetImportCommand | ArtifactPublishCommand | AssetWriteTextCommand | AssetMetadataCommand | AssetDeleteCommand | CanvasCreateGenerationCommand | CanvasShowCommand | CanvasMoveCommand | CanvasUpdateCommand | CanvasHideCommand | CanvasMaterializeCommand | CanvasApplyEditCommand | CanvasPublishMediaCommand | TimelinePublishRenderCommand | NodeVersionApplyCommand | CanvasConfigureCommand | CanvasEditorAttachCommand | CanvasEditorDetachCommand | SpecCreateCommand | SpecUpdateCommand | SpecRestoreCommand | SpecPromptCommand | ReferenceAddCommand | ReferenceUpdateCommand | ReferenceRestoreCommand | ReferenceRemoveCommand | GenerationSubmitCommand | JobCancelCommand | JobRecoverCommand | JobCheckpointCommand | ResultSelectCommand | EditorCreateCommand | EditorSaveCommand | DirectorApplyCommand | DirectorStoryboardAppendCommand | DirectorStoryboardReorderCommand | DirectorStoryboardResizeCommand | DirectorStoryboardDeleteCommand | DirectorCameraDeleteCommand | HistoryUndoCommand | HistoryRedoCommand | BatchCommand;
+  readonly command: ProjectCreateCommand | ProjectRenameCommand | ProjectTrashCommand | ProjectRestoreCommand | AssetImportCommand | ArtifactPublishCommand | AssetWriteTextCommand | AssetMetadataCommand | AssetDeleteCommand | CanvasCreateGenerationCommand | CanvasShowCommand | CanvasMoveCommand | CanvasUpdateCommand | CanvasHideCommand | CanvasMaterializeCommand | CanvasApplyEditCommand | CanvasPublishMediaCommand | TimelinePublishRenderCommand | NodeVersionApplyCommand | CanvasConfigureCommand | CanvasEditorAttachCommand | CanvasEditorDetachCommand | SpecCreateCommand | SpecUpdateCommand | SpecRestoreCommand | SpecPromptCommand | ReferenceAddCommand | ReferenceUpdateCommand | ReferenceRestoreCommand | ReferenceRemoveCommand | GenerationSubmitCommand | JobCancelCommand | JobRecoverCommand | JobCheckpointCommand | ResultSelectCommand | EditorCreateCommand | EditorSaveCommand | DirectorApplyCommand | DirectorStoryboardAppendCommand | DirectorStoryboardReorderCommand | DirectorStoryboardResizeCommand | DirectorStoryboardDeleteCommand | DirectorSetDurationCommand | DirectorCameraDeleteCommand | HistoryUndoCommand | HistoryRedoCommand | BatchCommand;
   readonly receipt: CommandReceipt;
   readonly query: ProjectQuery | ObjectQuery | VersionsQuery | AssetSearchQuery | AssetUsageQuery | CanvasStatusQuery | AssetPreviewQuery | DirectorStoryboardQuery;
   readonly event: ProjectEvent;
@@ -2279,6 +2315,13 @@ export interface DirectorDocumentWrite extends EditorDocumentBase {
   readonly data: DirectorDataWrite;
 }
 
+export interface DirectorDurationResult extends Contract {
+  readonly documentId: string;
+  readonly requestedDuration: number;
+  readonly appliedDuration: number;
+  readonly clampReason: "storyboard_end" | null;
+}
+
 export interface DirectorOutputPlan extends Contract {
   readonly cameraSource: "camera" | "storyboard";
   readonly cameraId: string | null;
@@ -2286,6 +2329,28 @@ export interface DirectorOutputPlan extends Contract {
   readonly height: number;
   readonly durationSeconds: number;
   readonly frameRate: number;
+}
+
+export interface DirectorRenderEvidence extends Contract {
+  readonly acceptedProjectCursor: number;
+  readonly sourceEditorId: string;
+  readonly sourceEditorRevision: number;
+  readonly plan: DirectorOutputPlan;
+}
+
+export interface DirectorSetDuration extends Contract {
+  readonly documentId: string;
+  readonly duration: number;
+}
+
+export interface DirectorSetDurationCommand extends CommandBase {
+  readonly type: "director.duration.set";
+  readonly payload: DirectorSetDuration;
+}
+
+export interface DirectorSetDurationCommandOperation {
+  readonly type: "director.duration.set";
+  readonly payload: DirectorSetDuration;
 }
 
 export interface DirectorStoryboardAppend extends Contract {
@@ -2729,6 +2794,7 @@ export interface MediaMetadata extends Contract {
   readonly height: number | null;
   readonly durationSeconds: number | null;
   readonly frameRate: number | null;
+  readonly frameCount?: number | null;
   readonly hasAudio: boolean | null;
   readonly sampleRate: number | null;
   readonly channels: number | null;
@@ -3535,7 +3601,7 @@ export type Reference = PinnedReference | FollowingReference;
 
 export type EditorDocument = TimelineDocument | SubjectDocument | LayerDocument | ImageCropDocument | StackDocument | ToolDocument | DirectorDocument | MediaEditDocument;
 
-export type Command = ProjectCreateCommand | ProjectRenameCommand | ProjectTrashCommand | ProjectRestoreCommand | AssetImportCommand | ArtifactPublishCommand | AssetWriteTextCommand | AssetMetadataCommand | AssetDeleteCommand | CanvasCreateGenerationCommand | CanvasShowCommand | CanvasMoveCommand | CanvasUpdateCommand | CanvasHideCommand | CanvasMaterializeCommand | CanvasApplyEditCommand | CanvasPublishMediaCommand | TimelinePublishRenderCommand | NodeVersionApplyCommand | CanvasConfigureCommand | CanvasEditorAttachCommand | CanvasEditorDetachCommand | SpecCreateCommand | SpecUpdateCommand | SpecRestoreCommand | SpecPromptCommand | ReferenceAddCommand | ReferenceUpdateCommand | ReferenceRestoreCommand | ReferenceRemoveCommand | GenerationSubmitCommand | JobCancelCommand | JobRecoverCommand | JobCheckpointCommand | ResultSelectCommand | EditorCreateCommand | EditorSaveCommand | DirectorApplyCommand | DirectorStoryboardAppendCommand | DirectorStoryboardReorderCommand | DirectorStoryboardResizeCommand | DirectorStoryboardDeleteCommand | DirectorCameraDeleteCommand | HistoryUndoCommand | HistoryRedoCommand | BatchCommand;
+export type Command = ProjectCreateCommand | ProjectRenameCommand | ProjectTrashCommand | ProjectRestoreCommand | AssetImportCommand | ArtifactPublishCommand | AssetWriteTextCommand | AssetMetadataCommand | AssetDeleteCommand | CanvasCreateGenerationCommand | CanvasShowCommand | CanvasMoveCommand | CanvasUpdateCommand | CanvasHideCommand | CanvasMaterializeCommand | CanvasApplyEditCommand | CanvasPublishMediaCommand | TimelinePublishRenderCommand | NodeVersionApplyCommand | CanvasConfigureCommand | CanvasEditorAttachCommand | CanvasEditorDetachCommand | SpecCreateCommand | SpecUpdateCommand | SpecRestoreCommand | SpecPromptCommand | ReferenceAddCommand | ReferenceUpdateCommand | ReferenceRestoreCommand | ReferenceRemoveCommand | GenerationSubmitCommand | JobCancelCommand | JobRecoverCommand | JobCheckpointCommand | ResultSelectCommand | EditorCreateCommand | EditorSaveCommand | DirectorApplyCommand | DirectorStoryboardAppendCommand | DirectorStoryboardReorderCommand | DirectorStoryboardResizeCommand | DirectorStoryboardDeleteCommand | DirectorSetDurationCommand | DirectorCameraDeleteCommand | HistoryUndoCommand | HistoryRedoCommand | BatchCommand;
 
 export type ExecutionParameters = TextExecution | ImageExecution | VideoExecution | AudioExecution;
 

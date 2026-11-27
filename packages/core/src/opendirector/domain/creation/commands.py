@@ -11,6 +11,7 @@ from .editors import DirectorDocument, DirectorDocumentWrite, EditorDocument, Ed
 from opendirector.domain.rule_facts import PROMPT_MAX_LENGTH
 from opendirector.domain.storyboard_errors import StoryboardIssueCode
 from .generation import GenerationSpec, Job, PromptPart, Reference
+from .director_output import DirectorOutputPlan
 
 
 class ProjectCreate(Contract):
@@ -146,29 +147,14 @@ class MediaPublicationOutput(Contract):
     height: float = Field(default=198, gt=0, le=10000, description='Height in pixels.')
 
 
-class DirectorOutputPlan(Contract):
-    cameraSource: Literal['camera', 'storyboard'] = Field(description='Camera selection strategy fixed for this render.')
-    cameraId: Identifier | None = Field(default=None, description='Camera rig fixed for a camera render; omitted for storyboard renders.')
-    width: PositiveInt = Field(description='Expected output width in pixels.')
-    height: PositiveInt = Field(description='Expected output height in pixels.')
-    durationSeconds: Positive = Field(description='Expected output duration in seconds.')
-    frameRate: Positive = Field(description='Expected output frames per second.')
-
-    @model_validator(mode='after')
-    def camera_selection(self):
-        if self.cameraSource == 'camera' and self.cameraId is None:
-            raise ValueError('Camera renders require a camera ID. 相机渲染需要相机 ID。')
-        if self.cameraSource == 'storyboard' and self.cameraId is not None:
-            raise ValueError('Storyboard renders cannot select a camera ID. 分镜渲染不能选择相机 ID。')
-        return self
-
-
 class CanvasPublishMedia(Contract):
     itemId: UUID = Field(description='Canvas item ID.')
     source: AssetRef | None = Field(default=None, description='Input source or recorded provenance.')
     sourceEditorId: UUID | None = Field(default=None, description='Source editable document ID.')
     document: EditorDocument = Field(description='Editable document owned by this operation.')
     directorPlan: DirectorOutputPlan | None = Field(default=None, description='Frozen Director video output plan, when publishing a stage video.')
+    directorAcceptedAt: PositiveInt | None = Field(default=None, exclude_if=lambda value: value is None,
+        description='Project event cursor fixed when the browser accepted a Director video render.')
     outputs: tuple[MediaPublicationOutput, ...] = Field(min_length=1, max_length=50, description='Ordered published media outputs.')
 
     @model_validator(mode='after')
@@ -182,6 +168,8 @@ class CanvasPublishMedia(Contract):
         )
         if has_director_video and self.directorPlan is None:
             raise ValueError('Director video publications require a frozen output plan. 导演视频发布需要冻结的输出计划。')
+        if self.directorAcceptedAt is not None and self.directorPlan is None:
+            raise ValueError('An accepted Director version requires an output plan. 导演预演接受版本需要输出计划。')
         if self.document.kind != 'director' and self.directorPlan is not None:
             raise ValueError('Only Director publications can carry an output plan. 只有导演发布才能携带输出计划。')
         return self
@@ -305,6 +293,18 @@ class DirectorStoryboardBlock(Contract):
     duration: Positive = Field(description='Block duration in seconds, as stored.')
 
 
+class DirectorSetDuration(Contract):
+    documentId: UUID = Field(description='Director Stage document whose main timeline will change.')
+    duration: Positive = Field(description='Requested main timeline duration in seconds.')
+
+
+class DirectorDurationResult(Contract):
+    documentId: UUID = Field(description='Director Stage document whose main timeline was evaluated.')
+    requestedDuration: Positive = Field(description='Main timeline duration requested in seconds.')
+    appliedDuration: Positive = Field(description='Main timeline duration applied in seconds.')
+    clampReason: Literal['storyboard_end'] | None = Field(description='Stable reason for a limited duration, or null.')
+
+
 class DirectorStoryboardState(Contract):
     documentId: UUID = Field(description='Director Stage document that owns the Storyboard.')
     version: Revision = Field(description='Current revision of the Director Stage document.')
@@ -362,7 +362,7 @@ class CommandBase(Contract):
             created = {op.payload.document.id for op in payload.operations if op.type == 'editor.create'}
             required = list(dict.fromkeys(
                 ('editor_document', op.payload.documentId) for op in payload.operations
-                if op.type in {'director.storyboard.reorder', 'director.storyboard.resize', 'director.storyboard.delete', 'director.camera.delete'}
+                if op.type in {'director.storyboard.reorder', 'director.storyboard.resize', 'director.storyboard.delete', 'director.camera.delete', 'director.duration.set'}
                 and op.payload.documentId not in created))
         elif self.type in {'project.rename', 'project.trash', 'project.restore'}:
             required = [('project', self.projectId)]
@@ -398,7 +398,7 @@ class CommandBase(Contract):
             required = [('editor_document', payload.document.id)]
         elif self.type == 'director.apply':
             required = [('editor_document', payload.document.id)]
-        elif self.type in {'director.storyboard.append', 'director.storyboard.reorder', 'director.storyboard.resize', 'director.storyboard.delete', 'director.camera.delete'}:
+        elif self.type in {'director.storyboard.append', 'director.storyboard.reorder', 'director.storyboard.resize', 'director.storyboard.delete', 'director.camera.delete', 'director.duration.set'}:
             required = [('editor_document', payload.documentId)]
         return required
 
@@ -447,6 +447,7 @@ _COMMANDS = (
     ('DirectorStoryboardReorderCommand', 'director.storyboard.reorder', DirectorStoryboardReorder, 'Reorder the continuous Storyboard by block ID, preserving durations and camera references.'),
     ('DirectorStoryboardResizeCommand', 'director.storyboard.resize', DirectorStoryboardResize, 'Resize the given block and shift all subsequent blocks, preserving their durations.'),
     ('DirectorStoryboardDeleteCommand', 'director.storyboard.delete', DirectorStoryboardDelete, 'Delete a Storyboard block and shift later blocks without changing their durations.'),
+    ('DirectorSetDurationCommand', 'director.duration.set', DirectorSetDuration, 'Set the Director Stage main timeline duration, preserving the Storyboard and animation.'),
     ('DirectorCameraDeleteCommand', 'director.camera.delete', DirectorCameraDelete, 'Delete a non-final Director Stage camera and its Storyboard blocks atomically.'),
     ('HistoryUndoCommand', 'history.undo', HistoryReplay, 'Undo a recorded reversible command.'),
     ('HistoryRedoCommand', 'history.redo', HistoryReplay, 'Reapply an undone command.'),
@@ -460,7 +461,7 @@ for _name, _type, _payload, _description in _COMMANDS:
 
 _BATCH_TYPES = {'canvas.show', 'canvas.move', 'canvas.update', 'canvas.hide', 'canvas.materialize', 'canvas.applyEdit',
                 'canvas.configure', 'canvas.attachEditor', 'canvas.detachEditor', 'generationSpec.create', 'generationSpec.update',
-                'reference.add', 'reference.update', 'reference.restore', 'reference.remove', 'editor.create', 'editor.save', 'director.apply', 'director.storyboard.reorder', 'director.storyboard.resize', 'director.storyboard.delete', 'director.camera.delete',
+                'reference.add', 'reference.update', 'reference.restore', 'reference.remove', 'editor.create', 'editor.save', 'director.apply', 'director.storyboard.reorder', 'director.storyboard.resize', 'director.storyboard.delete', 'director.camera.delete', 'director.duration.set',
                 'result.select', 'generationSpec.setPrompt'}
 _OPERATIONS = tuple(create_model(name + 'Operation', __base__=Contract,
                     __doc__=description, type=(Literal[kind], Field(description='Operation discriminator.')),
@@ -527,6 +528,7 @@ class CommandReceipt(Contract):
     changed: tuple[ObjectVersion, ...] = Field(default=(), description='Business objects changed by the operation.')
     jobIds: tuple[UUID, ...] = Field(default=(), description='Generation jobs associated with this operation.')
     issues: tuple[ContractIssue, ...] = Field(default=(), description='Validation or execution issues.')
+    directorDurations: tuple[DirectorDurationResult, ...] = Field(default=(), exclude_if=lambda value: not value, description='Director main timeline results in operation order.')
     eventCursor: int | None = Field(default=None, strict=True, ge=0, description='Latest committed project event cursor.')
 
     @model_validator(mode='after')

@@ -231,7 +231,7 @@ export class MediaPublication {
             source: source ? assetReference(source) : null,
             ...(sourceEditorId ? { sourceEditorId } : {}),
             document,
-            ...(directorPlan ? { directorPlan } : {}),
+            ...(directorPlan ? { directorPlan, directorAcceptedAt: this.basis.eventCursor } : {}),
             outputs: [],
           },
         };

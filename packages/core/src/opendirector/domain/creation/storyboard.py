@@ -88,6 +88,10 @@ def delete_storyboard_blocks(shots, block_ids):
     return (shot for shot in shots if shot['id'] not in block_ids)
 
 
+def storyboard_end(shots):
+    return normalize_storyboard_time(shots[-1]['start'] + shots[-1]['duration']) if shots else 0.0
+
+
 def appended_block(shots, duration):
     """Start and duration of the block appended to a continuous shot list.
 
@@ -98,7 +102,7 @@ def appended_block(shots, duration):
     sub-millisecond precision, the block gives one millisecond back instead of
     exceeding the main timeline.
     """
-    start = normalize_storyboard_time(shots[-1]['start'] + shots[-1]['duration']) if shots else 0.0
+    start = storyboard_end(shots)
     remaining = duration - start
     span = normalize_storyboard_time(remaining)
     if remaining <= 0 or span <= 0:
@@ -127,7 +131,7 @@ def storyboard_state(document_id, version, shots, duration, camera_ids) -> Direc
         reason = None
     return DirectorStoryboardState(
         documentId=document_id, version=version,
-        storyboardEnd=normalize_storyboard_time(shots[-1]['start'] + shots[-1]['duration']) if shots else 0.0,
+        storyboardEnd=storyboard_end(shots),
         canAppend=reason is None, cannotAppendReason=reason,
         blocks=tuple(DirectorStoryboardBlock(id=shot['id'], cameraId=shot['cameraId'], order=index,
                                              start=shot['start'], duration=shot['duration'])

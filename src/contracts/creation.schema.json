@@ -588,6 +588,18 @@
             "description": "Expected editable document revision.",
             "title": "Editorrevision"
           },
+          "directorRender": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/DirectorRenderEvidence"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Frozen Director video output evidence and source version."
+          },
           "sources": {
             "default": [],
             "description": "Ordered source asset versions.",
@@ -1508,6 +1520,7 @@
                   "canvas.update": "#/$defs/CanvasUpdateCommandOperation",
                   "director.apply": "#/$defs/DirectorApplyCommandOperation",
                   "director.camera.delete": "#/$defs/DirectorCameraDeleteCommandOperation",
+                  "director.duration.set": "#/$defs/DirectorSetDurationCommandOperation",
                   "director.storyboard.delete": "#/$defs/DirectorStoryboardDeleteCommandOperation",
                   "director.storyboard.reorder": "#/$defs/DirectorStoryboardReorderCommandOperation",
                   "director.storyboard.resize": "#/$defs/DirectorStoryboardResizeCommandOperation",
@@ -1593,6 +1606,9 @@
                 },
                 {
                   "$ref": "#/$defs/DirectorStoryboardDeleteCommandOperation"
+                },
+                {
+                  "$ref": "#/$defs/DirectorSetDurationCommandOperation"
                 },
                 {
                   "$ref": "#/$defs/DirectorCameraDeleteCommandOperation"
@@ -3075,6 +3091,20 @@
             "default": null,
             "description": "Frozen Director video output plan, when publishing a stage video."
           },
+          "directorAcceptedAt": {
+            "anyOf": [
+              {
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Project event cursor fixed when the browser accepted a Director video render.",
+            "title": "Directoracceptedat"
+          },
           "outputs": {
             "description": "Ordered published media outputs.",
             "items": {
@@ -3582,6 +3612,15 @@
             "title": "Issues",
             "type": "array"
           },
+          "directorDurations": {
+            "default": [],
+            "description": "Director main timeline results in operation order.",
+            "items": {
+              "$ref": "#/$defs/DirectorDurationResult"
+            },
+            "title": "Directordurations",
+            "type": "array"
+          },
           "eventCursor": {
             "anyOf": [
               {
@@ -3951,6 +3990,7 @@
                 "creation.batch": "#/$defs/BatchCommand",
                 "director.apply": "#/$defs/DirectorApplyCommand",
                 "director.camera.delete": "#/$defs/DirectorCameraDeleteCommand",
+                "director.duration.set": "#/$defs/DirectorSetDurationCommand",
                 "director.storyboard.append": "#/$defs/DirectorStoryboardAppendCommand",
                 "director.storyboard.delete": "#/$defs/DirectorStoryboardDeleteCommand",
                 "director.storyboard.reorder": "#/$defs/DirectorStoryboardReorderCommand",
@@ -4106,6 +4146,9 @@
               },
               {
                 "$ref": "#/$defs/DirectorStoryboardDeleteCommand"
+              },
+              {
+                "$ref": "#/$defs/DirectorSetDurationCommand"
               },
               {
                 "$ref": "#/$defs/DirectorCameraDeleteCommand"
@@ -4980,6 +5023,50 @@
         "title": "DirectorDocumentWrite",
         "type": "object"
       },
+      "DirectorDurationResult": {
+        "additionalProperties": false,
+        "properties": {
+          "documentId": {
+            "description": "Director Stage document whose main timeline was evaluated.",
+            "format": "uuid",
+            "title": "Documentid",
+            "type": "string"
+          },
+          "requestedDuration": {
+            "description": "Main timeline duration requested in seconds.",
+            "exclusiveMinimum": 0,
+            "title": "Requestedduration",
+            "type": "number"
+          },
+          "appliedDuration": {
+            "description": "Main timeline duration applied in seconds.",
+            "exclusiveMinimum": 0,
+            "title": "Appliedduration",
+            "type": "number"
+          },
+          "clampReason": {
+            "anyOf": [
+              {
+                "const": "storyboard_end",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Stable reason for a limited duration, or null.",
+            "title": "Clampreason"
+          }
+        },
+        "required": [
+          "documentId",
+          "requestedDuration",
+          "appliedDuration",
+          "clampReason"
+        ],
+        "title": "DirectorDurationResult",
+        "type": "object"
+      },
       "DirectorOutputPlan": {
         "additionalProperties": false,
         "properties": {
@@ -5041,6 +5128,145 @@
           "frameRate"
         ],
         "title": "DirectorOutputPlan",
+        "type": "object"
+      },
+      "DirectorRenderEvidence": {
+        "additionalProperties": false,
+        "properties": {
+          "acceptedProjectCursor": {
+            "description": "Event cursor of the accepted project snapshot.",
+            "minimum": 1,
+            "title": "Acceptedprojectcursor",
+            "type": "integer"
+          },
+          "sourceEditorId": {
+            "description": "Editable Director Stage document fixed at acceptance.",
+            "format": "uuid",
+            "title": "Sourceeditorid",
+            "type": "string"
+          },
+          "sourceEditorRevision": {
+            "description": "Source stage revision fixed at acceptance.",
+            "minimum": 1,
+            "title": "Sourceeditorrevision",
+            "type": "integer"
+          },
+          "plan": {
+            "$ref": "#/$defs/DirectorOutputPlan",
+            "description": "The accepted camera strategy, output size, duration and frame rate."
+          }
+        },
+        "required": [
+          "acceptedProjectCursor",
+          "sourceEditorId",
+          "sourceEditorRevision",
+          "plan"
+        ],
+        "title": "DirectorRenderEvidence",
+        "type": "object"
+      },
+      "DirectorSetDuration": {
+        "additionalProperties": false,
+        "properties": {
+          "documentId": {
+            "description": "Director Stage document whose main timeline will change.",
+            "format": "uuid",
+            "title": "Documentid",
+            "type": "string"
+          },
+          "duration": {
+            "description": "Requested main timeline duration in seconds.",
+            "exclusiveMinimum": 0,
+            "title": "Duration",
+            "type": "number"
+          }
+        },
+        "required": [
+          "documentId",
+          "duration"
+        ],
+        "title": "DirectorSetDuration",
+        "type": "object"
+      },
+      "DirectorSetDurationCommand": {
+        "additionalProperties": false,
+        "description": "Set the Director Stage main timeline duration, preserving the Storyboard and animation.",
+        "properties": {
+          "commandId": {
+            "description": "Stable command ID for idempotent replay.",
+            "format": "uuid",
+            "title": "Commandid",
+            "type": "string"
+          },
+          "projectId": {
+            "description": "Owning project ID.",
+            "format": "uuid",
+            "title": "Projectid",
+            "type": "string"
+          },
+          "type": {
+            "const": "director.duration.set",
+            "description": "Command discriminator.",
+            "title": "Type",
+            "type": "string"
+          },
+          "expectedVersions": {
+            "default": [],
+            "description": "Current versions of mutated existing objects; payload revision fields do not replace these.",
+            "items": {
+              "$ref": "#/$defs/ObjectVersion"
+            },
+            "title": "Expectedversions",
+            "type": "array"
+          },
+          "expectedPreview": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Fingerprint of the confirmed impact preview.",
+            "title": "Expectedpreview"
+          },
+          "payload": {
+            "$ref": "#/$defs/DirectorSetDuration",
+            "description": "Set the Director Stage main timeline duration, preserving the Storyboard and animation."
+          }
+        },
+        "required": [
+          "commandId",
+          "projectId",
+          "type",
+          "payload"
+        ],
+        "title": "DirectorSetDurationCommand",
+        "type": "object"
+      },
+      "DirectorSetDurationCommandOperation": {
+        "additionalProperties": false,
+        "description": "Set the Director Stage main timeline duration, preserving the Storyboard and animation.",
+        "properties": {
+          "type": {
+            "const": "director.duration.set",
+            "description": "Operation discriminator.",
+            "title": "Type",
+            "type": "string"
+          },
+          "payload": {
+            "$ref": "#/$defs/DirectorSetDuration",
+            "description": "Set the Director Stage main timeline duration, preserving the Storyboard and animation."
+          }
+        },
+        "required": [
+          "type",
+          "payload"
+        ],
+        "title": "DirectorSetDurationCommandOperation",
         "type": "object"
       },
       "DirectorStoryboardAppend": {
@@ -9320,6 +9546,20 @@
             "default": null,
             "description": "Video frames per second.",
             "title": "Framerate"
+          },
+          "frameCount": {
+            "anyOf": [
+              {
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Number of video frames reported by the media container.",
+            "title": "Framecount"
           },
           "hasAudio": {
             "anyOf": [
@@ -16560,6 +16800,7 @@
             "creation.batch": "#/$defs/BatchCommand",
             "director.apply": "#/$defs/DirectorApplyCommand",
             "director.camera.delete": "#/$defs/DirectorCameraDeleteCommand",
+            "director.duration.set": "#/$defs/DirectorSetDurationCommand",
             "director.storyboard.append": "#/$defs/DirectorStoryboardAppendCommand",
             "director.storyboard.delete": "#/$defs/DirectorStoryboardDeleteCommand",
             "director.storyboard.reorder": "#/$defs/DirectorStoryboardReorderCommand",
@@ -16715,6 +16956,9 @@
           },
           {
             "$ref": "#/$defs/DirectorStoryboardDeleteCommand"
+          },
+          {
+            "$ref": "#/$defs/DirectorSetDurationCommand"
           },
           {
             "$ref": "#/$defs/DirectorCameraDeleteCommand"
@@ -17499,6 +17743,18 @@
             "default": null,
             "description": "Expected editable document revision.",
             "title": "Editorrevision"
+          },
+          "directorRender": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/DirectorRenderEvidence"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Frozen Director video output evidence and source version."
           },
           "sources": {
             "default": [],
@@ -18469,6 +18725,7 @@
                   "canvas.update": "#/$defs/CanvasUpdateCommandOperation",
                   "director.apply": "#/$defs/DirectorApplyCommandOperation",
                   "director.camera.delete": "#/$defs/DirectorCameraDeleteCommandOperation",
+                  "director.duration.set": "#/$defs/DirectorSetDurationCommandOperation",
                   "director.storyboard.delete": "#/$defs/DirectorStoryboardDeleteCommandOperation",
                   "director.storyboard.reorder": "#/$defs/DirectorStoryboardReorderCommandOperation",
                   "director.storyboard.resize": "#/$defs/DirectorStoryboardResizeCommandOperation",
@@ -18554,6 +18811,9 @@
                 },
                 {
                   "$ref": "#/$defs/DirectorStoryboardDeleteCommandOperation"
+                },
+                {
+                  "$ref": "#/$defs/DirectorSetDurationCommandOperation"
                 },
                 {
                   "$ref": "#/$defs/DirectorCameraDeleteCommandOperation"
@@ -20082,6 +20342,20 @@
             "default": null,
             "description": "Frozen Director video output plan, when publishing a stage video."
           },
+          "directorAcceptedAt": {
+            "anyOf": [
+              {
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Project event cursor fixed when the browser accepted a Director video render.",
+            "title": "Directoracceptedat"
+          },
           "outputs": {
             "description": "Ordered published media outputs.",
             "items": {
@@ -20601,6 +20875,15 @@
             "title": "Issues",
             "type": "array"
           },
+          "directorDurations": {
+            "default": [],
+            "description": "Director main timeline results in operation order.",
+            "items": {
+              "$ref": "#/$defs/DirectorDurationResult"
+            },
+            "title": "Directordurations",
+            "type": "array"
+          },
           "eventCursor": {
             "anyOf": [
               {
@@ -20976,6 +21259,7 @@
                 "creation.batch": "#/$defs/BatchCommand",
                 "director.apply": "#/$defs/DirectorApplyCommand",
                 "director.camera.delete": "#/$defs/DirectorCameraDeleteCommand",
+                "director.duration.set": "#/$defs/DirectorSetDurationCommand",
                 "director.storyboard.append": "#/$defs/DirectorStoryboardAppendCommand",
                 "director.storyboard.delete": "#/$defs/DirectorStoryboardDeleteCommand",
                 "director.storyboard.reorder": "#/$defs/DirectorStoryboardReorderCommand",
@@ -21131,6 +21415,9 @@
               },
               {
                 "$ref": "#/$defs/DirectorStoryboardDeleteCommand"
+              },
+              {
+                "$ref": "#/$defs/DirectorSetDurationCommand"
               },
               {
                 "$ref": "#/$defs/DirectorCameraDeleteCommand"
@@ -22043,6 +22330,50 @@
         "title": "DirectorDocumentWrite",
         "type": "object"
       },
+      "DirectorDurationResult": {
+        "additionalProperties": false,
+        "properties": {
+          "documentId": {
+            "description": "Director Stage document whose main timeline was evaluated.",
+            "format": "uuid",
+            "title": "Documentid",
+            "type": "string"
+          },
+          "requestedDuration": {
+            "description": "Main timeline duration requested in seconds.",
+            "exclusiveMinimum": 0,
+            "title": "Requestedduration",
+            "type": "number"
+          },
+          "appliedDuration": {
+            "description": "Main timeline duration applied in seconds.",
+            "exclusiveMinimum": 0,
+            "title": "Appliedduration",
+            "type": "number"
+          },
+          "clampReason": {
+            "anyOf": [
+              {
+                "const": "storyboard_end",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Stable reason for a limited duration, or null.",
+            "title": "Clampreason"
+          }
+        },
+        "required": [
+          "documentId",
+          "requestedDuration",
+          "appliedDuration",
+          "clampReason"
+        ],
+        "title": "DirectorDurationResult",
+        "type": "object"
+      },
       "DirectorOutputPlan": {
         "additionalProperties": false,
         "properties": {
@@ -22105,6 +22436,147 @@
           "frameRate"
         ],
         "title": "DirectorOutputPlan",
+        "type": "object"
+      },
+      "DirectorRenderEvidence": {
+        "additionalProperties": false,
+        "properties": {
+          "acceptedProjectCursor": {
+            "description": "Event cursor of the accepted project snapshot.",
+            "minimum": 1,
+            "title": "Acceptedprojectcursor",
+            "type": "integer"
+          },
+          "sourceEditorId": {
+            "description": "Editable Director Stage document fixed at acceptance.",
+            "format": "uuid",
+            "title": "Sourceeditorid",
+            "type": "string"
+          },
+          "sourceEditorRevision": {
+            "description": "Source stage revision fixed at acceptance.",
+            "minimum": 1,
+            "title": "Sourceeditorrevision",
+            "type": "integer"
+          },
+          "plan": {
+            "$ref": "#/$defs/DirectorOutputPlan",
+            "description": "The accepted camera strategy, output size, duration and frame rate."
+          }
+        },
+        "required": [
+          "acceptedProjectCursor",
+          "sourceEditorId",
+          "sourceEditorRevision",
+          "plan"
+        ],
+        "title": "DirectorRenderEvidence",
+        "type": "object"
+      },
+      "DirectorSetDuration": {
+        "additionalProperties": false,
+        "properties": {
+          "documentId": {
+            "description": "Director Stage document whose main timeline will change.",
+            "format": "uuid",
+            "title": "Documentid",
+            "type": "string"
+          },
+          "duration": {
+            "description": "Requested main timeline duration in seconds.",
+            "exclusiveMinimum": 0,
+            "title": "Duration",
+            "type": "number"
+          }
+        },
+        "required": [
+          "documentId",
+          "duration"
+        ],
+        "title": "DirectorSetDuration",
+        "type": "object"
+      },
+      "DirectorSetDurationCommand": {
+        "additionalProperties": false,
+        "description": "Set the Director Stage main timeline duration, preserving the Storyboard and animation.",
+        "properties": {
+          "commandId": {
+            "description": "Stable command ID for idempotent replay.",
+            "format": "uuid",
+            "title": "Commandid",
+            "type": "string"
+          },
+          "projectId": {
+            "description": "Owning project ID.",
+            "format": "uuid",
+            "title": "Projectid",
+            "type": "string"
+          },
+          "type": {
+            "const": "director.duration.set",
+            "description": "Command discriminator.",
+            "title": "Type",
+            "type": "string"
+          },
+          "expectedVersions": {
+            "default": [],
+            "description": "Current versions of mutated existing objects; payload revision fields do not replace these.",
+            "items": {
+              "$ref": "#/$defs/ObjectVersion"
+            },
+            "title": "Expectedversions",
+            "type": "array"
+          },
+          "expectedPreview": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Fingerprint of the confirmed impact preview.",
+            "title": "Expectedpreview"
+          },
+          "payload": {
+            "$ref": "#/$defs/DirectorSetDuration",
+            "description": "Set the Director Stage main timeline duration, preserving the Storyboard and animation."
+          }
+        },
+        "required": [
+          "commandId",
+          "projectId",
+          "type",
+          "expectedVersions",
+          "expectedPreview",
+          "payload"
+        ],
+        "title": "DirectorSetDurationCommand",
+        "type": "object"
+      },
+      "DirectorSetDurationCommandOperation": {
+        "additionalProperties": false,
+        "description": "Set the Director Stage main timeline duration, preserving the Storyboard and animation.",
+        "properties": {
+          "type": {
+            "const": "director.duration.set",
+            "description": "Operation discriminator.",
+            "title": "Type",
+            "type": "string"
+          },
+          "payload": {
+            "$ref": "#/$defs/DirectorSetDuration",
+            "description": "Set the Director Stage main timeline duration, preserving the Storyboard and animation."
+          }
+        },
+        "required": [
+          "type",
+          "payload"
+        ],
+        "title": "DirectorSetDurationCommandOperation",
         "type": "object"
       },
       "DirectorStoryboardAppend": {
@@ -26570,6 +27042,20 @@
             "default": null,
             "description": "Video frames per second.",
             "title": "Framerate"
+          },
+          "frameCount": {
+            "anyOf": [
+              {
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Number of video frames reported by the media container.",
+            "title": "Framecount"
           },
           "hasAudio": {
             "anyOf": [
@@ -34099,6 +34585,7 @@
             "creation.batch": "#/$defs/BatchCommand",
             "director.apply": "#/$defs/DirectorApplyCommand",
             "director.camera.delete": "#/$defs/DirectorCameraDeleteCommand",
+            "director.duration.set": "#/$defs/DirectorSetDurationCommand",
             "director.storyboard.append": "#/$defs/DirectorStoryboardAppendCommand",
             "director.storyboard.delete": "#/$defs/DirectorStoryboardDeleteCommand",
             "director.storyboard.reorder": "#/$defs/DirectorStoryboardReorderCommand",
@@ -34254,6 +34741,9 @@
           },
           {
             "$ref": "#/$defs/DirectorStoryboardDeleteCommand"
+          },
+          {
+            "$ref": "#/$defs/DirectorSetDurationCommand"
           },
           {
             "$ref": "#/$defs/DirectorCameraDeleteCommand"

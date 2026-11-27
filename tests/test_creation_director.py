@@ -155,7 +155,7 @@ def test_director_stage_camera_channels_round_trip_and_reject_invalid_values():
     assert validated.model_dump(mode='json')['cameras'][0]['channels']['focalLength'][0]['value'] == 55
     for channels in (
         {**data['cameras'][0]['channels'], 'focalLength': [dict(id='f', time=2, value=0)]},
-        {**data['cameras'][0]['channels'], 'position': [dict(id='p', time=7, value=dict(x=8, y=4, z=6))]},
+        {**data['cameras'][0]['channels'], 'position': [dict(id='p', time=-1, value=dict(x=8, y=4, z=6))]},
         {**data['cameras'][0]['channels'], 'target': [dict(id='t', time=2, value=dict(x=1, y=2))]},
     ):
         with pytest.raises(ValidationError):
@@ -1137,3 +1137,58 @@ def test_deleting_last_storyboard_block_replaces_the_stored_preview_source(proje
     after = stored_stage(store, pid, before.id)
     assert not after.data.shots
     assert (after.data.cameraSource, after.data.activeCameraId) == ('camera', 'camera-1')
+
+
+@pytest.mark.parametrize('source', ['ui', 'agent'])
+def test_stage_duration_clamps_with_the_same_receipt_and_preserves_animation(project, source):
+    from fastapi.testclient import TestClient
+    from opendirector.agent.tools import AgentTools
+    from opendirector_api.main import create_app
+
+    store, pid, session = project
+    identity = uuid4()
+    document = director_document(
+        pid, identity,
+        camera_keyframes=[dict(id='camera-tail', time=5, value=CAMERA)],
+        object_keyframes=[dict(id='object-tail', time=5, value=TRANSFORM)],
+    )
+    document['data']['shots'] = [shot('a', 'camera-1', 0, 3.201)]
+    assert send(store, pid, 'editor.create', session=session, document=document).status == 'applied'
+    before = stored_stage(store, pid, identity)
+    http = TestClient(create_app(store.local), headers={'X-OpenDirector-Request': '1', 'X-OpenDirector-Session': session})
+    tools = AgentTools(store, None, None)
+
+    def set_duration(seconds, revision):
+        command = dict(type='director.duration.set',
+                       expectedVersions=[dict(objectType='editor_document', id=str(identity), revision=revision)],
+                       payload=dict(documentId=str(identity), duration=seconds))
+        if source == 'agent':
+            return asyncio.run(tools.execute(pid, uuid4(), session, 'duration', 'execute_command', command, [], None))
+        response = http.post(f'/api/creation/projects/{pid}/commands',
+                             json=dict(command, commandId=str(uuid4()), projectId=str(pid)))
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    clamped = set_duration(2, before.revision)
+    assert (clamped['status'], clamped['issues'], clamped['directorDurations']) == (
+        'applied', [], [dict(documentId=str(identity), requestedDuration=2,
+                             appliedDuration=3.201, clampReason='storyboard_end')])
+    after = stored_stage(store, pid, identity)
+    assert after.data.duration == 3.201
+    assert after.data.shots == before.data.shots
+    assert after.data.cameras == before.data.cameras
+    assert after.data.objects == before.data.objects
+
+    stale = set_duration(4, before.revision)
+    assert stale['status'] == 'rejected' and stale['issues'][0]['code'] == 'revision_conflict'
+    assert not stale.get('directorDurations')
+
+    already_at_end = set_duration(1, after.revision)
+    assert (already_at_end['status'], already_at_end['directorDurations']) == (
+        'noop', [dict(documentId=str(identity), requestedDuration=1,
+                      appliedDuration=3.201, clampReason='storyboard_end')])
+
+    extended = set_duration(4, after.revision)
+    assert (extended['status'], extended['directorDurations']) == (
+        'applied', [dict(documentId=str(identity), requestedDuration=4,
+                         appliedDuration=4, clampReason=None)])

@@ -20,7 +20,7 @@ from opendirector.domain.creation.models import ModelConfigPublic
 from opendirector.domain.creation.project import ProjectSnapshot, asset_references
 from opendirector.domain.creation.index import object_index
 from opendirector.domain.creation.storyboard import (
-    appended_block, delete_storyboard_blocks, normalize_storyboard_time, pack_storyboard, storyboard_issue, storyboard_rejection, storyboard_state)
+    appended_block, delete_storyboard_blocks, normalize_storyboard_time, pack_storyboard, storyboard_end, storyboard_issue, storyboard_rejection, storyboard_state)
 from opendirector.domain.creation.validation import ContractError
 from opendirector.domain.input_rules import input_rules
 from opendirector.domain.rule_facts import FRAME_IMAGE_LIMIT
@@ -301,14 +301,21 @@ class CreationCanvas:
         return self.assets.reference_available(asset.projectId, asset.id)
 
     def execute(self, command, *, session=None, source='ui'):
-        return self.projects.commit(command, lambda before: self.apply(before, command), session=session, source=source)
+        durations = []
+        return self.projects.commit(command, lambda before: self.apply(before, command, durations=durations),
+                                    session=session, source=source, director_durations=durations)
 
-    def apply(self, before, command):
+    def apply(self, before, command, *, durations=None):
         data = before.model_dump(mode='json')
         operations = command.payload.operations if command.type == 'creation.batch' else [command]
         for operation in operations:
             if operation.type != 'canvas.applyEdit':
-                self._mutate(data, operation.type, operation.payload)
+                if operation.type == 'director.duration.set':
+                    result = self._set_director_duration(data, operation.payload)
+                    if durations is not None:
+                        durations.append(result)
+                else:
+                    self._mutate(data, operation.type, operation.payload)
         # Publish against the final document in this atomic batch.
         published = set()
         for operation in operations:
@@ -363,6 +370,21 @@ class CreationCanvas:
                     raise ContractError('invalid_input', '请先读取视频或音频的实际时长，再添加到目标节点。', value.sourceId)
                 self._available(actual)
         return result
+
+    def _set_director_duration(self, data, payload):
+        document = self._get(data, 'editor_document', payload.documentId)
+        if document['kind'] != 'director':
+            raise ContractError('role_restricted', '请选择导演预演文档。 Select a Director Stage document.', payload.documentId)
+        self._editable_document(data, payload.documentId)
+        stage = document['data']
+        issue = storyboard_issue(stage['shots'], stage['duration'], [camera['id'] for camera in stage['cameras']],
+                                 object_id=payload.documentId)
+        if issue is not None:
+            raise issue
+        applied = max(payload.duration, storyboard_end(stage['shots']))
+        stage['duration'] = applied
+        return dict(documentId=payload.documentId, requestedDuration=payload.duration, appliedDuration=applied,
+                    clampReason='storyboard_end' if applied > payload.duration else None)
 
     def _apply_edit(self, data, payload, before, command):
         item = self._editable(data, payload.itemId)

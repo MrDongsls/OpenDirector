@@ -452,8 +452,7 @@ export const editors = {
   "editors.stage.ui.exportClarityHigh": "High · 1920 px long edge",
   "editors.stage.ui.exportFpsLabel": "Frame rate",
   "editors.stage.ui.exportFpsOption": "{fps} FPS",
-  "editors.stage.ui.exportNoteStoryboard":
-    "Follows the storyboard and keeps the full dynamic preview.",
+  "editors.stage.ui.exportNoteStoryboard": "Uses hard cuts and ends at the last Storyboard block.",
   "editors.stage.ui.exportNoteCamera":
     "Uses {name} throughout, keeping that camera's moves and the subjects' motion.",
   "editors.stage.ui.exportNoteClean":
@@ -555,6 +554,7 @@ export const editors = {
   "editors.stage.ui.time": "{time} / {duration} s",
   "editors.stage.ui.totalDuration": "Total duration",
   "editors.stage.ui.stageDurationAria": "Stage duration",
+  "editors.stage.ui.stageDurationClamped": "Requested {requested} s. Applied {applied} s to keep all Storyboard blocks.",
   "editors.stage.ui.recordKeyframe": "Record a keyframe here",
   "editors.stage.ui.addTrackKeyframe": "Add {label} keyframe at {time}s",
   "editors.stage.ui.playheadAria": "Stage playhead",

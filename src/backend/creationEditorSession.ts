@@ -161,6 +161,7 @@ export class CreationEditorSession {
         throw new Error(
           tNow("errors.backend.priorEditSaved"),
         );
+      return receipt;
     } catch (error) {
       // Only a definitive rejection releases the operation. Its version basis
       // remains unchanged: retrying must not silently overwrite a newer edit.

@@ -15,7 +15,6 @@ import {
   captureStagePreviewFrame,
   removeStageFrame,
   stageOutputSize,
-  stageExportPlan,
   stageStoryboardBlockAt,
   stagePreviewCameraId,
   resolveStagePreviewSource,
@@ -32,6 +31,7 @@ import { translate } from "../src/i18n/messages.ts";
 import {
   STAGE_STORYBOARD_ISSUES,
   assertStageStoryboard,
+  stageExportPlan,
   mergeStageStoryboardBlock,
   normalizeStoryboardTime,
   readStageStoryboard,
@@ -562,7 +562,7 @@ test("consecutive action clips switch exactly at boundaries, restart phase and l
   assert.equal(sameLocalStage(parsed, changed), false);
 });
 
-test("clips reject overlaps, invalid rates, out-of-bounds times and non-character owners", () => {
+test("clips reject overlaps, invalid rates, negative times and non-character owners", () => {
   const stage = stageWithPerson();
   const clip = {
     id: "a",
@@ -572,7 +572,6 @@ test("clips reject overlaps, invalid rates, out-of-bounds times and non-characte
   };
   for (const clips of [
     [clip, { ...clip, id: "b", start: 1 }],
-    [{ ...clip, start: 5 }],
     [{ ...clip, start: -1 }],
     [{ ...clip, duration: 0 }],
     [{ ...clip, motion: { ...clip.motion, speed: 0 } }],
@@ -774,10 +773,11 @@ test("the production canvas boundary persists the full edited stage and its chan
     assert.equal(legacy.value.nodes[0]!.data.localStage!.version, 2);
 });
 
-test("export plans concatenate the storyboard and skip uncovered gaps", () => {
-  const stage = parseLocalStageValue({
+test("Storyboard export uses absolute time for arbitrary cuts and stops at the last block", () => {
+  const base = parseLocalStageValue({
     ...createLocalStage(),
     duration: 8,
+    activeCameraId: "b",
     cameras: [
       {
         id: "camera-1",
@@ -793,22 +793,35 @@ test("export plans concatenate the storyboard and skip uncovered gaps", () => {
       },
     ],
     shots: [
-      { id: "first", cameraId: "camera-1", start: 0, duration: 2 },
-      { id: "later", cameraId: "b", start: 4, duration: 1.5 },
+      { id: "first", cameraId: "camera-1", start: 0, duration: 1.667 },
+      { id: "middle", cameraId: "b", start: 1.667, duration: 0.418 },
+      { id: "last", cameraId: "camera-1", start: 2.085, duration: 1.116 },
     ],
   });
+  const opening = editStageCameraAt(base, "camera-1", 0, { position: { x: 1, y: 3.5, z: 7 } });
+  const stage = editStageCameraAt(opening, "camera-1", 4, { position: { x: 5, y: 3.5, z: 7 } });
   const plan = stageExportPlan(stage, "storyboard");
-  assert.equal(plan.duration, 3.5);
-  // Export time 0..2 covers the first shot's document window.
-  assert.equal(plan.timeAt(0), 0);
-  assert.equal(plan.timeAt(1.5), 1.5);
-  // The uncovered 2..4 document gap never appears in the export.
-  assert.equal(plan.timeAt(2), 4);
-  assert.equal(plan.timeAt(3.5), 5.5);
-  assert.equal(sampleStage(plan.stage, plan.timeAt(1)).cameraId, "camera-1");
-  assert.equal(sampleStage(plan.stage, plan.timeAt(2.5)).cameraId, "b");
-  // The draft keeps its own camera strategy; only the plan changed.
+  assert.equal(plan.duration, 3.201);
+  for (const [fps, firstCut, secondCut] of [
+    [24, 41, 51], [25, 42, 53], [30, 51, 63], [50, 84, 105], [60, 101, 126],
+  ]) {
+    const cameraAt = (frame: number) => plan.sampleAt(frame / fps).cameraId;
+    assert.equal(cameraAt(firstCut - 1), "camera-1", `first cut at ${fps} fps`);
+    assert.equal(cameraAt(firstCut), "b");
+    assert.equal(cameraAt(secondCut - 1), "b");
+    assert.equal(cameraAt(secondCut), "camera-1");
+  }
+  assert.equal(plan.sampleAt(1.667).cameraId, "b");
+  assert.equal(plan.sampleAt(3.201).cameraId, "camera-1");
+  assert.equal(plan.sampleAt(2.5).camera.position.x, 3.5,
+    "the repeated camera keeps advancing through its original animation");
+  assert.equal(plan.sampleAt(8).cameraId, "camera-1");
   assert.equal(stage.cameraSource, "camera");
+  assert.deepEqual(stage.shots.map((shot) => shot.start), [0, 1.667, 2.085]);
+  assert.throws(
+    () => stageExportPlan({ ...stage, shots: [stage.shots[1]!] }, "storyboard"),
+    /start at 0|留空/,
+  );
 });
 
 test("export plans pin one camera for the whole document and validate the source", () => {
@@ -834,9 +847,7 @@ test("export plans pin one camera for the whole document and validate the source
   });
   const plan = stageExportPlan(stage, "camera-1");
   assert.equal(plan.duration, 5);
-  assert.equal(plan.timeAt(4.2), 4.2);
-  assert.equal(plan.stage.cameraSource, "camera");
-  assert.equal(plan.stage.activeCameraId, "camera-1");
+  assert.equal(plan.sampleAt(4.2).cameraId, "camera-1");
   assert.throws(() => stageExportPlan(stage, "nope"), /camera|摄像机/);
   assert.throws(
     () =>
@@ -1170,15 +1181,15 @@ test("a stored track that is not continuous answers with the block that contains
   assert.deepEqual(sparse.shots, shots, "nothing was repaired");
 });
 
-test("block ownership is judged after millisecond normalization", () => {
+test("block ownership normalizes saved boundaries and keeps sample timestamps exact", () => {
   // Raw, the first block ends at 1.2346 and the next starts at 1.235; a millisecond track
   // has them meet at 1.235, so nothing falls between them.
   const stage = stageOf([block("a", 0, 1.2346), block("b", 1.235, 1)]);
   assert.equal(stageStoryboardBlockAt(stage, 1.2344)?.id, "a");
   assert.equal(
     stageStoryboardBlockAt(stage, 1.2349)?.id,
-    "b",
-    "1.2349 s is the millisecond where the second block starts",
+    "a",
+    "1.2349 s is before the saved cut at 1.235",
   );
 });
 

@@ -31,6 +31,7 @@ const L = {
     dynamicPreview: "Dynamic",
     playhead: "Stage playhead",
     stageDuration: "Stage duration",
+    durationClamped: "Requested 3 s. Applied 5 s to keep all Storyboard blocks.",
     cameraName: "Camera name",
     defaultCamera: "Camera 1",
     secondCamera: "Camera 2",
@@ -109,6 +110,7 @@ const L = {
     dynamicPreview: "动态",
     playhead: "舞台播放位置",
     stageDuration: "舞台总时长",
+    durationClamped: "请求时长 3 秒。为保留全部分镜块，实际应用 5 秒。",
     cameraName: "机位名称",
     defaultCamera: "摄像机 1",
     secondCamera: "摄像机 2",
@@ -787,6 +789,11 @@ try {
     "the draft edit is not saved yet",
   );
   assert.equal(unsaved.data.duration, 8);
+  await durationInput.press("Enter");
+  await until(
+    (snapshot) => director(snapshot, itemId).document?.data.duration === 5,
+    "requested main timeline duration persisted",
+  );
   await openChooser();
   await chooser
     .getByRole("button", { name: L.renamedCamera, exact: true })
@@ -806,6 +813,15 @@ try {
       [secondCamera.id, 4, 1],
     ],
     "with one second left the new block lasts one second",
+  );
+  await durationInput.fill("3");
+  await durationInput.press("Enter");
+  await page.getByText(L.durationClamped, { exact: true }).waitFor();
+  assert.equal(await durationInput.inputValue(), "5");
+  assert.deepEqual(
+    director(await state(), itemId).document,
+    third,
+    "a no-op clamp preserves the saved edit list and animation",
   );
   const thirdId = storedIds(third)[2];
   assert.equal(third.data.activeCameraId, activeCameraId);

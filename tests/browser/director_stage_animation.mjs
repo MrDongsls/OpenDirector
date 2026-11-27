@@ -87,6 +87,8 @@ try {
   ).id;
 
   await page.getByLabel("Stage duration", { exact: true }).fill("2");
+  await page.getByLabel("Stage duration", { exact: true }).press("Enter");
+  await until((snapshot) => directorDocument(snapshot)?.data.duration === 2, "stage duration saved");
   await page
     .locator('input[type="file"][accept*=".glb"]')
     .setInputFiles({

@@ -13,11 +13,12 @@
  */
 import type { Translate } from "../i18n/I18nProvider.tsx";
 import type { MessageKey } from "../i18n/types.ts";
-import type { ContractIssue } from "../contracts/generated.ts";
+import type { ContractIssue, DirectorDurationResult } from "../contracts/generated.ts";
 import { defaultTranslate } from "./assistantTranslate.ts";
 import {
   normalizeStoryboardTime,
   parseLocalStageValue,
+  sampleStagePreview,
   type LocalStageDocument,
   type StageShot,
 } from "./stageDocument.ts";
@@ -27,9 +28,13 @@ export type StageStoryboardEdit =
   | { type: "resize"; blockId: string; duration: number }
   | { type: "delete"; blockId: string };
 
-export type StageCutEdit = StageStoryboardEdit | { type: "deleteCamera"; cameraId: string };
+export type StageCutEdit = StageStoryboardEdit
+  | { type: "deleteCamera"; cameraId: string }
+  | { type: "setDuration"; duration: number };
 
-export type StageCutReceipt = Pick<LocalStageDocument, "shots" | "activeCameraId" | "cameraSource">;
+export type StageCutReceipt = Pick<LocalStageDocument, "shots" | "activeCameraId" | "cameraSource"> & {
+  durationChange?: DirectorDurationResult;
+};
 
 export function sameStageStoryboard(
   left: readonly StageShot[],
@@ -250,4 +255,27 @@ export function mergeStageStoryboardBlock(
   // The stable reason first: the stored parser would only say the interval is invalid.
   assertStageStoryboard({ ...stage, shots }, t);
   return parseLocalStageValue({ ...stage, shots }, t);
+}
+
+
+/** Freeze the scene and camera source for one export at absolute stage time. */
+export function stageExportPlan(
+  stage: LocalStageDocument,
+  source: string,
+  t: Translate = defaultTranslate,
+) {
+  const frozen = parseLocalStageValue(stage, t);
+  const storyboard = source === "storyboard";
+  if (storyboard) {
+    if (!frozen.shots.length)
+      throw new Error(t("editors.stage.error.exportStoryboardEmpty"));
+    assertStageStoryboard(frozen, t);
+  } else if (!frozen.cameras.some((camera) => camera.id === source)) {
+    throw new Error(t("editors.stage.error.cameraMissing"));
+  }
+  return {
+    duration: storyboard ? readStageStoryboard(frozen).end : frozen.duration,
+    sampleAt: (at: number) => sampleStagePreview(frozen,
+      storyboard ? { kind: "storyboard" } : { kind: "camera", cameraId: source }, at, t),
+  };
 }

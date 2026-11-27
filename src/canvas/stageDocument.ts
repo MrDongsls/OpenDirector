@@ -407,33 +407,32 @@ function cameraChannelsOf(camera: StageCameraRig): StageCameraChannels {
 function parseCameraChannels(
   raw: unknown,
   legacy: { id: string; time: number; value: StageCamera }[],
-  duration: number,
   t: Translate,
 ): StageCameraChannels {
   if (raw === undefined) return cameraChannelsFromKeyframes(legacy);
   if (!record(raw)) throw new Error(t("editors.stage.error.invalidCamera"));
-  const position = frames(raw.position, duration, (v) => {
+  const position = frames(raw.position, undefined, (v) => {
     if (!vector(v)) throw new Error(t("editors.stage.error.invalidCamera"));
     return { ...v };
   }, t, (frame) => {
     const value = transition(frame.transition);
     return value ? { transition: value } : {};
   });
-  const target = frames(raw.target, duration, (v) => {
+  const target = frames(raw.target, undefined, (v) => {
     if (!vector(v)) throw new Error(t("editors.stage.error.invalidCamera"));
     return { ...v };
   }, t, (frame) => {
     const value = transition(frame.transition);
     return value ? { transition: value } : {};
   });
-  const up = frames(raw.up, duration, (v) => {
+  const up = frames(raw.up, undefined, (v) => {
     if (!vector(v)) throw new Error(t("editors.stage.error.invalidCamera"));
     return { ...v };
   }, t, (frame) => {
     const value = transition(frame.transition);
     return value ? { transition: value } : {};
   });
-  const focalLength = frames(raw.focalLength, duration, (v) => {
+  const focalLength = frames(raw.focalLength, undefined, (v) => {
     if (!finite(v) || v <= 0) throw new Error(t("editors.stage.error.invalidCamera"));
     return v;
   }, t, (frame) => {
@@ -548,7 +547,7 @@ export function createLocalStage(
 }
 function frames<T, E extends object = Record<string, never>>(
   raw: unknown,
-  duration: number,
+  duration: number | undefined,
   parse: (v: unknown) => T,
   t: Translate = defaultTranslate,
   extras: (frame: Record<string, unknown>) => E = (() => ({} as E)),
@@ -565,7 +564,7 @@ function frames<T, E extends object = Record<string, never>>(
         ids.has(v.id) ||
         !finite(v.time) ||
         v.time < 0 ||
-        v.time > duration ||
+        (duration !== undefined && v.time > duration) ||
         times.has(v.time)
       )
         throw new Error(t("editors.stage.error.invalidKeyframeTime"));
@@ -577,7 +576,7 @@ function frames<T, E extends object = Record<string, never>>(
 }
 function intervals<T extends { id: string; start: number; duration: number }>(
   items: T[],
-  duration: number,
+  duration: number | undefined,
   label: string,
   t: Translate = defaultTranslate,
 ): T[] {
@@ -591,7 +590,7 @@ function intervals<T extends { id: string; start: number; duration: number }>(
       !finite(v.duration) ||
       v.start < 0 ||
       v.duration <= 0 ||
-      v.start + v.duration > duration + 1e-8
+      (duration !== undefined && v.start + v.duration > duration + 1e-8)
     )
       throw new Error(t("editors.stage.error.intervalInvalid", { label }));
     if (i && sorted[i - 1]!.start + sorted[i - 1]!.duration > v.start + 1e-8)
@@ -840,7 +839,7 @@ export function parseLocalStageValue(
       ...parseTransform(o, t),
       keyframes: frames(
         o.keyframes,
-        duration,
+        undefined,
         (v) => parseTransform(v, t),
         t,
         (frame) => {
@@ -863,7 +862,7 @@ export function parseLocalStageValue(
             motion: parseStageMotion(c.motion),
           };
         }),
-        duration,
+        undefined,
         t("editors.stage.label.motionClip"),
         t,
       ),
@@ -892,8 +891,8 @@ export function parseLocalStageValue(
       throw new Error(t("editors.stage.error.invalidCameraId"));
     cameraIds.add(c.id);
     const pose = parseCamera(c.pose, t);
-    const keyframes = frames(c.keyframes, duration, (v) => parseCamera(v, t), t);
-    const channels = parseCameraChannels(c.channels, keyframes, duration, t);
+    const keyframes = frames(c.keyframes, undefined, (v) => parseCamera(v, t), t);
+    const channels = parseCameraChannels(c.channels, keyframes, t);
     const aspectRatio = c.aspectRatio ?? v.aspectRatio;
     if (!STAGE_RATIOS.includes(aspectRatio as LocalStageDocument["aspectRatio"]))
       throw new Error(t("editors.stage.error.invalidCamera"));
@@ -1162,21 +1161,19 @@ export function normalizeStoryboardTime(value: number): number {
  *
  * A block owns the half-open interval from its start to its end, so a time that is
  * exactly a shared boundary belongs to the block on its right. The exact final endpoint
- * belongs to the last block. Times are compared after millisecond normalization, as the
- * continuity rule judges them.
+ * belongs to the last block. Saved boundaries are millisecond-normalized.
  */
 export function stageStoryboardBlockAt(
   stage: LocalStageDocument,
   time: number,
 ): StageShot | null {
-  const at = normalizeStoryboardTime(time);
   const owning = stage.shots.find((shot) => {
     const [start, end] = blockRange(shot);
-    return at >= start && at < end;
+    return time >= start && time < end;
   });
   if (owning) return owning;
   const last = stage.shots.at(-1);
-  return last && at === blockRange(last)[1] ? last : null;
+  return last && time === blockRange(last)[1] ? last : null;
 }
 /** A stored block's start and end in millisecond-normalized seconds. */
 const blockRange = (shot: StageShot): readonly [number, number] => {
@@ -1210,7 +1207,7 @@ export function stagePreviewCameraId(
   if (resolved.kind === "camera") return exists(resolved.cameraId) ? resolved.cameraId : null;
   const last = stage.shots.at(-1);
   const held =
-    last && normalizeStoryboardTime(time) > blockRange(last)[1] ? last : null;
+    last && time > blockRange(last)[1] ? last : null;
   const block = stageStoryboardBlockAt(stage, time) ?? held;
   return block && exists(block.cameraId) ? block.cameraId : null;
 }
@@ -1295,15 +1292,7 @@ export function sampleStage(
   time: number,
 ): StageSample {
   const at = Math.max(0, Math.min(stage.duration, time));
-  const shot =
-    stage.cameraSource === "storyboard"
-      ? stage.shots.find(
-          (s) =>
-            at >= s.start &&
-            (at < s.start + s.duration ||
-              (at === stage.duration && at === s.start + s.duration)),
-        )
-      : undefined;
+  const shot = stage.cameraSource === "storyboard" ? stageStoryboardBlockAt(stage, at) : null;
   const cameraId = shot?.cameraId ?? stage.activeCameraId;
   return {
     cameraId,
@@ -1608,47 +1597,4 @@ export function unregisteredStageAssets(
       object.thumbnailAsset && !isRegistered(object.thumbnailAsset);
     return Boolean(modelMissing || thumbnailMissing);
   });
-}
-/** The camera plan an export run follows. "storyboard" concatenates the
- * shot list into the exported timeline, skipping uncovered gaps; a camera
- * id plays that rig through the whole document. The draft itself stays
- * untouched — the plan is a projection for one render. */
-export function stageExportPlan(
-  stage: LocalStageDocument,
-  source: string,
-  t: Translate = defaultTranslate,
-): {
-  stage: LocalStageDocument;
-  duration: number;
-  timeAt: (at: number) => number;
-} {
-  const storyboard = source === "storyboard";
-  if (storyboard && !stage.shots.length)
-    throw new Error(t("editors.stage.error.exportStoryboardEmpty"));
-  const plan = parseLocalStageValue(
-    storyboard
-      ? { ...stage, cameraSource: "storyboard" as const }
-      : {
-          ...stage,
-          cameraSource: "camera" as const,
-          activeCameraId: source,
-        },
-    t,
-  );
-  if (!storyboard && !plan.cameras.some((camera) => camera.id === source))
-    throw new Error(t("editors.stage.error.cameraMissing"));
-  const duration = storyboard
-    ? plan.shots.reduce((total, shot) => total + shot.duration, 0)
-    : plan.duration;
-  const timeAt = (at: number) => {
-    if (!storyboard) return at;
-    let offset = 0;
-    for (const shot of plan.shots) {
-      if (at < offset + shot.duration) return shot.start + (at - offset);
-      offset += shot.duration;
-    }
-    const last = plan.shots.at(-1)!;
-    return last.start + last.duration;
-  };
-  return { stage: plan, duration, timeAt };
 }

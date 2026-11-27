@@ -385,14 +385,26 @@ def director_publish_payload(pid, item_id, document, outputs):
 
 
 def test_director_publish_accepts_storyboard_shortened_videos(tmp_path):
-    # A storyboard export concatenates the shot list, so its video is
-    # legitimately shorter than the six-second stage document.
+    # The Storyboard ends before the six-second stage document.
     projects, send, pid, item_id, document, video = director_publish_project(tmp_path, seconds=2, storyboard=True)
-    receipt = send('canvas.publishMedia', **director_publish_payload(pid, item_id, document, [video]),
-                   versions=[dict(objectType='canvas_item', id=item_id, revision=1),
-                             dict(objectType='editor_document', id=document['id'], revision=1),
-                             dict(objectType='asset', id=video.id, revision=video.revision)])
+    accepted = projects.snapshot(pid)
+    payload = director_publish_payload(pid, item_id, document, [video])
+    versions = [dict(objectType='canvas_item', id=item_id, revision=1),
+                dict(objectType='editor_document', id=document['id'], revision=1),
+                dict(objectType='asset', id=video.id, revision=video.revision)]
+    wrong_basis = send('canvas.publishMedia', **payload, directorAcceptedAt=1, versions=versions)
+    assert wrong_basis.status == 'rejected' and wrong_basis.issues[0].code == 'revision_conflict'
+    receipt = send('canvas.publishMedia', **payload, directorAcceptedAt=accepted.eventCursor, versions=versions)
     assert receipt.status == 'applied', receipt
+    reopened = projects.snapshot(pid)
+    provenance = next(asset.provenance for asset in reopened.assets if asset.id == video.id)
+    assert provenance.directorRender.acceptedProjectCursor == accepted.eventCursor
+    assert provenance.directorRender.sourceEditorId == document['id']
+    assert provenance.directorRender.sourceEditorRevision == 1
+    assert provenance.directorRender.plan.model_dump(exclude_none=True) == payload['directorPlan']
+    original = next(editor for editor in reopened.editorDocuments if editor.id == document['id'])
+    frozen = next(editor for editor in reopened.editorDocuments if editor.id == provenance.editorDocumentId)
+    assert original.data.shots == frozen.data.shots == accepted.editorDocuments[0].data.shots
 
 
 def test_director_publish_rejects_videos_longer_than_the_stage(tmp_path):

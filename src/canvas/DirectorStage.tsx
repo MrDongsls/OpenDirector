@@ -45,7 +45,6 @@ import {
   editStageCameraAt,
   captureStagePreviewFrame,
   stageOutputSize,
-  stageExportPlan,
   unregisteredStageAssets,
   sameLocalStage,
   defaultStageCamera,
@@ -140,6 +139,7 @@ import {
 } from "./stageTimeline.ts";
 import {
   assertStageStoryboard,
+  stageExportPlan,
   mergeStageStoryboardBlock,
   readStageStoryboard,
   sameStageStoryboard,
@@ -1701,6 +1701,8 @@ export function DirectorStage({
   const liveFov = useRef<number | null>(null);
   const liveFovRef = liveFov;
   const [assetNotice, setAssetNotice] = useState("");
+  const [durationInput, setDurationInput] = useState<string | null>(null);
+  const [durationNotice, setDurationNotice] = useState("");
   /** Drawer draft over node.data.stills: pinned items plus unsaved captures,
    * committed as a whole by the next prepare or apply operation. */
   const [stills, setStills] = useState<StageStillItem[]>(
@@ -2127,6 +2129,7 @@ export function DirectorStage({
   const installHistory = (next: StageHistory, transition?: "delete" | "undo" | "redo") => {
     if (next === history.current) return;
     const before = history.current.present;
+    if (before.duration !== next.present.duration) setDurationNotice("");
     const source = previewSourceRef.current;
     const choiceRevision = previewChoiceRevision.current;
     if (transition === "undo") {
@@ -4245,19 +4248,8 @@ export function DirectorStage({
     exporting.current?.abort();
     exporting.current = controller;
     const exportStage = parseLocalStageValue(stageRef.current, t);
-    // The dialog's source choice fixes the camera plan without touching the
-    // draft: storyboard mode concatenates the shot list into the exported
-    // timeline, a camera rig plays through document time.
-    const plan = stageExportPlan(exportStage, source, t);
+    // Freeze the dialog selection and the stage before preparing publication.
     const size = stageOutputSize(exportStage.aspectRatio, clarity);
-    const directorPlan = {
-      cameraSource: source === "storyboard" ? "storyboard" : "camera",
-      ...(source === "storyboard" ? {} : { cameraId: source }),
-      width: size.width,
-      height: size.height,
-      durationSeconds: plan.duration,
-      frameRate: fps,
-    } satisfies DirectorOutputPlanInput;
     setPlaying(false);
     setError("");
     setRendered(null);
@@ -4276,6 +4268,15 @@ export function DirectorStage({
     );
     for (const { helper } of helpers) previewRuntime.scene.remove(helper);
     try {
+      const plan = stageExportPlan(exportStage, source, t);
+      const directorPlan = {
+        cameraSource: source === "storyboard" ? "storyboard" : "camera",
+        ...(source === "storyboard" ? {} : { cameraId: source }),
+        width: size.width,
+        height: size.height,
+        durationSeconds: plan.duration,
+        frameRate: fps,
+      } satisfies DirectorOutputPlanInput;
       // The render's publication freezes the stage AND the stills draft:
       // captures made before this render are pinned with it, and the
       // committed baselines advance so the close guard stops nagging.
@@ -4348,10 +4349,11 @@ export function DirectorStage({
         canvas: renderer.domElement,
         duration: plan.duration,
         fps,
+        millisecondEndpoint: source === "storyboard",
         signal: controller.signal,
         progress: setRenderProgress,
         draw: (at) => {
-          const pose = sampleStage(plan.stage, plan.timeAt(at));
+          const pose = plan.sampleAt(at);
           camera.position.set(
             pose.camera.position.x,
             pose.camera.position.y,
@@ -4554,7 +4556,7 @@ export function DirectorStage({
       const saved = committedStage.current ?? loadedStage.current;
       const starting = stageRef.current;
       const deleting = operation.type === "deleteCamera" || operation.type === "delete";
-      const needsDraft = deleting
+      const needsDraft = deleting || operation.type === "setDuration"
         ? dirtyRef.current
         : starting.duration !== saved.duration || !sameStageStoryboard(starting.shots, saved.shots);
       const draftData = needsDraft
@@ -4567,6 +4569,7 @@ export function DirectorStage({
       const applyReceipt = (stage: LocalStageDocument): LocalStageDocument => ({
         ...stage,
         shots: receipt.shots,
+        duration: receipt.durationChange?.appliedDuration ?? stage.duration,
         ...(cameraId ? { cameras: stage.cameras.filter((camera) => camera.id !== cameraId) } : {}),
         activeCameraId: stage.activeCameraId === basis.activeCameraId || stage.activeCameraId === cameraId
           ? receipt.activeCameraId : stage.activeCameraId,
@@ -4583,6 +4586,12 @@ export function DirectorStage({
           deleting ? "delete" : undefined,
         );
         if (operation.type === "reorder" && block) selectStoryboardBlock(block.id, block.cameraId);
+        if (receipt.durationChange) {
+          const { requestedDuration, appliedDuration, clampReason } = receipt.durationChange;
+          setDurationNotice(clampReason === "storyboard_end"
+            ? t("editors.stage.ui.stageDurationClamped", { requested: requestedDuration, applied: appliedDuration })
+            : "");
+        }
       }
     } catch (reason) {
       if (active.current)
@@ -5276,7 +5285,7 @@ export function DirectorStage({
             data-icon="▶"
             title={t("editors.stage.ui.renderMp4")}
             aria-label={t("editors.stage.ui.renderMp4")}
-            disabled={!ready || renderProgress !== null}
+            disabled={!ready || renderProgress !== null || storyboardEditPending}
             onClick={openExport}
           >
             {t("editors.stage.ui.renderMp4")}
@@ -6152,17 +6161,25 @@ export function DirectorStage({
               <input
                 aria-label={t("editors.stage.ui.stageDurationAria")}
                 type="number"
-                min={0.1}
-                step={0.5}
-                value={stage.duration}
-                onChange={(event) =>
-                  edit((current) => ({
-                    ...current,
-                    duration: Number(event.target.value),
-                  }))
-                }
+                min={0.001}
+                step="any"
+                disabled={!onEditStoryboard || storyboardEditPending ||
+                  storyboardAppending || storyboardPreview !== null || commit.saving}
+                value={durationInput ?? stage.duration}
+                onChange={(event) => setDurationInput(event.target.value)}
+                onBlur={(event) => {
+                  const duration = event.currentTarget.valueAsNumber;
+                  setDurationInput(null);
+                  if (Number.isFinite(duration) && duration > 0 && duration !== stageRef.current.duration) {
+                    void commitStoryboardEdit({ type: "setDuration", duration }, undefined, stageRef.current.shots);
+                  }
+                }}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") event.currentTarget.blur();
+                }}
               />
             </label>
+            {durationNotice && <output role="status">{durationNotice}</output>}
             <button
               className="cw-stage-record-keyframe"
               onClick={captureKeyframe}
@@ -6326,7 +6343,7 @@ export function DirectorStage({
                   const intervals = stageTimelineIntervals(track);
                   const hasKeyframeAtPlayhead = track.points.some(
                     (point) =>
-                      point.kind === "keyframe" &&
+                      point.kind === "keyframe" && point.time <= stage.duration &&
                       stageTimeToFrame(stage, point.time) ===
                         stageTimeToFrame(stage, time),
                   );
@@ -6451,7 +6468,7 @@ export function DirectorStage({
                           />
                         )}
                         {track.kind !== "shots" &&
-                          intervals.map((interval) => (
+                          intervals.filter((interval) => interval.start.time < stage.duration).map((interval) => (
                             <button
                               className="cw-stage-track-interval"
                               data-testid="director-stage-track-interval"
@@ -6459,7 +6476,7 @@ export function DirectorStage({
                               type="button"
                               style={{
                                 left: `${(interval.start.time / timelineDuration) * 100}%`,
-                                width: `${((interval.end.time - interval.start.time) / timelineDuration) * 100}%`,
+                                width: `${((Math.min(interval.end.time, stage.duration) - interval.start.time) / timelineDuration) * 100}%`,
                               }}
                               title={t("editors.stage.ui.timelineIntervalAria", {
                                 label: timelineTrackLabel(track),
@@ -6500,7 +6517,7 @@ export function DirectorStage({
                          * a block's edge, over the playhead's ring, and take the clicks
                          * of the block it belongs to. */}
                         {track.kind !== "shots" &&
-                          track.points.map((point) => (
+                          track.points.filter((point) => point.time <= stage.duration).map((point) => (
                             <Fragment key={point.id}>
                             <button
                               className={`cw-stage-track-point is-${point.kind}`}
@@ -6769,12 +6786,7 @@ export function DirectorStage({
                 <span>
                   {t("editors.stage.ui.exportDurationLabel")}:{" "}
                   {formatClock(
-                    exportSource === "storyboard"
-                      ? stage.shots.reduce(
-                          (total, shot) => total + shot.duration,
-                          0,
-                        )
-                      : stage.duration,
+                    exportSource === "storyboard" ? storyboard.end : stage.duration,
                   )}
                 </span>
               </div>

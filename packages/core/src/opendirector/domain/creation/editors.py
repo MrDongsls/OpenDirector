@@ -610,17 +610,15 @@ def default_stage_lights() -> tuple[StageLight, ...]:
     )
 
 
-def check_frames(frames, duration):
+def check_frames(frames):
     unique([frame.id for frame in frames], 'keyframe IDs')
     unique([frame.time for frame in frames], 'keyframe times')
-    if any(frame.time > duration for frame in frames):
-        raise ValueError('Keyframe exceeds stage duration')
 
 
-def check_intervals(items, duration):
+def check_intervals(items, duration=None):
     unique([item.id for item in items], 'interval IDs')
     ordered = sorted(items, key=lambda item: item.start)
-    if any(item.start + item.duration > duration + 1e-8 for item in ordered):
+    if duration is not None and any(item.start + item.duration > duration + 1e-8 for item in ordered):
         raise ValueError('Interval exceeds stage duration')
     if any(a.start + a.duration > b.start + 1e-8 for a, b in zip(ordered, ordered[1:])):
         raise ValueError('Stage intervals cannot overlap')
@@ -662,13 +660,14 @@ class DirectorData(Contract):
         if self.activeCameraId not in camera_ids:
             raise ValueError('Stage references an unknown camera')
         self.check_storyboard(camera_ids)
+        # A duration edit changes the playback window. Animation outside it remains authored.
         for camera in self.cameras:
-            check_frames(camera.keyframes, self.duration)
+            check_frames(camera.keyframes)
             for channel in (camera.channels.position, camera.channels.target, camera.channels.up, camera.channels.focalLength):
-                check_frames(channel, self.duration)
+                check_frames(channel)
         for obj in self.objects:
-            check_frames(obj.keyframes, self.duration)
-            check_intervals(obj.motionClips, self.duration)
+            check_frames(obj.keyframes)
+            check_intervals(obj.motionClips)
         return self
 
     def check_storyboard(self, camera_ids):
