@@ -21,10 +21,20 @@ StoryboardIssueCode = Literal[
     'storyboard_exhausted',
     'storyboard_order_invalid',
     'storyboard_block_unknown',
+    'director_camera_unknown',
+    'director_camera_required',
 ]
 
 # Display copy is selected by code; business identity never depends on wording.
 STORYBOARD_MESSAGES = {
+    'director_camera_unknown': (
+        '要删除的机位不存在。',
+        'The camera to delete could not be found.',
+    ),
+    'director_camera_required': (
+        '至少保留一个机位。',
+        'Keep at least one camera.',
+    ),
     'storyboard_leading_gap': (
         '分镜必须从 0 秒开始，第一个分镜块之前不能留空。',
         'The Storyboard must start at 0; the first block cannot begin later.',

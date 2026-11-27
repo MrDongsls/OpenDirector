@@ -354,8 +354,6 @@ export const editors = {
   "editors.stage.ui.editFailed": "The stage change failed.",
   "editors.stage.ui.cameraName": "Camera {number}",
   "editors.stage.ui.keepCamera": "Keep at least one camera.",
-  "editors.stage.ui.cameraInUse":
-    "A shot still uses this camera. Replace or delete that shot first.",
   "editors.stage.ui.webglInit": "WebGL could not start: {reason}. Make sure hardware acceleration is on (chrome://gpu shows the WebGL status) and restart the browser; if it still fails, close other tabs that use WebGL.",
   "editors.stage.ui.webglLost":
     "The WebGL context was lost. Save the stage data, reopen the editor, and continue.",
@@ -626,6 +624,7 @@ export const editors = {
   "editors.stage.ui.storyboardChooser": "Choose a camera for the Storyboard",
   "editors.stage.ui.storyboardSearch": "Search cameras",
   "editors.stage.ui.storyboardSearchEmpty": "No camera matches this search.",
+  "editors.stage.ui.storyboardDeleteBlock": "Delete Storyboard block",
   "editors.stage.ui.storyboardBlockAria":
     "Storyboard block {name} from {start} to {end} seconds",
   "editors.stage.ui.cameraShort": "Camera",

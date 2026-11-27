@@ -76,8 +76,7 @@ const L = {
     cameraPreview: "Camera preview",
     presetOverhead: "Overhead wide",
     deleteCamera: "Delete current camera",
-    cameraInUse:
-      "A shot still uses this camera. Replace or delete that shot first.",
+    deleteBlock: "Delete Storyboard block",
     playAction: "Play motion and keyframes",
     shotMaterials: "Shot materials",
     closeDrawer: "Collapse shot materials",
@@ -153,7 +152,7 @@ const L = {
     cameraPreview: "机位预览",
     presetOverhead: "俯拍全景",
     deleteCamera: "删除当前机位",
-    cameraInUse: "此机位仍被分镜引用，请先更换或删除对应分镜。",
+    deleteBlock: "删除分镜块",
     playAction: "播放动作与关键帧",
     shotMaterials: "镜头素材",
     closeDrawer: "收起镜头素材",
@@ -1168,6 +1167,7 @@ try {
       .getByTestId("director-stage-storyboard-resize-handle")
       .and(page.locator(`[data-edge="${edge}"]`));
   const center = async (locator) => {
+    await locator.waitFor();
     const box = await locator.boundingBox();
     assert.ok(box, "the gesture target is visible");
     return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
@@ -2206,25 +2206,6 @@ try {
   await page.getByRole("button", { name: L.deleteSelectedStills, exact: true }).click();
   await page.getByText(L.stillEmpty, { exact: true }).waitFor();
   await page.getByRole("button", { name: L.closeDrawer, exact: true }).click();
-
-  // Deleting a camera keeps its refusals, read against the preview: the action is
-  // unavailable while the preview is the Storyboard, and a camera a block references is
-  // still refused.
-  const deleteCameraButton = page.getByRole("button", {
-    name: L.deleteCamera,
-    exact: true,
-  });
-  await editCamera.selectOption(AWAY);
-  assert.equal(await deleteCameraButton.isEnabled(), false);
-  await previewSource.first().selectOption(cameraOption(AWAY));
-  assert.equal(await deleteCameraButton.isEnabled(), true);
-  await deleteCameraButton.click();
-  await page.locator(".cw-stage-error").filter({ hasText: L.cameraInUse }).waitFor();
-  assert.equal(
-    (await previewDocument()).revision,
-    previewThree.revision,
-    "the refused deletion writes nothing",
-  );
 
   // A project-history undo while the editor is open, which is how an Agent would undo,
   // changes the stored document and does not reach the open draft: the editor still
@@ -3772,6 +3753,102 @@ try {
   );
   await page.getByRole("button", { name: L.closeEditor, exact: true }).click();
   await apply.waitFor({ state: "detached" });
+
+  // Deleting a block uses its own pointer target and ripples the rest of the track.
+  await openPreview();
+  await openChooser();
+  await chooser.getByRole("button", { name: L.away, exact: true }).click();
+  const repeating = await storedPreview(3, "repeated camera block persisted");
+  const [head, middle, tail] = repeating.data.shots;
+  const blockById = (id) => blocks.and(shotsRow.locator(`[data-block-id="${id}"]`));
+  const trash = (id) =>
+    shotsRow
+      .getByTestId("director-stage-storyboard-delete-block")
+      .and(shotsRow.locator(`[data-block-id="${id}"]`));
+  const removeBlock = async (index, block) => {
+    await blocks.nth(index).hover();
+    assert.equal(await trash(block.id).getAttribute("aria-label"), L.deleteBlock);
+    await trash(block.id).click();
+    await blockById(block.id).waitFor({ state: "detached" });
+  };
+  await blocks.nth(1).click();
+  await previewSource.first().selectOption("storyboard");
+  await scrub("3");
+  const beforeDeleteTime = await playhead();
+  await previewSource.first().hover();
+  assert.deepEqual(await trash(middle.id).evaluate((element) => {
+    const { opacity, pointerEvents } = getComputedStyle(element);
+    return [opacity, pointerEvents];
+  }), ["0", "none"], "trash is hidden and cannot intercept pointers off hover");
+  await blocks.nth(1).hover();
+  const trashBounds = await trash(middle.id).boundingBox();
+  assert.ok(trashBounds && trashBounds.width <= 22 && trashBounds.height <= 22);
+  await removeBlock(1, middle);
+  const rippled = await storedPreview(2, "middle deletion persisted");
+  assert.deepEqual(rippled.data.shots, [head, { ...tail, start: 2 }]);
+  assert.deepEqual((await blockStates()).map((block) => block.selected), ["false", "false"]);
+  assert.equal(await playhead(), beforeDeleteTime);
+  assert.equal(await blocks.nth(1).getAttribute("aria-current"), "time");
+  assert.equal(await shownSource(), "storyboard");
+  await stageUndo.click();
+  assert.deepEqual((await blockStates()).map((block) => block.id), storedIds(repeating));
+
+  const deleteCamera = page.getByRole("button", { name: L.deleteCamera, exact: true });
+  await blocks.nth(2).click();
+  await previewSource.first().selectOption("storyboard");
+  await deleteCamera.click();
+  await blockById(tail.id).waitFor({ state: "detached" });
+  const cascaded = await storedPreview(1, "camera cascade persisted");
+  assert.deepEqual(cascaded.data.cameras.map((camera) => camera.id), [ON_MARKER]);
+  assert.deepEqual(cascaded.data.shots, [head]);
+  assert.equal((await blockStates())[0].selected, "false");
+  assert.equal(await shownSource(), "storyboard");
+  assert.equal(await deleteCamera.isEnabled(), false, "the last camera is protected");
+  await stageUndo.click();
+  assert.deepEqual((await blockStates()).map((block) => block.id), storedIds(repeating));
+  assert.deepEqual((await previewOptions()).map((option) => option.value), [
+    "storyboard", cameraOption(ON_MARKER), cameraOption(AWAY),
+  ]);
+  assert.equal(await shownSource(), "storyboard");
+
+  await previewSource.first().selectOption(cameraOption(AWAY));
+  await blocks.nth(2).click();
+  await deleteCamera.click();
+  await blockById(tail.id).waitFor({ state: "detached" });
+  await storedPreview(1, "concrete preview camera deleted");
+  assert.equal(await shownSource(), cameraOption(ON_MARKER));
+  await previewSource.first().selectOption("storyboard");
+  await removeBlock(0, head);
+  const emptyStage = director(
+    await until(
+      (snapshot) => director(snapshot, previewItemId).document?.data.shots.length === 0,
+      "last block deletion persisted",
+    ),
+    previewItemId,
+  ).document;
+  await blocks.first().waitFor({ state: "detached" });
+  assert.equal(await shownSource(), cameraOption(ON_MARKER));
+  assert.equal((await previewOptions())[0].disabled, true);
+  assert.deepEqual(emptyStage.data.cameras.map((camera) => camera.id), [ON_MARKER]);
+  await stageUndo.click();
+  assert.deepEqual((await blockStates()).map((block) => block.id), [head.id]);
+  assert.equal(await shownSource(), "storyboard");
+  await stageRedo.click();
+  await blocks.first().waitFor({ state: "detached" });
+  await openChooser();
+  await chooser.getByRole("button", { name: L.onMarker, exact: true }).click();
+  const appendedAfterFallback = await storedPreview(1, "append after preview fallback");
+  assert.equal(await shownSource(), cameraOption(ON_MARKER));
+  await removeBlock(0, appendedAfterFallback.data.shots[0]);
+  await blocks.first().waitFor({ state: "detached" });
+  await page.getByRole("button", { name: L.closeEditor, exact: true }).click();
+  await apply.waitFor({ state: "detached" });
+  await page.reload();
+  await page.getByText(L.saved, { exact: true }).waitFor();
+  await openPreview();
+  assert.equal(await blocks.count(), 0);
+  assert.equal((await previewOptions())[0].disabled, true);
+  assert.equal(await shownSource(), cameraOption(ON_MARKER));
 
   assert.deepEqual(errors, []);
   await highDensity.detach();

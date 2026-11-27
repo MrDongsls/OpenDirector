@@ -275,6 +275,16 @@ class DirectorStoryboardAppend(Contract):
     blockId: Identifier = Field(description='Stable identity of the new Storyboard block; it must not be in use.')
 
 
+class DirectorCameraDelete(Contract):
+    documentId: UUID = Field(description='Director Stage document that owns the camera.')
+    cameraId: Identifier = Field(description='Camera to delete with its Storyboard blocks.')
+
+
+class DirectorStoryboardDelete(Contract):
+    documentId: UUID = Field(description='Director Stage document that owns the Storyboard.')
+    blockId: Identifier = Field(description='Storyboard block to delete.')
+
+
 class DirectorStoryboardReorder(Contract):
     documentId: UUID = Field(description='Director Stage document that owns the Storyboard.')
     blockIds: tuple[Identifier, ...] = Field(description='Every Storyboard block ID exactly once, in the desired order.')
@@ -352,7 +362,7 @@ class CommandBase(Contract):
             created = {op.payload.document.id for op in payload.operations if op.type == 'editor.create'}
             required = list(dict.fromkeys(
                 ('editor_document', op.payload.documentId) for op in payload.operations
-                if op.type in {'director.storyboard.reorder', 'director.storyboard.resize'}
+                if op.type in {'director.storyboard.reorder', 'director.storyboard.resize', 'director.storyboard.delete', 'director.camera.delete'}
                 and op.payload.documentId not in created))
         elif self.type in {'project.rename', 'project.trash', 'project.restore'}:
             required = [('project', self.projectId)]
@@ -388,7 +398,7 @@ class CommandBase(Contract):
             required = [('editor_document', payload.document.id)]
         elif self.type == 'director.apply':
             required = [('editor_document', payload.document.id)]
-        elif self.type in {'director.storyboard.append', 'director.storyboard.reorder', 'director.storyboard.resize'}:
+        elif self.type in {'director.storyboard.append', 'director.storyboard.reorder', 'director.storyboard.resize', 'director.storyboard.delete', 'director.camera.delete'}:
             required = [('editor_document', payload.documentId)]
         return required
 
@@ -436,6 +446,8 @@ _COMMANDS = (
     ('DirectorStoryboardAppendCommand', 'director.storyboard.append', DirectorStoryboardAppend, 'Append an existing camera to the end of the continuous Director Stage Storyboard.'),
     ('DirectorStoryboardReorderCommand', 'director.storyboard.reorder', DirectorStoryboardReorder, 'Reorder the continuous Storyboard by block ID, preserving durations and camera references.'),
     ('DirectorStoryboardResizeCommand', 'director.storyboard.resize', DirectorStoryboardResize, 'Resize the given block and shift all subsequent blocks, preserving their durations.'),
+    ('DirectorStoryboardDeleteCommand', 'director.storyboard.delete', DirectorStoryboardDelete, 'Delete a Storyboard block and shift later blocks without changing their durations.'),
+    ('DirectorCameraDeleteCommand', 'director.camera.delete', DirectorCameraDelete, 'Delete a non-final Director Stage camera and its Storyboard blocks atomically.'),
     ('HistoryUndoCommand', 'history.undo', HistoryReplay, 'Undo a recorded reversible command.'),
     ('HistoryRedoCommand', 'history.redo', HistoryReplay, 'Reapply an undone command.'),
 )
@@ -448,7 +460,7 @@ for _name, _type, _payload, _description in _COMMANDS:
 
 _BATCH_TYPES = {'canvas.show', 'canvas.move', 'canvas.update', 'canvas.hide', 'canvas.materialize', 'canvas.applyEdit',
                 'canvas.configure', 'canvas.attachEditor', 'canvas.detachEditor', 'generationSpec.create', 'generationSpec.update',
-                'reference.add', 'reference.update', 'reference.restore', 'reference.remove', 'editor.create', 'editor.save', 'director.apply', 'director.storyboard.reorder', 'director.storyboard.resize',
+                'reference.add', 'reference.update', 'reference.restore', 'reference.remove', 'editor.create', 'editor.save', 'director.apply', 'director.storyboard.reorder', 'director.storyboard.resize', 'director.storyboard.delete', 'director.camera.delete',
                 'result.select', 'generationSpec.setPrompt'}
 _OPERATIONS = tuple(create_model(name + 'Operation', __base__=Contract,
                     __doc__=description, type=(Literal[kind], Field(description='Operation discriminator.')),

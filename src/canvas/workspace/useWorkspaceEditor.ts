@@ -10,7 +10,7 @@ import { backendModel } from "../../backend/rules.ts";
 import { workspaceProjection } from "../../backend/workspace";
 
 import { lockedNodeIds } from "../hierarchy";
-import { assertStageStoryboard, sameStageStoryboard, type StageStoryboardEdit } from "../stageStoryboard";
+import { assertStageStoryboard, sameStageStoryboard, type StageCutEdit, type StageCutReceipt } from "../stageStoryboard";
 import type { StageShot } from "../stageDocument";
 import { captureEditorSource, validateNodeActionSource, type LinkedMediaResult, type ResultSource } from "../linkedResults";
 import { type CanvasDocument, type CanvasNode, type CanvasNodeData } from "../model";
@@ -182,11 +182,11 @@ export function useWorkspaceEditor(rt: WorkspaceRuntime) {
    * installs that save would compare the previous draft against the new basis. */
   const applyStageStoryboard = async (input: (
     | { type: "append"; cameraId: string; blockId: string }
-    | (StageStoryboardEdit & {
+    | (StageCutEdit & {
         before: readonly StageShot[];
         draft?: Pick<CanvasNodeData, "localStage" | "stills">;
       })
-  ) & { savedDraft?: boolean }): Promise<readonly StageShot[]> => {
+  ) & { savedDraft?: boolean }): Promise<StageCutReceipt> => {
     const session: CreationEditorSession | null = editorSession.current;
     if (!session || editorSaving.current)
       throw new Error(t("canvas.workspace.error.editorUnavailable"));
@@ -231,16 +231,20 @@ export function useWorkspaceEditor(rt: WorkspaceRuntime) {
         const operation = input.type === "reorder" ? {
           type: "director.storyboard.reorder",
           payload: { documentId, blockIds: input.blockIds },
-        } as const : {
+        } as const : input.type === "resize" ? {
           type: "director.storyboard.resize",
           payload: { documentId, blockId: input.blockId, duration: input.duration },
+        } as const : input.type === "delete" ? {
+          type: "director.storyboard.delete",
+          payload: { documentId, blockId: input.blockId },
+        } as const : {
+          type: "director.camera.delete",
+          payload: { documentId, cameraId: input.cameraId },
         } as const;
         if (input.draft) {
           // The gesture was based on locally edited times. Apply that draft and
           // its Storyboard edit together or leave both uncommitted.
           await session.apply(input.draft, operation);
-        } else if (operation.type === "director.storyboard.reorder") {
-          await client.command(operation.type, operation.payload, versions);
         } else {
           await client.command(operation.type, operation.payload, versions);
         }
@@ -273,7 +277,11 @@ export function useWorkspaceEditor(rt: WorkspaceRuntime) {
         const node = merged.nodes.find((item) => item.id === session.itemId);
         if (node) editorOrigin.current = captureEditorSource(projectId, node);
       }
-      return stored.data.shots ?? [];
+      return {
+        shots: [...(stored.data.shots ?? [])],
+        activeCameraId: stored.data.activeCameraId,
+        cameraSource: stored.data.cameraSource ?? "camera",
+      };
     } finally {
       editorSaving.current = false;
       client.install(client.snapshot);
@@ -284,12 +292,12 @@ export function useWorkspaceEditor(rt: WorkspaceRuntime) {
     blockId: string;
     savedDraft?: boolean;
   }): Promise<StageShot> => {
-    const shots = await applyStageStoryboard({ ...input, type: "append" });
+    const { shots } = await applyStageStoryboard({ ...input, type: "append" });
     const block = shots.find((shot) => shot.id === input.blockId);
     if (!block) throw new Error(t("canvas.workspace.error.editorRefreshFailed"));
     return block;
   };
-  const editStageStoryboard = (input: StageStoryboardEdit & {
+  const editStageStoryboard = (input: StageCutEdit & {
     before: readonly StageShot[];
     draft?: Pick<CanvasNodeData, "localStage" | "stills">;
   }) => applyStageStoryboard(input);

@@ -969,6 +969,7 @@ def test_storyboard_resize_shifts_later_blocks_and_is_one_history_step(project):
 @pytest.mark.parametrize('kind, first, different, invalid, code', [
     ('reorder', {'blockIds': ['b', 'a']}, {'blockIds': ['a', 'b']},
      {'blockIds': ['a', 'a']}, 'storyboard_order_invalid'),
+    ('delete', {'blockId': 'a'}, {'blockId': 'b'}, {'blockId': 'missing'}, 'storyboard_block_unknown'),
     ('resize', {'blockId': 'a', 'duration': 1}, {'blockId': 'a', 'duration': 3},
      {'blockId': 'missing', 'duration': 1}, 'storyboard_block_unknown'),
 ])
@@ -1018,7 +1019,7 @@ def test_storyboard_batch_rolls_back_a_reorder_when_resize_fails(project):
     assert stored_stage(store, pid, document_id) == before
 
 
-def test_storyboard_reorder_and_resize_use_the_same_canvas_and_agent_contract(tmp_path):
+def test_storyboard_edits_use_the_same_canvas_and_agent_contract(tmp_path):
     from fastapi.testclient import TestClient
     from opendirector.agent.tools import AgentTools
     from opendirector_api.main import create_app
@@ -1031,19 +1032,27 @@ def test_storyboard_reorder_and_resize_use_the_same_canvas_and_agent_contract(tm
         assert send(store, pid, 'project.create', name=f'Storyboard {source}').status == 'applied'
         session = str(uuid4())
         store.open(pid, session)
-        document_id, _ = create_director_stage(
-            store, pid, session, shots=[shot('a', 'camera-1', 0, 2), shot('b', 'camera-1', 2, 1)])
+        document_id = uuid4()
+        document = director_document(pid, document_id)
+        data = document['data']
+        data['cameras'].append({**data['cameras'][0], 'id': 'camera-2'})
+        data['shots'] = [shot('a', 'camera-1', 0, 2), shot('b', 'camera-2', 2, 1),
+                         shot('c', 'camera-2', 3, 1)]
+        assert send(store, pid, 'editor.create', session=session, document=document).status == 'applied'
         http = TestClient(create_app(local), headers={'X-OpenDirector-Request': '1', 'X-OpenDirector-Session': session})
         tools = AgentTools(store, None, None)
 
         receipts = []
         for kind, payload in (
-            ('reorder', {'blockIds': ['b', 'a']}),
-            ('resize', {'blockId': 'b', 'duration': 2.25}),
-            ('resize', {'blockId': 'b', 'duration': 6}),
+            ('director.storyboard.reorder', {'blockIds': ['b', 'a', 'c']}),
+            ('director.storyboard.resize', {'blockId': 'b', 'duration': 2.25}),
+            ('director.storyboard.resize', {'blockId': 'b', 'duration': 6}),
+            ('director.storyboard.delete', {'blockId': 'b'}),
+            ('director.camera.delete', {'cameraId': 'camera-2'}),
+            ('director.camera.delete', {'cameraId': 'camera-1'}),
         ):
             current = stored_stage(store, pid, document_id)
-            command = dict(type=f'director.storyboard.{kind}',
+            command = dict(type=kind,
                            expectedVersions=[dict(objectType='editor_document', id=str(document_id), revision=current.revision)],
                            payload=dict(documentId=str(document_id), **payload))
             if source == 'ui':
@@ -1056,10 +1065,75 @@ def test_storyboard_reorder_and_resize_use_the_same_canvas_and_agent_contract(tm
                     pid, uuid4(), session, 'write', 'execute_command', command, [], None))
             receipts.append((receipt['status'], [issue['code'] for issue in receipt['issues']],
                              [change['revision'] for change in receipt['changed']]))
-        results.append((receipts, read_storyboard(store, pid, document_id)['blocks']))
+        camera_ids = [camera.id for camera in stored_stage(store, pid, document_id).data.cameras]
+        results.append((receipts, read_storyboard(store, pid, document_id)['blocks'], camera_ids))
 
     expected = (
-        [('applied', [], [2]), ('applied', [], [3]), ('rejected', ['storyboard_exceeds_duration'], [])],
-        [dict(id='b', cameraId='camera-1', order=0, start=0, duration=2.25),
-         dict(id='a', cameraId='camera-1', order=1, start=2.25, duration=2)])
+        [('applied', [], [2]), ('applied', [], [3]), ('rejected', ['storyboard_exceeds_duration'], []),
+         ('applied', [], [4]), ('applied', [], [5]), ('rejected', ['director_camera_required'], [])],
+        [dict(id='a', cameraId='camera-1', order=0, start=0, duration=2)], ['camera-1'])
     assert results == [expected, expected]
+
+
+def test_storyboard_delete_ripples_middle_first_and_last_blocks(project):
+    store, pid, session = project
+    document_id, _ = create_director_stage(
+        store, pid, session, shots=[shot('a', 'camera-1', 0, 1.25),
+                                   shot('b', 'camera-1', 1.25, 2),
+                                   shot('c', 'camera-1', 3.25, 0.75)])
+    for deleted, expected in [('b', [('a', 0, 1.25), ('c', 1.25, 0.75)]),
+                              ('a', [('c', 0, 0.75)]), ('c', [])]:
+        before = stored_stage(store, pid, document_id)
+        receipt = send(store, pid, 'director.storyboard.delete', session=session,
+                       versions=[ver('editor_document', before)], documentId=document_id, blockId=deleted)
+        assert receipt.status == 'applied'
+        assert [(b['id'], b['start'], b['duration']) for b in read_storyboard(store, pid, document_id)['blocks']] == expected
+
+
+def test_director_camera_delete_cascades_once_and_rolls_back_a_failed_batch(project):
+    store, pid, session = project
+    document = director_document(pid, uuid4())
+    document_id = document['id']
+    data = document['data']
+    data['cameras'].append({**data['cameras'][0], 'id': 'camera-2'})
+    data['activeCameraId'] = 'camera-2'
+    data['cameraSource'] = 'storyboard'
+    data['shots'] = [shot('a', 'camera-2', 0, 1), shot('b', 'camera-1', 1, 1.25),
+                     shot('c', 'camera-2', 2.25, 2), shot('d', 'camera-1', 4.25, 0.75)]
+    assert send(store, pid, 'editor.create', session=session, document=document).status == 'applied'
+    before = stored_stage(store, pid, document_id)
+    versions = [ver('editor_document', before)]
+    operation = dict(type='director.camera.delete', payload=dict(documentId=document_id, cameraId='camera-2'))
+    failed = send(store, pid, 'creation.batch', session=session, versions=versions, operations=[
+        operation, dict(type='director.camera.delete', payload=dict(documentId=document_id, cameraId='camera-1')),
+    ])
+    assert failed.status == 'rejected' and failed.issues[0].code == 'director_camera_required'
+    assert stored_stage(store, pid, document_id) == before
+    deleted = send(store, pid, operation['type'], session=session, versions=versions, **operation['payload'])
+    assert deleted.status == 'applied'
+    after = stored_stage(CreationProjects(store.local), pid, document_id)
+    assert after.revision == before.revision + 1
+    assert [camera.id for camera in after.data.cameras] == ['camera-1']
+    assert after.data.activeCameraId == 'camera-1'
+    assert after.data.cameraSource == 'storyboard'
+    assert [(b.id, b.start, b.duration) for b in after.data.shots] == [('b', 0, 1.25), ('d', 1.25, 0.75)]
+    assert send(store, pid, 'history.undo', session=session, versions=[ver('editor_document', after)],
+                targetCommandId=deleted.commandId).status == 'applied'
+    assert stored_stage(store, pid, document_id).data == before.data
+
+
+@pytest.mark.parametrize('delete_kind', ['director.storyboard.delete', 'director.camera.delete'])
+def test_deleting_last_storyboard_block_replaces_the_stored_preview_source(project, delete_kind):
+    store, pid, session = project
+    document = director_document(pid, uuid4())
+    document['data']['cameras'].append({**document['data']['cameras'][0], 'id': 'camera-2'})
+    document['data'].update(activeCameraId='camera-2', cameraSource='storyboard',
+                            shots=[shot('a', 'camera-2', 0, 1)])
+    assert send(store, pid, 'editor.create', session=session, document=document).status == 'applied'
+    before = stored_stage(store, pid, document['id'])
+    target = {'blockId': 'a'} if delete_kind == 'director.storyboard.delete' else {'cameraId': 'camera-2'}
+    assert send(store, pid, delete_kind, session=session, versions=[ver('editor_document', before)],
+                documentId=before.id, **target).status == 'applied'
+    after = stored_stage(store, pid, before.id)
+    assert not after.data.shots
+    assert (after.data.cameraSource, after.data.activeCameraId) == ('camera', 'camera-1')
