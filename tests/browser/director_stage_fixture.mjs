@@ -1,4 +1,5 @@
 /** GLB and image fixtures for Director Stage browser checks. */
+import { execFileSync } from "node:child_process";
 import { Buffer } from "node:buffer";
 import { fileURLToPath } from "node:url";
 import { writeFileSync } from "node:fs";
@@ -242,6 +243,24 @@ export function makePng(width, height, [red, green, blue]) {
     ),
     section("IEND", Buffer.alloc(0)),
   ]);
+}
+
+/** Inspect the downloaded bytes with independent media tools. */
+export function probeMp4(path) {
+  const probe = JSON.parse(execFileSync("ffprobe", [
+    "-v", "error", "-count_frames", "-show_streams", "-show_format",
+    "-of", "json", path,
+  ]));
+  const pixels = execFileSync("ffmpeg", [
+    "-v", "error", "-i", path, "-vf", "scale=1:1",
+    "-fps_mode", "passthrough", "-pix_fmt", "rgb24", "-f", "rawvideo", "-",
+  ]);
+  return {
+    duration: Number(probe.format.duration),
+    stream: probe.streams[0],
+    colors: Array.from({ length: pixels.length / 3 }, (_, index) =>
+      [...pixels.subarray(index * 3, index * 3 + 3)]),
+  };
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

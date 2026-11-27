@@ -1,6 +1,6 @@
 /** Decode the actual Storyboard MP4 and check cut timing and frozen provenance. */
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { probeMp4 } from "./director_stage_fixture.mjs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -183,46 +183,16 @@ try {
   await downloadButton.click();
   const path = join(evidence, "storyboard.mp4");
   await (await download).saveAs(path);
-  const probe = JSON.parse(
-    execFileSync("ffprobe", [
-      "-v",
-      "error",
-      "-count_frames",
-      "-show_streams",
-      "-show_format",
-      "-of",
-      "json",
-      path,
-    ]),
-  );
-  const strip = execFileSync("ffmpeg", [
-    "-v",
-    "error",
-    "-i",
-    path,
-    "-vf",
-    "scale=1:1",
-    "-fps_mode",
-    "passthrough",
-    "-pix_fmt",
-    "rgb24",
-    "-f",
-    "rawvideo",
-    "-",
-  ]);
-  const colors = Array.from({ length: strip.length / 3 }, (_, i) => [
-    ...strip.subarray(i * 3, i * 3 + 3),
-  ]);
-  const stream = probe.streams[0];
+  const { duration, stream, colors } = probeMp4(path);
   console.log({
-    duration: probe.format.duration,
+    duration,
     streamDuration: stream.duration,
     fps: stream.r_frame_rate,
     average: stream.avg_frame_rate,
     frames: stream.nb_read_frames,
     colors,
   });
-  assert.ok(Math.abs(Number(probe.format.duration) - 0.713) < 0.00002);
+  assert.ok(Math.abs(duration - 0.713) < 0.00002);
   assert.equal(stream.r_frame_rate, "25/1");
   assert.equal(Number(stream.nb_read_frames), 18);
   assert.equal(colors.length, 18);

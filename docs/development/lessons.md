@@ -120,3 +120,9 @@ When work exposes a consequential risk or a recurring problem, add a lesson or u
 - **Trigger:** Drawing a preview into a WebGL canvas rectangle and copying the result into a 2D canvas.
 - **Lesson:** During Storyboard ticket 03, the viewport was sized in logical pixels to render a fixed-size device-pixel thumbnail. Multiplying the readback dimensions by the device pixel ratio again included neighboring viewport content. At 2×, a solid-color 128×72 probe contained only 2,304 of the expected 9,216 pixels of that color.
 - **Check:** Convert the viewport rectangle to device pixels once, then read that rectangle using the drawing buffer height and the 2D canvas origin. Verify the actual image at DPR greater than 1 and check that the visible viewport is restored before the thumbnail task returns. See [the Storyboard browser journey](../../tests/browser/director_stage_storyboard.mjs).
+
+## Storyboard edits and export need the same endpoint calculation
+
+- **Trigger:** Appending a block or shortening the main timeline when saved intervals contain sub-millisecond times.
+- **Evidence:** The [Director Stage command tests](../../tests/test_creation_director.py) reproduce an append that previously created an internal gap and a duration clamp that failed structural validation. The continuity check rounded each interval component, while append rounded their sum and clamp could fall below the original stored end.
+- **Check:** Compare the stored intervals, query result, applied receipt, and replay after append or clamp. Include a legacy interval whose rounded endpoint differs from its stored endpoint. Verify existing block timing and animation survive the operation.

@@ -190,6 +190,24 @@ async def legacy_fixture(request: Request):
     return dict(id=project_id, name=name, path=str(directory))
 
 
+@app.post('/api/creation-test-agent-storyboard')
+async def agent_storyboard(request: Request):
+    """Call the in-process Agent tool without starting a model conversation."""
+    from uuid import uuid4
+    from opendirector.agent.tools import AgentTools
+    from opendirector.domain.projects import identifier
+    from opendirector.infrastructure.creation_projects import CreationProjects
+    value = await request.json()
+    project_id = identifier(value['projectId'])
+    tool = value['tool']
+    if tool not in ('execute_command', 'query'):
+        raise ProjectError('Unknown fixture tool.', 400)
+    tools = AgentTools(CreationProjects(store), None, None)
+    return await tools.execute(
+        project_id, uuid4(), request.headers['X-OpenDirector-Session'],
+        'storyboard-acceptance', tool, value['input'], [], None)
+
+
 @app.post('/api/creation-test-legacy-storyboard')
 async def legacy_storyboard(request: Request):
     """Store gaps in a Director Stage's Storyboard the way a build without the

@@ -8,13 +8,15 @@
  * checks compare rendered frames and exercise thumbnail refresh and narrow blocks.
  * DIRECTOR_STAGE_LOCALE reruns the flow in another UI language (default en-US). */
 import assert from "node:assert/strict";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { makePanelGlb, makePng } from "./director_stage_fixture.mjs";
+import { makePanelGlb, makePng, probeMp4 } from "./director_stage_fixture.mjs";
 const { chromium } = await import(
   process.env.PLAYWRIGHT_MODULE ?? "playwright-core"
 );
 
+const verifyMp4 = process.argv.includes("--verify-mp4");
 const locale = process.env.DIRECTOR_STAGE_LOCALE ?? "en-US";
 /** Where the Director Stage window is written as PNGs for a visual check, when a
  * directory is named for it. Nothing is written without it. */
@@ -69,6 +71,12 @@ const L = {
     renderMp4: "Render preview MP4",
     exportSourceLabel: "Camera source",
     exportSourceStoryboard: "Storyboard",
+    exportVideo: "Export video",
+    exportFps: "Frame rate",
+    exportConfirm: "Export",
+    exportNote: "Uses hard cuts and ends at the last Storyboard block.",
+    downloadMp4: "Download preview MP4",
+    publishMp4: "Add preview video to canvas",
     exportCancel: "Cancel",
     splitPreview: "Live preview {name}",
     splitExit: "Exit split view",
@@ -146,6 +154,12 @@ const L = {
     renderMp4: "合成预演 MP4",
     exportSourceLabel: "机位来源",
     exportSourceStoryboard: "分镜编排",
+    exportVideo: "导出视频",
+    exportFps: "帧率",
+    exportConfirm: "导出",
+    exportNote: "按分镜块硬切，导出到最后一个分镜块结束。",
+    downloadMp4: "下载预演 MP4",
+    publishMp4: "将预演视频加入画布",
     exportCancel: "取消",
     splitPreview: "实时预览 {name}",
     splitExit: "退出分屏",
@@ -188,9 +202,9 @@ const headers = {
 const text = (template, values) =>
   template.replace(/\{(\w+)\}/g, (_, key) => values[key]);
 
-async function call(path, body) {
+async function call(path, body, extraHeaders) {
   const response = await fetch(api + path, {
-    headers,
+    headers: { ...headers, ...extraHeaders },
     ...(body ? { method: "POST", body: JSON.stringify(body) } : {}),
   });
   assert.ok(
@@ -237,6 +251,15 @@ async function send(type, payload, expectedVersions) {
   );
   return response.json();
 }
+
+const agentTool = (tool, input) =>
+  call(
+    "/api/creation-test-agent-storyboard",
+    { projectId, tool, input },
+    { "X-OpenDirector-Session": browserSession },
+  );
+const agentCommand = (type, payload, expectedVersions) =>
+  agentTool("execute_command", { type, payload, expectedVersions });
 
 const browser = await chromium.launch({
   headless: true,
@@ -795,9 +818,13 @@ try {
     "requested main timeline duration persisted",
   );
   await openChooser();
+  const acceptedAppend = page.waitForResponse((response) =>
+    response.url().endsWith("/commands") && response.request().method() === "POST" &&
+    response.request().postDataJSON().type === "director.storyboard.append");
   await chooser
     .getByRole("button", { name: L.renamedCamera, exact: true })
     .click();
+  const [uiAppend] = (await (await acceptedAppend).json()).directorStoryboard ?? [];
   const third = await stored(3, "third Storyboard block persisted");
   assert.equal(
     third.data.cameras[1].name,
@@ -977,9 +1004,7 @@ try {
   await page.getByRole("button", { name: L.closeEditor, exact: true }).click();
   await apply.waitFor({ state: "detached" });
 
-  // The same inputs through the HTTP command endpoint, the adapter an external caller
-  // uses, store the same blocks. The Agent's execute_command reaches the same
-  // application service in process; tests/test_creation_director.py covers that path.
+  // The same inputs through the Agent tool store the same blocks as the UI.
   assert.ok(browserSession, "the page holds the project's session");
   const source = director(await state(), itemId).document;
   const agentDocumentId = crypto.randomUUID();
@@ -1032,12 +1057,24 @@ try {
     const current = (await state()).editorDocuments.find(
       (document) => document.id === agentDocumentId,
     );
-    const receipt = await send(
+    const receipt = await agentCommand(
       "director.storyboard.append",
       { documentId: agentDocumentId, cameraId, blockId },
       [version(current)],
     );
     assert.equal(receipt.status, "applied", JSON.stringify(receipt));
+    const [result] = receipt.directorStoryboard;
+    assert.equal(result.documentId, agentDocumentId);
+    assert.equal(result.version, current.revision + 1);
+    assert.deepEqual(result.affectedBlockIds, [blockId]);
+    assert.deepEqual(result.removedBlockIds, []);
+    if (blockId === "ui-third") {
+      assert.equal(uiAppend.version, third.revision);
+      assert.equal(uiAppend.appendLimitReason, "storyboard_tail");
+      assert.equal(result.appendLimitReason, uiAppend.appendLimitReason);
+      const timing = ({ cameraId, order, start, duration }) => [cameraId, order, start, duration];
+      assert.deepEqual(result.blocks.map(timing), uiAppend.blocks.map(timing));
+    }
     assert.deepEqual(
       receipt.changed.map((change) => [
         change.objectType,
@@ -1058,7 +1095,7 @@ try {
     "the same inputs store the same blocks",
   );
   // No time is left here either; the rejection carries the stable code.
-  const exhausted = await send(
+  const exhausted = await agentCommand(
     "director.storyboard.append",
     {
       documentId: agentDocumentId,
@@ -1072,6 +1109,25 @@ try {
     exhausted.issues.map((issue) => issue.code),
     ["storyboard_exhausted"],
   );
+  const clamped = await agentCommand(
+    "director.duration.set",
+    { documentId: agentDocumentId, duration: 3 },
+    [version(agentStored)],
+  );
+  assert.equal(clamped.status, "noop");
+  assert.deepEqual(clamped.directorDurations, [{
+    documentId: agentDocumentId,
+    requestedDuration: 3,
+    appliedDuration: 5,
+    clampReason: "storyboard_end",
+  }]);
+  const stale = await agentCommand(
+    "director.storyboard.delete",
+    { documentId: agentDocumentId, blockId: "ui-first" },
+    [{ ...version(agentStored), revision: agentStored.revision - 1 }],
+  );
+  assert.equal(stale.status, "rejected");
+  assert.deepEqual(stale.issues.map(({ code }) => code), ["revision_conflict"]);
   // The Storyboard query reports each stored document as it is.
   const storyboardOf = async (document) =>
     call(`/api/creation/projects/${projectId}/queries`, {
@@ -1081,7 +1137,10 @@ try {
       objectId: document.id,
     });
   for (const document of [source, agentStored]) {
-    assert.deepEqual(await storyboardOf(document), {
+    const queried = document === source
+      ? await storyboardOf(document)
+      : await agentTool("query", { type: "director.storyboard.get", objectId: document.id });
+    assert.deepEqual(queried, {
       documentId: document.id,
       version: document.revision,
       storyboardEnd: 5,
@@ -1275,7 +1334,12 @@ try {
   await blocks.last().getByText(draftCameraName, { exact: true }).waitFor();
   await page.mouse.move(from.x, from.y);
   await page.mouse.down();
-  await moveInFrames(to.x + 8, to.y);
+  const moveStarted = performance.now();
+  await page.mouse.move(to.x + 8, to.y);
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(resolve)));
+  const firstDragFeedbackMs = performance.now() - moveStarted;
+  assert.equal(await activeBlock().getAttribute("data-block-id"), secondId);
+  assert.deepEqual(readEditedStage(await state()), startingStage);
   assert.deepEqual(gestureCommands, [], "drag feedback writes nothing");
   await moveInFrames(to.x + 8, 2);
   await page.mouse.up();
@@ -1367,27 +1431,34 @@ try {
   await reopenEditor();
   assert.deepEqual((await blockStates()).map(({ id }) => id), storedIds(endSaved));
 
-  // A resize that depends on an unsaved main-duration change commits both together.
+  // The shared duration command changes the scale before the next resize.
   gestureCommands.length = 0;
   page.on("request", observeMoves);
   await durationInput.fill("6");
   await durationInput.press("Tab");
+  // The duration command is asynchronous. Wait for block geometry to reflect
+  // the acknowledged six-second scale before measuring pixels per second.
+  await page.waitForFunction(() => {
+    const block = document.querySelectorAll('[data-testid="director-stage-storyboard-block"]')[1];
+    return block && Math.abs(parseFloat(block.parentElement.style.width) - 100 / 6) < 0.001;
+  });
   const longerUnit = (await blocks.nth(1).boundingBox()).width;
+  const expectedTerminalDuration = endSaved.data.shots[2].duration + 0.5;
   const longerEnd = await center(resizeHandle(2, "right"));
   await page.mouse.move(longerEnd.x, longerEnd.y);
   await page.mouse.down();
   await moveInFrames(longerEnd.x + longerUnit / 2, longerEnd.y);
   await page.mouse.up();
-  const batchSaved = await until(
+  const longerSaved = await until(
     (snapshot) => {
       const { data } = readEditedStage(snapshot);
-      return data.duration === 6 && Math.abs(data.shots[2].duration - 2.75) < 0.01;
+      return data.duration === 6 && Math.abs(data.shots[2].duration - expectedTerminalDuration) < 0.01;
     },
-    "draft timeline duration and terminal resize saved together",
+    "terminal resize uses the acknowledged timeline duration",
   );
-  assert.deepEqual(gestureCommands, ["creation.batch"]);
+  assert.deepEqual(gestureCommands, ["director.duration.set", "director.storyboard.resize"]);
   assert.deepEqual(
-    storedWithoutShots(readEditedStage(batchSaved)),
+    storedWithoutShots(readEditedStage(longerSaved)),
     { ...storedWithoutShots(startingStage), duration: 6 },
   );
   page.off("request", observeMoves);
@@ -1395,7 +1466,17 @@ try {
   await page.getByRole("button", { name: L.closeEditor, exact: true }).click();
   await apply.waitFor({ state: "detached" });
   await toolbarUndo.click();
-  await expectSavedShape(shape(endSaved), "one undo restores both the prior duration and cut");
+  await until((snapshot) => {
+    const document = readEditedStage(snapshot);
+    return document.data.duration === 6 && JSON.stringify(shape(document)) === JSON.stringify(shape(endSaved));
+  }, "one undo restores the cut independently of the main duration");
+  await toolbarUndo.click();
+  const restored = await until((snapshot) => {
+    const document = readEditedStage(snapshot);
+    return document.data.duration === endSaved.data.duration &&
+      JSON.stringify(shape(document)) === JSON.stringify(shape(endSaved));
+  }, "a second undo restores the prior main duration");
+  assertOnlyShotsChanged(readEditedStage(restored));
 
   // ─── The preview source ───
   // A third Director Stage, stored through the HTTP command endpoint the way an Agent
@@ -3827,6 +3908,71 @@ try {
   ]);
   assert.equal(await shownSource(), "storyboard");
 
+  let exportedMp4;
+  if (verifyMp4) {
+    // Reload the exact document edited above. Change only transient presentation
+    // before exporting, and check the authoritative revision accepted for rendering.
+    await apply.click();
+    await apply.waitFor({ state: "detached" });
+    await page.reload();
+    await page.getByText(L.saved, { exact: true }).waitFor();
+    await openPreview();
+    assert.deepEqual((await blockStates()).map(({ id }) => id), storedIds(repeating));
+    const beforeExport = await previewDocument();
+    const existingAssets = new Set((await state()).assets.map(({ id }) => id));
+    await blocks.first().click();
+    await blocks.last().hover();
+    await scrub("3");
+    await previewSource.first().selectOption(cameraOption(ON_MARKER));
+    assert.deepEqual(await previewDocument(), beforeExport);
+    await page.getByRole("button", { name: L.renderMp4, exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: L.exportVideo });
+    await dialog.getByLabel(L.exportSourceLabel).selectOption({ label: L.exportSourceStoryboard });
+    await dialog.getByLabel(L.exportFps).selectOption("24");
+    await dialog.getByText(L.exportNote, { exact: true }).waitFor();
+    await dialog.getByRole("button", { name: L.exportConfirm, exact: true }).click();
+    const downloadButton = page.getByRole("button", { name: L.downloadMp4, exact: true });
+    await downloadButton.waitFor({ timeout: 180000 });
+    const downloaded = page.waitForEvent("download");
+    await downloadButton.click();
+    const evidenceDir = await mkdtemp(join(tmpdir(), "director-storyboard-acceptance-"));
+    try {
+      const mp4 = join(evidenceDir, "storyboard.mp4");
+      await (await downloaded).saveAs(mp4);
+      const { duration, stream, colors } = probeMp4(mp4);
+      assert.equal(stream.codec_name, "h264");
+      assert.equal(duration, 6);
+      assert.equal(stream.r_frame_rate, "24/1");
+      assert.equal(Number(stream.nb_read_frames), 144);
+      assert.equal(colors.length, 144);
+      for (const index of [0, 47, 48, 95, 96, 143]) {
+        const [red, green, blue] = colors[index];
+        assert.ok(index < 48 ? green > red && green > blue : red > green && blue > green,
+          `wrong camera at frame ${index}: ${colors[index]}`);
+      }
+      exportedMp4 = { duration, frameRate: stream.r_frame_rate, frames: colors.length };
+    } finally {
+      await rm(evidenceDir, { recursive: true, force: true });
+    }
+    await page.getByRole("button", { name: L.publishMp4, exact: true }).click();
+    const publishedVideo = (snapshot) => snapshot.assets.find(
+      (asset) => !existingAssets.has(asset.id) &&
+        asset.kind === "video" && asset.provenance.source === "rendered",
+    );
+    const published = await until(publishedVideo, "Storyboard MP4 published");
+    const { provenance } = publishedVideo(published);
+    assert.equal(provenance.directorRender.sourceEditorId, previewDocumentId);
+    assert.equal(provenance.directorRender.sourceEditorRevision, beforeExport.revision);
+    assert.equal(provenance.directorRender.plan.cameraSource, "storyboard");
+    assert.equal(provenance.directorRender.plan.durationSeconds, 6);
+    assert.equal(provenance.directorRender.plan.frameRate, 24);
+    assert.deepEqual(
+      published.editorDocuments.find(({ id }) => id === provenance.editorDocumentId).data.shots,
+      beforeExport.data.shots,
+    );
+    assert.deepEqual(await previewDocument(), beforeExport);
+  }
+
   await previewSource.first().selectOption(cameraOption(AWAY));
   await blocks.nth(2).click();
   await deleteCamera.click();
@@ -3875,6 +4021,8 @@ try {
       itemId,
       documentId,
       agentDocumentId,
+      exportedMp4,
+      firstDragFeedbackMs,
       playback: {
         samples: samples.length,
         slowestClickMs: slowestClick,
