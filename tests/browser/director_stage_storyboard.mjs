@@ -3929,7 +3929,7 @@ try {
     const dialog = page.getByRole("dialog", { name: L.exportVideo });
     await dialog.getByLabel(L.exportSourceLabel).selectOption({ label: L.exportSourceStoryboard });
     await dialog.getByLabel(L.exportFps).selectOption("24");
-    await dialog.getByText(L.exportNote, { exact: true }).waitFor();
+    assert.ok((await dialog.innerText()).includes(L.exportNote));
     await dialog.getByRole("button", { name: L.exportConfirm, exact: true }).click();
     const downloadButton = page.getByRole("button", { name: L.downloadMp4, exact: true });
     await downloadButton.waitFor({ timeout: 180000 });
