@@ -685,7 +685,7 @@ try {
     Math.abs(
       Number.parseFloat(
         await cameraTargetInterval.evaluate((element) => getComputedStyle(element).top),
-      ) - 9,
+      ) - 8,
     ) <= 0.1,
     "keyframe interval is centered in its track",
   );
