@@ -180,16 +180,8 @@
   color: var(--inspector-muted, #a5a5a5);
   font-size: 10px;
 }
-.cw-inspector-subheading {
-  margin: 14px 0 4px;
-  padding-top: 12px;
-  border-top: 1px solid var(--inspector-divider, #303030);
-  color: var(--inspector-text, #eeeeee);
-  font-size: 11px;
-  font-weight: 600;
-}
 
-@container (max-width: 246px) {
+@container (max-width: 190px) {
   .cw-inspector-property-row {
     grid-template-columns: minmax(0, 1fr);
     gap: 4px;

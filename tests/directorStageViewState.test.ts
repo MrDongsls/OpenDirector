@@ -17,7 +17,7 @@ test("initial view state contains only ephemeral stage-session concerns", () => 
 
   assert.deepEqual(state.selection, { kind: "object", objectId: "person" });
   assert.equal(state.interactionMode.kind, "edit");
-  assert.equal(state.cameraPreview, false);
+  assert.equal(state.cameraPreview, true);
   assert.equal(state.previewMode, "static");
   assert.deepEqual(state.splitView, { kind: "closed", ratio: 0.5 });
   assert.equal(state.drawerOpen, false);
@@ -30,9 +30,9 @@ test("initial view state contains only ephemeral stage-session concerns", () => 
     fps: 30,
   });
   assert.deepEqual(state.layout, {
-    leftWidth: 248,
-    rightWidth: 300,
-    timelineHeight: 280,
+    leftWidth: 196,
+    rightWidth: 232,
+    timelineHeight: 176,
   });
   assert.equal("objects" in state, false);
   assert.equal("cameras" in state, false);
@@ -45,6 +45,12 @@ test("viewfinder remains an exclusive interaction mode", () => {
 
   assert.deepEqual(viewfinder.interactionMode, { kind: "viewfinder" });
   assert.equal(viewfinder.cameraPreview, true);
+  const collapsed = reduce(initial, { type: "toggleCameraPreview" });
+  assert.equal(collapsed.cameraPreview, false);
+  assert.equal(
+    reduce(collapsed, { type: "toggleViewfinder" }, { type: "toggleViewfinder" }).cameraPreview,
+    false,
+  );
   assert.equal(viewfinder.viewFlags.aspectMask, true);
   assert.deepEqual(
     reduce(viewfinder, { type: "toggleViewfinder" }).interactionMode,
@@ -248,11 +254,11 @@ test("layout resizing clamps each surface without changing the others", () => {
   assert.deepEqual(resized.layout, {
     leftWidth: 420,
     rightWidth: 220,
-    timelineHeight: 280,
+    timelineHeight: 176,
   });
   assert.deepEqual(initial.layout, {
-    leftWidth: 248,
-    rightWidth: 300,
-    timelineHeight: 280,
+    leftWidth: 196,
+    rightWidth: 232,
+    timelineHeight: 176,
   });
 });

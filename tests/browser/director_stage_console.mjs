@@ -377,8 +377,12 @@ try {
     "Camera 2",
     "duplicating a camera selects the new camera in the inspector",
   );
-  await page.getByRole("button", { name: "Camera preview", exact: true }).click();
-  assert.equal(await page.locator(".cw-stage-pipframe").count(), 1);
+  const cameraPreview = page.getByRole("button", { name: "Camera preview", exact: true });
+  assert.equal(await cameraPreview.getAttribute("aria-expanded"), "true");
+  await cameraPreview.click();
+  assert.equal(await cameraPreview.getAttribute("aria-expanded"), "false");
+  await cameraPreview.click();
+  assert.equal(await cameraPreview.getAttribute("aria-expanded"), "true");
 
   // The preview selection is editor-local: the moved object stays as saved.
   await page

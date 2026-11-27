@@ -184,9 +184,9 @@ export const LAYOUT_LIMITS: Record<
   DirectorStageResizeTarget,
   { readonly min: number; readonly max: number; readonly fallback: number }
 > = {
-  left: { min: 180, max: 420, fallback: 248 },
-  right: { min: 220, max: 460, fallback: 300 },
-  timeline: { min: 140, max: 460, fallback: 280 },
+  left: { min: 180, max: 420, fallback: 196 },
+  right: { min: 220, max: 460, fallback: 232 },
+  timeline: { min: 140, max: 460, fallback: 176 },
 };
 
 const LAYOUT_KEYS: Record<
@@ -217,7 +217,7 @@ export function createDirectorStageViewState(
       : null,
     focusedSurface: "console",
     interactionMode: { kind: "edit" },
-    cameraPreview: false,
+    cameraPreview: true,
     previewMode: "static",
     splitView: { kind: "closed", ratio: 0.5 },
     viewFlags: { ...DEFAULT_VIEW_FLAGS },
@@ -281,7 +281,6 @@ export function directorStageViewReducer(
       return {
         ...state,
         interactionMode: { kind: "viewfinder" },
-        cameraPreview: true,
         viewFlags: { ...state.viewFlags, aspectMask: true },
       };
     case "armPlacement":

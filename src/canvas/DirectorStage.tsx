@@ -1,3 +1,4 @@
+import { StagePanelHeading, StagePanelSearch } from "./DirectorStageChrome";
 import { useEditorCommit, type EditorApplyResult } from "./useEditorCommit";
 import {
   Fragment,
@@ -29,7 +30,6 @@ import {
   InspectorPropertyList,
   InspectorPropertyRow,
   InspectorSection,
-  InspectorSubheading,
   InspectorToggleProperty,
 } from "./inspector/InspectorPrimitives";
 import {
@@ -156,8 +156,8 @@ export interface DirectorStageProps {
 }
 
 const STAGE_TIMELINE_RULER_HEIGHT = 27;
-const STAGE_TIMELINE_GROUP_ROW_HEIGHT = 24;
-const STAGE_TIMELINE_TRACK_ROW_HEIGHT = 22;
+const STAGE_TIMELINE_GROUP_ROW_HEIGHT = 22;
+const STAGE_TIMELINE_TRACK_ROW_HEIGHT = 20;
 const STAGE_TIMELINE_SURFACE_PADDING = 0;
 const DEFAULT_BEZIER_CONTROL_POINTS: [number, number, number, number] = [
   0.333, 0.333, 0.667, 0.667,
@@ -366,6 +366,7 @@ function cropStageThumbnail(renderer: THREE.WebGLRenderer): string {
 function renderStageObjectModelThumbnail(
   model: THREE.Group,
   modelSharesAssetResources: boolean,
+  frontPortrait = false,
 ): string | null {
   let renderer: THREE.WebGLRenderer | null = null;
   let ground: THREE.Mesh | null = null;
@@ -376,11 +377,8 @@ function renderStageObjectModelThumbnail(
       preserveDrawingBuffer: true,
     });
     renderer.setPixelRatio(1);
-    renderer.setSize(
-      THUMBNAIL_RENDER_SIZE.width,
-      THUMBNAIL_RENDER_SIZE.height,
-      false,
-    );
+    const frameSize = frontPortrait ? THUMBNAIL_CROP_SIZE : THUMBNAIL_RENDER_SIZE;
+    renderer.setSize(frameSize.width, frameSize.height, false);
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFShadowMap;
     renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -408,25 +406,40 @@ function renderStageObjectModelThumbnail(
     scene.updateMatrixWorld(true);
 
     const bounds = new THREE.Box3().setFromObject(model);
+    if (frontPortrait) {
+      // Keep the person centered over the origin with its lowest point on y=0.
+      model.position.y -= bounds.min.y;
+      bounds.translate(new THREE.Vector3(0, -bounds.min.y, 0));
+    }
     const center = bounds.getCenter(new THREE.Vector3());
     const size = bounds.getSize(new THREE.Vector3());
     const extent = Math.max(size.x, size.y, size.z, 0.5);
     const camera = new THREE.PerspectiveCamera(
       32,
-      THUMBNAIL_RENDER_SIZE.width / THUMBNAIL_RENDER_SIZE.height,
+      frameSize.width / frameSize.height,
       0.01,
       100,
     );
-    const distance = extent / (2 * Math.tan(THREE.MathUtils.degToRad(32) / 2));
-    camera.position.set(
-      center.x + distance * 0.85,
-      center.y + extent * 0.25,
-      center.z + distance * 1.15,
-    );
+    const verticalHalfAngle = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+    if (frontPortrait) {
+      // Fit the full bounds on the final image, with room around head and feet.
+      const fit = Math.max(size.y, size.x / camera.aspect);
+      const distance = size.z / 2 + (fit * 1.2) / (2 * verticalHalfAngle);
+      camera.position.set(center.x, center.y, center.z + distance);
+    } else {
+      const distance = extent / (2 * verticalHalfAngle);
+      camera.position.set(
+        center.x + distance * 0.85,
+        center.y + extent * 0.25,
+        center.z + distance * 1.15,
+      );
+    }
     camera.lookAt(center);
     camera.updateProjectionMatrix();
     renderer.render(scene, camera);
-    return cropStageThumbnail(renderer);
+    return frontPortrait
+      ? renderer.domElement.toDataURL("image/png")
+      : cropStageThumbnail(renderer);
   } catch {
     return null;
   } finally {
@@ -455,18 +468,24 @@ function renderStageObjectThumbnailNow(
       true,
     );
   }
-  return renderStageObjectModelThumbnail(buildObject(normalized), false);
+  return renderStageObjectModelThumbnail(
+    buildObject(normalized),
+    false,
+    value.kind === "person",
+  );
 }
 
 function StageObjectPreview({
   object,
+  portrait,
 }: {
+  portrait?: string;
   object: Pick<
     StageObject,
     "kind" | "color" | "thumbnailCapture" | "thumbnailSource"
   >;
 }) {
-  const thumbnail = object.thumbnailCapture ?? object.thumbnailSource;
+  const thumbnail = portrait ?? object.thumbnailCapture ?? object.thumbnailSource;
   return (
     <span
       className="cw-stage-object-preview"
@@ -1088,7 +1107,6 @@ function StageEnvironmentControls({
         onCommit={(exposure) => editEnvironment({ exposure })}
       />
       </InspectorPropertyList>
-      <InspectorSubheading>{t("editors.stage.ui.lights")}</InspectorSubheading>
       {stage.lights.map((light) => {
         const roleLabel = t(`editors.stage.ui.light.${light.id}` as never);
         const updateLight = (patch: Partial<typeof light>, preview = false) =>
@@ -1104,7 +1122,7 @@ function StageEnvironmentControls({
           preview = false,
         ) => updateLight({ position: { ...light.position, [axis]: value } }, preview);
         return (
-          <InspectorSection key={light.id} title={roleLabel}>
+          <InspectorSection key={light.id} title={roleLabel} defaultExpanded={false}>
             <InspectorPropertyList>
             <InspectorColorProperty label={t("editors.stage.ui.lightColor", { role: roleLabel })}
               value={light.color} onChange={(color) => updateLight({ color })} />
@@ -1512,6 +1530,12 @@ export function DirectorStage({
   const [confirmingClose, setConfirmingClose] = useState(false);
   const loadedStage = useRef(historyState.present);
   const consoleRef = useRef<HTMLDivElement>(null);
+  const pipFrameRef = useRef<HTMLDivElement>(null);
+  const pipDrag = useRef<{
+    pointerId: number;
+    x: number;
+    y: number;
+  } | null>(null);
   const consoleId = useId();
   const nestedDialogRef = useRef<HTMLDivElement>(null);
   const nestedDialog = helpOpen
@@ -1621,7 +1645,7 @@ export function DirectorStage({
    * still or the MP4; the document keeps its own grid and aspect. */
   const viewRef = useRef(viewFlags);
   viewRef.current = viewFlags;
-  const cameraPreviewRef = useRef(false);
+  const cameraPreviewRef = useRef(cameraPreview);
   cameraPreviewRef.current = cameraPreview;
   const viewfinderRef = useRef(false);
   viewfinderRef.current = viewfinder;
@@ -2270,9 +2294,9 @@ export function DirectorStage({
       // A focused range slider owns its arrow keys; so does the page scroll.
       const arrows = event.key.startsWith("Arrow");
       if (
-        target instanceof HTMLInputElement &&
-        target.type === "range" &&
-        arrows
+        arrows &&
+        ((target instanceof HTMLInputElement && target.type === "range") ||
+          (target instanceof Element && target.closest(".cw-stage-pip-drag")))
       )
         return;
       if (event.key === "1") {
@@ -2853,17 +2877,16 @@ export function DirectorStage({
         updateStageInfiniteGrid(grid, camera);
         renderer.render(scene, camera);
       }
-      if (cameraPreviewRef.current && !viewfinderRef.current) {
+      const pipFrame = pipFrameRef.current;
+      if (cameraPreviewRef.current && !viewfinderRef.current && pipFrame) {
         setStageGroundReveal(ground, false);
         const previewCamera = poseCameraFor();
-        const cssWidth = logicalWidth;
         const pixelRatio = renderer.getPixelRatio();
-        const inspectorWidth = cssWidth >= 1100 ? 300 : 260;
-        const inset = 16;
-        const width = Math.min(320, logicalWidth * 0.25);
-        const height = width / (previewCamera.aspect || 16 / 9);
-        const x = logicalWidth - inspectorWidth - inset - width;
-        const y = logicalHeight - 68 - height;
+        const x = pipFrame.offsetLeft;
+        const top = pipFrame.offsetTop;
+        const width = pipFrame.offsetWidth;
+        const height = pipFrame.offsetHeight;
+        const y = logicalHeight - top - height;
         renderer.setScissorTest(true);
         renderer.setViewport(x, y, width, height);
         renderer.setScissor(x, y, width, height);
@@ -2882,8 +2905,8 @@ export function DirectorStage({
           pipCanvas.width = sourceWidth;
           pipCanvas.height = sourceHeight;
           pipCanvas.style.display = "block";
-          pipCanvas.style.right = `${inspectorWidth + inset}px`;
-          pipCanvas.style.top = "68px";
+          pipCanvas.style.left = `${x}px`;
+          pipCanvas.style.top = `${top}px`;
           pipCanvas.style.width = `${width}px`;
           pipCanvas.style.height = `${height}px`;
           pipContext.clearRect(0, 0, sourceWidth, sourceHeight);
@@ -4157,23 +4180,16 @@ export function DirectorStage({
     !treeNeedle || name.toLocaleLowerCase().includes(treeNeedle);
   const sceneTree = (
     <section className="cw-stage-right-tree-panel cw-stage-right-tree">
-      <header className="cw-stage-panel-heading">
-        <span className="cw-stage-panel-icon" aria-hidden="true">
-          ☷
-        </span>
-        <h3>{t("editors.stage.ui.objectTreeTitle")}</h3>
-      </header>
-      <label className="cw-stage-tree-search">
-        <span className="cw-stage-visually-hidden">
-          {t("editors.stage.ui.objectSearchAria")}
-        </span>
-        <input
-          aria-label={t("editors.stage.ui.objectSearchAria")}
-          placeholder={t("editors.stage.ui.objectSearchPlaceholder")}
-          value={treeQuery}
-          onChange={(event) => setTreeQuery(event.target.value)}
-        />
-      </label>
+      <StagePanelHeading icon="☷">
+        {t("editors.stage.ui.objectTreeTitle")}
+      </StagePanelHeading>
+      <StagePanelSearch
+        className="cw-stage-tree-search"
+        label={t("editors.stage.ui.objectSearchAria")}
+        placeholder={t("editors.stage.ui.objectSearchPlaceholder")}
+        value={treeQuery}
+        onChange={setTreeQuery}
+      />
       <div className="cw-stage-tree-scroll">
         <div className="cw-stage-tree" role="tree">
           {(
@@ -4282,8 +4298,7 @@ export function DirectorStage({
         style={
           {
             "--stage-aspect": String(outputSize.width / outputSize.height),
-            // Inline width vars only after the user resizes; the stylesheet
-            // defaults and the compact media query must stay reachable.
+            // Use the shared stylesheet defaults until the user resizes.
             ...(stageLayout.leftWidth !== LAYOUT_LIMITS.left.fallback
               ? { "--stage-left-width": `${stageLayout.leftWidth}px` }
               : {}),
@@ -4510,7 +4525,70 @@ export function DirectorStage({
           })}
         </div>
       )}
-      {cameraPreview && <div className="cw-stage-pipframe" aria-hidden="true" />}
+      <div
+        ref={pipFrameRef}
+        className={`cw-stage-pipframe${cameraPreview ? "" : " is-collapsed"}`}
+      >
+        <div className="cw-stage-pip-controls">
+          <button
+            type="button"
+            className="cw-stage-pip-drag"
+            aria-label={t("editors.stage.ui.moveCameraPreview")}
+            title={t("editors.stage.ui.moveCameraPreview")}
+            disabled={renderProgress !== null}
+            onPointerDown={(event) => {
+              const frame = pipFrameRef.current;
+              if (!frame || event.button !== 0 || pipDrag.current) return;
+              event.preventDefault();
+              event.currentTarget.setPointerCapture(event.pointerId);
+              pipDrag.current = {
+                pointerId: event.pointerId,
+                x: event.clientX - frame.offsetLeft,
+                y: event.clientY - frame.offsetTop,
+              };
+            }}
+            onPointerMove={(event) => {
+              const drag = pipDrag.current;
+              const frame = pipFrameRef.current;
+              if (!frame || drag?.pointerId !== event.pointerId) return;
+              frame.style.setProperty("--stage-pip-x", `${event.clientX - drag.x}px`);
+              frame.style.setProperty("--stage-pip-y", `${event.clientY - drag.y}px`);
+            }}
+            onLostPointerCapture={(event) => {
+              if (pipDrag.current?.pointerId === event.pointerId) pipDrag.current = null;
+            }}
+            onKeyDown={(event) => {
+              const frame = pipFrameRef.current;
+              if (!frame) return;
+              const x = event.key === "ArrowLeft" ? -8 : event.key === "ArrowRight" ? 8 : 0;
+              const y = event.key === "ArrowUp" ? -8 : event.key === "ArrowDown" ? 8 : 0;
+              if (!x && !y) return;
+              event.preventDefault();
+              event.stopPropagation();
+              frame.style.setProperty("--stage-pip-x", `${frame.offsetLeft + x}px`);
+              frame.style.setProperty("--stage-pip-y", `${frame.offsetTop + y}px`);
+            }}
+          >
+            <span aria-hidden="true" />
+          </button>
+          {!cameraPreview && (
+            <span className="cw-stage-pip-label">{t("editors.stage.ui.cameraPreview")}</span>
+          )}
+          <button
+            type="button"
+            className="cw-stage-pip-toggle"
+            aria-label={t("editors.stage.ui.cameraPreview")}
+            aria-expanded={cameraPreview}
+            title={t(cameraPreview
+              ? "editors.stage.ui.collapseCameraPreview"
+              : "editors.stage.ui.expandCameraPreview")}
+            disabled={renderProgress !== null}
+            onClick={() => setView({ type: "toggleCameraPreview" })}
+          >
+            <span aria-hidden="true" />
+          </button>
+        </div>
+      </div>
       {splitView && (
         <>
           {/* The divider owns its pointer stream; the renderer below
@@ -4700,11 +4778,86 @@ export function DirectorStage({
             <h2 id={consoleId}>
               {t("editors.stage.ui.brand")}
             </h2>
-            <p>
-              {t("editors.stage.ui.title", { title: node.data.title })}
-              {" · "}
-              {t("editors.stage.ui.subtitle")}
-            </p>
+          </div>
+          <div className="cw-stage-toolbar">
+            <button
+              data-icon="?"
+              title={t("editors.stage.ui.shortcuts")}
+              aria-label={t("editors.stage.ui.shortcuts")}
+              onClick={() => setView({ type: "toggleHelp" })}
+            >
+              {t("editors.stage.ui.shortcuts")}
+            </button>
+            <button
+              data-icon="↶"
+              title={t("editors.stage.ui.undo")}
+              aria-label={t("editors.stage.ui.undo")}
+              disabled={!history.current.past.length || renderProgress !== null}
+              onClick={() => navigate("undo")}
+            >
+              {t("editors.stage.ui.undo")}
+            </button>
+            <button
+              data-icon="↷"
+              title={t("editors.stage.ui.redo")}
+              aria-label={t("editors.stage.ui.redo")}
+              disabled={!history.current.future.length || renderProgress !== null}
+              onClick={() => navigate("redo")}
+            >
+              {t("editors.stage.ui.redo")}
+            </button>
+            <button
+              data-icon="⇩"
+              title={t("editors.stage.ui.importJson")}
+              aria-label={t("editors.stage.ui.importJson")}
+              disabled={renderProgress !== null}
+              onClick={() => importInput.current?.click()}
+            >
+              {t("editors.stage.ui.importJson")}
+            </button>
+            <button
+              data-icon="⇧"
+              title={t("editors.stage.ui.exportJson")}
+              aria-label={t("editors.stage.ui.exportJson")}
+              disabled={renderProgress !== null}
+              onClick={() => {
+                // Exports carry no model bytes: an import that exists only as a
+                // browser URL would become an unopenable object, so name it.
+                const unsaved = stageRef.current.objects.filter(
+                  (object) => object.kind === "gltf" && !object.asset,
+                );
+                if (unsaved.length) {
+                  setError(
+                    t("editors.stage.ui.exportUnsavedImports", {
+                      names: unsaved.map((object) => object.name).join(", "),
+                    }),
+                  );
+                  return;
+                }
+                download(
+                  JSON.stringify(
+                    {
+                      ...stageRef.current,
+                      objects: stageRef.current.objects.map(
+                        ({ source: _source, ...object }) => object,
+                      ),
+                    },
+                    null,
+                    2,
+                  ),
+                  `${node.data.title || "director-stage"}.stage.json`,
+                  "application/json",
+                );
+              }}
+            >
+              {t("editors.stage.ui.exportJson")}
+            </button>
+            <span
+              className={`cw-stage-chip${dirty ? " is-unsaved" : ""}`}
+              aria-live="polite"
+            >
+              {t(dirty ? "editors.stage.ui.unsavedChip" : "editors.stage.ui.savedChip")}
+            </span>
           </div>
           <div
             className="cw-stage-preview-mode"
@@ -4732,94 +4885,8 @@ export function DirectorStage({
               {t("editors.stage.ui.previewModeDynamic")}
             </button>
           </div>
-          <div className="cw-stage-toolbar">
           <button
-            data-icon="↶"
-            title={t("editors.stage.ui.undo")}
-            aria-label={t("editors.stage.ui.undo")}
-            disabled={!history.current.past.length || renderProgress !== null}
-            onClick={() => navigate("undo")}
-          >
-            {t("editors.stage.ui.undo")}
-          </button>
-          <button
-            data-icon="↷"
-            title={t("editors.stage.ui.redo")}
-            aria-label={t("editors.stage.ui.redo")}
-            disabled={!history.current.future.length || renderProgress !== null}
-            onClick={() => navigate("redo")}
-          >
-            {t("editors.stage.ui.redo")}
-          </button>
-          <button
-            data-icon="⇩"
-            title={t("editors.stage.ui.importJson")}
-            aria-label={t("editors.stage.ui.importJson")}
-            disabled={renderProgress !== null}
-            onClick={() => importInput.current?.click()}
-          >
-            {t("editors.stage.ui.importJson")}
-          </button>
-          <button
-            data-icon="⇧"
-            title={t("editors.stage.ui.exportJson")}
-            aria-label={t("editors.stage.ui.exportJson")}
-            disabled={renderProgress !== null}
-            onClick={() => {
-              // Exports carry no model bytes: an import that exists only as a
-              // browser URL would become an unopenable object, so name it.
-              const unsaved = stageRef.current.objects.filter(
-                (object) => object.kind === "gltf" && !object.asset,
-              );
-              if (unsaved.length) {
-                setError(
-                  t("editors.stage.ui.exportUnsavedImports", {
-                    names: unsaved.map((object) => object.name).join(", "),
-                  }),
-                );
-                return;
-              }
-              download(
-                JSON.stringify(
-                  {
-                    ...stageRef.current,
-                    objects: stageRef.current.objects.map(
-                      ({ source: _source, ...object }) => object,
-                    ),
-                  },
-                  null,
-                  2,
-                ),
-                `${node.data.title || "director-stage"}.stage.json`,
-                "application/json",
-              );
-            }}
-          >
-            {t("editors.stage.ui.exportJson")}
-          </button>
-          <button
-            data-icon="◉"
-            title={t("editors.stage.ui.screenshot")}
-            aria-label={t("editors.stage.ui.screenshot")}
-            disabled={!ready || stillSaving}
-            onClick={() => void captureStill()}
-          >
-            {stillSaving
-              ? t("editors.stage.ui.stillSaving")
-              : t("editors.stage.ui.screenshot")}
-          </button>
-          <button
-            data-icon="▤"
-            title={t("editors.stage.ui.shotMaterials")}
-            aria-label={t("editors.stage.ui.shotMaterials")}
-            aria-expanded={drawerOpen}
-            onClick={() => setView({ type: "toggleDrawer" })}
-          >
-            {t("editors.stage.ui.shotMaterials")}
-            {stills.length ? ` (${stills.length})` : ""}
-          </button>
-          <button
-            data-icon="▶"
+            className="cw-stage-render-action"
             title={t("editors.stage.ui.renderMp4")}
             aria-label={t("editors.stage.ui.renderMp4")}
             disabled={!ready || renderProgress !== null}
@@ -4828,20 +4895,27 @@ export function DirectorStage({
             {t("editors.stage.ui.renderMp4")}
           </button>
           <button
-            data-icon="?"
-            title={t("editors.stage.ui.shortcuts")}
-            aria-label={t("editors.stage.ui.shortcuts")}
-            onClick={() => setView({ type: "toggleHelp" })}
+            className="cw-stage-topbar-icon"
+            title={t(stillSaving ? "editors.stage.ui.stillSaving" : "editors.stage.ui.screenshot")}
+            aria-label={t("editors.stage.ui.screenshot")}
+            disabled={!ready || stillSaving}
+            onClick={() => void captureStill()}
           >
-            {t("editors.stage.ui.shortcuts")}
+            <StageAssetTabIcon tab="cameras" />
           </button>
-        </div>
-          <span
-            className={`cw-stage-chip${dirty ? " is-unsaved" : ""}`}
-            aria-live="polite"
+          <button
+            className="cw-stage-topbar-icon"
+            title={t("editors.stage.ui.shotMaterials") + (stills.length ? ` (${stills.length})` : "")}
+            aria-label={t("editors.stage.ui.shotMaterials")}
+            aria-expanded={drawerOpen}
+            onClick={() => setView({ type: "toggleDrawer" })}
           >
-            {t(dirty ? "editors.stage.ui.unsavedChip" : "editors.stage.ui.savedChip")}
-          </span>
+            <svg viewBox="0 0 16 16" aria-hidden="true">
+              <path d="M5 2.5h7a1.5 1.5 0 0 1 1.5 1.5v7" />
+              <rect x="2" y="5" width="9" height="8.5" rx="1.25" />
+              <path d="m3.5 11.5 2.3-2.4 1.4 1.3 1.1-1 1.2 1.2M8.4 7.1h.01" />
+            </svg>
+          </button>
           <button
             data-icon="⌗"
             title={t("editors.stage.ui.viewfinder")}
@@ -4853,15 +4927,6 @@ export function DirectorStage({
             }}
           >
             {t("editors.stage.ui.viewfinder")}
-          </button>
-          <button
-            data-icon="◉"
-            title={t("editors.stage.ui.cameraPreview")}
-            aria-label={t("editors.stage.ui.cameraPreview")}
-            aria-pressed={cameraPreview}
-            onClick={() => setView({ type: "toggleCameraPreview" })}
-          >
-            {t("editors.stage.ui.cameraPreview")}
           </button>
           <button
             data-icon="▣"
@@ -4932,13 +4997,9 @@ export function DirectorStage({
           </div>
         )}
         <aside className="cw-stage-left">
-          <div className="cw-stage-left-head">
-            <h3>
-              <span aria-hidden="true">◇</span>
-              {t("editors.stage.ui.assetLibrary")}
-            </h3>
-            <span aria-hidden="true">▣</span>
-          </div>
+          <StagePanelHeading icon="◇">
+            {t("editors.stage.ui.assetLibrary")}
+          </StagePanelHeading>
           <div className="cw-stage-tabs" role="tablist">
             {(["characters", "objects", "cameras", "background"] as const).map(
               (tab) => {
@@ -4966,18 +5027,14 @@ export function DirectorStage({
               },
             )}
           </div>
-          <label className="cw-stage-asset-search">
-            <span className="cw-stage-visually-hidden">
-              {t("editors.stage.ui.assetSearchAria")}
-            </span>
-            <input
-              type="search"
-              value={assetQuery}
-              placeholder={t("editors.stage.ui.assetSearchPlaceholder")}
-              aria-label={t("editors.stage.ui.assetSearchAria")}
-              onChange={(event) => setAssetQuery(event.target.value)}
-            />
-          </label>
+          <StagePanelSearch
+            className="cw-stage-asset-search"
+            type="search"
+            label={t("editors.stage.ui.assetSearchAria")}
+            placeholder={t("editors.stage.ui.assetSearchPlaceholder")}
+            value={assetQuery}
+            onChange={setAssetQuery}
+          />
           {(leftTab === "characters" || leftTab === "objects") && (
             <>
               <button
@@ -5022,7 +5079,12 @@ export function DirectorStage({
                           )
                         }
                       >
-                        <StageObjectPreview object={item} />
+                        <StageObjectPreview
+                          object={item}
+                          portrait={item.kind === "person"
+                            ? builtinPlacementTemplates.get("person")?.thumbnailCapture
+                            : undefined}
+                        />
                         <span className="cw-stage-object-card-name">
                           <span
                             className="cw-stage-object-color"
@@ -5193,12 +5255,9 @@ export function DirectorStage({
         <aside className="cw-stage-right">
               {sceneTree}
               <section className="cw-stage-inspector">
-                <header className="cw-stage-panel-heading">
-                  <span className="cw-stage-panel-icon" aria-hidden="true">
-                    ☷
-                  </span>
-                  <h3>{t("editors.stage.ui.properties")}</h3>
-                </header>
+                <StagePanelHeading icon="☷">
+                  {t("editors.stage.ui.properties")}
+                </StagePanelHeading>
                 <div className="cw-stage-inspector-scroll">
               {object && (
                 <section className="cw-stage-inspector-section">
@@ -5434,51 +5493,6 @@ export function DirectorStage({
                   </InspectorSection>
                 </section>
               )}
-              <section className="cw-stage-inspector-section">
-              <InspectorSection title={t("editors.stage.ui.outputSection")}>
-              <label className="cw-domain-field">
-                {t("editors.stage.ui.outputAspect")}
-                <select
-                  aria-label={t("editors.stage.ui.outputAspectAria")}
-                  value={stage.aspectRatio}
-                  onChange={(event) =>
-                    edit((current) => ({
-                      ...current,
-                      aspectRatio: event.target
-                        .value as LocalStageDocument["aspectRatio"],
-                    }))
-                  }
-                >
-                  {STAGE_RATIOS.map((ratio) => (
-                    <option key={ratio} value={ratio}>
-                      {ratio}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="cw-domain-field">
-                {t("editors.stage.ui.source")}
-                <select
-                  aria-label={t("editors.stage.ui.sourceAria")}
-                  value={stage.cameraSource}
-                  onChange={(event) =>
-                    edit((current) => ({
-                      ...current,
-                      cameraSource: event.target
-                        .value as LocalStageDocument["cameraSource"],
-                    }))
-                  }
-                >
-                  <option value="camera">
-                    {t("editors.stage.ui.currentCamera")}
-                  </option>
-                  <option value="storyboard">
-                    {t("editors.stage.ui.storyboardCut")}
-                  </option>
-                </select>
-              </label>
-              </InspectorSection>
-              </section>
               {selectedCamera && cameraValue && (
               <section className="cw-stage-inspector-section">
               <InspectorSection

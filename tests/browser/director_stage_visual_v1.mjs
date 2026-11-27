@@ -132,13 +132,13 @@ try {
   assert.equal(shellBox.y, 0);
   assert.equal(shellBox.width, viewportWidth);
   assert.equal(shellBox.height, viewportHeight);
-  assert.ok(Math.abs(topbarBox.height - 52) <= 1);
+  assert.ok(Math.abs(topbarBox.height - 38) <= 1);
   assert.equal(leftBox.x, 0);
-  assert.ok(Math.abs(leftBox.width - 248) <= 1);
-  assert.ok(Math.abs(leftBox.y - 52) <= 1);
+  assert.ok(Math.abs(leftBox.width - 196) <= 1);
+  assert.ok(Math.abs(leftBox.y - 38) <= 1);
   assert.equal(rightBox.x + rightBox.width, viewportWidth);
-  assert.ok(Math.abs(rightBox.width - 300) <= 1);
-  assert.ok(Math.abs(rightBox.y - 52) <= 1);
+  assert.ok(Math.abs(rightBox.width - 232) <= 1);
+  assert.ok(Math.abs(rightBox.y - 38) <= 1);
   assert.equal(
     await topbar.getByRole("button", { name: "View settings", exact: true }).count(),
     0,
@@ -158,7 +158,7 @@ try {
   assert.ok(
     Math.abs(rightTreeBox.x + rightTreeBox.width - (rightBox.x + rightBox.width)) <= 1,
   );
-  assert.ok(rightTreeBox.height >= 250);
+  assert.ok(rightTreeBox.height <= Math.ceil(rightBox.height * 0.42));
   assert.ok(rightTreeBox.height < rightBox.height);
   assert.ok(Math.abs(inspectorBox.y - (rightTreeBox.y + rightTreeBox.height)) <= 1);
   assert.ok(
@@ -211,7 +211,7 @@ try {
   assert.ok(bottomBox);
   assert.equal(bottomBox.x, 0);
   assert.equal(bottomBox.width, viewportWidth);
-  assert.ok(Math.abs(bottomBox.height - 280) <= 1);
+  assert.ok(Math.abs(bottomBox.height - 176) <= 1);
   const dynamicViewInfoBox = await viewInfo.boundingBox();
   assert.ok(dynamicViewInfoBox);
   assert.equal(await shell.getAttribute("data-preview-mode"), "dynamic");
@@ -228,9 +228,9 @@ try {
   const gizmoRail = page.locator(".cw-stage-gizmo");
   const gizmoBox = await gizmoRail.boundingBox();
   assert.ok(gizmoBox);
-  assert.ok(Math.abs(gizmoBox.x - 260) <= 1);
-  assert.ok(Math.abs(gizmoBox.width - 40) <= 1);
-  assert.ok(Math.abs(gizmoBox.y - 64) <= 1);
+  assert.ok(Math.abs(gizmoBox.x - 208) <= 1);
+  assert.ok(Math.abs(gizmoBox.width - 34) <= 1);
+  assert.ok(Math.abs(gizmoBox.y - 50) <= 1);
 
   const viewSettingsButton = gizmoRail.getByRole("button", {
     name: "View settings overlay",
@@ -275,7 +275,7 @@ try {
     name: "Camera preview",
     exact: true,
   });
-  await cameraPreviewButton.click();
+  assert.equal(await cameraPreviewButton.getAttribute("aria-expanded"), "true");
   const pipFrame = page.locator(".cw-stage-pipframe");
   const pipCanvas = page.locator(".cw-stage-pipcanvas");
   await pipFrame.waitFor();
@@ -283,15 +283,39 @@ try {
   const pipBox = await pipFrame.boundingBox();
   const pipCanvasBox = await pipCanvas.boundingBox();
   assert.ok(pipBox && pipCanvasBox);
-  assert.ok(Math.abs(pipBox.x + pipBox.width - (viewportWidth - 316)) <= 1);
-  assert.ok(Math.abs(pipBox.y - 68) <= 1);
-  assert.ok(Math.abs(pipBox.width - 320) <= 1);
+  assert.ok(Math.abs(pipBox.x + pipBox.width - (viewportWidth - 248)) <= 1);
+  assert.ok(Math.abs(pipBox.y - 54) <= 1);
+  assert.ok(Math.abs(pipBox.width - 264) <= 1);
   assert.ok(Math.abs(pipCanvasBox.x - pipBox.x) <= 1);
   assert.ok(Math.abs(pipCanvasBox.y - pipBox.y) <= 1);
   assert.ok(Math.abs(pipCanvasBox.width - pipBox.width) <= 1);
   assert.ok(Math.abs(pipCanvasBox.height - pipBox.height) <= 1);
   await page.waitForTimeout(250);
   await page.screenshot({ path: pipScreenshotPath, fullPage: false });
+
+  const previewHandle = pipFrame.getByRole("button", { name: "Move camera preview" });
+  const handleBox = await previewHandle.boundingBox();
+  assert.ok(handleBox);
+  await page.mouse.move(handleBox.x + handleBox.width / 2, handleBox.y + handleBox.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(0, viewportHeight, { steps: 8 });
+  await page.mouse.up();
+  const movedFrame = await pipFrame.boundingBox();
+  assert.ok(movedFrame);
+  assert.ok(movedFrame.x >= leftBox.x + leftBox.width);
+  assert.ok(movedFrame.y + movedFrame.height <= bottomBox.y);
+  assert.ok(movedFrame.x < pipBox.x && movedFrame.y > pipBox.y);
+  const expandedToggle = await cameraPreviewButton.boundingBox();
+  assert.ok(expandedToggle);
+  await cameraPreviewButton.click();
+  await pipCanvas.waitFor({ state: "hidden" });
+  await pipFrame.getByText("Camera preview", { exact: true }).waitFor();
+  const collapsedToggle = await cameraPreviewButton.boundingBox();
+  assert.ok(collapsedToggle);
+  assert.equal(collapsedToggle.x, expandedToggle.x);
+  assert.equal(collapsedToggle.y, expandedToggle.y);
+  await cameraPreviewButton.press("Enter");
+  await pipCanvas.waitFor({ state: "visible" });
 
   const viewfinderButton = page.getByRole("button", {
     name: "Viewfinder",
@@ -310,6 +334,10 @@ try {
   await viewfinderButton.click();
   await page.locator(".cw-stage-fovbar").waitFor({ state: "detached" });
   await cameraPreviewButton.click();
+  await pipCanvas.waitFor({ state: "hidden" });
+  assert.equal(await cameraPreviewButton.getAttribute("aria-expanded"), "false");
+  await cameraPreviewButton.press("Enter");
+  await pipCanvas.waitFor({ state: "visible" });
   await staticMode.click();
   await bottom.waitFor({ state: "detached" });
   assert.equal(await brand.textContent(), "3D Director Stage");
@@ -360,11 +388,11 @@ console.log(
     screenshot: screenshotPath,
     checks: [
       "fullscreen shell bounds",
-      "52px top bar",
-      "248px left rail",
-      "300px right rail",
+      "38px top bar",
+      "196px left rail",
+      "232px right rail",
       "static mode hides the timeline",
-      "dynamic mode shows a 280px bottom timeline",
+      "dynamic mode shows a 176px bottom timeline",
       "viewport tool rail, view settings, PiP, and shoot overlays are anchored",
       "neutral dark workbench surfaces",
       "right rail object-tree search and independent inspector scroll",

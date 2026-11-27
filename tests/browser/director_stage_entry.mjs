@@ -45,6 +45,7 @@ const L = {
     groundColor: "Ground color",
     groundVisible: "Show ground",
     exposure: "Exposure",
+    keyLight: "Key light",
     keyIntensity: "Key light intensity",
     noAnimationNote: "Character · Imported acceptance · no animation data",
     corruptAssetNotice:
@@ -94,6 +95,7 @@ const L = {
     groundColor: "地面颜色",
     groundVisible: "显示地面",
     exposure: "曝光",
+    keyLight: "主光",
     keyIntensity: "主光强度",
     noAnimationNote: "人物 · 已导入 acceptance · 无动画数据",
     corruptAssetNotice:
@@ -316,6 +318,7 @@ try {
   await page.getByLabel(L.environmentPreset, { exact: true }).selectOption("moonlit");
   assert.equal(await page.getByLabel(L.environmentPreset, { exact: true }).inputValue(), "moonlit");
   assert.equal(await page.getByLabel(L.exposure, { exact: true }).inputValue(), "0.8");
+  await page.getByRole("button", { name: L.keyLight, exact: true }).click();
   assert.equal(await page.getByLabel(L.keyIntensity, { exact: true }).inputValue(), "2.4");
   await page.getByLabel(L.groundColor, { exact: true }).fill("#405060");
   await page.getByLabel(L.groundVisible, { exact: true }).uncheck();
@@ -351,6 +354,7 @@ try {
     await page.getByLabel(L.backgroundAsset, { exact: true }).inputValue(),
     backgroundAsset.id,
   );
+  await page.getByRole("button", { name: L.keyLight, exact: true }).click();
   assert.equal(await page.getByLabel(L.keyIntensity, { exact: true }).inputValue(), "4.2");
 
   // Corrupt GLB JSON, plain non-GLB bytes, external GLTF, and GLB with

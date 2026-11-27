@@ -142,7 +142,3 @@ export function InspectorCompoundProperty({
     </div>
   );
 }
-
-export function InspectorSubheading({ children }: { children: ReactNode }) {
-  return <h4 className="cw-inspector-subheading">{children}</h4>;
-}

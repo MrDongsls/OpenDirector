@@ -280,6 +280,9 @@ try {
     1,
     "environment scalar controls use the shared draggable value rows",
   );
+  const keyLight = environmentInspector.getByRole("button", { name: "Key light", exact: true });
+  assert.equal(await keyLight.getAttribute("aria-expanded"), "false");
+  await keyLight.click();
   assert.equal(
     await environmentInspector
       .getByRole("slider", { name: "Key light intensity slider", exact: true })

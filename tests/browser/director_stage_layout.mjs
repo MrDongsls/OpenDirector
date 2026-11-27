@@ -94,15 +94,15 @@ try {
 
   const left = page.getByTestId("director-stage-left-resizer");
   const right = page.getByTestId("director-stage-right-resizer");
-  assert.equal(await numericValue(left), 248);
-  assert.equal(await numericValue(right), 300);
+  assert.equal(await numericValue(left), 196);
+  assert.equal(await numericValue(right), 232);
 
   await left.focus();
   await left.press("ArrowRight");
-  assert.equal(await numericValue(left), 256);
+  assert.equal(await numericValue(left), 204);
   await right.focus();
   await right.press("ArrowLeft");
-  assert.equal(await numericValue(right), 308);
+  assert.equal(await numericValue(right), 240);
 
   const leftBeforeDrag = await numericValue(left);
   await drag(left, 40, 0);
@@ -124,10 +124,10 @@ try {
     .click();
   const timeline = page.getByTestId("director-stage-timeline-resizer");
   await timeline.waitFor();
-  assert.equal(await numericValue(timeline), 280);
+  assert.equal(await numericValue(timeline), 176);
   await timeline.focus();
   await timeline.press("ArrowUp");
-  assert.equal(await numericValue(timeline), 288);
+  assert.equal(await numericValue(timeline), 184);
   const timelineBeforeDrag = await numericValue(timeline);
   await drag(timeline, 0, -32);
   assert.ok(
@@ -168,9 +168,9 @@ try {
     Math.abs(rightResizerBox.y + rightResizerBox.height - footerBox.y) < 2,
     "right separator highlight ends at the dynamic timeline",
   );
-  assert.ok((await leftPanel.boundingBox()).width > 248);
-  assert.ok((await rightPanel.boundingBox()).width > 300);
-  assert.ok((await footer.boundingBox()).height > 280);
+  assert.ok((await leftPanel.boundingBox()).width > 196);
+  assert.ok((await rightPanel.boundingBox()).width > 232);
+  assert.ok((await footer.boundingBox()).height > 176);
 
   // Layout is session-only. Applying and reopening the same document starts
   // from the default layout and does not write view dimensions to the project.
@@ -185,8 +185,8 @@ try {
   await page
     .getByRole("button", { name: "Apply edits", exact: true })
     .waitFor();
-  assert.equal(await numericValue(page.getByTestId("director-stage-left-resizer")), 248);
-  assert.equal(await numericValue(page.getByTestId("director-stage-right-resizer")), 300);
+  assert.equal(await numericValue(page.getByTestId("director-stage-left-resizer")), 196);
+  assert.equal(await numericValue(page.getByTestId("director-stage-right-resizer")), 232);
 
   assert.deepEqual(errors, []);
 } catch (error) {
