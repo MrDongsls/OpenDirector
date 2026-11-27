@@ -146,6 +146,7 @@ import {
 import {
   stageExportPlan,
   mergeStageStoryboardBlock,
+  packStageStoryboard,
   readStageStoryboard,
   sameStageStoryboard,
   type StageCutEdit,
@@ -4642,6 +4643,21 @@ export function DirectorStage({
     storyboardEditPendingRef.current = true;
     setStoryboardEditPending(true);
     setError("");
+    // A drag to another place ends here. The blocks now lie in their new order, and
+    // the playhead goes with the block that was dragged, to where it starts now: once,
+    // in the same frame as that order. It is view state and reaches no command. The
+    // time is not snapped: what it would be snapped to is the stored boundaries, the
+    // very ones this order moves.
+    const landing = operation.type === "reorder" && block
+      ? packStageStoryboard(before, operation.blockIds)
+        .find((shot) => shot.id === block.id)?.start
+      : undefined;
+    /** Where the playhead stood before it followed the drag, for a save that fails. */
+    const playheadBefore = landing === undefined ? undefined : timeRef.current;
+    if (landing !== undefined) {
+      setPlaying(false);
+      setTime(landing);
+    }
     try {
       const saved = committedStage.current ?? loadedStage.current;
       const starting = stageRef.current;
@@ -4684,8 +4700,12 @@ export function DirectorStage({
         }
       }
     } catch (reason) {
-      if (active.current)
+      if (active.current) {
         setError(reason instanceof Error ? reason.message : t("editors.stage.ui.editFailed"));
+        // Nothing was saved. The blocks are back in their stored order, and the
+        // playhead goes back with them, to where it stood before the drag ended.
+        if (playheadBefore !== undefined) setTime(playheadBefore);
+      }
     } finally {
       storyboardEditPendingRef.current = false;
       if (active.current) {
