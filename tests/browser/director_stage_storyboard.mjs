@@ -6,7 +6,10 @@
  * `director.storyboard.append` command, block selection, the playhead, undo and redo,
  * save and reopen, and the same inputs through the HTTP command endpoint. Preview
  * checks compare rendered frames and exercise thumbnail refresh and narrow blocks.
- * DIRECTOR_STAGE_LOCALE reruns the flow in another UI language (default en-US). */
+ * A drag to another place is followed with real pointer gestures: the cursors, the one
+ * block that is carried, everything that stays still meanwhile, and what each way of
+ * ending the drag leaves. DIRECTOR_STAGE_LOCALE reruns the flow in another UI language
+ * (default en-US). */
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -48,6 +51,7 @@ const L = {
     storyboardSearch: "Search cameras",
     storyboardSearchEmpty: "No camera matches this search.",
     storyboardAdding: "Adding a Storyboard block…",
+    storyboardEditing: "Editing the Storyboard…",
     storyboardBlock: "Storyboard block {name} from {start} to {end} seconds",
     reasonExhausted:
       "No main-timeline time remains for another Storyboard block.",
@@ -133,6 +137,7 @@ const L = {
     storyboardSearch: "搜索机位",
     storyboardSearchEmpty: "没有匹配的机位。",
     storyboardAdding: "正在添加分镜块…",
+    storyboardEditing: "正在编辑分镜…",
     storyboardBlock: "分镜块 {name}，{start} 秒到 {end} 秒",
     reasonExhausted: "主时间轴已没有可用时长，无法再添加分镜块。",
     reasonLeadingGap: "分镜必须从 0 秒开始，第一个分镜块之前不能留空。",
@@ -510,6 +515,9 @@ try {
     page.getByRole("slider", { name: L.playhead, exact: true }).inputValue();
   const inspectorCamera = () =>
     page.getByLabel(L.cameraName, { exact: true }).inputValue();
+  const durationInput = page.getByLabel(L.stageDuration, { exact: true });
+  const deleteCamera = page.getByRole("button", { name: L.deleteCamera, exact: true });
+  const deleteBlock = shotsRow.getByTestId("director-stage-storyboard-delete-block");
   /** What the timeline shows for each Storyboard block. */
   const blockStates = () =>
     blocks.evaluateAll((elements) =>
@@ -520,6 +528,33 @@ try {
         label: element.getAttribute("aria-label"),
       })),
     );
+  const resizeHandle = (index, edge) =>
+    blocks.nth(index)
+      .getByTestId("director-stage-storyboard-resize-handle")
+      .and(page.locator(`[data-edge="${edge}"]`));
+  const center = async (locator) => {
+    await locator.waitFor();
+    const box = await locator.boundingBox();
+    assert.ok(box, "the gesture target is visible");
+    return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  };
+  /** The surface that holds the blocks and, during a gesture, the pointer. */
+  const surface = shotsRow.locator(".cw-stage-storyboard-blocks");
+  /** The cursor of an element, as the pointer sees it over that element. */
+  const cursorOf = (locator) =>
+    locator.evaluate((element) => getComputedStyle(element).cursor);
+  /** The cursor the pointer shows over the page at one point. */
+  const cursorShownAt = (x, y) =>
+    page.evaluate(
+      ([x, y]) => getComputedStyle(document.elementFromPoint(x, y)).cursor,
+      [x, y],
+    );
+  /** The pointer travels to one point in small steps, then a frame is allowed to
+   * answer it. */
+  const moveInFrames = async (x, y) => {
+    await page.mouse.move(x, y, { steps: 4 });
+    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(resolve)));
+  };
   const openChooser = async () => {
     await add.click();
     await chooser.waitFor();
@@ -689,6 +724,15 @@ try {
       document.querySelector(".cw-stage-storyboard-add")?.disabled === true,
   );
   assert.equal(await add.getAttribute("title"), L.storyboardAdding);
+  // While that command is in flight the track cannot be edited. Its blocks still
+  // select, and say so with the ordinary pointer rather than a grab.
+  const heldBlock = await center(blocks.nth(0));
+  await page.mouse.move(heldBlock.x, heldBlock.y);
+  assert.equal(
+    await cursorShownAt(heldBlock.x, heldBlock.y),
+    "pointer",
+    "a block that cannot be edited keeps the pointer",
+  );
   const busyBox = await add.boundingBox();
   await page.mouse.click(
     busyBox.x + busyBox.width / 2,
@@ -744,6 +788,77 @@ try {
   );
   assert.equal(afterClick.data.activeCameraId, activeCameraId);
   assert.equal(afterClick.data.cameraSource, cameraSource);
+
+  // The body of an editable block is where a drag to another place begins, and says so
+  // with an open hand. A handle beside a boundary resizes, and keeps its own cursor.
+  const bodyPoint = await center(blocks.nth(0));
+  await page.mouse.move(bodyPoint.x, bodyPoint.y);
+  assert.equal(
+    await cursorShownAt(bodyPoint.x, bodyPoint.y),
+    "grab",
+    "the body of an editable block offers a grab",
+  );
+  const handlePoint = await center(resizeHandle(0, "right"));
+  await page.mouse.move(handlePoint.x, handlePoint.y);
+  assert.equal(
+    await cursorShownAt(handlePoint.x, handlePoint.y),
+    "ew-resize",
+    "a boundary handle keeps its resize cursor",
+  );
+  // With nothing in progress, the controls that would change the Storyboard are usable.
+  assert.equal(await add.isEnabled(), true);
+  assert.equal(await add.getAttribute("title"), L.storyboardAdd);
+  assert.equal(await durationInput.isEnabled(), true);
+  assert.equal(await deleteCamera.isEnabled(), true);
+
+  // From the press on, the pointer is a closed hand: over the block, and over the
+  // surface, which owns the pointer once it moves, wherever the pointer goes.
+  await page.mouse.move(bodyPoint.x, bodyPoint.y);
+  await page.mouse.down();
+  assert.equal(
+    await cursorShownAt(bodyPoint.x, bodyPoint.y),
+    "grabbing",
+    "the pressed block closes the hand",
+  );
+  assert.equal(
+    await cursorOf(surface),
+    "grabbing",
+    "the surface closes the hand from the press",
+  );
+  await moveInFrames(bodyPoint.x + 40, bodyPoint.y);
+  assert.equal(
+    await cursorShownAt(bodyPoint.x + 40, bodyPoint.y),
+    "grabbing",
+    "the hand stays closed while the pointer moves over the block",
+  );
+  // Away from the track, the cursor is whatever the surface says: while it holds the
+  // pointer, the page's own element under the pointer is not the one the pointer shows.
+  const surfaceBox = await surface.boundingBox();
+  const away = { x: bodyPoint.x + 40, y: surfaceBox.y - 200 };
+  await moveInFrames(away.x, away.y);
+  assert.equal(await cursorOf(surface), "grabbing", "the hand stays closed outside the track");
+  await moveInFrames(bodyPoint.x + 40, bodyPoint.y);
+  // A drag in progress is one more thing the controls that would change the Storyboard
+  // wait for, and `+` names the reason it gives while an edit is in flight.
+  assert.equal(await add.isDisabled(), true, "`+` waits while a block is carried");
+  assert.equal(await add.getAttribute("title"), L.storyboardEditing);
+  assert.equal(
+    await deleteCamera.isDisabled(),
+    true,
+    "deleting the camera waits while a block is carried",
+  );
+  assert.equal(
+    await durationInput.isDisabled(),
+    true,
+    "the main duration waits while a block is carried",
+  );
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+  assert.equal(await add.isEnabled(), true, "`+` is back once the drag is over");
+  assert.equal(await add.getAttribute("title"), L.storyboardAdd);
+  assert.equal(await deleteCamera.isEnabled(), true);
+  assert.equal(await durationInput.isEnabled(), true);
+  await page.mouse.move(700, 420);
 
   // A rejection leaves the draft as it is and names the reason. While the editor is
   // open, the same document is changed through the HTTP command endpoint, as an Agent
@@ -802,7 +917,6 @@ try {
     .click();
   assert.equal(await inspectorCamera(), L.secondCamera);
   const cameraNameInput = page.getByLabel(L.cameraName, { exact: true });
-  const durationInput = page.getByLabel(L.stageDuration, { exact: true });
   await cameraNameInput.fill(L.renamedCamera);
   await durationInput.fill("5");
   const unsaved = director(await state(), itemId).document;
@@ -1237,16 +1351,6 @@ try {
   const storedWithoutShots = ({ data: { shots, ...data } }) => data;
   const assertOnlyShotsChanged = (document) =>
     assert.deepEqual(storedWithoutShots(document), storedWithoutShots(startingStage));
-  const resizeHandle = (index, edge) =>
-    blocks.nth(index)
-      .getByTestId("director-stage-storyboard-resize-handle")
-      .and(page.locator(`[data-edge="${edge}"]`));
-  const center = async (locator) => {
-    await locator.waitFor();
-    const box = await locator.boundingBox();
-    assert.ok(box, "the gesture target is visible");
-    return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
-  };
   const gestureCommands = [];
   const observeMoves = (request) => {
     if (!request.url().endsWith("/commands") || request.method() !== "POST") return;
@@ -1266,14 +1370,65 @@ try {
     assertOnlyShotsChanged(document);
     return document;
   };
-  const moveInFrames = async (x, y) => {
-    await page.mouse.move(x, y, { steps: 4 });
-    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(resolve)));
-  };
 
   await playheadSlider.fill("1");
   const activeBlock = () => shotsRow.locator('[data-block-id][aria-current="time"]');
   assert.equal(await activeBlock().getAttribute("data-block-id"), firstId);
+  /** Where every block's box is, in the order the track shows them. */
+  const blockBoxes = () =>
+    blocks.evaluateAll((elements) =>
+      elements.map((element) => {
+        const { x, y, width, height } = element.getBoundingClientRect();
+        return { x, y, width, height };
+      }),
+    );
+  /** A page expression: each block's id, left edge and length as they are laid out. */
+  const trackBoxesSource = `(() =>
+    [...document.querySelectorAll('[data-testid="director-stage-storyboard-block"]')].map(
+      (element) => {
+        const { x, width } = element.getBoundingClientRect();
+        return {
+          id: element.dataset.blockId,
+          x,
+          width,
+          // The lift of the block's box: whether it is carried.
+          lift: getComputedStyle(element.parentElement).opacity,
+        };
+      },
+    ))()`;
+  const trackBoxes = () => page.evaluate(trackBoxesSource);
+  /** How the box of each block is shown: how see-through, how far it is moved from its
+   * place, and its shadow. A block at rest is `["1", "none", "none"]`. */
+  const boxLooks = () =>
+    blocks.evaluateAll((elements) =>
+      elements.map((element) => {
+        const style = getComputedStyle(element.parentElement);
+        return [style.opacity, style.transform, style.boxShadow];
+      }),
+    );
+  /** Lets `count` frames pass. */
+  const passFrames = (count) =>
+    page.evaluate(
+      (count) =>
+        new Promise((resolve) => {
+          const tick = () => (count -= 1) > 0 ? requestAnimationFrame(tick) : resolve();
+          requestAnimationFrame(tick);
+        }),
+      count,
+    );
+  /** Lets a few frames pass for the boxes to reach a place, then returns them. */
+  const settledBoxes = async (ready) => {
+    for (let frame = 0; frame < 30 && !ready(await blockBoxes()); frame += 1)
+      await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(resolve)));
+    return blockBoxes();
+  };
+  const within = (actual, expected, what) =>
+    assert.ok(
+      Math.abs(actual - expected) <= 1,
+      `${what}: ${actual} against ${expected}`,
+    );
+  /** One second of the main timeline, in pixels. */
+  const unit = (await blocks.first().boundingBox()).width / 2;
   const from = await center(blocks.first());
   const to = await center(blocks.last());
   await page.mouse.move(from.x, from.y);
@@ -1283,12 +1438,140 @@ try {
   assert.deepEqual(gestureCommands, [], "a move below the threshold only selects");
   assert.equal(await blocks.first().getAttribute("aria-pressed"), "true");
 
+  // Past the threshold the pressed block alone follows the pointer, sideways only, with
+  // the point it was pressed at kept under the pointer. Nothing else moves: not the
+  // other blocks, not the playhead, not the block the playhead outlines.
+  const restingBoxes = await blockBoxes();
+  /** The lift of the first block's box: how see-through it is, and its shadow. */
+  const liftOf = () =>
+    blocks.first().evaluate((element) => {
+      const style = getComputedStyle(element.parentElement);
+      return { opacity: Number(style.opacity), shadow: style.boxShadow };
+    });
+  const restingLift = await liftOf();
   await page.mouse.move(from.x, from.y);
   await page.mouse.down();
+  await moveInFrames(from.x + 40, from.y + 12);
+  let dragBoxes = await settledBoxes(
+    (shown) => Math.abs(shown[0].x - (restingBoxes[0].x + 40)) <= 1,
+  );
+  within(dragBoxes[0].x, restingBoxes[0].x + 40, "the dragged block follows the pointer");
+  within(dragBoxes[0].y, restingBoxes[0].y, "the dragged block keeps its row");
+  assert.deepEqual(
+    dragBoxes.slice(1),
+    restingBoxes.slice(1),
+    "the other blocks do not move",
+  );
+  await moveInFrames(from.x + unit * 1.4, from.y);
+  dragBoxes = await settledBoxes(
+    (shown) => Math.abs(shown[0].x - (restingBoxes[0].x + unit * 1.4)) <= 1,
+  );
+  within(
+    dragBoxes[0].x,
+    restingBoxes[0].x + unit * 1.4,
+    "the dragged block keeps following the pointer",
+  );
+  assert.deepEqual(
+    dragBoxes.slice(1),
+    restingBoxes.slice(1),
+    "the other blocks still do not move",
+  );
+  assert.equal(
+    await page.evaluate(() => String(window.getSelection())),
+    "",
+    "carrying a block selects no text",
+  );
+  // Past the centre of the next block, where a release would change the order, the same
+  // holds: the track does not show that order until the block is let go.
   await moveInFrames(to.x + 8, to.y);
-  assert.equal(await activeBlock().getAttribute("data-block-id"), secondId);
+  assert.deepEqual(
+    (await blockBoxes()).slice(1),
+    restingBoxes.slice(1),
+    "the other blocks do not give way",
+  );
+  assert.equal(
+    await activeBlock().getAttribute("data-block-id"),
+    firstId,
+    "the outline stays on the block under the playhead",
+  );
+  assert.equal(await playhead(), "1", "the playhead does not move while a block is dragged");
   assert.deepEqual(readEditedStage(await state()), startingStage);
+  // The block stays inside the track. Carried past the track's edge, on either side, it
+  // stops with its own edge at the track's edge while the pointer goes on without it.
+  // The track ends at the window's edge, so a pointer past its right edge is one that
+  // has left the window; that the page receives it where it is is checked itself.
+  await page.evaluate(() => {
+    window.__storyboardPointerX = null;
+    window.addEventListener(
+      "pointermove",
+      (event) => { window.__storyboardPointerX = event.clientX; },
+      true,
+    );
+  });
+  const trackBox = await surface.boundingBox();
+  const trackRight = trackBox.x + trackBox.width;
+  const stoppedAt = async (edge, what) => {
+    dragBoxes = await settledBoxes((shown) => Math.abs(shown[0].x - edge) <= 1);
+    within(dragBoxes[0].x, edge, what);
+  };
+  await stoppedAt(
+    trackRight - restingBoxes[0].width,
+    "the dragged block stays inside the right edge of the track",
+  );
+  await moveInFrames(trackRight + 200, to.y);
+  assert.equal(
+    await page.evaluate(() => window.__storyboardPointerX),
+    trackRight + 200,
+    "the page receives the pointer past the window's edge",
+  );
+  await stoppedAt(
+    trackRight - restingBoxes[0].width,
+    "the dragged block stops at the right edge of the track",
+  );
+  await moveInFrames(trackBox.x - 200, to.y);
+  await stoppedAt(trackBox.x, "the dragged block stops at the left edge of the track");
+  assert.equal(await activeBlock().getAttribute("data-block-id"), firstId);
+  assert.equal(await playhead(), "1");
+  await moveInFrames(to.x + 8, to.y);
+  await stoppedAt(
+    trackRight - restingBoxes[0].width,
+    "the dragged block follows the pointer back",
+  );
+  // Carried, the block is lifted: over the blocks it passes, with a shadow under it
+  // and a little see-through, and otherwise the block it was.
+  within(dragBoxes[0].width, restingBoxes[0].width, "the dragged block keeps its width");
+  within(dragBoxes[0].height, restingBoxes[0].height, "the dragged block keeps its height");
+  const lifted = await liftOf();
+  assert.ok(
+    Math.abs(lifted.opacity - 0.9) <= 0.01,
+    `the dragged block is a little see-through: ${lifted.opacity}`,
+  );
+  assert.notEqual(lifted.shadow, "none", "the dragged block has a shadow under it");
+  assert.notEqual(
+    lifted.shadow,
+    restingLift.shadow,
+    "the shadow is the drag's, not one the block has at rest",
+  );
+  assert.equal(
+    await page.evaluate(
+      ([x, y]) =>
+        document
+          .elementsFromPoint(x, y)
+          .map((element) => element.closest("[data-block-id]")?.dataset.blockId)
+          .find(Boolean) ?? null,
+      [trackBox.x + trackBox.width * 0.9, to.y],
+    ),
+    firstId,
+    "the dragged block is over the blocks it passes",
+  );
+  await shootTimeline("carried");
   await page.keyboard.press("Escape");
+  assert.deepEqual(await liftOf(), restingLift, "Escape lets the dragged block down");
+  assert.deepEqual(
+    await blockBoxes(),
+    restingBoxes,
+    "Escape puts the dragged block back at once",
+  );
   await page.mouse.up();
   assert.deepEqual((await blockStates()).map(({ id }) => id), startingIds);
   assert.equal(await activeBlock().getAttribute("data-block-id"), firstId);
@@ -1301,6 +1584,11 @@ try {
   await page.mouse.down();
   await moveInFrames(internal.x - 20, internal.y);
   assert.ok((await resizeHandle(0, "right").boundingBox()).x < beforeCancel.x);
+  assert.equal(
+    await cursorOf(surface),
+    "ew-resize",
+    "a boundary being resized keeps its cursor from the surface",
+  );
   await page.evaluate(() => {
     document.querySelector('[data-testid="director-stage-storyboard-resize-handle"][data-edge="right"]')
       .dispatchEvent(new PointerEvent("pointercancel", {
@@ -1332,31 +1620,241 @@ try {
   await cameraNameInput.fill(draftCameraName);
   await cameraNameInput.press("Tab");
   await blocks.last().getByText(draftCameraName, { exact: true }).waitFor();
-  await page.mouse.move(from.x, from.y);
+  // The press is on the block's thumbnail. The picture is part of the block: it is
+  // dragged with the block, and is not a picture for the browser to drag away.
+  const shotPicture = blocks.first().locator(".cw-stage-storyboard-block-thumbnail img");
+  await blocks.first().and(page.locator('[data-thumbnail-state="ready"]')).waitFor();
+  await shotPicture.waitFor();
+  const picturePoint = await center(shotPicture);
+  assert.equal(
+    await page.evaluate(
+      ([x, y]) => document.elementFromPoint(x, y)?.tagName,
+      [picturePoint.x, picturePoint.y],
+    ),
+    "IMG",
+    "the press lands on the picture",
+  );
+  await page.mouse.move(picturePoint.x, picturePoint.y);
   await page.mouse.down();
-  const moveStarted = performance.now();
+  /** How long the block waits before it follows: from the first pointer move after the
+   * press, read in the page, to the first frame at whose start the block's box has left
+   * its place. */
+  const followLag = page.evaluate(
+    (blockId) =>
+      new Promise((resolve, reject) => {
+        const shell = document.querySelector(
+          `[data-testid="director-stage-storyboard-block"][data-block-id="${blockId}"]`,
+        ).parentElement;
+        const origin = shell.getBoundingClientRect().left;
+        const deadline = performance.now() + 5000;
+        let started = null;
+        let moved = null;
+        const onMove = () => {
+          window.removeEventListener("pointermove", onMove, true);
+          started = performance.now();
+        };
+        window.addEventListener("pointermove", onMove, true);
+        const tick = () => {
+          if (shell.getBoundingClientRect().left !== origin) moved ??= performance.now();
+          if (moved !== null) return resolve(moved - started);
+          if (performance.now() > deadline)
+            return reject(new Error("the block never began to follow the pointer"));
+          requestAnimationFrame(tick);
+        };
+        requestAnimationFrame(tick);
+      }),
+    firstId,
+  );
   await page.mouse.move(to.x + 8, to.y);
-  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(resolve)));
-  const firstDragFeedbackMs = performance.now() - moveStarted;
-  assert.equal(await activeBlock().getAttribute("data-block-id"), secondId);
+  const firstDragFeedbackMs = await followLag;
+  assert.equal(
+    await activeBlock().getAttribute("data-block-id"),
+    firstId,
+    "the outline does not follow the drag",
+  );
   assert.deepEqual(readEditedStage(await state()), startingStage);
   assert.deepEqual(gestureCommands, [], "drag feedback writes nothing");
   await moveInFrames(to.x + 8, 2);
-  await page.mouse.up();
   const reordered = [
     [secondId, secondShot.cameraId, 0, 2],
     [thirdId, lastShot.cameraId, 2, 1],
     [firstId, firstShot.cameraId, 3, 2],
   ];
-  await expectSavedShape(reordered, "outside release saves the reordered Storyboard");
+  // The reply to the reorder is held back a few frames, and the track is written down
+  // frame by frame from before the release until the reply has landed, so that every
+  // state it passes through is seen: the release sets the new order at once, with the
+  // carried block let down in the same frame, and the reply moves nothing.
+  let releaseReply, reportReorder, replyGone;
+  const replyReleased = new Promise((resolve) => {
+    releaseReply = resolve;
+  });
+  const reorderInFlight = new Promise((resolve) => {
+    reportReorder = resolve;
+  });
+  const letReplyGo = new Promise((resolve) => {
+    replyGone = resolve;
+  });
+  await page.route("**/commands", async (route) => {
+    if (route.request().postDataJSON()?.type !== "director.storyboard.reorder")
+      return route.continue();
+    reportReorder();
+    await replyReleased;
+    await route.continue();
+    replyGone();
+  });
+  await page.evaluate(`(() => {
+    window.__storyboardTrackFrames = [];
+    const tick = () => {
+      window.__storyboardTrackFrames.push(${trackBoxesSource});
+      if (window.__storyboardTrackFrames.length < 600) requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  })()`);
+  await passFrames(4);
+  await page.mouse.up();
+  await reorderInFlight;
+  await passFrames(4);
+  releaseReply();
+  await letReplyGo;
+  await page.unroute("**/commands");
+  await expectSavedShape(
+    reordered,
+    "an outside release saves the reorder begun on a thumbnail",
+  );
+  const trackFrames = await page.evaluate(() => window.__storyboardTrackFrames);
+  const idsOf = (frame) => frame.map(({ id }) => id);
+  const newOrderFrom = trackFrames.findIndex(
+    (frame) => JSON.stringify(idsOf(frame)) === JSON.stringify([secondId, thirdId, firstId]),
+  );
+  assert.ok(
+    newOrderFrom >= 4,
+    `the track is written down on both sides of the release: ${trackFrames.length} frames, the new order from frame ${newOrderFrom}`,
+  );
+  // Before the release: the old order, with the carried block where it was carried to.
+  const carriedX = trackRight - restingBoxes[0].width;
+  for (const frame of trackFrames.slice(0, newOrderFrom)) {
+    within(frame[0].x, carriedX, "before the release the block is where it was carried");
+    assert.equal(frame[0].lift, "0.9", "before the release the block is carried");
+  }
+  // After it: the new order, at rest, the same in every frame from the first one.
+  const total = startingStage.data.duration;
+  const placed = reordered.map(([id, , start, duration]) => ({
+    id,
+    x: trackBox.x + (start / total) * trackBox.width,
+    width: (duration / total) * trackBox.width,
+  }));
+  for (const [index, { id, x, width }] of placed.entries()) {
+    within(trackFrames[newOrderFrom][index].x, x, `block ${id} stands at its new start at once`);
+    within(trackFrames[newOrderFrom][index].width, width, `block ${id} keeps its length`);
+    assert.equal(
+      trackFrames[newOrderFrom][index].lift,
+      "1",
+      `block ${id} is let down in the frame of the release`,
+    );
+  }
+  for (const [number, frame] of trackFrames.slice(newOrderFrom).entries())
+    assert.deepEqual(
+      frame,
+      trackFrames[newOrderFrom],
+      `frame ${newOrderFrom + number} after the release differs from the first`,
+    );
+  assert.deepEqual(
+    await boxLooks(),
+    Array.from({ length: 3 }, () => ["1", "none", "none"]),
+    "after the release no block is carried",
+  );
+  assert.deepEqual(
+    await blocks.evaluateAll((elements) =>
+      elements.map((element) => getComputedStyle(element.parentElement).transitionDuration),
+    ),
+    ["0s", "0s", "0s"],
+    "no block travels to its place",
+  );
+  assert.deepEqual(await trackBoxes(), trackFrames.at(-1), "the reply moves no block");
   assert.deepEqual(gestureCommands, ["director.storyboard.reorder"]);
   await blocks.last().and(page.locator('[aria-pressed="true"]')).waitFor();
   assert.equal(await blocks.last().getAttribute("data-block-id"), firstId);
+  assert.deepEqual(
+    (await blockStates()).map(({ selected }) => selected),
+    ["false", "false", "true"],
+    "only the block that was dragged is selected",
+  );
   assert.equal((await blockStates())[1].name, draftCameraName, "the unsaved camera name stays in the editor");
   assert.equal(await playhead(), "1");
   assert.equal(await activeBlock().getAttribute("data-block-id"), secondId);
 
-  const unit = (await blocks.first().boundingBox()).width / 2;
+  // The last block is carried past the threshold and brought back to where the order
+  // would not change. Let go there, it goes back to its own place at once, and nothing
+  // comes of the drag: no write, the playhead and the selection as they were, and undo
+  // still waiting on the reorder.
+  const docked = await blockBoxes();
+  const savedAfterReorder = readEditedStage(await state());
+  const lastHome = await center(blocks.last());
+  const shortCarry = lastHome.x - 60;
+  const restLook = Array.from({ length: 3 }, () => ["1", "none", "none"]);
+  const carryLast = async () => {
+    await page.mouse.move(lastHome.x, lastHome.y);
+    await page.mouse.down();
+    await moveInFrames(shortCarry, lastHome.y);
+    dragBoxes = await settledBoxes(
+      (shown) => Math.abs(shown[2].x - (docked[2].x - 60)) <= 1,
+    );
+    within(dragBoxes[2].x, docked[2].x - 60, "the last block is carried");
+    assert.equal(
+      await deleteBlock.count(),
+      0,
+      "no delete button is in the track while a block is carried",
+    );
+  };
+  await carryLast();
+  await moveInFrames(lastHome.x, lastHome.y);
+  await page.mouse.up();
+  assert.deepEqual(
+    await blockBoxes(),
+    docked,
+    "a release that keeps the order puts the block back at once",
+  );
+  assert.deepEqual(await boxLooks(), restLook, "the block is let down");
+  assert.equal(await deleteBlock.count(), 3);
+  assert.equal(await playhead(), "1", "a release that keeps the order moves no playhead");
+  assert.deepEqual(
+    (await blockStates()).map(({ selected }) => selected),
+    ["false", "false", "true"],
+    "a release that keeps the order changes no selection",
+  );
+  assert.equal(await stageUndo.isEnabled(), true, "undo still has the reorder to take back");
+
+  // A pointer the browser cancels and a window that loses its focus end the drag the
+  // same way: the block is back at once and let down, and nothing is written.
+  for (const [how, end] of [
+    [
+      "a cancelled pointer",
+      () =>
+        blocks.last().dispatchEvent("pointercancel", {
+          pointerId: 1,
+          pointerType: "mouse",
+          isPrimary: true,
+        }),
+    ],
+    [
+      "a window that loses its focus",
+      () => page.evaluate(() => window.dispatchEvent(new Event("blur"))),
+    ],
+  ]) {
+    await carryLast();
+    await end();
+    assert.deepEqual(await blockBoxes(), docked, `${how} puts the block back at once`);
+    assert.deepEqual(await boxLooks(), restLook, `${how} lets the block down`);
+    await page.mouse.up();
+  }
+  assert.equal(await playhead(), "1");
+  assert.deepEqual(
+    gestureCommands,
+    ["director.storyboard.reorder"],
+    "a release that keeps the order, a cancelled pointer and a lost focus write nothing",
+  );
+  assert.deepEqual(readEditedStage(await state()), savedAfterReorder);
+
   await resizeHandle(1, "left").waitFor();
   const leftEdge = await center(resizeHandle(1, "left"));
   await page.mouse.move(leftEdge.x, leftEdge.y);
@@ -1408,6 +1906,35 @@ try {
   const afterTerminal = await blockStates();
   await stageUndo.click();
   assert.deepEqual(await blockStates(), beforeTerminal);
+  // While a block is carried, the controls that would change the Storyboard wait for
+  // it: undo and redo, which each have a step to take here, by their buttons and by
+  // their keys, and every block's delete button. All are back when the drag is over.
+  assert.equal(await deleteBlock.count(), 3, "a block at rest has its delete button");
+  assert.equal(await stageUndo.isEnabled(), true);
+  assert.equal(await stageRedo.isEnabled(), true);
+  const carried = await center(blocks.last());
+  await page.mouse.move(carried.x, carried.y);
+  await page.mouse.down();
+  await moveInFrames(carried.x - 60, carried.y);
+  assert.equal(await stageUndo.isDisabled(), true, "undo waits while a block is carried");
+  assert.equal(await stageRedo.isDisabled(), true, "redo waits while a block is carried");
+  assert.equal(
+    await deleteBlock.count(),
+    0,
+    "no delete button is in the track while a block is carried",
+  );
+  await page.keyboard.press("Control+z");
+  await page.keyboard.press("Control+Shift+z");
+  assert.deepEqual(
+    await blockStates(),
+    beforeTerminal,
+    "the undo and redo keys do nothing while a block is carried",
+  );
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+  assert.equal(await stageUndo.isEnabled(), true, "undo is back once the drag is over");
+  assert.equal(await stageRedo.isEnabled(), true, "redo is back once the drag is over");
+  assert.equal(await deleteBlock.count(), 3);
   await stageRedo.click();
   assert.deepEqual(await blockStates(), afterTerminal);
   assert.equal(gestureCommands.length, 3, "local undo and redo stay in the draft");
@@ -3891,7 +4418,6 @@ try {
   await stageUndo.click();
   assert.deepEqual((await blockStates()).map((block) => block.id), storedIds(repeating));
 
-  const deleteCamera = page.getByRole("button", { name: L.deleteCamera, exact: true });
   await blocks.nth(2).click();
   await previewSource.first().selectOption("storyboard");
   await deleteCamera.click();
@@ -4080,7 +4606,14 @@ try {
         "a picture made before a background image's texture arrives settles ready on the plain colour, and is made again when the texture arrives and shows it",
         "a background that cannot be loaded and a model whose load fails each make every picture again; each settles ready, nothing stays pending, and the failure writes nothing",
         "at a shared boundary the block on the right has the outline, at the endpoint the last block, beyond it none, and the playhead picks no block",
-        "Storyboard drag cancellation and outside release, persisted reorder and ripple timing, and one-step undo and redo",
+        "an editable block body offers a grab and a read-only block keeps the pointer; a boundary handle keeps its resize cursor",
+        "from the press on the pointer is a closed hand, in the block and in the surface that owns the pointer, outside the track too; a boundary being resized keeps its cursor from the surface",
+        "past the threshold the pressed block alone follows the pointer 1:1 and sideways only; the other blocks, the playhead and the block under it stay, and nothing is written and no text is selected",
+        "a carried block is lifted over the others, with a shadow and a little see-through, at its own size, and stops inside either edge of the track",
+        "a drag from a thumbnail carries the block and an outside release saves the reorder; from the first frame after the release every block is where the new order puts it, none is carried, and the reply moves nothing",
+        "while a block is carried `+`, the main duration, camera deletion, undo and redo wait, and no delete button is in the track",
+        "Escape, a cancelled pointer and a lost focus put the carried block back at once; a release that keeps the order puts it back too; none of them writes or moves the playhead",
+        "resize cancellation and zero-length and overflowing resizes write nothing; persisted ripple timing, and one-step undo and redo",
         "no page errors",
       ],
     }),

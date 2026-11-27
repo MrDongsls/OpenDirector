@@ -1619,6 +1619,15 @@ export function DirectorStage({
     storyboardPreviewRef.current = shots;
     setStoryboardPreview(shots);
   };
+  /** A block is being dragged to another place in the Storyboard. Like a command in
+   * flight or a preview, it keeps what would change the Storyboard unusable until it is
+   * over. It is view state, and nothing is written. */
+  const [storyboardDragging, setStoryboardDragging] = useState(false);
+  const storyboardDraggingRef = useRef(false);
+  const dragStoryboard = (dragging: boolean) => {
+    storyboardDraggingRef.current = dragging;
+    setStoryboardDragging(dragging);
+  };
   const storyboardAddRef = useRef<HTMLButtonElement | null>(null);
   const storyboardChooserId = useId();
   const storyboardReasonId = useId();
@@ -1928,7 +1937,7 @@ export function DirectorStage({
   const storyboard = useMemo(() => readStageStoryboard(stage), [stage]);
   const storyboardAddReason = storyboard.cannotAppendReason
     ? t(stageStoryboardIssueMessageKey(storyboard.cannotAppendReason))
-    : storyboardEditPending || storyboardPreview !== null
+    : storyboardEditPending || storyboardPreview !== null || storyboardDragging
       ? t("editors.stage.ui.storyboardEditing")
       : storyboardAppending
       ? t("editors.stage.ui.storyboardAdding")
@@ -2332,7 +2341,8 @@ export function DirectorStage({
   };
   const navigate = (direction: "undo" | "redo") => {
     if (renderProgress !== null || storyboardAppendingRef.current ||
-        storyboardEditPendingRef.current || storyboardPreviewRef.current) return;
+        storyboardEditPendingRef.current || storyboardPreviewRef.current ||
+        storyboardDraggingRef.current) return;
     if (
       runtime.current?.translate.dragging ||
       runtime.current?.rotate.dragging
@@ -2470,7 +2480,8 @@ export function DirectorStage({
   };
   const removeCamera = () => {
     const current = stageRef.current;
-    if (current.cameras.length <= 1 || storyboardPreviewRef.current) return;
+    if (current.cameras.length <= 1 || storyboardPreviewRef.current ||
+        storyboardDraggingRef.current) return;
     const cameraId = selectedCameraId ?? current.activeCameraId;
     void commitStoryboardEdit({ type: "deleteCamera", cameraId }, undefined, current.shots);
   };
@@ -4567,7 +4578,7 @@ export function DirectorStage({
   const appendStoryboardCamera = async (cameraId: string) => {
     setStoryboardChooserOpen(false);
     if (!onAppendStoryboard || storyboardAppendingRef.current || storyboardEditPendingRef.current ||
-        storyboardPreviewRef.current || valueDragBase.current || commit.saving || renderProgress !== null) return;
+        storyboardPreviewRef.current || storyboardDraggingRef.current || valueDragBase.current || commit.saving || renderProgress !== null) return;
     storyboardAppendingRef.current = true;
     setStoryboardAppending(true);
     setError("");
@@ -5313,7 +5324,7 @@ export function DirectorStage({
               title={t("editors.stage.ui.undo")}
               aria-label={t("editors.stage.ui.undo")}
               disabled={!history.current.past.length || renderProgress !== null || storyboardAppending ||
-                storyboardEditPending || storyboardPreview !== null}
+                storyboardEditPending || storyboardPreview !== null || storyboardDragging}
               onClick={() => navigate("undo")}
             >
               {t("editors.stage.ui.undo")}
@@ -5323,7 +5334,7 @@ export function DirectorStage({
               title={t("editors.stage.ui.redo")}
               aria-label={t("editors.stage.ui.redo")}
               disabled={!history.current.future.length || renderProgress !== null || storyboardAppending ||
-                storyboardEditPending || storyboardPreview !== null}
+                storyboardEditPending || storyboardPreview !== null || storyboardDragging}
               onClick={() => navigate("redo")}
             >
               {t("editors.stage.ui.redo")}
@@ -6073,7 +6084,7 @@ export function DirectorStage({
                   disabled={
                     stage.cameras.length <= 1 || !onEditStoryboard ||
                     storyboardAppending || storyboardEditPending || storyboardPreview !== null ||
-                    commit.saving || renderProgress !== null
+                    storyboardDragging || commit.saving || renderProgress !== null
                   }
                   title={stage.cameras.length === 1 ? t("editors.stage.ui.keepCamera") : undefined}
                   onClick={removeCamera}
@@ -6260,7 +6271,7 @@ export function DirectorStage({
                 min={0.001}
                 step="any"
                 disabled={!onEditStoryboard || storyboardEditPending ||
-                  storyboardAppending || storyboardPreview !== null || commit.saving}
+                  storyboardAppending || storyboardPreview !== null || storyboardDragging || commit.saving}
                 value={durationInput ?? stage.duration}
                 onChange={(event) => setDurationInput(event.target.value)}
                 onBlur={(event) => {
@@ -6469,6 +6480,7 @@ export function DirectorStage({
                                 storyboardAppending ||
                                 storyboardEditPending ||
                                 storyboardPreview !== null ||
+                                storyboardDragging ||
                                 commit.saving
                               }
                               aria-haspopup="dialog"
@@ -6558,6 +6570,7 @@ export function DirectorStage({
                             editable={Boolean(onEditStoryboard) && !storyboardAppending &&
                               !storyboardEditPending && !commit.saving && (!storyboard.cannotAppendReason || storyboard.cannotAppendReason === "storyboard_exhausted") &&
                               renderProgress === null}
+                            onDraggingChange={dragStoryboard}
                             onPreview={previewStoryboard}
                             onCommit={commitStoryboardEdit}
                             thumbnail={photographStoryboardBlock}
