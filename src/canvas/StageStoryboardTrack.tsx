@@ -64,7 +64,8 @@ export interface StageStoryboardTrackProps {
  * and writes nothing. Moved past a small threshold, it carries the block to another
  * place instead: the block alone follows the pointer, sideways and kept inside the
  * track, while every other block, the playhead and what the viewport shows stay as they
- * are. Let go where the order would change, the track shows that order at once and one
+ * are. Wherever letting go would change the order, a line in the lane says at what time
+ * the block would then start. Let go there, the track shows that order at once and one
  * command saves it; let go anywhere else, or cancelled, the block is back in its place
  * and nothing is written. Its name is read from the referenced camera on every render,
  * so a rename reaches every block that shows that camera. The selected block shows
@@ -129,10 +130,11 @@ export function StageStoryboardTrack({
    * state, so a pointer move re-renders no parent, and nothing outside the track moves
    * before the gesture ends: `mode` picks the cursor of the surface, which owns the
    * pointer once it moves, and `carried` is the block that follows the pointer once the
-   * press has become a drag, and how far it is from its own place in pixels. */
+   * press has become a drag, how far it is from its own place in pixels, and, where a
+   * release would change the order, the time the block would then start from. */
   const [shownGesture, setShownGesture] = useState<{
     mode: "body" | "reorder" | "resize";
-    carried: { blockId: string; offset: number } | null;
+    carried: { blockId: string; offset: number; landsAt: number | null } | null;
   } | null>(null);
   const shoot = useRef(thumbnail);
   shoot.current = thumbnail;
@@ -342,7 +344,9 @@ export function StageStoryboardTrack({
           }
           if (current.mode !== "reorder") return;
           // A drag to another place carries the one block and nothing else: the order
-          // it would have is the gesture's own until the block is let go.
+          // it would have is the gesture's own until the block is let go. A line says
+          // where the block would start from, only where letting go would change the
+          // order.
           setShownGesture({
             mode: "reorder",
             carried: {
@@ -354,6 +358,9 @@ export function StageStoryboardTrack({
                 Math.max(clientX - current.x, current.limits.min),
                 current.limits.max,
               ),
+              landsAt:
+                result?.packed.find((shot) => shot.id === current.block.id)?.start ??
+                null,
             },
           });
           // From here to the end of the gesture the parent keeps what would change the
@@ -373,6 +380,14 @@ export function StageStoryboardTrack({
       onLostPointerCapture={cancelGesture}
       onClick={(event) => event.stopPropagation()}
     >
+      {shownGesture?.carried?.landsAt != null && (
+        <div
+          className="cw-stage-storyboard-insert-marker"
+          data-testid="director-stage-storyboard-insert-marker"
+          aria-hidden="true"
+          style={{ left: `${(shownGesture.carried.landsAt / duration) * 100}%` }}
+        />
+      )}
       {layout.map((block, index) => {
         const name =
           stage.cameras.find((camera) => camera.id === block.cameraId)?.name ??
