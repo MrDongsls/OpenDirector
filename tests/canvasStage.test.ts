@@ -36,6 +36,7 @@ import {
   stageExportPlan,
   mergeStageStoryboardBlock,
   normalizeStoryboardTime,
+  packStageStoryboard,
   readStageStoryboard,
   stageStoryboardIssue,
   stageStoryboardIssueMessageKey,
@@ -1131,6 +1132,28 @@ test("a merge that would leave the draft invalid is refused with the reason and 
     // A refused merge leaves the draft it was handed exactly as it was.
     assert.deepEqual(latest, before, issue);
   }
+});
+
+test("blocks laid out in another order start from zero, each where the one before it ends", () => {
+  // A lasts two seconds, B one and C two. Carried behind C, B is let in third, four
+  // seconds in; every block keeps its camera and its length.
+  const shots = [block("a", 0, 2), block("b", 2, 1, "camera-2"), block("c", 3, 2)];
+  const laid = packStageStoryboard(shots, ["a", "c", "b"]).map(
+    ({ id, cameraId, start, duration }) => [id, cameraId, start, duration],
+  );
+  assert.deepEqual(laid, [
+    ["a", CAMERA, 0, 2],
+    ["c", CAMERA, 2, 2],
+    ["b", "camera-2", 4, 1],
+  ]);
+});
+
+test("the order the Storyboard already has leaves every block where it was", () => {
+  // Let go where the order would not change: the blocks keep the starts they store.
+  const shots = [block("a", 0, 2), block("b", 2, 1, "camera-2"), block("c", 3, 2)];
+  assert.deepEqual(packStageStoryboard(shots, ["a", "b", "c"]), shots);
+  // The Storyboard handed in is read, never rewritten.
+  assert.deepEqual(shots.map(({ start }) => start), [0, 2, 3]);
 });
 
 test("storyboard times and verdicts match the Python service case for case", () => {

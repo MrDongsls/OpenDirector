@@ -44,6 +44,32 @@ export type StageCutReceipt = Pick<LocalStageDocument, "shots" | "activeCameraId
   durationChange?: DirectorDurationResult;
 };
 
+/**
+ * The Storyboard laid out in a given order: its blocks in the order their ids are
+ * listed, the first from zero and each later one where the one before it ends. A
+ * block keeps everything it is handed but its start, its camera and its length.
+ *
+ * A drag to another place reads it for the line that says where the block would
+ * start from, the track for the order it shows once the block is let go, and the
+ * parent for where the playhead then goes: all three come from here, so none can
+ * stand for a start the others do not. The server computes the times it stores
+ * its own way when it accepts the command.
+ */
+export function packStageStoryboard(
+  shots: readonly StageShot[],
+  blockIds: readonly string[],
+): StageShot[] {
+  const stored = new Map(shots.map((shot) => [shot.id, shot]));
+  let start = 0;
+  return blockIds.flatMap((blockId) => {
+    const shot = stored.get(blockId);
+    if (!shot) return [];
+    const placed = { ...shot, start };
+    start = normalizeStoryboardTime(start + normalizeStoryboardTime(shot.duration));
+    return [placed];
+  });
+}
+
 export function sameStageStoryboard(
   left: readonly StageShot[],
   right: readonly StageShot[],

@@ -8,7 +8,9 @@
  * checks compare rendered frames and exercise thumbnail refresh and narrow blocks.
  * A drag to another place is followed with real pointer gestures: the cursors, the one
  * block that is carried, everything that stays still meanwhile, the line that says where
- * the block would start from once let go, and what each way of ending the drag leaves.
+ * the block would start from once let go, what each way of ending the drag leaves, where
+ * the playhead goes once the block is let go, and what a save the server refuses puts
+ * back.
  * DIRECTOR_STAGE_LOCALE reruns the flow in another UI language (default en-US). */
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -1948,7 +1950,8 @@ try {
   // The reply to the reorder is held back a few frames, and the track is written down
   // frame by frame from before the release until the reply has landed, so that every
   // state it passes through is seen: the release sets the new order at once, with the
-  // carried block let down in the same frame, and the reply moves nothing.
+  // carried block let down in the same frame and the playhead at the block's new start,
+  // and the reply moves nothing.
   let releaseReply, reportReorder, replyGone;
   const replyReleased = new Promise((resolve) => {
     releaseReply = resolve;
@@ -1969,8 +1972,13 @@ try {
   });
   await page.evaluate(`(() => {
     window.__storyboardTrackFrames = [];
+    // The playhead's time, read in the same frames: one entry per frame of the track.
+    window.__storyboardPlayheadFrames = [];
     const tick = () => {
       window.__storyboardTrackFrames.push(${trackBoxesSource});
+      window.__storyboardPlayheadFrames.push(
+        document.querySelector(".cw-stage-playhead-slider")?.value ?? null,
+      );
       if (window.__storyboardTrackFrames.length < 600) requestAnimationFrame(tick);
     };
     requestAnimationFrame(tick);
@@ -1987,7 +1995,11 @@ try {
     reordered,
     "an outside release saves the reorder begun on a thumbnail",
   );
-  const trackFrames = await page.evaluate(() => window.__storyboardTrackFrames);
+  // Both are read together: the track is written down until long after.
+  const [trackFrames, playheadFrames] = await page.evaluate(() => [
+    window.__storyboardTrackFrames,
+    window.__storyboardPlayheadFrames,
+  ]);
   const idsOf = (frame) => frame.map(({ id }) => id);
   const newOrderFrom = trackFrames.findIndex(
     (frame) => JSON.stringify(idsOf(frame)) === JSON.stringify([secondId, thirdId, firstId]),
@@ -2024,6 +2036,20 @@ try {
       trackFrames[newOrderFrom],
       `frame ${newOrderFrom + number} after the release differs from the first`,
     );
+  // The playhead goes with the dragged block, and once: it keeps its time to the end
+  // of the drag, and from the first frame of the new order it stands where that block
+  // now starts, through the wait for the reply and after it.
+  assert.equal(playheadFrames.length, trackFrames.length, "the playhead is read in the frames of the track");
+  assert.deepEqual(
+    [...new Set(playheadFrames.slice(0, newOrderFrom))],
+    ["1"],
+    "the playhead keeps its time until the release",
+  );
+  assert.deepEqual(
+    [...new Set(playheadFrames.slice(newOrderFrom))],
+    ["3"],
+    "from the frame of the release on, the playhead is at the dragged block's new start",
+  );
   assert.deepEqual(
     await boxLooks(),
     Array.from({ length: 3 }, () => ["1", "none", "none"]),
@@ -2046,8 +2072,18 @@ try {
     "only the block that was dragged is selected",
   );
   assert.equal((await blockStates())[1].name, draftCameraName, "the unsaved camera name stays in the editor");
-  assert.equal(await playhead(), "1");
-  assert.equal(await activeBlock().getAttribute("data-block-id"), secondId);
+  // The dragged block is last now, and starts three seconds in: the playhead went to
+  // it, so the outline is on it there, where the block that is first now used to be.
+  assert.equal(
+    await playhead(),
+    "3",
+    "a release that changes the order takes the playhead to where the dragged block starts",
+  );
+  assert.equal(
+    await activeBlock().getAttribute("data-block-id"),
+    firstId,
+    "the block under the playhead is the one that was dragged, at its new start",
+  );
 
   // The last block is carried past the threshold and brought back to where the order
   // would not change. Let go there, it goes back to its own place at once, and nothing
@@ -2087,7 +2123,9 @@ try {
   );
   assert.deepEqual(await boxLooks(), restLook, "the block is let down");
   assert.equal(await deleteBlock.count(), 3);
-  assert.equal(await playhead(), "1", "a release that keeps the order moves no playhead");
+  // From here on the playhead stands where the reorder took it, three seconds in. No
+  // way of ending a drag below, and no resize, is to move it.
+  assert.equal(await playhead(), "3", "a release that keeps the order moves no playhead");
   assert.deepEqual(
     (await blockStates()).map(({ selected }) => selected),
     ["false", "false", "true"],
@@ -2118,7 +2156,7 @@ try {
     assert.deepEqual(await boxLooks(), restLook, `${how} lets the block down`);
     await page.mouse.up();
   }
-  assert.equal(await playhead(), "1");
+  assert.equal(await playhead(), "3", "a cancelled pointer and a lost focus move no playhead");
   assert.deepEqual(
     gestureCommands,
     ["director.storyboard.reorder"],
@@ -2179,7 +2217,7 @@ try {
   assert.deepEqual(await blockBoxes(), docked, "Escape puts the one-second block back at once");
   assert.deepEqual(await boxLooks(), restLook, "neither cancelled drag leaves a block carried");
   assert.equal(await markers.count(), 0, "neither cancelled drag leaves a line");
-  assert.equal(await playhead(), "1", "a cancelled drag moves no playhead");
+  assert.equal(await playhead(), "3", "a cancelled drag moves no playhead");
   assert.deepEqual(
     (await blockStates()).map(({ selected }) => selected),
     ["false", "false", "true"],
@@ -2239,7 +2277,7 @@ try {
     "director.storyboard.reorder", "director.storyboard.resize", "director.storyboard.resize",
   ]);
   await resizeHandle(2, "right").waitFor();
-  assert.equal(await playhead(), "1");
+  assert.equal(await playhead(), "3", "a resize moves no playhead");
   const afterTerminal = await blockStates();
   await stageUndo.click();
   assert.deepEqual(await blockStates(), beforeTerminal);
@@ -2277,9 +2315,139 @@ try {
   assert.equal(gestureCommands.length, 3, "local undo and redo stay in the draft");
   page.off("request", observeMoves);
 
+  // A save the server refuses takes the order and the playhead back together. While the
+  // editor is open, the same document is changed through the HTTP command endpoint, as
+  // an Agent would change it. The editor still holds the version from before that
+  // change, so the reorder the next drag ends in is refused as a conflict instead of
+  // overwriting it. The one-second block is carried to the end of the track.
+  const beforeRefusedReorder = director(await state(), itemId).document;
+  assert.equal(
+    (
+      await send(
+        "director.apply",
+        {
+          document: {
+            ...payloadOf(beforeRefusedReorder),
+            data: { ...beforeRefusedReorder.data, duration: 8 },
+          },
+        },
+        [version(beforeRefusedReorder)],
+      )
+    ).status,
+    "applied",
+  );
+  const orderBefore = [secondId, thirdId, firstId];
+  await playheadSlider.fill("1");
+  assert.equal(
+    await activeBlock().getAttribute("data-block-id"),
+    secondId,
+    "the playhead is on the first block before the drag",
+  );
+  gestureCommands.length = 0;
+  page.on("request", observeMoves);
+  // The refused reply is held back, so the track is seen as the release left it: the
+  // new order and the playhead at the dragged block's new start, before the server
+  // has answered.
+  let releaseRefusal, reportRefusal, refusalGone;
+  const refusalReleased = new Promise((resolve) => {
+    releaseRefusal = resolve;
+  });
+  const refusalInFlight = new Promise((resolve) => {
+    reportRefusal = resolve;
+  });
+  const letRefusalGo = new Promise((resolve) => {
+    refusalGone = resolve;
+  });
+  await page.route("**/commands", async (route) => {
+    if (route.request().postDataJSON()?.type !== "director.storyboard.reorder")
+      return route.continue();
+    reportRefusal();
+    await refusalReleased;
+    await route.continue();
+    refusalGone();
+  });
+  const oneSecondHome = await center(blocks.nth(1));
+  const endHome = await center(blocks.last());
+  await page.mouse.move(oneSecondHome.x, oneSecondHome.y);
+  await page.mouse.down();
+  await moveInFrames(endHome.x + 8, endHome.y);
+  // Let go here and the one-second block is last: it would start where the two blocks
+  // before it end, at the lengths the server stored for them. The lengths came from
+  // drags of the handles, so they are read and not assumed.
+  const landing = endSaved.data.shots[0].duration + endSaved.data.shots[2].duration;
+  await lineAt(
+    landing,
+    "carried to the end, the line stands where the one-second block would start",
+  );
+  assert.equal(await playhead(), "1", "the playhead keeps its time while the block is carried");
+  await page.mouse.up();
+  await refusalInFlight;
+  assert.deepEqual(
+    (await blockStates()).map(({ id }) => id),
+    [secondId, firstId, thirdId],
+    "the release shows the new order while the save is in flight",
+  );
+  // The playhead went with the dragged block: its line stands on the block's new left
+  // edge, and the outline is on the block there. The slider shows the time only to
+  // the frame, so where the playhead is read from the line it draws.
+  const playheadLineX = () =>
+    timeline.locator(".cw-stage-track-playhead").evaluate((element) => {
+      const { x, width } = element.getBoundingClientRect();
+      return x + width / 2;
+    });
+  within(
+    await playheadLineX(),
+    (await blockBoxes())[2].x,
+    "while the save is in flight, the playhead line stands where the dragged block now starts",
+  );
+  assert.equal(
+    await activeBlock().getAttribute("data-block-id"),
+    thirdId,
+    "the outline is on the dragged block at its new start",
+  );
+  releaseRefusal();
+  await letRefusalGo;
+  await page.unroute("**/commands");
+  await page.locator(".cw-stage-error").filter({ hasText: L.revisionConflict }).waitFor();
+  page.off("request", observeMoves);
+  assert.deepEqual(
+    (await blockStates()).map(({ id }) => id),
+    orderBefore,
+    "the refused save puts the blocks back in the order they had",
+  );
+  assert.equal(
+    await playhead(),
+    "1",
+    "the refused save puts the playhead back where it stood",
+  );
+  assert.equal(
+    await activeBlock().getAttribute("data-block-id"),
+    secondId,
+    "the refused save puts the outline back on the block under that time",
+  );
+  assert.deepEqual(
+    gestureCommands,
+    ["director.storyboard.reorder"],
+    "the refused save was attempted once",
+  );
+  assert.equal(await add.isEnabled(), true, "`+` is usable again after the refusal");
+  const afterRefusal = director(await state(), itemId).document;
+  assert.equal(afterRefusal.data.duration, 8, "the change made outside the editor stays");
+  assert.deepEqual(shape(afterRefusal), shape(endSaved), "the refused save writes nothing");
+
   await page.getByRole("button", { name: L.closeEditor, exact: true }).click();
   await page.getByRole("button", { name: L.discardClose, exact: true }).click();
   await apply.waitFor({ state: "detached" });
+  // The change made outside the editor is the project's latest step, so it is the first
+  // one undo takes back. The Storyboard edits follow it, one step each. What is waited
+  // for is the change itself, the main duration: the Storyboard it left as it was.
+  await toolbarUndo.click();
+  const takenBack = readEditedStage(await until(
+    (snapshot) => readEditedStage(snapshot).data.duration === endSaved.data.duration,
+    "a single undo takes back the change made outside the editor",
+  ));
+  assert.deepEqual(shape(takenBack), shape(endSaved), "that undo leaves the Storyboard as it was");
+  assertOnlyShotsChanged(takenBack);
   await toolbarUndo.click();
   await expectSavedShape(shape(insideSaved), "a single undo restores the terminal resize");
   await toolbarUndo.click();

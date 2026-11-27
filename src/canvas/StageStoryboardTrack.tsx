@@ -7,7 +7,12 @@ import {
   prepareStageStoryboardThumbnailKeys,
   stageStoryboardThumbnailSize,
 } from "./stageStoryboardThumbnail.ts";
-import { normalizeStoryboardTime, stageStoryboardIssue, type StageStoryboardEdit } from "./stageStoryboard.ts";
+import {
+  normalizeStoryboardTime,
+  packStageStoryboard,
+  stageStoryboardIssue,
+  type StageStoryboardEdit,
+} from "./stageStoryboard.ts";
 import type { StageTimelineStoryboardInterval } from "./stageTimeline.ts";
 
 /** What the viewport makes of one thumbnail: a picture; nothing possible for that
@@ -295,12 +300,8 @@ export function StageStoryboardTrack({
       if (ordered.every((shot, position) => shot === shots[position])) return;
       edit = { type: "reorder", blockIds: ordered.map((shot) => shot.id) };
     }
-    let start = 0;
-    const packed = ordered.map((shot) => {
-      const placed = { ...shot, start };
-      start = normalizeStoryboardTime(start + normalizeStoryboardTime(shot.duration));
-      return placed;
-    });
+    // The same laying-out the parent reads the playhead's landing from.
+    const packed = packStageStoryboard(ordered, ordered.map((shot) => shot.id));
     if (stageStoryboardIssue({ ...stage, shots: packed })) return;
     return { edit, packed };
   };
