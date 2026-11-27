@@ -3377,6 +3377,38 @@
   pointer-events: auto;
   touch-action: none;
 }
+/* The body of a block the user may edit is where a drag to another place begins, and
+   offers an open hand. A block that may not be edited still selects, so it keeps the
+   pointer it has. */
+.cw-stage-storyboard-blocks[data-editable="true"] .cw-stage-storyboard-block {
+  cursor: grab;
+}
+/* From the press on, the hand is closed: in the pressed block, and in the surface,
+   which owns the pointer once it moves, wherever the pointer goes. A boundary being
+   resized keeps its own cursor from the surface as well. */
+.cw-stage-storyboard-blocks[data-editable="true"] .cw-stage-storyboard-block:active {
+  cursor: grabbing;
+}
+.cw-stage-storyboard-blocks:is([data-gesture="body"], [data-gesture="reorder"]) {
+  cursor: grabbing;
+}
+.cw-stage-storyboard-blocks[data-gesture="resize"] {
+  cursor: ew-resize;
+}
+/* A block carried to another place is lifted: over every other block, with a shadow
+   under it and a little see-through. The lift is the shell's, around the block, so it
+   neither scales the block nor competes with the ring keyboard focus gives the block
+   under the playhead. The block is moved by a transform: nothing is laid out again
+   while it follows the pointer. */
+.cw-stage-storyboard-block-shell[data-dragging="true"] {
+  z-index: 2;
+  border-radius: 2px;
+  opacity: 0.9;
+  box-shadow: 0 4px 12px #00000080;
+}
+.cw-stage-storyboard-block-shell[data-dragging="true"] .cw-stage-storyboard-block {
+  cursor: grabbing;
+}
 .cw-stage-storyboard-resize-handle {
   position: absolute;
   top: 0;
