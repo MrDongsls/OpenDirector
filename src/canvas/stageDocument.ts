@@ -1,3 +1,10 @@
+import {
+  normalizeStoryboardTime, storyboardBlockEnd, stageStoryboardIssue,
+  stageStoryboardIssueMessageKey, STORYBOARD_TIME_TOLERANCE,
+} from "./stageStoryboardRules.ts";
+
+export { normalizeStoryboardTime } from "./stageStoryboardRules.ts";
+
 import type { Translate } from "../i18n/I18nProvider.tsx";
 import { defaultTranslate } from "./assistantTranslate.ts";
 import { parseStageMotion, type StageMotion } from "./stageMotion.ts";
@@ -682,10 +689,21 @@ function migrateV1(
     }),
   };
 }
+export function parseImportedStageValue(
+  input: unknown,
+  t: Translate = defaultTranslate,
+): LocalStageDocument {
+  return parseStageValue(input, t, "import");
+}
+
 export function parseLocalStageValue(
   input: unknown,
   t: Translate = defaultTranslate,
 ): LocalStageDocument {
+  return parseStageValue(input, t, "stored");
+}
+
+function parseStageValue(input: unknown, t: Translate, source: "stored" | "import"): LocalStageDocument {
   let v = input;
   if (record(v) && v.format === "opendirector-local-stage" && v.version === 1)
     v = migrateV1(v, t);
@@ -907,21 +925,22 @@ export function parseLocalStageValue(
   });
   if (!cameras.length || !cameraIds.has(v.activeCameraId as string))
     throw new Error(t("editors.stage.error.cameraRequired"));
-  const shots = intervals(
-    v.shots.map((s) => {
-      if (!record(s) || !cameraIds.has(s.cameraId as string))
-        throw new Error(t("editors.stage.error.shotCamera"));
-      return {
-        id: s.id as string,
-        cameraId: s.cameraId as string,
-        start: s.start as number,
-        duration: s.duration as number,
-      };
-    }),
-    duration,
-    t("editors.stage.label.shot"),
-    t,
-  );
+  const shots: StageShot[] = v.shots.map((shot) => {
+    if (!record(shot) || !nonempty(shot.id) || !finite(shot.start) || shot.start < 0)
+      throw new Error(t(stageStoryboardIssueMessageKey("storyboard_block_invalid")));
+    if (!finite(shot.duration) || shot.duration <= 0)
+      throw new Error(t(stageStoryboardIssueMessageKey("storyboard_duration_invalid")));
+    if (typeof shot.cameraId !== "string" || !cameraIds.has(shot.cameraId))
+      throw new Error(t(stageStoryboardIssueMessageKey("storyboard_camera_unknown")));
+    return { id: shot.id, cameraId: shot.cameraId, start: shot.start, duration: shot.duration };
+  });
+  const issue = stageStoryboardIssue({ shots, duration, cameras });
+  if (issue && source === "import")
+    throw new Error(t(stageStoryboardIssueMessageKey(issue)));
+  if (issue)
+    intervals([...shots], duration, t("editors.stage.label.shot"), t);
+  if (shots.some((shot) => shot.start + shot.duration > duration + STORYBOARD_TIME_TOLERANCE))
+    throw new Error(t(stageStoryboardIssueMessageKey("storyboard_exceeds_duration")));
   return {
     format: "opendirector-local-stage",
     version: 2,
@@ -1149,14 +1168,6 @@ export function sampleStageCameraUp(
   );
 }
 /**
- * Seconds rounded to milliseconds: half toward positive infinity, which is what
- * `Math.round` does. The Python service reproduces this exact rule on the same double
- * `value * 1000`, because its own `round` would send 1000.5 down where this sends it up.
- */
-export function normalizeStoryboardTime(value: number): number {
-  return Math.round(value * 1000) / 1000;
-}
-/**
  * The Storyboard block that owns `time`, or null when none does.
  *
  * A block owns the half-open interval from its start to its end, so a time that is
@@ -1178,7 +1189,7 @@ export function stageStoryboardBlockAt(
 /** A stored block's start and end in millisecond-normalized seconds. */
 const blockRange = (shot: StageShot): readonly [number, number] => {
   const start = normalizeStoryboardTime(shot.start);
-  return [start, normalizeStoryboardTime(start + normalizeStoryboardTime(shot.duration))];
+  return [start, storyboardBlockEnd(shot)];
 };
 /**
  * What a preview shows: the Storyboard, whose camera is the one of the block under the

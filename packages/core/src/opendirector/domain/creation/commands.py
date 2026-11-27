@@ -314,6 +314,25 @@ class DirectorStoryboardState(Contract):
     blocks: tuple[DirectorStoryboardBlock, ...] = Field(description='Storyboard blocks in stored order, reported as stored.')
 
 
+DirectorStoryboardOperation = Literal[
+    'director.storyboard.append', 'director.storyboard.reorder', 'director.storyboard.resize',
+    'director.storyboard.delete', 'director.camera.delete', 'director.duration.set',
+]
+
+
+class DirectorStoryboardResult(Contract):
+    operationIndex: Annotated[int, Field(strict=True, ge=0)] = Field(description='Zero-based position in the command or batch.')
+    operation: DirectorStoryboardOperation = Field(description='Storyboard or related operation evaluated.')
+    documentId: UUID = Field(description='Director Stage document that owns the Storyboard.')
+    version: Revision = Field(description='Committed document revision for the enclosing transaction.')
+    blocks: tuple[DirectorStoryboardBlock, ...] = Field(description='Block identities, order and stored times after this operation, before subsequent batch operations.')
+    affectedBlockIds: tuple[Identifier, ...] = Field(description='New or changed surviving block IDs, in resulting order.')
+    removedBlockIds: tuple[Identifier, ...] = Field(description='Removed block IDs, in their previous order.')
+    blockId: Identifier | None = Field(default=None, description='Block explicitly targeted by the operation, when applicable.')
+    cameraId: Identifier | None = Field(default=None, description='Camera explicitly targeted by the operation, when applicable.')
+    appendLimitReason: Literal['storyboard_tail'] | None = Field(default=None, description='Stable reason a new block is shorter than the default duration, or null.')
+
+
 class HistoryReplay(Contract):
     targetCommandId: UUID = Field(description='Historical command to undo or redo.')
 
@@ -529,12 +548,13 @@ class CommandReceipt(Contract):
     jobIds: tuple[UUID, ...] = Field(default=(), description='Generation jobs associated with this operation.')
     issues: tuple[ContractIssue, ...] = Field(default=(), description='Validation or execution issues.')
     directorDurations: tuple[DirectorDurationResult, ...] = Field(default=(), exclude_if=lambda value: not value, description='Director main timeline results in operation order.')
+    directorStoryboard: tuple[DirectorStoryboardResult, ...] = Field(default=(), exclude_if=lambda value: not value, description='Storyboard outcomes in command operation order.')
     eventCursor: int | None = Field(default=None, strict=True, ge=0, description='Latest committed project event cursor.')
 
     @model_validator(mode='after')
     def outcome(self):
         unique(self.jobIds, 'receipt job IDs')
-        if self.status == 'rejected' and (self.changed or self.jobIds or not self.issues):
+        if self.status == 'rejected' and (self.changed or self.jobIds or self.directorStoryboard or not self.issues):
             raise ValueError('Rejected commands need issues and cannot claim changes')
         if self.status == 'accepted' and not self.jobIds:
             raise ValueError('Accepted background work needs a task receipt')

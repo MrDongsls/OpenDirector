@@ -35,6 +35,7 @@ import {
 import {
   createLocalStage,
   parseLocalStageValue,
+  parseImportedStageValue,
   normalizeLegacyDefaultPersonName,
   probeStageAsset,
   sampleStage,
@@ -138,7 +139,6 @@ import {
   type StageTimelineStoryboardInterval,
 } from "./stageTimeline.ts";
 import {
-  assertStageStoryboard,
   stageExportPlan,
   mergeStageStoryboardBlock,
   readStageStoryboard,
@@ -2188,11 +2188,13 @@ export function DirectorStage({
     }
   };
   const beginValueDrag = () => {
+    if (storyboardAppendingRef.current) return;
     valueDragBase.current ??= history.current;
   };
   const previewValueEdit = (
     operation: (value: LocalStageDocument) => LocalStageDocument,
   ) => {
+    if (storyboardAppendingRef.current) return;
     if (!valueDragBase.current) {
       edit(operation);
       return;
@@ -2273,7 +2275,8 @@ export function DirectorStage({
     }));
   };
   const navigate = (direction: "undo" | "redo") => {
-    if (renderProgress !== null || storyboardEditPendingRef.current || storyboardPreviewRef.current) return;
+    if (renderProgress !== null || storyboardAppendingRef.current ||
+        storyboardEditPendingRef.current || storyboardPreviewRef.current) return;
     if (
       runtime.current?.translate.dragging ||
       runtime.current?.rotate.dragging
@@ -4064,12 +4067,12 @@ export function DirectorStage({
     );
   };
   const importStage = async (file: File) => {
+    if (storyboardAppendingRef.current || storyboardEditPendingRef.current) return;
+    const starting = stageRef.current;
     try {
-      const next = parseLocalStageValue(JSON.parse(await file.text()), t);
-      // The stored parser reads a track with gaps; an import is a write, so it is
-      // refused here with the reason before anything replaces the draft. The backend
-      // judges the same rule again when the draft is saved.
-      assertStageStoryboard(next, t);
+      const contents = await file.text();
+      if (storyboardAppendingRef.current || storyboardEditPendingRef.current || stageRef.current !== starting) return;
+      const next = parseImportedStageValue(JSON.parse(contents), t);
       const foreign = isRegisteredAsset
         ? unregisteredStageAssets(next, isRegisteredAsset)
         : [];
@@ -4488,7 +4491,8 @@ export function DirectorStage({
    */
   const appendStoryboardCamera = async (cameraId: string) => {
     setStoryboardChooserOpen(false);
-    if (!onAppendStoryboard || storyboardAppendingRef.current || storyboardEditPendingRef.current || storyboardPreviewRef.current) return;
+    if (!onAppendStoryboard || storyboardAppendingRef.current || storyboardEditPendingRef.current ||
+        storyboardPreviewRef.current || valueDragBase.current || commit.saving || renderProgress !== null) return;
     storyboardAppendingRef.current = true;
     setStoryboardAppending(true);
     setError("");
@@ -4605,6 +4609,7 @@ export function DirectorStage({
     }
   };
   const requestClose = () => {
+    if (storyboardAppendingRef.current || storyboardEditPendingRef.current) return;
     if (dirty && !commit.saving) setConfirmingClose(true);
     else commit.close();
   };
@@ -5200,7 +5205,8 @@ export function DirectorStage({
             data-icon="↶"
             title={t("editors.stage.ui.undo")}
             aria-label={t("editors.stage.ui.undo")}
-            disabled={!history.current.past.length || renderProgress !== null}
+            disabled={!history.current.past.length || renderProgress !== null || storyboardAppending ||
+              storyboardEditPending || storyboardPreview !== null}
             onClick={() => navigate("undo")}
           >
             {t("editors.stage.ui.undo")}
@@ -5209,7 +5215,8 @@ export function DirectorStage({
             data-icon="↷"
             title={t("editors.stage.ui.redo")}
             aria-label={t("editors.stage.ui.redo")}
-            disabled={!history.current.future.length || renderProgress !== null}
+            disabled={!history.current.future.length || renderProgress !== null || storyboardAppending ||
+              storyboardEditPending || storyboardPreview !== null}
             onClick={() => navigate("redo")}
           >
             {t("editors.stage.ui.redo")}
@@ -5218,7 +5225,7 @@ export function DirectorStage({
             data-icon="⇩"
             title={t("editors.stage.ui.importJson")}
             aria-label={t("editors.stage.ui.importJson")}
-            disabled={renderProgress !== null}
+            disabled={renderProgress !== null || storyboardAppending || storyboardEditPending}
             onClick={() => importInput.current?.click()}
           >
             {t("editors.stage.ui.importJson")}
@@ -5285,7 +5292,7 @@ export function DirectorStage({
             data-icon="▶"
             title={t("editors.stage.ui.renderMp4")}
             aria-label={t("editors.stage.ui.renderMp4")}
-            disabled={!ready || renderProgress !== null || storyboardEditPending}
+            disabled={!ready || renderProgress !== null || storyboardAppending || storyboardEditPending}
             onClick={openExport}
           >
             {t("editors.stage.ui.renderMp4")}
@@ -5343,7 +5350,7 @@ export function DirectorStage({
             </button>
             <button
               className="cw-domain-primary"
-              disabled={node.locked || renderProgress !== null || commit.saving}
+              disabled={node.locked || renderProgress !== null || commit.saving || storyboardAppending || storyboardEditPending}
               onClick={() => commit.apply(applyEdits)}
             >
               {t("editors.modal.apply")}
@@ -6369,6 +6376,7 @@ export function DirectorStage({
                               type="button"
                               disabled={
                                 !storyboard.canAppend ||
+                                renderProgress !== null ||
                                 storyboardAppending ||
                                 storyboardEditPending ||
                                 storyboardPreview !== null ||

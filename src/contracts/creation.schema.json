@@ -3621,6 +3621,15 @@
             "title": "Directordurations",
             "type": "array"
           },
+          "directorStoryboard": {
+            "default": [],
+            "description": "Storyboard outcomes in command operation order.",
+            "items": {
+              "$ref": "#/$defs/DirectorStoryboardResult"
+            },
+            "title": "Directorstoryboard",
+            "type": "array"
+          },
           "eventCursor": {
             "anyOf": [
               {
@@ -5772,6 +5781,129 @@
           "payload"
         ],
         "title": "DirectorStoryboardResizeCommandOperation",
+        "type": "object"
+      },
+      "DirectorStoryboardResult": {
+        "additionalProperties": false,
+        "properties": {
+          "operationIndex": {
+            "description": "Zero-based position in the command or batch.",
+            "minimum": 0,
+            "title": "Operationindex",
+            "type": "integer"
+          },
+          "operation": {
+            "description": "Storyboard or related operation evaluated.",
+            "enum": [
+              "director.storyboard.append",
+              "director.storyboard.reorder",
+              "director.storyboard.resize",
+              "director.storyboard.delete",
+              "director.camera.delete",
+              "director.duration.set"
+            ],
+            "title": "Operation",
+            "type": "string"
+          },
+          "documentId": {
+            "description": "Director Stage document that owns the Storyboard.",
+            "format": "uuid",
+            "title": "Documentid",
+            "type": "string"
+          },
+          "version": {
+            "description": "Committed document revision for the enclosing transaction.",
+            "minimum": 1,
+            "title": "Version",
+            "type": "integer"
+          },
+          "blocks": {
+            "description": "Block identities, order and stored times after this operation, before subsequent batch operations.",
+            "items": {
+              "$ref": "#/$defs/DirectorStoryboardBlock"
+            },
+            "title": "Blocks",
+            "type": "array"
+          },
+          "affectedBlockIds": {
+            "description": "New or changed surviving block IDs, in resulting order.",
+            "items": {
+              "maxLength": 100,
+              "minLength": 1,
+              "pattern": "\\S",
+              "type": "string"
+            },
+            "title": "Affectedblockids",
+            "type": "array"
+          },
+          "removedBlockIds": {
+            "description": "Removed block IDs, in their previous order.",
+            "items": {
+              "maxLength": 100,
+              "minLength": 1,
+              "pattern": "\\S",
+              "type": "string"
+            },
+            "title": "Removedblockids",
+            "type": "array"
+          },
+          "blockId": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "minLength": 1,
+                "pattern": "\\S",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Block explicitly targeted by the operation, when applicable.",
+            "title": "Blockid"
+          },
+          "cameraId": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "minLength": 1,
+                "pattern": "\\S",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Camera explicitly targeted by the operation, when applicable.",
+            "title": "Cameraid"
+          },
+          "appendLimitReason": {
+            "anyOf": [
+              {
+                "const": "storyboard_tail",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Stable reason a new block is shorter than the default duration, or null.",
+            "title": "Appendlimitreason"
+          }
+        },
+        "required": [
+          "operationIndex",
+          "operation",
+          "documentId",
+          "version",
+          "blocks",
+          "affectedBlockIds",
+          "removedBlockIds"
+        ],
+        "title": "DirectorStoryboardResult",
         "type": "object"
       },
       "DirectorStoryboardState": {
@@ -20884,6 +21016,15 @@
             "title": "Directordurations",
             "type": "array"
           },
+          "directorStoryboard": {
+            "default": [],
+            "description": "Storyboard outcomes in command operation order.",
+            "items": {
+              "$ref": "#/$defs/DirectorStoryboardResult"
+            },
+            "title": "Directorstoryboard",
+            "type": "array"
+          },
           "eventCursor": {
             "anyOf": [
               {
@@ -23090,6 +23231,132 @@
           "payload"
         ],
         "title": "DirectorStoryboardResizeCommandOperation",
+        "type": "object"
+      },
+      "DirectorStoryboardResult": {
+        "additionalProperties": false,
+        "properties": {
+          "operationIndex": {
+            "description": "Zero-based position in the command or batch.",
+            "minimum": 0,
+            "title": "Operationindex",
+            "type": "integer"
+          },
+          "operation": {
+            "description": "Storyboard or related operation evaluated.",
+            "enum": [
+              "director.storyboard.append",
+              "director.storyboard.reorder",
+              "director.storyboard.resize",
+              "director.storyboard.delete",
+              "director.camera.delete",
+              "director.duration.set"
+            ],
+            "title": "Operation",
+            "type": "string"
+          },
+          "documentId": {
+            "description": "Director Stage document that owns the Storyboard.",
+            "format": "uuid",
+            "title": "Documentid",
+            "type": "string"
+          },
+          "version": {
+            "description": "Committed document revision for the enclosing transaction.",
+            "minimum": 1,
+            "title": "Version",
+            "type": "integer"
+          },
+          "blocks": {
+            "description": "Block identities, order and stored times after this operation, before subsequent batch operations.",
+            "items": {
+              "$ref": "#/$defs/DirectorStoryboardBlock"
+            },
+            "title": "Blocks",
+            "type": "array"
+          },
+          "affectedBlockIds": {
+            "description": "New or changed surviving block IDs, in resulting order.",
+            "items": {
+              "maxLength": 100,
+              "minLength": 1,
+              "pattern": "\\S",
+              "type": "string"
+            },
+            "title": "Affectedblockids",
+            "type": "array"
+          },
+          "removedBlockIds": {
+            "description": "Removed block IDs, in their previous order.",
+            "items": {
+              "maxLength": 100,
+              "minLength": 1,
+              "pattern": "\\S",
+              "type": "string"
+            },
+            "title": "Removedblockids",
+            "type": "array"
+          },
+          "blockId": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "minLength": 1,
+                "pattern": "\\S",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Block explicitly targeted by the operation, when applicable.",
+            "title": "Blockid"
+          },
+          "cameraId": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "minLength": 1,
+                "pattern": "\\S",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Camera explicitly targeted by the operation, when applicable.",
+            "title": "Cameraid"
+          },
+          "appendLimitReason": {
+            "anyOf": [
+              {
+                "const": "storyboard_tail",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Stable reason a new block is shorter than the default duration, or null.",
+            "title": "Appendlimitreason"
+          }
+        },
+        "required": [
+          "operationIndex",
+          "operation",
+          "documentId",
+          "version",
+          "blocks",
+          "affectedBlockIds",
+          "removedBlockIds",
+          "blockId",
+          "cameraId",
+          "appendLimitReason"
+        ],
+        "title": "DirectorStoryboardResult",
         "type": "object"
       },
       "DirectorStoryboardState": {

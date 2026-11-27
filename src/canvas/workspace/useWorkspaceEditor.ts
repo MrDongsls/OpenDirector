@@ -186,7 +186,7 @@ export function useWorkspaceEditor(rt: WorkspaceRuntime) {
         before: readonly StageShot[];
         draft?: Pick<CanvasNodeData, "localStage" | "stills">;
       })
-  ) & { savedDraft?: boolean }): Promise<StageCutReceipt> => {
+  ) & { savedDraft?: boolean }): Promise<StageCutReceipt & { appendedBlock?: StageShot }> => {
     const session: CreationEditorSession | null = editorSession.current;
     if (!session || editorSaving.current)
       throw new Error(t("canvas.workspace.error.editorUnavailable"));
@@ -225,9 +225,17 @@ export function useWorkspaceEditor(rt: WorkspaceRuntime) {
       const documentId = document.id;
       const versions = [objectVersion("editor_document", document)];
       let durationChange: StageCutReceipt["durationChange"];
+      let appendedBlock: StageShot | undefined;
       if (input.type === "append") {
-        await client.command("director.storyboard.append",
+        const receipt = await client.command("director.storyboard.append",
           { documentId, cameraId: input.cameraId, blockId: input.blockId }, versions);
+        const operation = receipt.directorStoryboard?.find((result) =>
+          result.operation === "director.storyboard.append" && result.documentId === documentId &&
+          result.blockId === input.blockId);
+        const accepted = operation?.blocks.find((block) => block.id === input.blockId);
+        if (!accepted) throw new Error(t("canvas.workspace.error.editorRefreshFailed"));
+        const { id, cameraId, start, duration } = accepted;
+        appendedBlock = { id, cameraId, start, duration };
       } else {
         const operation = input.type === "reorder" ? {
           type: "director.storyboard.reorder",
@@ -289,6 +297,7 @@ export function useWorkspaceEditor(rt: WorkspaceRuntime) {
         activeCameraId: stored.data.activeCameraId,
         cameraSource: stored.data.cameraSource ?? "camera",
         durationChange,
+        appendedBlock,
       };
     } finally {
       editorSaving.current = false;
@@ -300,10 +309,9 @@ export function useWorkspaceEditor(rt: WorkspaceRuntime) {
     blockId: string;
     savedDraft?: boolean;
   }): Promise<StageShot> => {
-    const { shots } = await applyStageStoryboard({ ...input, type: "append" });
-    const block = shots.find((shot) => shot.id === input.blockId);
-    if (!block) throw new Error(t("canvas.workspace.error.editorRefreshFailed"));
-    return block;
+    const { appendedBlock } = await applyStageStoryboard({ ...input, type: "append" });
+    if (!appendedBlock) throw new Error(t("canvas.workspace.error.editorRefreshFailed"));
+    return appendedBlock;
   };
   const editStageStoryboard = (input: StageCutEdit & {
     before: readonly StageShot[];

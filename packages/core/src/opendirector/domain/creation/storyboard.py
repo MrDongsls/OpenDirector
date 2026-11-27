@@ -7,7 +7,7 @@ Director Stage document enters or changes project state, and the read model call
 to report a stored track. Nothing here sorts, compacts or repairs the blocks it is given.
 """
 from decimal import Decimal
-from math import floor
+from math import floor, isfinite
 from uuid import UUID
 
 from opendirector.domain.creation.commands import DirectorStoryboardBlock, DirectorStoryboardState
@@ -28,7 +28,8 @@ def normalize_storyboard_time(value: float) -> float:
     with decimals avoids Python's banker's ``round``, which sends 1000.5 down to 1000
     where JavaScript sends it up to 1001.
     """
-    return floor(Decimal(value * 1000) + Decimal(0.5)) / 1000
+    scaled = value * 1000
+    return floor(Decimal(scaled) + Decimal(0.5)) / 1000 if isfinite(scaled) else value
 
 
 def storyboard_rejection(code: StoryboardIssueCode, object_id: UUID | None = None,
@@ -89,7 +90,10 @@ def delete_storyboard_blocks(shots, block_ids):
 
 
 def storyboard_end(shots):
-    return normalize_storyboard_time(shots[-1]['start'] + shots[-1]['duration']) if shots else 0.0
+    if not shots:
+        return 0.0
+    last = shots[-1]
+    return normalize_storyboard_time(normalize_storyboard_time(last['start']) + normalize_storyboard_time(last['duration']))
 
 
 def appended_block(shots, duration):
@@ -115,6 +119,10 @@ def appended_block(shots, duration):
     return start, span
 
 
+def storyboard_blocks(shots) -> tuple[DirectorStoryboardBlock, ...]:
+    return tuple(DirectorStoryboardBlock(order=index, **shot) for index, shot in enumerate(shots))
+
+
 def storyboard_state(document_id, version, shots, duration, camera_ids) -> DirectorStoryboardState:
     """The Storyboard of one stored document, reported exactly as stored.
 
@@ -133,6 +141,4 @@ def storyboard_state(document_id, version, shots, duration, camera_ids) -> Direc
         documentId=document_id, version=version,
         storyboardEnd=storyboard_end(shots),
         canAppend=reason is None, cannotAppendReason=reason,
-        blocks=tuple(DirectorStoryboardBlock(id=shot['id'], cameraId=shot['cameraId'], order=index,
-                                             start=shot['start'], duration=shot['duration'])
-                     for index, shot in enumerate(shots)))
+        blocks=storyboard_blocks(shots))

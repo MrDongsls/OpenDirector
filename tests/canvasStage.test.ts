@@ -4,6 +4,7 @@ import {
   createLocalStage,
   defaultStageCamera,
   parseLocalStageValue,
+  parseImportedStageValue,
   sameLocalStage,
   sampleStage,
   sampleStagePreview,
@@ -27,7 +28,8 @@ import {
 } from "../src/canvas/stageDocument.ts";
 import { readFileSync } from "node:fs";
 import type { Translate } from "../src/i18n/I18nProvider.tsx";
-import { translate } from "../src/i18n/messages.ts";
+import type { MessageDescriptor, MessageKey, MessageParams } from "../src/i18n/types.ts";
+import { translate, translateDescriptor } from "../src/i18n/messages.ts";
 import {
   STAGE_STORYBOARD_ISSUES,
   assertStageStoryboard,
@@ -1468,4 +1470,32 @@ test("a captured frame keys the camera the preview shows, not the one the stage 
   const stored = captureStagePreviewFrame(stage, storedStagePreviewSource(stage), 3);
   assert.deepEqual(positionKeys(stored, TIGHT), [3]);
   assert.deepEqual(positionKeys(stored, WIDE), []);
+});
+
+test("import preserves the supplied block order and explains invalid Storyboards in both languages", () => {
+  const inverted = [block("b", 2, 1), block("a", 0, 2)];
+  assert.deepEqual(parseLocalStageValue(stageOf(inverted)).shots, inverted);
+  const cases: [StageShot[], StageStoryboardIssue][] = [
+    [inverted, "storyboard_leading_gap"],
+    [[block("a", 0, 2), block("b", 1, 2)], "storyboard_overlap"],
+    [[block("a", 0, 7)], "storyboard_exceeds_duration"],
+    [[block("a", 0, 1), block("a", 1, 1)], "storyboard_block_exists"],
+  ];
+  for (const language of ["zh-CN", "en-US"] as const) {
+    const t: Translate = (input: MessageKey | MessageDescriptor, values?: MessageParams) => typeof input === "string"
+      ? translate(language, input, values) : translateDescriptor(language, input);
+    for (const [shots, issue] of cases) {
+      assert.throws(() => parseImportedStageValue(stageOf(shots), t), {
+        message: t(stageStoryboardIssueMessageKey(issue)),
+      });
+    }
+  }
+});
+
+test("a legacy sub-millisecond tail merges the acknowledged block at the effective cut", () => {
+  const stage = stageOf([block("a", 0, 1.0004), block("b", 1.0004, 1.0004)]);
+  assert.equal(readStageStoryboard(stage).end, 2);
+  const next = mergeStageStoryboardBlock(stage, block("c", 2, 2));
+  assert.deepEqual(next.shots, [...stage.shots, block("c", 2, 2)]);
+  assert.equal(stageStoryboardBlockAt(next, 2)?.id, "c");
 });

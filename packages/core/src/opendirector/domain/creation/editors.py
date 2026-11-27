@@ -679,7 +679,15 @@ class DirectorData(Contract):
         """
         if any(shot.cameraId not in camera_ids for shot in self.shots):
             raise ValueError('Stage references an unknown camera')
-        check_intervals(self.shots, self.duration)
+        from .storyboard import storyboard_issue
+
+        # A continuous Storyboard uses millisecond boundaries. Legacy tracks
+        # that fail continuity can still load under the original interval rules.
+        shots = [shot.model_dump() for shot in self.shots]
+        if storyboard_issue(shots, self.duration, camera_ids) is not None:
+            check_intervals(self.shots, self.duration)
+        if any(shot.start + shot.duration > self.duration + 1e-8 for shot in self.shots):
+            raise ValueError('Interval exceeds stage duration')
         if self.cameraSource == 'storyboard' and not self.shots:
             raise ValueError('Local camera-shot playback needs shots')
 

@@ -1016,6 +1016,7 @@ def test_storyboard_batch_rolls_back_a_reorder_when_resize_fails(project):
                       dict(type='director.storyboard.resize', payload=dict(documentId=document_id, blockId='b', duration=6)),
                   ])
     assert result.status == 'rejected' and result.issues[0].code == 'storyboard_exceeds_duration'
+    assert not result.directorStoryboard
     assert stored_stage(store, pid, document_id) == before
 
 
@@ -1063,14 +1064,26 @@ def test_storyboard_edits_use_the_same_canvas_and_agent_contract(tmp_path):
             else:
                 receipt = asyncio.run(tools.execute(
                     pid, uuid4(), session, 'write', 'execute_command', command, [], None))
+            evidence = receipt.get('directorStoryboard', [])
+            if receipt['status'] == 'rejected':
+                assert not evidence
+            else:
+                assert len(evidence) == 1
+                assert evidence[0]['operation'] == kind
+                assert evidence[0]['documentId'] == str(document_id)
+                assert evidence[0]['version'] == current.revision + 1
+                assert evidence[0]['blocks'] == read_storyboard(store, pid, document_id)['blocks']
             receipts.append((receipt['status'], [issue['code'] for issue in receipt['issues']],
-                             [change['revision'] for change in receipt['changed']]))
+                             [change['revision'] for change in receipt['changed']],
+                             [entry['removedBlockIds'] for entry in evidence]))
         camera_ids = [camera.id for camera in stored_stage(store, pid, document_id).data.cameras]
         results.append((receipts, read_storyboard(store, pid, document_id)['blocks'], camera_ids))
 
     expected = (
-        [('applied', [], [2]), ('applied', [], [3]), ('rejected', ['storyboard_exceeds_duration'], []),
-         ('applied', [], [4]), ('applied', [], [5]), ('rejected', ['director_camera_required'], [])],
+        [('applied', [], [2], [[]]), ('applied', [], [3], [[]]),
+         ('rejected', ['storyboard_exceeds_duration'], [], []),
+         ('applied', [], [4], [['b']]), ('applied', [], [5], [['c']]),
+         ('rejected', ['director_camera_required'], [], [])],
         [dict(id='a', cameraId='camera-1', order=0, start=0, duration=2)], ['camera-1'])
     assert results == [expected, expected]
 
@@ -1192,3 +1205,84 @@ def test_stage_duration_clamps_with_the_same_receipt_and_preserves_animation(pro
     assert (extended['status'], extended['directorDurations']) == (
         'applied', [dict(documentId=str(identity), requestedDuration=4,
                          appliedDuration=4, clampReason=None)])
+
+
+def test_storyboard_receipt_keeps_the_applied_track_when_replayed_after_an_edit(project):
+    store, pid, session = project
+    identity, _ = create_director_stage(store, pid, session, duration=1.5)
+    before = stored_stage(store, pid, identity)
+
+    accepted = append(store, pid, session, before, 'a')
+    evidence, = accepted.directorStoryboard
+    assert evidence.model_dump(mode='json') == dict(
+        operationIndex=0, operation='director.storyboard.append', documentId=str(identity),
+        version=2, blocks=[dict(id='a', cameraId='camera-1', order=0, start=0, duration=1.5)],
+        affectedBlockIds=['a'], removedBlockIds=[], appendLimitReason='storyboard_tail',
+        blockId='a', cameraId='camera-1')
+
+    delete = send(store, pid, 'director.storyboard.delete', session=session,
+                  versions=[ver('editor_document', stored_stage(store, pid, identity))],
+                  documentId=identity, blockId='a')
+    assert delete.status == 'applied'
+    assert delete.directorStoryboard[0].removedBlockIds == ('a',)
+    assert delete.directorStoryboard[0].blocks == ()
+    reopened = CreationProjects(LocalProjects(store.local.repository))
+    assert append(reopened, pid, session, before, 'a', command_id=accepted.commandId) == accepted
+
+
+def test_storyboard_batch_receipt_preserves_each_applied_operation_in_order(project):
+    store, pid, session = project
+    identity = uuid4()
+    document = director_document(pid, identity)
+    document['data']['shots'] = [shot('a', 'camera-1', 0, 1), shot('b', 'camera-1', 1, 2)]
+    assert send(store, pid, 'editor.create', session=session, document=document).status == 'applied'
+    before = stored_stage(store, pid, identity)
+    result = send(store, pid, 'creation.batch', session=session,
+                  versions=[ver('editor_document', before)], operations=[
+                      dict(type='director.storyboard.reorder', payload=dict(documentId=identity, blockIds=['b', 'a'])),
+                      dict(type='director.storyboard.resize', payload=dict(documentId=identity, blockId='b', duration=3)),
+                  ])
+    assert result.status == 'applied'
+    assert [(value.operationIndex, value.version, value.affectedBlockIds,
+             [(block.id, block.order, block.start, block.duration) for block in value.blocks])
+            for value in result.directorStoryboard] == [
+        (0, 2, ('b', 'a'), [('b', 0, 0, 2), ('a', 1, 2, 1)]),
+        (1, 2, ('b', 'a'), [('b', 0, 0, 3), ('a', 1, 3, 1)]),
+    ]
+    updated = stored_stage(store, pid, identity)
+    noop = send(store, pid, 'director.storyboard.reorder', session=session,
+                versions=[ver('editor_document', updated)], documentId=identity, blockIds=['b', 'a'])
+    assert (noop.status, noop.directorStoryboard[0].version,
+            noop.directorStoryboard[0].affectedBlockIds) == ('noop', 2, ())
+
+
+def test_storyboard_append_uses_the_effective_legacy_tail_without_rewriting_existing_shots(project):
+    store, pid, session = project
+    shots = [shot('a', 'camera-1', 0, 1.0004), shot('b', 'camera-1', 1.0004, 1.0004)]
+    identity = store_legacy_stage(store, pid, session, shots)
+    before = stored_stage(store, pid, identity)
+    result = append(store, pid, session, before, 'c')
+    assert result.status == 'applied', result
+    stored = stored_stage(store, pid, identity)
+    assert stored.data.shots[:2] == before.data.shots
+    assert stored.data.shots[-1].start == 2
+    assert read_storyboard(store, pid, identity)['canAppend'] is True
+
+
+def test_duration_clamp_keeps_the_raw_tail_of_legacy_storyboard(project):
+    store, pid, session = project
+    identity = store_legacy_stage(store, pid, session, [shot('a', 'camera-1', 0, 1.0004)])
+    before = stored_stage(store, pid, identity)
+    result = send(store, pid, 'director.duration.set', session=session,
+                  versions=[ver('editor_document', before)], documentId=identity, duration=0.5)
+    assert result.status == 'applied'
+    assert result.directorDurations[0].appliedDuration == 1.0004
+    assert stored_stage(store, pid, identity).data.shots == before.data.shots
+
+
+def test_storyboard_reports_a_stable_issue_for_out_of_range_finite_block_times(project):
+    store, pid, session = project
+    document = director_document(pid, uuid4())
+    document['data']['shots'] = [shot('a', 'camera-1', 0, 1e308)]
+    result = send(store, pid, 'editor.create', session=session, document=document)
+    assert (result.status, result.issues[0].code) == ('rejected', 'storyboard_exceeds_duration')

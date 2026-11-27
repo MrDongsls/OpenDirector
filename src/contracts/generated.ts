@@ -404,6 +404,7 @@ export interface CommandReceiptInput extends ContractInput {
   readonly jobIds?: ReadonlyArray<string>;
   readonly issues?: ReadonlyArray<ContractIssueInput>;
   readonly directorDurations?: ReadonlyArray<DirectorDurationResultInput>;
+  readonly directorStoryboard?: ReadonlyArray<DirectorStoryboardResultInput>;
   readonly eventCursor?: number | null;
 }
 
@@ -614,6 +615,19 @@ export interface DirectorStoryboardResizeCommandInput extends CommandBaseInput {
 export interface DirectorStoryboardResizeCommandOperationInput {
   readonly type: "director.storyboard.resize";
   readonly payload: DirectorStoryboardResizeInput;
+}
+
+export interface DirectorStoryboardResultInput extends ContractInput {
+  readonly operationIndex: number;
+  readonly operation: "director.storyboard.append" | "director.storyboard.reorder" | "director.storyboard.resize" | "director.storyboard.delete" | "director.camera.delete" | "director.duration.set";
+  readonly documentId: string;
+  readonly version: number;
+  readonly blocks: ReadonlyArray<DirectorStoryboardBlockInput>;
+  readonly affectedBlockIds: ReadonlyArray<string>;
+  readonly removedBlockIds: ReadonlyArray<string>;
+  readonly blockId?: string | null;
+  readonly cameraId?: string | null;
+  readonly appendLimitReason?: "storyboard_tail" | null;
 }
 
 export interface DirectorStoryboardStateInput extends ContractInput {
@@ -2211,6 +2225,7 @@ export interface CommandReceipt extends Contract {
   readonly jobIds: ReadonlyArray<string>;
   readonly issues: ReadonlyArray<ContractIssue>;
   readonly directorDurations?: ReadonlyArray<DirectorDurationResult>;
+  readonly directorStoryboard?: ReadonlyArray<DirectorStoryboardResult>;
   readonly eventCursor: number | null;
 }
 
@@ -2421,6 +2436,19 @@ export interface DirectorStoryboardResizeCommand extends CommandBase {
 export interface DirectorStoryboardResizeCommandOperation {
   readonly type: "director.storyboard.resize";
   readonly payload: DirectorStoryboardResize;
+}
+
+export interface DirectorStoryboardResult extends Contract {
+  readonly operationIndex: number;
+  readonly operation: "director.storyboard.append" | "director.storyboard.reorder" | "director.storyboard.resize" | "director.storyboard.delete" | "director.camera.delete" | "director.duration.set";
+  readonly documentId: string;
+  readonly version: number;
+  readonly blocks: ReadonlyArray<DirectorStoryboardBlock>;
+  readonly affectedBlockIds: ReadonlyArray<string>;
+  readonly removedBlockIds: ReadonlyArray<string>;
+  readonly blockId: string | null;
+  readonly cameraId: string | null;
+  readonly appendLimitReason: "storyboard_tail" | null;
 }
 
 export interface DirectorStoryboardState extends Contract {
