@@ -7,9 +7,9 @@
  * save and reopen, and the same inputs through the HTTP command endpoint. Preview
  * checks compare rendered frames and exercise thumbnail refresh and narrow blocks.
  * A drag to another place is followed with real pointer gestures: the cursors, the one
- * block that is carried, everything that stays still meanwhile, and what each way of
- * ending the drag leaves. DIRECTOR_STAGE_LOCALE reruns the flow in another UI language
- * (default en-US). */
+ * block that is carried, everything that stays still meanwhile, the line that says where
+ * the block would start from once let go, and what each way of ending the drag leaves.
+ * DIRECTOR_STAGE_LOCALE reruns the flow in another UI language (default en-US). */
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -497,6 +497,27 @@ try {
       path: join(screenshotDir, `${name}-${locale}.png`),
     });
   };
+  /** The pixels of a screenshot of a box: rows of [red, green, blue]. */
+  const pixels = async (clip) => {
+    const png = await page.screenshot({ clip });
+    return page.evaluate(async (base64) => {
+      const image = new Image();
+      image.src = `data:image/png;base64,${base64}`;
+      await image.decode();
+      const canvas = document.createElement("canvas");
+      canvas.width = image.naturalWidth;
+      canvas.height = image.naturalHeight;
+      const context = canvas.getContext("2d");
+      context.drawImage(image, 0, 0);
+      const { data } = context.getImageData(0, 0, canvas.width, canvas.height);
+      return Array.from({ length: canvas.height }, (_, y) =>
+        Array.from({ length: canvas.width }, (_, x) => {
+          const offset = (y * canvas.width + x) * 4;
+          return [data[offset], data[offset + 1], data[offset + 2]];
+        }),
+      );
+    }, png.toString("base64"));
+  };
   await timeline.waitFor();
   assert.equal(await timeline.getAttribute("aria-label"), L.timeline);
 
@@ -518,6 +539,8 @@ try {
   const durationInput = page.getByLabel(L.stageDuration, { exact: true });
   const deleteCamera = page.getByRole("button", { name: L.deleteCamera, exact: true });
   const deleteBlock = shotsRow.getByTestId("director-stage-storyboard-delete-block");
+  /** The line that says where a carried block would start from once let go. */
+  const markers = shotsRow.getByTestId("director-stage-storyboard-insert-marker");
   /** What the timeline shows for each Storyboard block. */
   const blockStates = () =>
     blocks.evaluateAll((elements) =>
@@ -1462,6 +1485,12 @@ try {
     restingBoxes.slice(1),
     "the other blocks do not move",
   );
+  // A release would keep the order here, so the track says nothing about a place.
+  assert.equal(
+    await markers.count(),
+    0,
+    "no line while the carried block is still within its own place",
+  );
   await moveInFrames(from.x + unit * 1.4, from.y);
   dragBoxes = await settledBoxes(
     (shown) => Math.abs(shown[0].x - (restingBoxes[0].x + unit * 1.4)) <= 1,
@@ -1476,13 +1505,232 @@ try {
     restingBoxes.slice(1),
     "the other blocks still do not move",
   );
+  // The carried block's centre is still short of the next block's centre: a release
+  // would keep the order, and there is still no line.
+  assert.equal(
+    await markers.count(),
+    0,
+    "no line while the carried block's centre is short of the next block's centre",
+  );
   assert.equal(
     await page.evaluate(() => String(window.getSelection())),
     "",
     "carrying a block selects no text",
   );
-  // Past the centre of the next block, where a release would change the order, the same
-  // holds: the track does not show that order until the block is let go.
+  // Its centre past the centre of the next block, a release would change the order:
+  // one line says where the block would start from.
+  const between = to.x - unit * 1.25;
+  await moveInFrames(between, to.y);
+  await markers.first().waitFor({ state: "attached" });
+  assert.equal(
+    await markers.count(),
+    1,
+    "one line once a release would change the order",
+  );
+  // Let go here, the block follows the second one and starts at its end, two seconds
+  // in. The line stands there: where the blocks lay two seconds out themselves, one
+  // second being the width of a block at rest over its stored length.
+  const pixelsPerSecond = restingBoxes[1].width / secondShot.duration;
+  const markerTrack = await surface.boundingBox();
+  const lineCentre = async () => {
+    const box = await markers.boundingBox();
+    assert.ok(box, "the line is shown");
+    return box.x + box.width / 2;
+  };
+  within(
+    await lineCentre(),
+    markerTrack.x + 2 * pixelsPerSecond,
+    "the line stands where the carried block would start from",
+  );
+  /** The one line, waited for until it stands where `seconds` of the main timeline is
+   * laid out: it is drawn in a frame of its own, like the block it belongs to. */
+  const lineAt = async (seconds, label) => {
+    const expected = markerTrack.x + seconds * pixelsPerSecond;
+    let centre;
+    for (let frame = 0; frame < 30; frame++) {
+      await markers.first().waitFor({ state: "attached" });
+      centre = await lineCentre();
+      if (Math.abs(centre - expected) <= 1) break;
+      await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(resolve)));
+    }
+    assert.equal(await markers.count(), 1, `exactly one line: ${label}`);
+    within(centre, expected, label);
+    return centre;
+  };
+  /** One computed style of the line, or of one of its two ends. */
+  const markerStyle = (property, which) =>
+    markers.evaluate(
+      (element, [property, which]) => getComputedStyle(element, which)[property],
+      [property, which],
+    );
+  assert.equal(await markerStyle("width"), "3px", "the line is 3px thick");
+  /** A CSS colour as the page paints it, `rgb(…)`, whatever way it was written. */
+  const painted = (colour) =>
+    page.evaluate((colour) => {
+      const context = document.createElement("canvas").getContext("2d");
+      context.fillStyle = colour;
+      context.fillRect(0, 0, 1, 1);
+      const [red, green, blue] = context.getImageData(0, 0, 1, 1).data;
+      return `rgb(${red}, ${green}, ${blue})`;
+    }, colour);
+  const accent = await markers.evaluate((element) =>
+    getComputedStyle(element).getPropertyValue("--stage-accent"));
+  assert.equal(await painted(accent), "rgb(255, 255, 255)", "the accent colour is white");
+  assert.equal(
+    await markerStyle("backgroundColor"),
+    await painted(accent),
+    "the line is drawn in the accent colour",
+  );
+  // Through the whole track: the blocks leave a margin above and below them, and the
+  // line runs on through both, as tall as the surface the blocks are laid out in.
+  within(
+    await markers.evaluate((element) => element.getBoundingClientRect().height),
+    markerTrack.height,
+    "the line is as tall as the track",
+  );
+  // A small chevron at either end of the line, each pointing to the line's centre.
+  assert.deepEqual(
+    await Promise.all(
+      ["::before", "::after"].map((which) => markerStyle("content", which)),
+    ),
+    ['""', '""'],
+    "each end of the line has a chevron",
+  );
+  /** How one end of the line is drawn, read from its computed style: how big its box
+   * is; the colours it paints; where its box stands against the line's, as its top and
+   * bottom edges and its centre against the line's; and which way the corner its two
+   * painted sides share points once turned, as a unit vector. */
+  const lineEnd = (which) =>
+    markers.evaluate((element, which) => {
+      const line = getComputedStyle(element);
+      const style = getComputedStyle(element, which);
+      const sides = ["Top", "Right", "Bottom", "Left"];
+      const widths = sides.map((side) => parseFloat(style[`border${side}Width`]));
+      // With its borders: what the chevron takes up in the line.
+      const box = {
+        width: parseFloat(style.width) + widths[1] + widths[3],
+        height: parseFloat(style.height) + widths[0] + widths[2],
+        left: parseFloat(style.left),
+        top: parseFloat(style.top),
+      };
+      const matrix = new DOMMatrix(
+        style.transform === "none" ? undefined : style.transform,
+      );
+      const corner = [
+        (widths[1] > 0 ? 1 : 0) - (widths[3] > 0 ? 1 : 0),
+        (widths[2] > 0 ? 1 : 0) - (widths[0] > 0 ? 1 : 0),
+      ];
+      const angle = Math.atan2(matrix.b, matrix.a);
+      return {
+        size: [box.width, box.height],
+        colours: [
+          ...sides
+            .filter((side, index) => widths[index] > 0)
+            .map((side) => style[`border${side}Color`]),
+          ...(style.backgroundColor === "rgba(0, 0, 0, 0)"
+            ? []
+            : [style.backgroundColor]),
+        ],
+        // In the line's own pixels, from its left and top edges.
+        centre: box.left + matrix.e + box.width / 2 - parseFloat(line.width) / 2,
+        top: box.top + matrix.f,
+        bottom: box.top + matrix.f + box.height - parseFloat(line.height),
+        turned: [
+          corner[0] * Math.cos(angle) - corner[1] * Math.sin(angle),
+          corner[0] * Math.sin(angle) + corner[1] * Math.cos(angle),
+        ],
+      };
+    }, which);
+  for (const which of ["::before", "::after"]) {
+    const { size } = await lineEnd(which);
+    assert.ok(
+      size.every((side) => side > 0 && side <= 10),
+      `${which} is a small chevron: ${size.join(" × ")}`,
+    );
+  }
+  for (const which of ["::before", "::after"]) {
+    const { colours } = await lineEnd(which);
+    assert.ok(colours.length > 0, `${which} paints something`);
+    assert.deepEqual(
+      [...new Set(colours)],
+      [await painted(accent)],
+      `${which} is drawn in the colour of the line`,
+    );
+  }
+  // One chevron at either end of the line, each centred on it.
+  const [topEnd, bottomEnd] = await Promise.all(
+    ["::before", "::after"].map(lineEnd),
+  );
+  within(topEnd.top, 0, "the first chevron stands at the top end of the line");
+  within(bottomEnd.bottom, 0, "the second chevron stands at the bottom end of the line");
+  for (const [which, end] of [["::before", topEnd], ["::after", bottomEnd]])
+    within(end.centre, 0, `${which} is centred on the line`);
+  // Each chevron is a corner turned to point at the line's centre: down from the top
+  // end, up from the bottom one.
+  within(topEnd.turned[0], 0, "the chevron at the top end points straight down the line");
+  assert.ok(topEnd.turned[1] > 0.7, "the chevron at the top end points to the line's centre");
+  within(bottomEnd.turned[0], 0, "the chevron at the bottom end points straight up the line");
+  assert.ok(
+    bottomEnd.turned[1] < -0.7,
+    "the chevron at the bottom end points to the line's centre",
+  );
+  // The line is a hint and takes no pointer of its own.
+  assert.equal(await markerStyle("pointerEvents"), "none", "the line takes no pointer");
+  // It is over every block: above the blocks at rest, above the block under the playhead,
+  // which is lifted over its neighbours, and above the carried block, which is lifted
+  // above all the others. `auto` is no lift at all, which counts as zero.
+  const levels = await surface.evaluate((element) => {
+    const level = (node) => {
+      const value = getComputedStyle(node).zIndex;
+      return value === "auto" ? 0 : Number(value);
+    };
+    return {
+      line: level(element.querySelector('[data-testid="director-stage-storyboard-insert-marker"]')),
+      blocks: [...element.querySelectorAll(".cw-stage-storyboard-block")].map(level),
+      shells: [...element.querySelectorAll(".cw-stage-storyboard-block-shell")].map(level),
+    };
+  });
+  assert.ok(
+    [...levels.blocks, ...levels.shells].every((level) => levels.line > level),
+    `the line is above every block: ${JSON.stringify(levels)}`,
+  );
+  // So where it stands on the second block, halfway up the lane, that block's fill gives
+  // way to the line's white. The carried block is out of the way by then.
+  await settledBoxes(
+    (shown) => Math.abs(shown[0].x - (restingBoxes[0].x + between - from.x)) <= 1,
+  );
+  const lineX = Math.floor(await lineCentre());
+  const [[under]] = await pixels({
+    x: lineX,
+    y: Math.floor(restingBoxes[1].y + restingBoxes[1].height / 2),
+    width: 1,
+    height: 1,
+  });
+  assert.deepEqual(under, [255, 255, 255], "the line is painted over the block it stands on");
+  // It is drawn in the Storyboard row, which the timeline stacks below the lane that
+  // draws the playhead. The row is a stacking context of its own, so nothing in it,
+  // however high, reaches over the playhead.
+  const stacked = await page.evaluate(() => {
+    const row = document.querySelector('.cw-stage-track-row[data-track-kind="shots"]');
+    const lane = document.querySelector(".cw-stage-track-playhead-lane");
+    return {
+      sameTimeline: row.parentElement === lane.parentElement,
+      row: Number(getComputedStyle(row).zIndex),
+      lane: Number(getComputedStyle(lane).zIndex),
+    };
+  });
+  assert.equal(
+    await shotsRow.getByTestId("director-stage-storyboard-insert-marker").count(),
+    1,
+    "the line is drawn in the Storyboard row",
+  );
+  assert.equal(stacked.sameTimeline, true, "the row and the playhead lane share a timeline");
+  assert.ok(
+    stacked.row < stacked.lane,
+    `the Storyboard row is stacked below the playhead lane: ${JSON.stringify(stacked)}`,
+  );
+  // Past the centre of the last block too, in the same drag, the track does not show the
+  // new order until the block is let go.
   await moveInFrames(to.x + 8, to.y);
   assert.deepEqual(
     (await blockBoxes()).slice(1),
@@ -1496,6 +1744,9 @@ try {
   );
   assert.equal(await playhead(), "1", "the playhead does not move while a block is dragged");
   assert.deepEqual(readEditedStage(await state()), startingStage);
+  // The line has jumped to the next place in the same drag: last of the three, after two
+  // seconds and one.
+  await lineAt(3, "carried past a second block, the line jumps to where the block would now start");
   // The block stays inside the track. Carried past the track's edge, on either side, it
   // stops with its own edge at the track's edge while the pointer goes on without it.
   // The track ends at the window's edge, so a pointer past its right edge is one that
@@ -1528,15 +1779,25 @@ try {
     trackRight - restingBoxes[0].width,
     "the dragged block stops at the right edge of the track",
   );
+  // The pointer goes on past the track, and where the block would land goes with it:
+  // still last, so the line stays where it was.
+  await lineAt(3, "the line stays at the last place while the pointer is past the track");
   await moveInFrames(trackBox.x - 200, to.y);
   await stoppedAt(trackBox.x, "the dragged block stops at the left edge of the track");
   assert.equal(await activeBlock().getAttribute("data-block-id"), firstId);
   assert.equal(await playhead(), "1");
+  // Carried back to where it starts, a release would keep the order: no line.
+  assert.equal(
+    await markers.count(),
+    0,
+    "no line once the block is carried back into its own place",
+  );
   await moveInFrames(to.x + 8, to.y);
   await stoppedAt(
     trackRight - restingBoxes[0].width,
     "the dragged block follows the pointer back",
   );
+  await lineAt(3, "carried out of its own place again, the line is back");
   // Carried, the block is lifted: over the blocks it passes, with a shadow under it
   // and a little see-through, and otherwise the block it was.
   within(dragBoxes[0].width, restingBoxes[0].width, "the dragged block keeps its width");
@@ -1572,6 +1833,7 @@ try {
     restingBoxes,
     "Escape puts the dragged block back at once",
   );
+  assert.equal(await markers.count(), 0, "Escape takes the line away");
   await page.mouse.up();
   assert.deepEqual((await blockStates()).map(({ id }) => id), startingIds);
   assert.equal(await activeBlock().getAttribute("data-block-id"), firstId);
@@ -1584,6 +1846,7 @@ try {
   await page.mouse.down();
   await moveInFrames(internal.x - 20, internal.y);
   assert.ok((await resizeHandle(0, "right").boundingBox()).x < beforeCancel.x);
+  assert.equal(await markers.count(), 0, "a resize shows no line");
   assert.equal(
     await cursorOf(surface),
     "ew-resize",
@@ -1674,7 +1937,9 @@ try {
   );
   assert.deepEqual(readEditedStage(await state()), startingStage);
   assert.deepEqual(gestureCommands, [], "drag feedback writes nothing");
+  // Out of the track, up here, the block would still land where it would a moment ago.
   await moveInFrames(to.x + 8, 2);
+  await lineAt(3, "the line stays while the pointer is above the track");
   const reordered = [
     [secondId, secondShot.cameraId, 0, 2],
     [thirdId, lastShot.cameraId, 2, 1],
@@ -1713,6 +1978,7 @@ try {
   await passFrames(4);
   await page.mouse.up();
   await reorderInFlight;
+  assert.equal(await markers.count(), 0, "the release takes the line away");
   await passFrames(4);
   releaseReply();
   await letReplyGo;
@@ -1805,6 +2071,11 @@ try {
       0,
       "no delete button is in the track while a block is carried",
     );
+    assert.equal(
+      await markers.count(),
+      0,
+      "no line while a release would keep the order",
+    );
   };
   await carryLast();
   await moveInFrames(lastHome.x, lastHome.y);
@@ -1852,6 +2123,72 @@ try {
     gestureCommands,
     ["director.storyboard.reorder"],
     "a release that keeps the order, a cancelled pointer and a lost focus write nothing",
+  );
+  assert.deepEqual(readEditedStage(await state()), savedAfterReorder);
+
+  // The Storyboard is [second, 2 s] [third, 1 s] [first, 2 s]. Where the line stands is
+  // where letting go would start the carried block from, whichever way it is carried.
+  // Both ways are read in the drag itself and then cancelled: nothing moves or is written.
+  // Carried left. Past the centre of the one-second block, the last block would be let in
+  // before it, starting where the second block ends: on the boundary those two blocks
+  // make already. Past the centre of the second block too, it would come first of all:
+  // the line jumps to the start of the track, in the same drag.
+  await page.mouse.move(lastHome.x, lastHome.y);
+  await page.mouse.down();
+  await moveInFrames(lastHome.x - unit * 2.25, lastHome.y);
+  const onTheBoundary = await lineAt(
+    2,
+    "carried left, the line stands where the block would be let in",
+  );
+  within(
+    onTheBoundary,
+    (docked[0].x + docked[0].width + docked[1].x) / 2,
+    "carried left, the line is on the boundary the second and third blocks make",
+  );
+  await moveInFrames(lastHome.x - unit * 3.5, lastHome.y);
+  await lineAt(
+    0,
+    "carried left past a second block, the line jumps to where the block would now start",
+  );
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+  assert.deepEqual(await blockBoxes(), docked, "Escape puts the last block back at once");
+  assert.equal(await markers.count(), 0, "Escape takes the line away");
+  // Carried right. The one-second block, past the centre of the two-second block after
+  // it, would be let in after that block: starting four seconds in, in the middle of
+  // that block (3–5 s) as it lies now, and not at its right edge, where five seconds is.
+  const middleHome = await center(blocks.nth(1));
+  await page.mouse.move(middleHome.x, middleHome.y);
+  await page.mouse.down();
+  await moveInFrames(middleHome.x + unit * 1.75, middleHome.y);
+  const insideTheBlock = await lineAt(
+    4,
+    "carried right, the line stands where the block would start, not where the block it passed ends",
+  );
+  within(
+    insideTheBlock,
+    docked[2].x + docked[2].width / 2,
+    "carried right, the line is in the middle of the block it passed",
+  );
+  assert.ok(
+    insideTheBlock < docked[2].x + docked[2].width - 1,
+    `carried right, the line is not at the right edge of the block it passed: ${insideTheBlock} against ${docked[2].x + docked[2].width}`,
+  );
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+  assert.deepEqual(await blockBoxes(), docked, "Escape puts the one-second block back at once");
+  assert.deepEqual(await boxLooks(), restLook, "neither cancelled drag leaves a block carried");
+  assert.equal(await markers.count(), 0, "neither cancelled drag leaves a line");
+  assert.equal(await playhead(), "1", "a cancelled drag moves no playhead");
+  assert.deepEqual(
+    (await blockStates()).map(({ selected }) => selected),
+    ["false", "false", "true"],
+    "a cancelled drag changes no selection",
+  );
+  assert.deepEqual(
+    gestureCommands,
+    ["director.storyboard.reorder"],
+    "the two cancelled drags write nothing",
   );
   assert.deepEqual(readEditedStage(await state()), savedAfterReorder);
 
@@ -3092,28 +3429,6 @@ try {
     ordinary,
     "the block that lost the selection is ordinary again",
   );
-
-  /** The pixels of a screenshot of a box: rows of [red, green, blue]. */
-  const pixels = async (clip) => {
-    const png = await page.screenshot({ clip });
-    return page.evaluate(async (base64) => {
-      const image = new Image();
-      image.src = `data:image/png;base64,${base64}`;
-      await image.decode();
-      const canvas = document.createElement("canvas");
-      canvas.width = image.naturalWidth;
-      canvas.height = image.naturalHeight;
-      const context = canvas.getContext("2d");
-      context.drawImage(image, 0, 0);
-      const { data } = context.getImageData(0, 0, canvas.width, canvas.height);
-      return Array.from({ length: canvas.height }, (_, y) =>
-        Array.from({ length: canvas.width }, (_, x) => {
-          const offset = (y * canvas.width + x) * 4;
-          return [data[offset], data[offset + 1], data[offset + 2]];
-        }),
-      );
-    }, png.toString("base64"));
-  };
 
   // The ring is painted over the block beside it, so a neighbour cannot cover it.
   // At the height of the lane, the column just right of the first block's edge
@@ -4610,6 +4925,7 @@ try {
         "from the press on the pointer is a closed hand, in the block and in the surface that owns the pointer, outside the track too; a boundary being resized keeps its cursor from the surface",
         "past the threshold the pressed block alone follows the pointer 1:1 and sideways only; the other blocks, the playhead and the block under it stay, and nothing is written and no text is selected",
         "a carried block is lifted over the others, with a shadow and a little see-through, at its own size, and stops inside either edge of the track",
+        "where a release would change the order, one line stands at the time the carried block would start from: 3px thick, in the accent colour, through the whole track, with a chevron at either end pointing to the line's centre, over every block and under the playhead, and taking no pointer; it jumps from place to place as the block is carried past its neighbours, stands on a boundary when carried left and in the middle of the block it passed when carried right, and is gone while the order would hold, on Escape and after the release; a resize has no line",
         "a drag from a thumbnail carries the block and an outside release saves the reorder; from the first frame after the release every block is where the new order puts it, none is carried, and the reply moves nothing",
         "while a block is carried `+`, the main duration, camera deletion, undo and redo wait, and no delete button is in the track",
         "Escape, a cancelled pointer and a lost focus put the carried block back at once; a release that keeps the order puts it back too; none of them writes or moves the playhead",

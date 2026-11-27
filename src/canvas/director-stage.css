@@ -3409,6 +3409,42 @@
 .cw-stage-storyboard-block-shell[data-dragging="true"] .cw-stage-storyboard-block {
   cursor: grabbing;
 }
+/* Where a carried block would start from once let go: a line at that time, where the
+ * blocks lay the time out. Its centre is the time, so half of it is on either side.
+ * Over every block, the carried one included, and drawn in the Storyboard row: the row
+ * stacks below the playhead lane, so the playhead stays over it. It is a hint: it takes
+ * no pointer. */
+.cw-stage-storyboard-insert-marker {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  z-index: 3;
+  width: 3px;
+  margin-left: -1.5px;
+  background: var(--stage-accent);
+  pointer-events: none;
+}
+.cw-stage-storyboard-insert-marker::before,
+.cw-stage-storyboard-insert-marker::after {
+  position: absolute;
+  left: 50%;
+  width: 7px;
+  height: 7px;
+  /* Two sides of a square: a corner, which once turned is a small chevron. */
+  border: 0 solid var(--stage-accent);
+  border-width: 0 2px 2px 0;
+  content: "";
+}
+/* A chevron at either end of the line, each centred on it and turned to point at the
+ * line's centre: down from the top end, up from the bottom one. */
+.cw-stage-storyboard-insert-marker::before {
+  top: 0;
+  transform: translateX(-50%) rotate(45deg);
+}
+.cw-stage-storyboard-insert-marker::after {
+  bottom: 0;
+  transform: translateX(-50%) rotate(-135deg);
+}
 .cw-stage-storyboard-resize-handle {
   position: absolute;
   top: 0;
