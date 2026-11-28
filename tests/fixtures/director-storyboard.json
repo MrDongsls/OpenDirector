@@ -261,5 +261,63 @@
       "cannotAppendReason": "storyboard_leading_gap",
       "next": null
     }
+  ],
+  "reorders": [
+    {
+      "name": "carried behind the last block",
+      "duration": 6,
+      "shots": [["a", "camera-1", 0, 2], ["b", "camera-1", 2, 1], ["c", "camera-1", 3, 2]],
+      "order": ["a", "c", "b"],
+      "laid": [["a", "camera-1", 0, 2], ["c", "camera-1", 2, 2], ["b", "camera-1", 4, 1]],
+      "end": 5
+    },
+    {
+      "name": "carried to the front",
+      "duration": 6,
+      "shots": [["a", "camera-1", 0, 2], ["b", "camera-1", 2, 1], ["c", "camera-1", 3, 2]],
+      "order": ["c", "b", "a"],
+      "laid": [["c", "camera-1", 0, 2], ["b", "camera-1", 2, 1], ["a", "camera-1", 3, 2]],
+      "end": 5
+    },
+    {
+      "name": "the order it already has",
+      "duration": 6,
+      "shots": [["a", "camera-1", 0, 2], ["b", "camera-1", 2, 1], ["c", "camera-1", 3, 2]],
+      "order": ["a", "b", "c"],
+      "laid": [["a", "camera-1", 0, 2], ["b", "camera-1", 2, 1], ["c", "camera-1", 3, 2]],
+      "end": 5
+    },
+    {
+      "name": "the last of four carried to the second place",
+      "duration": 10,
+      "shots": [["a", "camera-1", 0, 2], ["b", "camera-1", 2, 1.25], ["c", "camera-1", 3.25, 2], ["d", "camera-1", 5.25, 0.75]],
+      "order": ["a", "d", "b", "c"],
+      "laid": [["a", "camera-1", 0, 2], ["d", "camera-1", 2, 0.75], ["b", "camera-1", 2.75, 1.25], ["c", "camera-1", 4, 2]],
+      "end": 6
+    },
+    {
+      "name": "sub-millisecond lengths, carried to the front",
+      "duration": 6,
+      "shots": [["a", "camera-1", 0, 1.0005], ["b", "camera-1", 1.001, 1.2346], ["c", "camera-1", 2.236, 0.7654]],
+      "order": ["c", "a", "b"],
+      "laid": [["c", "camera-1", 0, 0.7654], ["a", "camera-1", 0.765, 1.0005], ["b", "camera-1", 1.766, 1.2346]],
+      "end": 3.001
+    },
+    {
+      "name": "a length on a half millisecond, with a block after it",
+      "duration": 6,
+      "shots": [["a", "camera-1", 0, 1.0005], ["b", "camera-1", 1.001, 1.2346], ["c", "camera-1", 2.236, 0.7654]],
+      "order": ["a", "c", "b"],
+      "laid": [["a", "camera-1", 0, 1.0005], ["c", "camera-1", 1.001, 0.7654], ["b", "camera-1", 1.766, 1.2346]],
+      "end": 3.001
+    },
+    {
+      "name": "float noise where two boundaries meet",
+      "duration": 0.30000000000000004,
+      "shots": [["a", "camera-1", 0, 0.1], ["b", "camera-1", 0.1, 0.2]],
+      "order": ["b", "a"],
+      "laid": [["b", "camera-1", 0, 0.2], ["a", "camera-1", 0.2, 0.1]],
+      "end": 0.3
+    }
   ]
 }

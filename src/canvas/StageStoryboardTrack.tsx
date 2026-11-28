@@ -7,7 +7,12 @@ import {
   prepareStageStoryboardThumbnailKeys,
   stageStoryboardThumbnailSize,
 } from "./stageStoryboardThumbnail.ts";
-import { normalizeStoryboardTime, stageStoryboardIssue, type StageStoryboardEdit } from "./stageStoryboard.ts";
+import {
+  normalizeStoryboardTime,
+  packStageStoryboard,
+  stageStoryboardIssue,
+  type StageStoryboardEdit,
+} from "./stageStoryboard.ts";
 import type { StageTimelineStoryboardInterval } from "./stageTimeline.ts";
 
 /** What the viewport makes of one thumbnail: a picture; nothing possible for that
@@ -48,6 +53,11 @@ export interface StageStoryboardTrackProps {
   onSelect: (blockId: string, cameraId: string) => void;
   displayedShots: readonly StageShot[] | null;
   editable: boolean;
+  /** Says when the press on a block has become a drag to another place, and again when
+   * that drag is over. While one is in progress nothing is written and nothing outside
+   * the track moves; the parent keeps what would change the Storyboard unusable. It is
+   * said once each way per drag, and never for a resize. */
+  onDraggingChange: (dragging: boolean) => void;
   onPreview: (shots: StageShot[] | null) => void;
   onCommit: (edit: StageStoryboardEdit, block: StageShot, before: readonly StageShot[]) => void;
 }
@@ -56,7 +66,13 @@ export interface StageStoryboardTrackProps {
  * The blocks of the Storyboard lane.
  *
  * The block body selects the block and its camera, moves no playhead
- * and writes nothing. Its name is read from the referenced camera on every render,
+ * and writes nothing. Moved past a small threshold, it carries the block to another
+ * place instead: the block alone follows the pointer, sideways and kept inside the
+ * track, while every other block, the playhead and what the viewport shows stay as they
+ * are. Wherever letting go would change the order, a line in the lane says at what time
+ * the block would then start. Let go there, the track shows that order at once and one
+ * command saves it; let go anywhere else, or cancelled, the block is back in its place
+ * and nothing is written. Its name is read from the referenced camera on every render,
  * so a rename reaches every block that shows that camera. The selected block shows
  * it as a fill inside its own box; the block under the playhead as a white outline.
  *
@@ -77,6 +93,7 @@ export function StageStoryboardTrack({
   onSelect,
   displayedShots,
   editable,
+  onDraggingChange,
   onPreview,
   onCommit,
 }: StageStoryboardTrackProps) {
@@ -110,6 +127,19 @@ export function StageStoryboardTrack({
     x: number;
     y: number;
     secondsPerPixel: number;
+    /** How far the pressed block may be carried from its place, in pixels: up to the
+     * track's left edge and up to its right edge, and no further. */
+    limits: { min: number; max: number };
+  } | null>(null);
+  /** What the track itself shows of the gesture in progress. It is the track's own view
+   * state, so a pointer move re-renders no parent, and nothing outside the track moves
+   * before the gesture ends: `mode` picks the cursor of the surface, which owns the
+   * pointer once it moves, and `carried` is the block that follows the pointer once the
+   * press has become a drag, how far it is from its own place in pixels, and, where a
+   * release would change the order, the time the block would then start from. */
+  const [shownGesture, setShownGesture] = useState<{
+    mode: "body" | "reorder" | "resize";
+    carried: { blockId: string; offset: number; landsAt: number | null } | null;
   } | null>(null);
   const shoot = useRef(thumbnail);
   shoot.current = thumbnail;
@@ -171,14 +201,29 @@ export function StageStoryboardTrack({
   };
   const preview = useRef(onPreview);
   preview.current = onPreview;
+  const draggingChange = useRef(onDraggingChange);
+  draggingChange.current = onDraggingChange;
+  /** Whether the parent now holds a drag as in progress, so it is told each way once. */
+  const reportedDrag = useRef(false);
+  const dragReportQueued = useRef(false);
+  const reportDrag = (dragging: boolean) => {
+    if (reportedDrag.current === dragging) return;
+    reportedDrag.current = dragging;
+    draggingChange.current(dragging);
+  };
   const cancelGesture = () => {
     const current = gesture.current;
     if (!current) return;
     gesture.current = null;
     clearPreviewFrame();
-    if (track.current?.hasPointerCapture(current.pointerId))
-      track.current.releasePointerCapture(current.pointerId);
+    setShownGesture(null);
+    reportDrag(false);
     preview.current(null);
+    // The surface keeps the pointer it captured until the pointer is let go, and the
+    // browser lets go of it with that release. Released here instead, the release that
+    // follows would land on whatever lies under the pointer: over an empty stretch of
+    // the lane, a click on the lane, which moves the playhead although the drag was
+    // cancelled. Held, that release reaches this surface alone, and its click stops here.
   };
   useEffect(() => {
     const cancelOnEscape = (event: KeyboardEvent) => {
@@ -211,7 +256,9 @@ export function StageStoryboardTrack({
     if (!surface) return;
     const owner = ownerId ? stage.shots.find((shot) => shot.id === ownerId) : block;
     if (!owner) return;
-    const width = Math.max(1, surface.getBoundingClientRect().width);
+    const pressed = event.currentTarget.closest<HTMLElement>(".cw-stage-storyboard-block-shell");
+    const bounds = surface.getBoundingClientRect();
+    const box = pressed?.getBoundingClientRect();
     gesture.current = {
       pointerId: event.pointerId,
       block: owner,
@@ -219,8 +266,12 @@ export function StageStoryboardTrack({
       mode: ownerId ? "resize" : "body",
       x: event.clientX,
       y: event.clientY,
-      secondsPerPixel: duration / width,
+      secondsPerPixel: duration / Math.max(1, bounds.width),
+      limits: !ownerId && box
+        ? { min: bounds.left - box.left, max: bounds.right - box.right }
+        : { min: 0, max: 0 },
     };
+    setShownGesture({ mode: gesture.current.mode, carried: null });
     surface.setPointerCapture(event.pointerId);
     event.stopPropagation();
   };
@@ -252,12 +303,8 @@ export function StageStoryboardTrack({
       if (ordered.every((shot, position) => shot === shots[position])) return;
       edit = { type: "reorder", blockIds: ordered.map((shot) => shot.id) };
     }
-    let start = 0;
-    const packed = ordered.map((shot) => {
-      const placed = { ...shot, start };
-      start = normalizeStoryboardTime(start + normalizeStoryboardTime(shot.duration));
-      return placed;
-    });
+    // The same laying-out the parent reads the playhead's landing from.
+    const packed = packStageStoryboard(ordered, ordered.map((shot) => shot.id));
     if (stageStoryboardIssue({ ...stage, shots: packed })) return;
     return { edit, packed };
   };
@@ -267,6 +314,8 @@ export function StageStoryboardTrack({
     clearPreviewFrame();
     const result = projectGesture(event);
     gesture.current = null;
+    setShownGesture(null);
+    reportDrag(false);
     if (result) {
       onPreview(result.packed);
       onCommit(result.edit, current.block, current.shots);
@@ -280,13 +329,54 @@ export function StageStoryboardTrack({
     <div
       ref={track}
       className="cw-stage-storyboard-blocks"
+      data-editable={editable ? "true" : "false"}
+      data-gesture={shownGesture?.mode}
       onPointerMove={(event) => {
-        if (gesture.current?.pointerId !== event.pointerId) return;
+        const current = gesture.current;
+        if (!current || current.pointerId !== event.pointerId) return;
         const result = projectGesture(event);
+        const { clientX } = event;
+        // One frame answers any number of pointer moves.
         clearPreviewFrame();
         pendingFrame.current = window.requestAnimationFrame(() => {
           pendingFrame.current = null;
-          preview.current(result?.packed ?? null);
+          if (gesture.current !== current) return;
+          if (current.mode === "resize") {
+            // A resize shows the whole track as it would be saved, frame by frame.
+            preview.current(result?.packed ?? null);
+            return;
+          }
+          if (current.mode !== "reorder") return;
+          // A drag to another place carries the one block and nothing else: the order
+          // it would have is the gesture's own until the block is let go. A line says
+          // where the block would start from, only where letting go would change the
+          // order.
+          setShownGesture({
+            mode: "reorder",
+            carried: {
+              blockId: current.block.id,
+              // The pointer's horizontal travel since the press, kept inside the
+              // track. The block shows that travel; where it would land is the
+              // gesture's own, and follows the pointer past either edge.
+              offset: Math.min(
+                Math.max(clientX - current.x, current.limits.min),
+                current.limits.max,
+              ),
+              landsAt:
+                result?.packed.find((shot) => shot.id === current.block.id)?.start ??
+                null,
+            },
+          });
+          // From here to the end of the gesture the parent keeps what would change the
+          // Storyboard unusable. Its answer is a render of its own, large enough to hold
+          // back the frame in which the block first moves, so it is told in the frame
+          // after that one, and not at all once the drag is over.
+          if (reportedDrag.current || dragReportQueued.current) return;
+          dragReportQueued.current = true;
+          window.requestAnimationFrame(() => {
+            dragReportQueued.current = false;
+            if (gesture.current === current) reportDrag(true);
+          });
         });
       }}
       onPointerUp={finishGesture}
@@ -294,18 +384,30 @@ export function StageStoryboardTrack({
       onLostPointerCapture={cancelGesture}
       onClick={(event) => event.stopPropagation()}
     >
+      {shownGesture?.carried?.landsAt != null && (
+        <div
+          className="cw-stage-storyboard-insert-marker"
+          data-testid="director-stage-storyboard-insert-marker"
+          aria-hidden="true"
+          style={{ left: `${(shownGesture.carried.landsAt / duration) * 100}%` }}
+        />
+      )}
       {layout.map((block, index) => {
         const name =
           stage.cameras.find((camera) => camera.id === block.cameraId)?.name ??
           block.cameraId;
         const image = cache.image(block.id);
+        const carried = shownGesture?.carried;
+        const drag = carried && carried.blockId === block.id ? carried : null;
         return (
           <div
             key={block.id}
             className="cw-stage-storyboard-block-shell"
+            data-dragging={drag ? "true" : undefined}
             style={{
               left: `${(block.start / duration) * 100}%`,
               width: `${(block.duration / duration) * 100}%`,
+              transform: drag ? `translateX(${drag.offset}px)` : undefined,
             }}
           >
             <button
@@ -342,7 +444,10 @@ export function StageStoryboardTrack({
               }}
             >
               <span className="cw-stage-storyboard-block-thumbnail">
-                {image && <img src={image} alt="" />}
+                {/* The picture is part of the block. Left draggable, the browser
+                    starts its own picture drag on the press and cancels the pointer
+                    gesture that would have carried the block. */}
+                {image && <img src={image} alt="" draggable={false} />}
               </span>
               <span className="cw-stage-storyboard-block-name">{name}</span>
               {editable && (index === 0 ? ["right"] : ["left", "right"]).map((edge) => (
@@ -356,7 +461,7 @@ export function StageStoryboardTrack({
                 />
               ))}
             </button>
-            {editable && !displayedShots && (
+            {editable && !displayedShots && shownGesture?.mode !== "reorder" && (
               <button
                 className="cw-stage-storyboard-delete"
                 data-testid="director-stage-storyboard-delete-block"

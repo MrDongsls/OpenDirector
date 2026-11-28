@@ -176,6 +176,14 @@ Editable JSON describes the timeline within the same project and does not embed 
 
 Keep the page and editor open while rendering. Closing the editor or canceling stops the current render. MP4 rendering requires the browser; the assistant cannot render a final video after the browser is closed.
 
+### Arrange a Director Stage Storyboard
+
+The Storyboard is the **Shots** row of the Director Stage timeline: blocks that each show one camera, laid end to end from zero. Choose **+** on that row to add a camera as a new block at the end. The new block is selected and the playhead moves to where it starts.
+
+Hold a block and drag it sideways to change the order. The pointer is an open hand over a block and closes when you press. Only the block you hold moves with the pointer, and it stops at the row's edges; the other blocks, the playhead and the preview stay as they are. Where letting go would change the order, a thick white line across the row shows where the block would then start. Dragging the edge between two blocks moves the cut and shifts the blocks after it to stay end to end; dragging the end of the last block changes where the Storyboard ends.
+
+Let go and the blocks are arranged in the new order at once. Every block keeps its camera and its length, and the playhead moves to where the block you dragged now starts. The new order is saved as one step, so one undo takes it back. Let go where the order would not change, or press `Esc` while dragging, and the block returns to its place with nothing changed.
+
 ### Export a Director Stage Storyboard
 
 In the Director Stage, choose **Render preview MP4** and select **Storyboard**. The video starts at zero, cuts directly between cameras, and ends with the last block. The first output frame at or after a cut uses the next block's camera. Changing the output frame rate leaves the saved cut times intact. Camera and subject animation continue on the same timeline even if a camera appears in several blocks.

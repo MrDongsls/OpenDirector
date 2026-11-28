@@ -36,6 +36,7 @@ import {
   stageExportPlan,
   mergeStageStoryboardBlock,
   normalizeStoryboardTime,
+  packStageStoryboard,
   readStageStoryboard,
   stageStoryboardIssue,
   stageStoryboardIssueMessageKey,
@@ -1133,6 +1134,28 @@ test("a merge that would leave the draft invalid is refused with the reason and 
   }
 });
 
+test("blocks laid out in another order start from zero, each where the one before it ends", () => {
+  // A lasts two seconds, B one and C two. Carried behind C, B is let in third, four
+  // seconds in; every block keeps its camera and its length.
+  const shots = [block("a", 0, 2), block("b", 2, 1, "camera-2"), block("c", 3, 2)];
+  const laid = packStageStoryboard(shots, ["a", "c", "b"]).map(
+    ({ id, cameraId, start, duration }) => [id, cameraId, start, duration],
+  );
+  assert.deepEqual(laid, [
+    ["a", CAMERA, 0, 2],
+    ["c", CAMERA, 2, 2],
+    ["b", "camera-2", 4, 1],
+  ]);
+});
+
+test("the order the Storyboard already has leaves every block where it was", () => {
+  // Let go where the order would not change: the blocks keep the starts they store.
+  const shots = [block("a", 0, 2), block("b", 2, 1, "camera-2"), block("c", 3, 2)];
+  assert.deepEqual(packStageStoryboard(shots, ["a", "b", "c"]), shots);
+  // The Storyboard handed in is read, never rewritten.
+  assert.deepEqual(shots.map(({ start }) => start), [0, 2, 3]);
+});
+
 test("storyboard times and verdicts match the Python service case for case", () => {
   // The same fixture drives tests/test_creation_director.py. Expected values follow from
   // the written rule (JavaScript Math.round semantics on value * 1000); they were not
@@ -1172,6 +1195,41 @@ test("storyboard times and verdicts match the Python service case for case", () 
       canAppend: track.canAppend,
       cannotAppendReason: track.cannotAppendReason,
     }, track.name);
+  }
+});
+
+test("blocks laid out in another order match the Python service case for case", () => {
+  // The same fixture drives tests/test_creation_director.py, where the shared command
+  // is also made to store each case. Expected values follow from the written rule,
+  // each start being the millisecond-normalized sum of the lengths before it; they
+  // were not recorded from either implementation.
+  const fixture = JSON.parse(
+    readFileSync(new URL("./fixtures/director-storyboard.json", import.meta.url), "utf8"),
+  ) as {
+    reorders: {
+      name: string;
+      duration: number;
+      shots: [string, string, number, number][];
+      order: string[];
+      laid: [string, string, number, number][];
+      end: number;
+    }[];
+  };
+  for (const { name, duration, shots, order, laid, end } of fixture.reorders) {
+    const packed = packStageStoryboard(
+      shots.map(([id, cameraId, start, span]) => ({ id, cameraId, start, duration: span })),
+      order,
+    );
+    // Every block keeps its identity, its camera and its length, and starts where the
+    // one before it ends.
+    assert.deepEqual(
+      packed.map(({ id, cameraId, start, duration: span }) => [id, cameraId, start, span]),
+      laid,
+      name,
+    );
+    const stage = stageOf(packed, duration);
+    assert.equal(stageStoryboardIssue(stage), null, `${name}: laid out, the track is continuous`);
+    assert.equal(readStageStoryboard(stage).end, end, `${name}: where the last block ends`);
   }
 });
 
