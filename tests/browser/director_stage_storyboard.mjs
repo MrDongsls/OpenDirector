@@ -2448,6 +2448,118 @@ try {
     return block && Math.abs(parseFloat(block.parentElement.style.width) - 100 / 6) < 0.001;
   });
 
+  // A drag that was cancelled is over: the block is back, let down, and nothing is
+  // written. Until the mouse is let go, though, the press is still the track's own.
+  // The main timeline is now longer than the Storyboard, so the lane has an empty
+  // stretch after its last block: there the pointer is over the lane itself, whose
+  // click moves the playhead. Above it lies the ruler, under the playhead's slider.
+  // After each way of cancelling a drag the pointer goes to the empty stretch, and
+  // then to the ruler, and is let go: the playhead, the block under it, the selection
+  // and the stored document stay as they were, and nothing is written.
+  const laneBox = await surface.boundingBox();
+  const laneResting = await blockBoxes();
+  const laneEmptyFrom = laneResting.at(-1).x + laneResting.at(-1).width;
+  assert.ok(
+    laneBox.x + laneBox.width - laneEmptyFrom > 40,
+    `the lane has an empty stretch after its last block: ${laneBox.x + laneBox.width - laneEmptyFrom}px`,
+  );
+  const emptyLane = {
+    x: (laneEmptyFrom + laneBox.x + laneBox.width) / 2,
+    y: laneResting[0].y + laneResting[0].height / 2,
+  };
+  const rulerBox = await timeline.locator(".cw-stage-track-ruler-scale").boundingBox();
+  const onRuler = { x: emptyLane.x, y: rulerBox.y + rulerBox.height / 2 };
+  // Where the pointer is let go is what it is called here: the lane itself, under no
+  // block; and the ruler, where the pointer meets the playhead's own slider.
+  for (const [where, point, owner] of [
+    ["the empty lane", emptyLane, ".cw-stage-track-lane"],
+    ["the ruler", onRuler, ".cw-stage-playhead-slider"],
+  ])
+    assert.equal(
+      await page.evaluate(
+        ([x, y, owner]) =>
+          !!document.elementFromPoint(x, y)?.closest(owner) &&
+          !document.elementFromPoint(x, y)?.closest('[data-testid="director-stage-storyboard-block"]'),
+        [point.x, point.y, owner],
+      ),
+      true,
+      `where the pointer is let go is ${where}, and no block`,
+    );
+  const beforeCancelledRelease = readEditedStage(await state());
+  await playheadSlider.fill("1");
+  /** What letting go could change, as it is now. */
+  const afterLettingGo = async () => ({
+    playhead: await playhead(),
+    under: (await activeBlock().count())
+      ? await activeBlock().getAttribute("data-block-id")
+      : null,
+    selected: (await blockStates()).map(({ selected }) => selected),
+    sent: [...gestureCommands],
+  });
+  const beforeLettingGo = await afterLettingGo();
+  const carriedHome = await center(blocks.first());
+  // Carried past the one-second block after it: there letting go would change the
+  // order, and the block would start where that one-second block ends.
+  const carriedBy = laneBox.width * 0.25;
+  const cancelledWays = [
+    ["Escape", () => page.keyboard.press("Escape")],
+    [
+      "a cancelled pointer",
+      () =>
+        blocks.first().dispatchEvent("pointercancel", {
+          pointerId: 1,
+          pointerType: "mouse",
+          isPrimary: true,
+        }),
+    ],
+    [
+      "a window that loses its focus",
+      () => page.evaluate(() => window.dispatchEvent(new Event("blur"))),
+    ],
+  ];
+  const afterCancelled = [];
+  for (const [how, cancel] of cancelledWays) {
+    for (const [where, point] of [
+      ["the empty lane", emptyLane],
+      ["the ruler", onRuler],
+    ]) {
+      await page.mouse.move(carriedHome.x, carriedHome.y);
+      await page.mouse.down();
+      await moveInFrames(carriedHome.x + carriedBy, carriedHome.y);
+      const carried = await settledBoxes(
+        (shown) => Math.abs(shown[0].x - (laneResting[0].x + carriedBy)) <= 1,
+      );
+      within(carried[0].x, laneResting[0].x + carriedBy, `${how}: the block is carried`);
+      const line = await markers.boundingBox();
+      assert.ok(line, `${how}: a line says where the carried block would start`);
+      within(
+        line.x + line.width / 2,
+        laneBox.x + (beforeCancelledRelease.data.shots[1].duration / beforeCancelledRelease.data.duration) * laneBox.width,
+        `${how}: letting go here would change the order`,
+      );
+      await cancel();
+      assert.deepEqual(await blockBoxes(), laneResting, `${how} puts the carried block back at once`);
+      assert.deepEqual(await boxLooks(), restLook, `${how} lets the block down`);
+      assert.equal(await markers.count(), 0, `${how} takes the line away`);
+      await moveInFrames(point.x, point.y);
+      await page.mouse.up();
+      afterCancelled.push([how, where, await afterLettingGo()]);
+      // The next drag starts from the same playhead, so each release is read on its own.
+      await playheadSlider.fill("1");
+    }
+  }
+  assert.deepEqual(
+    afterCancelled,
+    cancelledWays.flatMap(([how]) =>
+      ["the empty lane", "the ruler"].map((where) => [how, where, beforeLettingGo])),
+    "after a cancelled drag, letting go on the empty lane or on the ruler moves no playhead, selects nothing and writes nothing",
+  );
+  assert.deepEqual(
+    readEditedStage(await state()),
+    beforeCancelledRelease,
+    "a cancelled drag, let go on the lane or on the ruler, writes nothing",
+  );
+
   const longerUnit = (await blocks.nth(1).boundingBox()).width;
   const expectedTerminalDuration = endSaved.data.shots[2].duration + 0.5;
   const longerEnd = await center(resizeHandle(2, "right"));
@@ -5072,6 +5184,7 @@ try {
         "a release that changes the order takes the playhead with the dragged block, once and in the frame of the release, to where the block now starts, and the outline is on it there; a save the server refuses puts the order and the playhead back together, names the reason and attempts one write",
         "while a block is carried `+`, the main duration, camera deletion, undo and redo wait, and no delete button is in the track",
         "Escape, a cancelled pointer and a lost focus put the carried block back at once; a release that keeps the order puts it back too; none of them writes or moves the playhead",
+        "after each of those cancellations, letting go on an empty stretch of the lane or on the ruler moves no playhead, selects nothing and writes nothing",
         "resize cancellation and zero-length and overflowing resizes write nothing; persisted ripple timing, and one-step undo and redo",
         "no page errors",
       ],

@@ -218,9 +218,12 @@ export function StageStoryboardTrack({
     clearPreviewFrame();
     setShownGesture(null);
     reportDrag(false);
-    if (track.current?.hasPointerCapture(current.pointerId))
-      track.current.releasePointerCapture(current.pointerId);
     preview.current(null);
+    // The surface keeps the pointer it captured until the pointer is let go, and the
+    // browser lets go of it with that release. Released here instead, the release that
+    // follows would land on whatever lies under the pointer: over an empty stretch of
+    // the lane, a click on the lane, which moves the playhead although the drag was
+    // cancelled. Held, that release reaches this surface alone, and its click stops here.
   };
   useEffect(() => {
     const cancelOnEscape = (event: KeyboardEvent) => {
