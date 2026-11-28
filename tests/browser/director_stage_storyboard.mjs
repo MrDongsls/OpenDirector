@@ -8,9 +8,9 @@
  * checks compare rendered frames and exercise thumbnail refresh and narrow blocks.
  * A drag to another place is followed with real pointer gestures: the cursors, the one
  * block that is carried, everything that stays still meanwhile, the line that says where
- * the block would start from once let go, what each way of ending the drag leaves, where
- * the playhead goes once the block is let go, and what a save the server refuses puts
- * back.
+ * the block would be let in, at the end of the Storyboard when it would be last, what
+ * each way of ending the drag leaves, where the playhead goes once the block is let go,
+ * and what a save the server refuses puts back.
  * DIRECTOR_STAGE_LOCALE reruns the flow in another UI language (default en-US). */
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -565,7 +565,7 @@ try {
   const durationInput = page.getByLabel(L.stageDuration, { exact: true });
   const deleteCamera = page.getByRole("button", { name: L.deleteCamera, exact: true });
   const deleteBlock = shotsRow.getByTestId("director-stage-storyboard-delete-block");
-  /** The line that says where a carried block would start from once let go. */
+  /** The line that says where a carried block would be let in. */
   const markers = shotsRow.getByTestId("director-stage-storyboard-insert-marker");
   /** What the timeline shows for each Storyboard block. */
   const blockStates = () =>
@@ -1526,8 +1526,9 @@ try {
     "",
     "carrying a block selects no text",
   );
-  // Its centre past the centre of the next block, a release would change the order:
-  // one line says where the block would start from.
+  // Its centre past the centre of the next block, a release would change the order: it
+  // would be let in after that block and before the last one, and one line stands in
+  // that gap, at the left edge of the block that would then follow it.
   const between = to.x - unit * 1.25;
   await moveInFrames(between, to.y);
   await markers.first().waitFor({ state: "attached" });
@@ -1536,9 +1537,8 @@ try {
     1,
     "one line once a release would change the order",
   );
-  // Let go here, the block follows the second one and starts at its end, two seconds
-  // in. The line stands there: where the blocks lay two seconds out themselves, one
-  // second being the width of a block at rest over its stored length.
+  // Where the blocks lay four seconds out themselves, one second being the width of a
+  // block at rest over its stored length.
   const pixelsPerSecond = restingBoxes[1].width / secondShot.duration;
   const markerTrack = await surface.boundingBox();
   const lineCentre = async () => {
@@ -1546,15 +1546,20 @@ try {
     assert.ok(box, "the line is shown");
     return box.x + box.width / 2;
   };
+  /** Where `seconds` of the main timeline is laid out, as the line is kept inside the
+   * track: a line at the very end of a track that the Storyboard fills stands just inside
+   * its right edge, so that neither of its chevrons is cut off. */
+  const laidOutAt = (seconds) =>
+    Math.min(markerTrack.x + seconds * pixelsPerSecond, markerTrack.x + markerTrack.width - 4);
   within(
     await lineCentre(),
-    markerTrack.x + 2 * pixelsPerSecond,
-    "the line stands where the carried block would start from",
+    laidOutAt(4),
+    "the line stands in the gap the carried block would be let into",
   );
   /** The one line, waited for until it stands where `seconds` of the main timeline is
    * laid out: it is drawn in a frame of its own, like the block it belongs to. */
   const lineAt = async (seconds, label) => {
-    const expected = markerTrack.x + seconds * pixelsPerSecond;
+    const expected = laidOutAt(seconds);
     let centre;
     for (let frame = 0; frame < 30; frame++) {
       await markers.first().waitFor({ state: "attached" });
@@ -1738,6 +1743,23 @@ try {
     stacked.row < stacked.lane,
     `the Storyboard row is stacked below the playhead lane: ${JSON.stringify(stacked)}`,
   );
+  // Flat against the right edge of the track, with its centre still short of the last
+  // block's centre (4.2 s against 4.5 s), the block is let in last all the same: the
+  // pointer cannot take it further than the edge of the window, so the edge is where it
+  // is put. The line stands at the end of the last block, which here is the end of the
+  // track, kept just inside it.
+  const rightEdge = markerTrack.x + markerTrack.width;
+  await moveInFrames(from.x + unit * 3.2, to.y);
+  await settledBoxes((shown) => Math.abs(shown[0].x + shown[0].width - rightEdge) <= 1);
+  within(
+    (await blockBoxes())[0].x + (await blockBoxes())[0].width,
+    rightEdge,
+    "the carried block is flat against the right edge of the track",
+  );
+  await lineAt(
+    5,
+    "flat against the right edge, the block is let in last although its centre is short of the last block's centre",
+  );
   // Past the centre of the last block too, in the same drag, the track does not show the
   // new order until the block is let go.
   await moveInFrames(to.x + 8, to.y);
@@ -1753,9 +1775,9 @@ try {
   );
   assert.equal(await playhead(), "1", "the playhead does not move while a block is dragged");
   assert.deepEqual(readEditedStage(await state()), startingStage);
-  // The line has jumped to the next place in the same drag: last of the three, after two
-  // seconds and one.
-  await lineAt(3, "carried past a second block, the line jumps to where the block would now start");
+  // Last of the three, the block is let in where the line already stood when it came to
+  // the edge of the track.
+  await lineAt(5, "carried past a second block, the line stands at the end of the Storyboard");
   // The block stays inside the track. Carried past the track's edge, on either side, it
   // stops with its own edge at the track's edge while the pointer goes on without it.
   // The track ends at the window's edge, so a pointer past its right edge is one that
@@ -1790,7 +1812,7 @@ try {
   );
   // The pointer goes on past the track, and where the block would land goes with it:
   // still last, so the line stays where it was.
-  await lineAt(3, "the line stays at the last place while the pointer is past the track");
+  await lineAt(5, "the line stays at the last place while the pointer is past the track");
   await moveInFrames(trackBox.x - 200, to.y);
   await stoppedAt(trackBox.x, "the dragged block stops at the left edge of the track");
   assert.equal(await activeBlock().getAttribute("data-block-id"), firstId);
@@ -1806,7 +1828,7 @@ try {
     trackRight - restingBoxes[0].width,
     "the dragged block follows the pointer back",
   );
-  await lineAt(3, "carried out of its own place again, the line is back");
+  await lineAt(5, "carried out of its own place again, the line is back");
   // Carried, the block is lifted: over the blocks it passes, with a shadow under it
   // and a little see-through, and otherwise the block it was.
   within(dragBoxes[0].width, restingBoxes[0].width, "the dragged block keeps its width");
@@ -2018,9 +2040,18 @@ try {
   );
   assert.deepEqual(readEditedStage(await state()), startingStage);
   assert.deepEqual(gestureCommands, [], "drag feedback writes nothing");
-  // Out of the track, up here, the block would still land where it would a moment ago.
-  await moveInFrames(to.x + 8, 2);
-  await lineAt(3, "the line stays while the pointer is above the track");
+  // Flat against the right edge of the track, its centre still short of the last block's
+  // centre (4.2 s against 4.5 s), the block would be saved last all the same; and out of
+  // the track, up here, it would still land there.
+  const flushX = picturePoint.x + unit * 3.2;
+  await moveInFrames(flushX, to.y);
+  await settledBoxes((shown) => Math.abs(shown[0].x + shown[0].width - rightEdge) <= 1);
+  await lineAt(
+    5,
+    "flat against the right edge, the block would be saved last although its centre is short of the last block's centre",
+  );
+  await moveInFrames(flushX, 2);
+  await lineAt(5, "the line stays while the pointer is above the track");
   const reordered = [
     [secondId, secondShot.cameraId, 0, 2],
     [thirdId, lastShot.cameraId, 2, 1],
@@ -2226,13 +2257,15 @@ try {
   );
   assert.deepEqual(readEditedStage(await state()), savedAfterReorder);
 
-  // The Storyboard is [second, 2 s] [third, 1 s] [first, 2 s]. Where the line stands is
-  // where letting go would start the carried block from, whichever way it is carried.
-  // Both ways are read in the drag itself and then cancelled: nothing moves or is written.
+  // The Storyboard is [second, 2 s] [third, 1 s] [first, 2 s]. Wherever the line stands
+  // is the gap the carried block would be let into, whichever way it is carried: before
+  // the block that would then follow it, at the end of the last block when it would be
+  // last, at the start of the track when it would be first. Both ways are read in the
+  // drag itself and then cancelled: nothing moves or is written.
   // Carried left. Past the centre of the one-second block, the last block would be let in
-  // before it, starting where the second block ends: on the boundary those two blocks
-  // make already. Past the centre of the second block too, it would come first of all:
-  // the line jumps to the start of the track, in the same drag.
+  // before it, on the boundary the second and third blocks make already. Past the centre
+  // of the second block too, it would come first of all: the line jumps to the start of
+  // the track, in the same drag.
   await page.mouse.move(lastHome.x, lastHome.y);
   await page.mouse.down();
   await moveInFrames(lastHome.x - unit * 2.25, lastHome.y);
@@ -2248,31 +2281,31 @@ try {
   await moveInFrames(lastHome.x - unit * 3.5, lastHome.y);
   await lineAt(
     0,
-    "carried left past a second block, the line jumps to where the block would now start",
+    "carried left past a second block, the line jumps to the start of the track",
   );
   await page.keyboard.press("Escape");
   await page.mouse.up();
   assert.deepEqual(await blockBoxes(), docked, "Escape puts the last block back at once");
   assert.equal(await markers.count(), 0, "Escape takes the line away");
   // Carried right. The one-second block, past the centre of the two-second block after
-  // it, would be let in after that block: starting four seconds in, in the middle of
-  // that block (3–5 s) as it lies now, and not at its right edge, where five seconds is.
+  // it, would be let in after that block: last of all. The line stands at the right edge
+  // of that block (3–5 s) as it lies now, the end of the Storyboard and of the track,
+  // and not in the middle of it, where four seconds is.
   const middleHome = await center(blocks.nth(1));
   await page.mouse.move(middleHome.x, middleHome.y);
   await page.mouse.down();
   await moveInFrames(middleHome.x + unit * 1.75, middleHome.y);
-  const insideTheBlock = await lineAt(
-    4,
-    "carried right, the line stands where the block would start, not where the block it passed ends",
-  );
-  within(
-    insideTheBlock,
-    docked[2].x + docked[2].width / 2,
-    "carried right, the line is in the middle of the block it passed",
+  const atTheEnd = await lineAt(
+    5,
+    "carried right past a block, the line stands at the end of the Storyboard, where the block would be let in after the last one",
   );
   assert.ok(
-    insideTheBlock < docked[2].x + docked[2].width - 1,
-    `carried right, the line is not at the right edge of the block it passed: ${insideTheBlock} against ${docked[2].x + docked[2].width}`,
+    atTheEnd > docked[2].x + docked[2].width - 6 && atTheEnd <= docked[2].x + docked[2].width,
+    `carried right, the line is at the right edge of the block it passed, kept just inside it: ${atTheEnd} against ${docked[2].x + docked[2].width}`,
+  );
+  assert.ok(
+    atTheEnd > docked[2].x + docked[2].width / 2 + 1,
+    `carried right, the line is not in the middle of the block it passed: ${atTheEnd} against ${docked[2].x + docked[2].width / 2}`,
   );
   await page.keyboard.press("Escape");
   await page.mouse.up();
@@ -2372,6 +2405,26 @@ try {
   assert.equal(await stageUndo.isEnabled(), true, "undo is back once the drag is over");
   assert.equal(await stageRedo.isEnabled(), true, "redo is back once the drag is over");
   assert.equal(await deleteBlock.count(), 3);
+  // Flat against the left edge of the track, with its centre still to the right of the
+  // first block's centre (0.9 s against 0.75 s), the two-second block is let in first
+  // all the same, and the line stands at the start of the track.
+  const wideHome = await center(blocks.last());
+  await page.mouse.move(wideHome.x, wideHome.y);
+  await page.mouse.down();
+  await moveInFrames(wideHome.x - unit * 2.6, wideHome.y);
+  await settledBoxes((shown) => Math.abs(shown[2].x - markerTrack.x) <= 1);
+  within(
+    (await blockBoxes())[2].x,
+    markerTrack.x,
+    "the two-second block is flat against the left edge of the track",
+  );
+  await lineAt(
+    0,
+    "flat against the left edge, the block is let in first although its centre is to the right of the first block's centre",
+  );
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+  assert.deepEqual(await blockStates(), beforeTerminal, "that Escape puts the block back");
   await stageRedo.click();
   assert.deepEqual(await blockStates(), afterTerminal);
   assert.equal(gestureCommands.length, 3, "local undo and redo stay in the draft");
@@ -2416,13 +2469,17 @@ try {
   await page.mouse.move(oneSecondHome.x, oneSecondHome.y);
   await page.mouse.down();
   await moveInFrames(endHome.x + 8, endHome.y);
-  // Let go here and the one-second block is last: it would start where the two blocks
-  // before it end, at the lengths the server stored for them. The lengths came from
-  // drags of the handles, so they are read and not assumed.
-  const landing = endSaved.data.shots[0].duration + endSaved.data.shots[2].duration;
+  // Let go here and the one-second block is last: the line stands where the last block
+  // ends, at the lengths the server stored for them, and not at the end of the track,
+  // which lies a quarter of a second further right. The lengths came from drags of the
+  // handles, so they are read and not assumed.
+  const endOfStoryboard = endSaved.data.shots.reduce(
+    (sum, { duration }) => sum + duration,
+    0,
+  );
   await lineAt(
-    landing,
-    "carried to the end, the line stands where the one-second block would start",
+    endOfStoryboard,
+    "carried to the end, the line stands at the end of the last block, not at the end of the track",
   );
   assert.equal(await playhead(), "1", "the playhead keeps its time while the block is carried");
   await page.mouse.up();
@@ -2571,7 +2628,8 @@ try {
   const beforeLettingGo = await afterLettingGo();
   const carriedHome = await center(blocks.first());
   // Carried past the one-second block after it: there letting go would change the
-  // order, and the block would start where that one-second block ends.
+  // order, and the line stands where the block after that one begins, in the gap the
+  // carried block would be let into.
   const carriedBy = laneBox.width * 0.25;
   const cancelledWays = [
     ["Escape", () => page.keyboard.press("Escape")],
@@ -2603,10 +2661,10 @@ try {
       );
       within(carried[0].x, laneResting[0].x + carriedBy, `${how}: the block is carried`);
       const line = await markers.boundingBox();
-      assert.ok(line, `${how}: a line says where the carried block would start`);
+      assert.ok(line, `${how}: a line says where the carried block would be let in`);
       within(
         line.x + line.width / 2,
-        laneBox.x + (beforeCancelledRelease.data.shots[1].duration / beforeCancelledRelease.data.duration) * laneBox.width,
+        laneBox.x + (beforeCancelledRelease.data.shots[2].start / beforeCancelledRelease.data.duration) * laneBox.width,
         `${how}: letting go here would change the order`,
       );
       await cancel();
@@ -5251,7 +5309,7 @@ try {
         "from the press on the pointer is a closed hand, in the block and in the surface that owns the pointer, outside the track too; a boundary being resized keeps its cursor from the surface",
         "past the threshold the pressed block alone follows the pointer 1:1 and sideways only; the other blocks, the playhead and the block under it stay, and nothing is written and no text is selected",
         "a carried block is lifted over the others, with a shadow and a little see-through, at its own size, and stops inside either edge of the track",
-        "where a release would change the order, one line stands at the time the carried block would start from: 3px thick, in the accent colour, through the whole track, with a chevron at either end pointing to the line's centre, over every block and under the playhead, and taking no pointer; it jumps from place to place as the block is carried past its neighbours, stands on a boundary when carried left and in the middle of the block it passed when carried right, and is gone while the order would hold, on Escape and after the release; a resize has no line",
+        "where a release would change the order, one line stands in the gap the carried block would be let into: 3px thick, in the accent colour, through the whole track, with a chevron at either end pointing to the line's centre, over every block and under the playhead, and taking no pointer; it jumps from gap to gap as the block is carried past its neighbours, stands before the block that would follow it, at the end of the last block when it would be last and at the start of the track when it would be first, kept just inside the track, and is gone while the order would hold, on Escape and after the release; flat against either edge of the track a block is let in last or first although its centre has not passed its neighbour's; a resize has no line",
         "a drag from a thumbnail carries the block and an outside release saves the reorder; from the first frame after the release every block is where the new order puts it, none is carried, and the reply moves nothing",
         "a release that changes the order takes the playhead with the dragged block, once and in the frame of the release, to where the block now starts, and the outline is on it there; a save the server refuses puts the order and the playhead back together, names the reason and attempts one write",
         "while a block is carried `+`, the main duration, camera deletion, undo and redo wait, and no delete button is in the track",

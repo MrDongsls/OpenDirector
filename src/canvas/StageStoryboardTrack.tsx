@@ -27,6 +27,9 @@ export type StageStoryboardThumbnailShot =
 const IDLE_TIMEOUT_MS = 500;
 /** How soon to ask again while a gesture owns the scene. */
 const GESTURE_POLL_MS = 150;
+/** How far the line that says where a carried block would be let in is kept from the
+ * right edge of the track, in pixels: its chevrons reach 3.5px either side of it. */
+const MARKER_INSET = 4;
 
 export interface StageStoryboardTrackProps {
   /** The stage as it is now. A block reads its camera's name from it on every
@@ -69,10 +72,13 @@ export interface StageStoryboardTrackProps {
  * and writes nothing. Moved past a small threshold, it carries the block to another
  * place instead: the block alone follows the pointer, sideways and kept inside the
  * track, while every other block, the playhead and what the viewport shows stay as they
- * are. Wherever letting go would change the order, a line in the lane says at what time
- * the block would then start. Let go there, the track shows that order at once and one
- * command saves it; let go anywhere else, or cancelled, the block is back in its place
- * and nothing is written. Its name is read from the referenced camera on every render,
+ * are. Wherever letting go would change the order, a line in the lane stands in the gap
+ * the block would be let into: before the block that would then follow it, or at the end
+ * of the Storyboard when it would be last. Flat against either edge of the track, the
+ * block is let in last or first, as far as the pointer could take it. Let go where the
+ * order would change, the track shows that order at once and one command saves it; let
+ * go anywhere else, or cancelled, the block is back in its place and nothing is written.
+ * Its name is read from the referenced camera on every render,
  * so a rename reaches every block that shows that camera. The selected block shows
  * it as a fill inside its own box; the block under the playhead as a white outline.
  *
@@ -130,16 +136,20 @@ export function StageStoryboardTrack({
     /** How far the pressed block may be carried from its place, in pixels: up to the
      * track's left edge and up to its right edge, and no further. */
     limits: { min: number; max: number };
+    /** The track's width in pixels, for placing the line that says where the block would
+     * be let in. */
+    width: number;
   } | null>(null);
   /** What the track itself shows of the gesture in progress. It is the track's own view
    * state, so a pointer move re-renders no parent, and nothing outside the track moves
    * before the gesture ends: `mode` picks the cursor of the surface, which owns the
    * pointer once it moves, and `carried` is the block that follows the pointer once the
    * press has become a drag, how far it is from its own place in pixels, and, where a
-   * release would change the order, the time the block would then start from. */
+   * release would change the order, where in the track the block would be let in, in
+   * pixels from the track's left edge. */
   const [shownGesture, setShownGesture] = useState<{
     mode: "body" | "reorder" | "resize";
-    carried: { blockId: string; offset: number; landsAt: number | null } | null;
+    carried: { blockId: string; offset: number; insertAt: number | null } | null;
   } | null>(null);
   const shoot = useRef(thumbnail);
   shoot.current = thumbnail;
@@ -270,6 +280,7 @@ export function StageStoryboardTrack({
       limits: !ownerId && box
         ? { min: bounds.left - box.left, max: bounds.right - box.right }
         : { min: 0, max: 0 },
+      width: bounds.width,
     };
     setShownGesture({ mode: gesture.current.mode, carried: null });
     surface.setPointerCapture(event.pointerId);
@@ -289,6 +300,9 @@ export function StageStoryboardTrack({
     const delta = dx * current.secondsPerPixel;
     let edit: StageStoryboardEdit;
     let ordered: readonly StageShot[];
+    /** Of a drag to another place: where in the track, as it lies now, the block would be
+     * let in, in seconds. */
+    let insertAt: number | undefined;
     if (current.mode === "resize") {
       const span = normalizeStoryboardTime(normalizeStoryboardTime(block.duration) + delta);
       if (span === normalizeStoryboardTime(block.duration)) return;
@@ -296,17 +310,31 @@ export function StageStoryboardTrack({
       ordered = shots.map((shot) => shot.id === block.id ? { ...shot, duration: span } : shot);
     } else {
       const remaining = shots.filter((shot) => shot.id !== block.id);
+      // Flat against an edge of the track the block can be carried no further, and the
+      // pointer may not go beyond the window either: there it is let in last, or first.
+      // Anywhere else it goes before the first block whose centre is to the right of its
+      // own, and last once its centre is past every centre.
       const center = block.start + block.duration / 2 + delta;
       const crossing = remaining.findIndex((shot) => center < shot.start + shot.duration / 2);
-      const index = crossing === -1 ? remaining.length : crossing;
+      const index = dx >= current.limits.max
+        ? remaining.length
+        : dx <= current.limits.min
+          ? 0
+          : crossing === -1 ? remaining.length : crossing;
       ordered = [...remaining.slice(0, index), block, ...remaining.slice(index)];
       if (ordered.every((shot, position) => shot === shots[position])) return;
       edit = { type: "reorder", blockIds: ordered.map((shot) => shot.id) };
+      // The gap the block would be let into, as the track lies now: before the block that
+      // would then follow it, or after the last one when it would be last.
+      const last = shots[shots.length - 1];
+      insertAt = index < ordered.length - 1
+        ? ordered[index + 1].start
+        : last.start + last.duration;
     }
     // The same laying-out the parent reads the playhead's landing from.
     const packed = packStageStoryboard(ordered, ordered.map((shot) => shot.id));
     if (stageStoryboardIssue({ ...stage, shots: packed })) return;
-    return { edit, packed };
+    return { edit, packed, insertAt };
   };
   const finishGesture = (event: ReactPointerEvent<HTMLDivElement>) => {
     const current = gesture.current;
@@ -348,9 +376,9 @@ export function StageStoryboardTrack({
           }
           if (current.mode !== "reorder") return;
           // A drag to another place carries the one block and nothing else: the order
-          // it would have is the gesture's own until the block is let go. A line says
-          // where the block would start from, only where letting go would change the
-          // order.
+          // it would have is the gesture's own until the block is let go. A line stands
+          // in the gap the block would be let into, only where letting go would change
+          // the order.
           setShownGesture({
             mode: "reorder",
             carried: {
@@ -362,9 +390,14 @@ export function StageStoryboardTrack({
                 Math.max(clientX - current.x, current.limits.min),
                 current.limits.max,
               ),
-              landsAt:
-                result?.packed.find((shot) => shot.id === current.block.id)?.start ??
-                null,
+              // At the very end of the track the line is kept just inside it, so that
+              // neither of its chevrons is cut off.
+              insertAt: result?.insertAt === undefined
+                ? null
+                : Math.min(
+                    (result.insertAt / duration) * current.width,
+                    current.width - MARKER_INSET,
+                  ),
             },
           });
           // From here to the end of the gesture the parent keeps what would change the
@@ -384,12 +417,12 @@ export function StageStoryboardTrack({
       onLostPointerCapture={cancelGesture}
       onClick={(event) => event.stopPropagation()}
     >
-      {shownGesture?.carried?.landsAt != null && (
+      {shownGesture?.carried?.insertAt != null && (
         <div
           className="cw-stage-storyboard-insert-marker"
           data-testid="director-stage-storyboard-insert-marker"
           aria-hidden="true"
-          style={{ left: `${(shownGesture.carried.landsAt / duration) * 100}%` }}
+          style={{ left: shownGesture.carried.insertAt }}
         />
       )}
       {layout.map((block, index) => {
