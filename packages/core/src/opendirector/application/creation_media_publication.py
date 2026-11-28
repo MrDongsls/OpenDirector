@@ -64,17 +64,17 @@ def publish_media(service, data, payload):
     owner = next(i for i in snapshot.canvasItems if i.id == payload.itemId)
     doc = payload.document
     if doc.projectId != snapshot.project.id or doc.revision != 1 or any(d.id == doc.id for d in snapshot.editorDocuments):
-        raise ContractError('invalid_input', '编辑执行快照必须使用新的工程内身份。', doc.id)
+        raise ContractError('invalid_input', 'The execution snapshot must use a new identity within the project. 编辑执行快照必须使用新的工程内身份。', doc.id)
     if doc.inputConnections:
-        raise ContractError('invalid_input', '编辑输出不能伪造装配关系。', doc.id)
+        raise ContractError('invalid_input', 'An editor output cannot forge input connections. 编辑输出不能伪造装配关系。', doc.id)
     history = service.projects.history(snapshot.project.id)
     director_evidence = None
     if doc.kind == 'director':
         if owner.kind != 'external' or owner.binding.role != 'editor' or owner.binding.objectRef.id != payload.sourceEditorId:
-            raise ContractError('reference_invalid', '导演预演来源已变化。', owner.id)
+            raise ContractError('reference_invalid', 'The Director preview source has changed. 导演预演来源已变化。', owner.id)
         original = next(d for d in snapshot.editorDocuments if d.id == payload.sourceEditorId)
         if original.kind != 'director' or original.data != doc.data or payload.source is not None:
-            raise ContractError('revision_conflict', '预演输出与已确认的舞台版本不一致。', owner.id)
+            raise ContractError('revision_conflict', 'The preview output does not match the confirmed stage version. 预演输出与已确认的舞台版本不一致。', owner.id)
         # Videos render the whole preview; images flow the pinned stills.
         allowed, sources = {'video', 'image'}, []
         director_duration = None
@@ -100,9 +100,9 @@ def publish_media(service, data, payload):
     else:
         actual = current_asset(snapshot, owner)
         if not actual or payload.source != asset_ref(actual) or doc.data.sourceItems != (owner.id,) or doc.data.sources != (payload.source,):
-            raise ContractError('reference_invalid', '本地编辑的来源素材已变化。', owner.id)
+            raise ContractError('reference_invalid', 'The source media of this local edit has changed. 本地编辑的来源素材已变化。', owner.id)
         if payload.sourceEditorId is not None:
-            raise ContractError('invalid_input', '媒体编辑须使用本次固定的素材输入。', owner.id)
+            raise ContractError('invalid_input', 'A media edit must use the media inputs fixed for this run. 媒体编辑须使用本次固定的素材输入。', owner.id)
         tool = doc.data.tool
         # Local operations preserve source type, except explicit frame/audio extraction.
         if tool == 'video-frame-capture':
@@ -110,7 +110,7 @@ def publish_media(service, data, payload):
         elif tool == 'extract-audio':
             expected, allowed = 'video', {'audio'}
             if not actual.metadata.hasAudio:
-                raise ContractError('invalid_input', '来源视频没有可提取的音轨。', actual.id)
+                raise ContractError('invalid_input', 'The source video has no audio track to extract. 来源视频没有可提取的音轨。', actual.id)
         elif tool in {'video-depth-capture', 'video-extend', 'video-partial-reshoot', 'video-trim', 'video-crop', 'video-edit', 'video-upscale', 'video-frame-interpolation', 'video-subtitle-erasure', 'video-matting', 'video-translation'}:
             expected, allowed = 'video', {'video'}
         elif tool in {'audio-trim', 'audio-separation'}:
@@ -118,7 +118,7 @@ def publish_media(service, data, payload):
         else:
             expected, allowed = 'image', {'image', 'video'} if tool == 'dynamic-poster' else {'image'}
         if actual.kind != expected:
-            raise ContractError('invalid_input', '编辑操作与来源媒体类型不匹配。', actual.id)
+            raise ContractError('invalid_input', 'The edit operation does not match the source media type. 编辑操作与来源媒体类型不匹配。', actual.id)
         sources = list(asset_references(doc))
     used = {r.assetId for r in asset_references(snapshot)}
     historical = {r.assetId for record in history for r in asset_references(record.snapshot)}
@@ -185,7 +185,7 @@ def publish_media(service, data, payload):
         if doc.kind == 'director' and asset.kind == 'image' and all(still.fingerprint != asset.fingerprint for still in doc.data.stills):
             raise ContractError('invalid_input', '图片输出必须是舞台已入库的定格。 Image outputs must be a still this stage pinned.', asset.id)
         if any(i['id'] == str(output.itemId) for i in data['canvasItems']):
-            raise ContractError('invalid_input', '输出节点身份已存在。', output.itemId)
+            raise ContractError('invalid_input', 'The output item identity already exists. 输出节点身份已存在。', output.itemId)
         record = service._get(data, 'asset', asset.id)
         record['provenance'] = dict(source='rendered' if doc.kind == 'director' else 'edited', sourceItemId=str(owner.id),
             editorDocumentId=str(doc.id), editorRevision=1, sources=[r.model_dump(mode='json') for r in dict((r.assetId, r) for r in sources).values()])
