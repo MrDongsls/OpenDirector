@@ -402,6 +402,30 @@ const payloadOf = (document) => {
   const { schemaVersion, ...payload } = structuredClone(document);
   return payload;
 };
+/** Holds back the reply to every command of one type until it is let go, so the page
+ * is seen while such a command is in flight. `reached` comes true once one has
+ * arrived here and waits, `release()` lets its reply go on, and `released` comes true
+ * once it has. The route stays until the caller removes it. */
+const holdReplies = async (type) => {
+  let release, reportReached, reportReleased;
+  const gate = new Promise((resolve) => {
+    release = resolve;
+  });
+  const reached = new Promise((resolve) => {
+    reportReached = resolve;
+  });
+  const released = new Promise((resolve) => {
+    reportReleased = resolve;
+  });
+  await page.route("**/commands", async (route) => {
+    if (route.request().postDataJSON()?.type !== type) return route.continue();
+    reportReached();
+    await gate;
+    await route.continue();
+    reportReleased();
+  });
+  return { reached, release, released };
+};
 
 try {
   await page.goto(`${base}/ai-tool/ai-canvas/${projectId}?creation=unified`);
@@ -721,29 +745,12 @@ try {
   // The same camera again is another block with its own identity, not a longer one.
   // The append's reply is held back once to see the state while the command is in
   // flight: `+` is disabled, names why, and a press opens no chooser.
-  let releaseAppend, reportHeld, reportReleased;
-  const released = new Promise((resolve) => {
-    releaseAppend = resolve;
-  });
-  const held = new Promise((resolve) => {
-    reportHeld = resolve;
-  });
-  const letGo = new Promise((resolve) => {
-    reportReleased = resolve;
-  });
-  await page.route("**/commands", async (route) => {
-    const type = route.request().postDataJSON()?.type;
-    if (type !== "director.storyboard.append") return route.continue();
-    reportHeld();
-    await released;
-    await route.continue();
-    reportReleased();
-  });
+  const appendReply = await holdReplies("director.storyboard.append");
   await openChooser();
   await chooser
     .getByRole("button", { name: L.defaultCamera, exact: true })
     .click();
-  await held;
+  await appendReply.reached;
   await page.waitForFunction(
     () =>
       document.querySelector(".cw-stage-storyboard-add")?.disabled === true,
@@ -764,8 +771,8 @@ try {
     busyBox.y + busyBox.height / 2,
   );
   assert.equal(await chooser.count(), 0, "no second command starts");
-  releaseAppend();
-  await letGo;
+  appendReply.release();
+  await appendReply.released;
   await page.unroute("**/commands");
   const second = await stored(2, "second Storyboard block persisted");
   assert.equal(await add.isEnabled(), true, "`+` is usable again once the command landed");
@@ -1952,24 +1959,7 @@ try {
   // state it passes through is seen: the release sets the new order at once, with the
   // carried block let down in the same frame and the playhead at the block's new start,
   // and the reply moves nothing.
-  let releaseReply, reportReorder, replyGone;
-  const replyReleased = new Promise((resolve) => {
-    releaseReply = resolve;
-  });
-  const reorderInFlight = new Promise((resolve) => {
-    reportReorder = resolve;
-  });
-  const letReplyGo = new Promise((resolve) => {
-    replyGone = resolve;
-  });
-  await page.route("**/commands", async (route) => {
-    if (route.request().postDataJSON()?.type !== "director.storyboard.reorder")
-      return route.continue();
-    reportReorder();
-    await replyReleased;
-    await route.continue();
-    replyGone();
-  });
+  const reorderReply = await holdReplies("director.storyboard.reorder");
   await page.evaluate(`(() => {
     window.__storyboardTrackFrames = [];
     // The playhead's time, read in the same frames: one entry per frame of the track.
@@ -1985,11 +1975,11 @@ try {
   })()`);
   await passFrames(4);
   await page.mouse.up();
-  await reorderInFlight;
+  await reorderReply.reached;
   assert.equal(await markers.count(), 0, "the release takes the line away");
   await passFrames(4);
-  releaseReply();
-  await letReplyGo;
+  reorderReply.release();
+  await reorderReply.released;
   await page.unroute("**/commands");
   await expectSavedShape(
     reordered,
@@ -2348,24 +2338,7 @@ try {
   // The refused reply is held back, so the track is seen as the release left it: the
   // new order and the playhead at the dragged block's new start, before the server
   // has answered.
-  let releaseRefusal, reportRefusal, refusalGone;
-  const refusalReleased = new Promise((resolve) => {
-    releaseRefusal = resolve;
-  });
-  const refusalInFlight = new Promise((resolve) => {
-    reportRefusal = resolve;
-  });
-  const letRefusalGo = new Promise((resolve) => {
-    refusalGone = resolve;
-  });
-  await page.route("**/commands", async (route) => {
-    if (route.request().postDataJSON()?.type !== "director.storyboard.reorder")
-      return route.continue();
-    reportRefusal();
-    await refusalReleased;
-    await route.continue();
-    refusalGone();
-  });
+  const refusalReply = await holdReplies("director.storyboard.reorder");
   const oneSecondHome = await center(blocks.nth(1));
   const endHome = await center(blocks.last());
   await page.mouse.move(oneSecondHome.x, oneSecondHome.y);
@@ -2381,7 +2354,7 @@ try {
   );
   assert.equal(await playhead(), "1", "the playhead keeps its time while the block is carried");
   await page.mouse.up();
-  await refusalInFlight;
+  await refusalReply.reached;
   assert.deepEqual(
     (await blockStates()).map(({ id }) => id),
     [secondId, firstId, thirdId],
@@ -2405,8 +2378,8 @@ try {
     thirdId,
     "the outline is on the dragged block at its new start",
   );
-  releaseRefusal();
-  await letRefusalGo;
+  refusalReply.release();
+  await refusalReply.released;
   await page.unroute("**/commands");
   await page.locator(".cw-stage-error").filter({ hasText: L.revisionConflict }).waitFor();
   page.off("request", observeMoves);
@@ -2474,6 +2447,7 @@ try {
     const block = document.querySelectorAll('[data-testid="director-stage-storyboard-block"]')[1];
     return block && Math.abs(parseFloat(block.parentElement.style.width) - 100 / 6) < 0.001;
   });
+
   const longerUnit = (await blocks.nth(1).boundingBox()).width;
   const expectedTerminalDuration = endSaved.data.shots[2].duration + 0.5;
   const longerEnd = await center(resizeHandle(2, "right"));
