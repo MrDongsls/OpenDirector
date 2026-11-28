@@ -3423,8 +3423,8 @@
   .cw-stage-storyboard-block:not([aria-current="time"]) {
   outline: none;
 }
-/* Where a carried block would start from once let go: a line at that time, where the
- * blocks lay the time out. Its centre is the time, so half of it is on either side.
+/* Where a carried block would be let in: a line in that gap, where the blocks lay the
+ * time out. Its centre is the place, so half of it is on either side.
  * Over every block, the carried one included, and drawn in the Storyboard row: the row
  * stacks below the playhead lane, so the playhead stays over it. It is a hint: it takes
  * no pointer. */
