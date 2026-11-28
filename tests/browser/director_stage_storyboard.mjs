@@ -1834,6 +1834,45 @@ try {
     firstId,
     "the dragged block is over the blocks it passes",
   );
+  /** How the first block itself is painted: its outline, its shadow, its fill, its
+   * edge and the colour of its name. */
+  const paintOfFirst = () =>
+    blocks.first().evaluate((element) => {
+      const style = getComputedStyle(element);
+      return [
+        style.outlineStyle,
+        style.outlineWidth,
+        style.outlineColor,
+        style.outlineOffset,
+        style.boxShadow,
+        style.backgroundColor,
+        style.borderColor,
+        style.color,
+      ];
+    });
+  /** Whether the first block shows the ring keyboard focus gives a stage button: an
+   * outline, or a shadow, in the focus colour the page names. */
+  const keyboardRing = async () => {
+    const { focus, outline, shadow } = await blocks.first().evaluate((element) => {
+      const style = getComputedStyle(element);
+      return {
+        focus: style.getPropertyValue("--stage-focus").trim(),
+        outline: [style.outlineStyle, style.outlineColor],
+        shadow: style.boxShadow,
+      };
+    });
+    const colour = await painted(focus);
+    return {
+      shown:
+        (outline[0] !== "none" && outline[1] === colour) || shadow.includes(colour),
+    };
+  };
+  const carriedPaint = await paintOfFirst();
+  assert.equal(
+    await blocks.first().evaluate((element) => element.matches(":focus-visible")),
+    false,
+    "this carry is an ordinary one: the block is not in keyboard focus",
+  );
   await shootTimeline("carried");
   await page.keyboard.press("Escape");
   assert.deepEqual(await liftOf(), restingLift, "Escape lets the dragged block down");
@@ -1847,6 +1886,39 @@ try {
   assert.deepEqual((await blockStates()).map(({ id }) => id), startingIds);
   assert.equal(await activeBlock().getAttribute("data-block-id"), firstId);
   assert.deepEqual(gestureCommands, [], "Escape writes nothing");
+
+  // That Escape was a key press, and from it the block that had the press is in
+  // keyboard focus. Pressed and carried again, it is the block it was a moment ago,
+  // selected and under the playhead, and it is painted as it was then: lifted over the
+  // others, with no ring and no fill of keyboard focus. A keyboard user is never in a
+  // drag, so no focus is hidden from anyone. Once the drag is over the ring is back.
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await moveInFrames(from.x + 40, from.y);
+  await settledBoxes(
+    (shown) => Math.abs(shown[0].x - (restingBoxes[0].x + 40)) <= 1,
+  );
+  assert.equal(
+    await blocks.first().evaluate((element) => element.matches(":focus-visible")),
+    true,
+    "after the Escape the block pressed again is in keyboard focus",
+  );
+  assert.equal(
+    (await keyboardRing()).shown,
+    false,
+    "a carried block shows no ring of keyboard focus",
+  );
+  assert.deepEqual(
+    await paintOfFirst(),
+    carriedPaint,
+    "carried with keyboard focus, the block is painted as it was without it",
+  );
+  await shootTimeline("carried-with-keyboard-focus");
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+  assert.deepEqual(await blockBoxes(), restingBoxes, "the second Escape puts the block back at once");
+  assert.equal((await keyboardRing()).shown, true, "once the drag is over, the ring of keyboard focus is back");
+  assert.deepEqual(gestureCommands, [], "a drag cancelled twice writes nothing");
 
   assert.equal(await resizeHandle(0, "left").count(), 0, "time zero has no resize handle");
   const beforeCancel = await resizeHandle(0, "right").boundingBox();
@@ -5185,6 +5257,7 @@ try {
         "while a block is carried `+`, the main duration, camera deletion, undo and redo wait, and no delete button is in the track",
         "Escape, a cancelled pointer and a lost focus put the carried block back at once; a release that keeps the order puts it back too; none of them writes or moves the playhead",
         "after each of those cancellations, letting go on an empty stretch of the lane or on the ruler moves no playhead, selects nothing and writes nothing",
+        "a block carried while it is in keyboard focus, as after an Escape, is painted as it is carried without it: no ring and no fill of keyboard focus; once the drag is over the ring is back",
         "resize cancellation and zero-length and overflowing resizes write nothing; persisted ripple timing, and one-step undo and redo",
         "no page errors",
       ],
