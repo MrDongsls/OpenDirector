@@ -4698,13 +4698,28 @@ export function DirectorStage({
           commitStageHistory(history.current, applyReceipt(draft)),
           deleting ? "delete" : undefined,
         );
-        if (operation.type === "reorder" && block) selectStoryboardBlock(block.id, block.cameraId);
+        if (operation.type === "reorder" && block) {
+          selectStoryboardBlock(block.id, block.cameraId);
+          // The playhead went to where the drag would start the block from, read from
+          // the Storyboard as it was. The server says where it stored the block: where
+          // that is another time, and the user has not moved the playhead since, the
+          // playhead follows the block there. The user's own move always wins.
+          const stored = receipt.shots.find((shot) => shot.id === block.id);
+          if (stored && landing !== undefined && stored.start !== landing &&
+              timeRef.current === landing)
+            setTime(stored.start);
+        }
         if (receipt.durationChange) {
           const { requestedDuration, appliedDuration, clampReason } = receipt.durationChange;
           setDurationNotice(clampReason === "storyboard_end"
             ? t("editors.stage.ui.stageDurationClamped", { requested: requestedDuration, applied: appliedDuration })
             : "");
         }
+      } else if (playheadBefore !== undefined) {
+        // The draft's Storyboard was changed elsewhere while the command was in flight,
+        // so this order is not the one the draft holds now. As when nothing was saved,
+        // the playhead goes back to where it stood before the drag ended.
+        setTime(playheadBefore);
       }
     } catch (reason) {
       if (active.current) {
