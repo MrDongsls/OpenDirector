@@ -129,7 +129,7 @@ def publish_media(service, data, payload):
         # Uploads come from the browser session; agents register the same
         # deliverables through artifact.publish. The invariant is freshness.
         if asset.kind not in allowed or asset.provenance.source not in {'upload', 'agent_written'} or asset.id in used | historical:
-            raise ContractError('role_restricted', '输出必须是尚未发布且类型匹配的真实素材。', asset.id)
+            raise ContractError('role_restricted', 'The output must be a real, type-matching asset that has not been published yet. 输出必须是尚未发布且类型匹配的真实素材。', asset.id)
         service._available(asset)
         # Verify the actual render matches the frozen plan before publishing it.
         if doc.kind == 'director' and asset.kind == 'video':
