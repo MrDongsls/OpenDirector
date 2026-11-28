@@ -580,9 +580,12 @@ class CreationCanvas:
             result = VideoCanvasItem(id=payload.outputId, projectId=snapshot.project.id, kind='video', title=payload.title,
                 position=payload.position, binding=dict(role='material', objectRef=payload.asset))
             data['canvasItems'].append(result.model_dump(mode='json'))
+        # The asset changes origin, not history: what the agent run recorded stays with it.
+        origin = asset['provenance']
         asset['provenance'] = dict(source='rendered', sourceItemId=str(payload.itemId),
                                   editorDocumentId=str(doc.id), editorRevision=doc.revision,
-                                  sources=[ref.model_dump(mode='json') for ref in sources])
+                                  sources=[ref.model_dump(mode='json') for ref in sources],
+                                  **{key: origin[key] for key in ('agentRunId', 'agentRuntime', 'modelSnapshot') if origin.get(key) is not None})
 
     def _mutate(self, data, kind, payload):
         value = payload.model_dump(mode='json', exclude_unset=True)

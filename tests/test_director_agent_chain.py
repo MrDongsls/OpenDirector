@@ -2,6 +2,7 @@
 import asyncio
 import shutil
 import subprocess
+from dataclasses import replace
 from uuid import UUID, uuid4
 
 import pytest
@@ -10,6 +11,7 @@ from opendirector.agent.context import RunContext
 from opendirector.agent.gateway import ToolGateway
 from opendirector.agent.tools import AgentTools, COMMANDS, tools
 from opendirector.domain.creation.commands import parse_command
+from opendirector.domain.creation.models import ModelSnapshot
 from opendirector.infrastructure.creation_projects import CreationProjects
 from opendirector.infrastructure.local_projects import LocalProjects
 from opendirector.infrastructure.model_configs import ModelConfigs
@@ -72,6 +74,33 @@ def versions(*pairs):
     return [(kind, value.id, value.revision) for kind, value in pairs]
 
 
+def agent_evidence(asset):
+    """What the agent run that wrote an asset recorded about itself."""
+    provenance = asset.provenance
+    return provenance.agentRunId, provenance.agentRuntime, provenance.modelSnapshot
+
+
+def asset_reference(asset):
+    return dict(assetId=str(asset.id), revision=asset.revision, fingerprint=asset.fingerprint, kind=asset.kind)
+
+
+def register_video(business, run, projects, work, name):
+    """Publish a real one-second clip from the run's execution directory as an agent-written asset."""
+    mp4(work / name)
+    registered = call(business, run, f'register-{name}', 'artifact.publish',
+                      {'path': name, 'name': name, 'expectedKind': 'video'})
+    assert registered.error is None, registered
+    asset_id = next(entry['id'] for entry in registered.value['changed'] if entry['objectType'] == 'asset')
+    return next(a for a in projects.snapshot(run.project_id).assets if str(a.id) == asset_id)
+
+
+# The model driving a turn, as the host hands it to the run, and the snapshot recorded for it.
+MODEL = dict(id=str(uuid4()), modelId='director-model', url='http://localhost:1/v1', protocol='openai',
+             connectionType='self_hosted')
+MODEL_SNAPSHOT = ModelSnapshot(modelConfigId=UUID(MODEL['id']), kind='agent', modelId=MODEL['modelId'],
+                               url=MODEL['url'], protocol=MODEL['protocol'], connectionType=MODEL['connectionType'])
+
+
 def test_agent_walks_the_director_chain_with_user_rules(chain):
     business, run, work, projects = chain
     pid = run.project_id
@@ -102,6 +131,7 @@ def test_agent_walks_the_director_chain_with_user_rules(chain):
     asset_id = next(entry['id'] for entry in registered.value['changed'] if entry['objectType'] == 'asset')
     asset = next(a for a in projects.snapshot(pid).assets if str(a.id) == asset_id)
     assert asset.provenance.source == 'agent_written' and asset.kind == 'video'
+    assert agent_evidence(asset) == (run.turn_id, 'codex', None)
     reference = dict(assetId=str(asset.id), revision=asset.revision,
                      fingerprint=asset.fingerprint, kind=asset.kind)
     output_id = uuid4()
@@ -127,6 +157,9 @@ def test_agent_walks_the_director_chain_with_user_rules(chain):
     assert output.kind == 'video' and output.binding.role == 'material'
     assert output.binding.objectRef.assetId == asset.id
     assert any(d.id == UUID(execution['id']) for d in snapshot.editorDocuments)
+    published_asset = next(a for a in snapshot.assets if a.id == asset.id)
+    assert published_asset.provenance.source == 'rendered'
+    assert agent_evidence(published_asset) == agent_evidence(asset)
 
     replay = call(business, run, 'publish', 'canvas.publishMedia', {
         'itemId': str(item_id), 'source': None, 'sourceEditorId': str(document_id),
@@ -181,6 +214,7 @@ def test_agent_walks_the_director_chain_with_user_rules(chain):
                         {'path': 'render.mp4', 'name': 'render.mp4', 'expectedKind': 'video'})
     render_id = next(entry['id'] for entry in render_asset.value['changed'] if entry['objectType'] == 'asset')
     render = next(a for a in projects.snapshot(pid).assets if str(a.id) == render_id)
+    assert agent_evidence(render) == (run.turn_id, 'codex', None)
     render_reference = dict(assetId=str(render.id), revision=render.revision,
                             fingerprint=render.fingerprint, kind=render.kind)
     timeline_doc = next(d for d in projects.snapshot(pid).editorDocuments if d.id == timeline_id)
@@ -199,9 +233,72 @@ def test_agent_walks_the_director_chain_with_user_rules(chain):
     render_now = next(a for a in snapshot.assets if a.id == render.id)
     assert render_now.provenance.source == 'rendered'
     assert render_now.provenance.editorDocumentId == timeline_id
+    assert agent_evidence(render_now) == agent_evidence(render)
     reopened = CreationProjects(LocalProjects(projects.local.repository)).snapshot(pid)
     assert any(i.id == output_id and i.binding.objectRef.assetId == asset.id for i in reopened.canvasItems)
     assert any(d.id == timeline_id for d in reopened.editorDocuments)
+    reopened_assets = {a.id: a for a in reopened.assets}
+    assert agent_evidence(reopened_assets[asset.id]) == agent_evidence(asset)
+    assert agent_evidence(reopened_assets[render.id]) == agent_evidence(render)
+
+
+def test_publication_keeps_the_model_the_agent_wrote_with(chain):
+    """A turn driven by a model records that model instead of a runtime; both publications keep it."""
+    business, native, work, projects = chain
+    run = replace(native, config=MODEL)
+    pid = run.project_id
+    written = (run.turn_id, None, MODEL_SNAPSHOT)
+
+    stage_id, stage_item = uuid4(), uuid4()
+    created = call(business, run, 'create-stage', 'creation.batch', {'operations': [
+        {'type': 'editor.create', 'payload': {'document': director_document(pid, stage_id)}},
+        {'type': 'canvas.show', 'payload': {'item': dict(id=str(stage_item), projectId=str(pid), kind='external',
+            title='Agent stage', binding=dict(role='editor', objectRef=dict(id=str(stage_id), kind='director')))}}]})
+    assert created.error is None, created
+    snapshot = projects.snapshot(pid)
+    preview = register_video(business, run, projects, work, 'preview.mp4')
+    assert agent_evidence(preview) == written
+    published = call(business, run, 'publish', 'canvas.publishMedia', {
+        'itemId': str(stage_item), 'source': None, 'sourceEditorId': str(stage_id),
+        'document': director_document(pid, uuid4()),
+        'directorPlan': dict(cameraSource='camera', cameraId='camera-1', width=1280, height=720,
+                             durationSeconds=1, frameRate=24),
+        'outputs': [dict(itemId=str(uuid4()), asset=asset_reference(preview), title='Agent preview',
+                         position=dict(x=360, y=0), width=320, height=180)],
+    }, versions=versions(('canvas_item', next(i for i in snapshot.canvasItems if i.id == stage_item)),
+                         ('editor_document', next(d for d in snapshot.editorDocuments if d.id == stage_id)),
+                         ('asset', preview)))
+    assert published.error is None, published
+    published_preview = next(a for a in projects.snapshot(pid).assets if a.id == preview.id)
+    assert published_preview.provenance.source == 'rendered'
+    assert agent_evidence(published_preview) == written
+
+    timeline_id, timeline_item = uuid4(), uuid4()
+    resource = dict(asset=asset_reference(preview), title='Agent shot', durationSeconds=1)
+    timeline = call(business, run, 'timeline', 'creation.batch', {'operations': [
+        {'type': 'editor.create', 'payload': {'document': dict(
+            id=str(timeline_id), projectId=str(pid), revision=1, kind='timeline', inputConnections=[],
+            data=dict(fps=30, width=1280, height=720, importedAssets=[resource],
+                      tracks=[dict(id='visual', kind='visual', title='Visual',
+                                   clips=[dict(id='shot', resource=resource, inPoint=0, outPoint=1)])]))}},
+        {'type': 'canvas.show', 'payload': {'item': dict(id=str(timeline_item), projectId=str(pid), kind='timeline',
+            title='Agent timeline', binding=dict(role='editor', objectRef=dict(id=str(timeline_id), kind='timeline')))}}]})
+    assert timeline.error is None, timeline
+    render = register_video(business, run, projects, work, 'render.mp4')
+    assert agent_evidence(render) == written
+    snapshot = projects.snapshot(pid)
+    rendered = call(business, run, 'publish-render', 'timeline.publishRender', {
+        'itemId': str(timeline_item), 'editorId': str(timeline_id), 'asset': asset_reference(render),
+        'outputId': str(uuid4()), 'title': 'Timeline render', 'position': dict(x=0, y=360),
+    }, versions=versions(('canvas_item', next(i for i in snapshot.canvasItems if i.id == timeline_item)),
+                         ('editor_document', next(d for d in snapshot.editorDocuments if d.id == timeline_id)),
+                         ('asset', render)))
+    assert rendered.error is None, rendered
+    published_render = next(a for a in projects.snapshot(pid).assets if a.id == render.id)
+    assert published_render.provenance.source == 'rendered'
+    assert agent_evidence(published_render) == written
+    reopened = {a.id: a for a in CreationProjects(LocalProjects(projects.local.repository)).snapshot(pid).assets}
+    assert agent_evidence(reopened[preview.id]) == agent_evidence(reopened[render.id]) == written
 
 
 def test_publish_commands_are_agent_catalog_entries():

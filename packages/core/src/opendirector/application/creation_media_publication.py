@@ -187,8 +187,11 @@ def publish_media(service, data, payload):
         if any(i['id'] == str(output.itemId) for i in data['canvasItems']):
             raise ContractError('invalid_input', 'The output item identity already exists. 输出节点身份已存在。', output.itemId)
         record = service._get(data, 'asset', asset.id)
+        # The asset changes origin, not history: what the agent run recorded stays with it.
+        origin = asset.provenance.model_dump(mode='json')
         record['provenance'] = dict(source='rendered' if doc.kind == 'director' else 'edited', sourceItemId=str(owner.id),
-            editorDocumentId=str(doc.id), editorRevision=1, sources=[r.model_dump(mode='json') for r in dict((r.assetId, r) for r in sources).values()])
+            editorDocumentId=str(doc.id), editorRevision=1, sources=[r.model_dump(mode='json') for r in dict((r.assetId, r) for r in sources).values()],
+            **{key: origin[key] for key in ('agentRunId', 'agentRuntime', 'modelSnapshot') if origin.get(key) is not None})
         if doc.kind == 'director' and asset.kind == 'video':
             record['provenance']['directorRender'] = director_evidence
         result = TypeAdapter(CanvasItem).validate_python(dict(id=output.itemId, projectId=snapshot.project.id, kind=asset.kind,
