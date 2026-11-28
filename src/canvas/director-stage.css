@@ -3226,7 +3226,9 @@
   object-fit: cover;
 }
 .cw-stage-console .cw-stage-bottom .cw-stage-storyboard-block:hover,
-.cw-stage-console .cw-stage-bottom .cw-stage-storyboard-block:focus-visible {
+.cw-stage-console
+  .cw-stage-bottom
+  .cw-stage-storyboard-block:focus-visible:where(:not([data-dragging="true"] *)) {
   border-color: #161616;
   color: #ffffff;
   background: #565656;
@@ -3243,7 +3245,7 @@
   .cw-stage-storyboard-block[aria-pressed="true"]:hover,
 .cw-stage-console
   .cw-stage-bottom
-  .cw-stage-storyboard-block[aria-pressed="true"]:focus-visible {
+  .cw-stage-storyboard-block[aria-pressed="true"]:focus-visible:where(:not([data-dragging="true"] *)) {
   background: #6b5bb0;
 }
 /* The block under the playhead: a white ring outside its box. An outline takes no
@@ -3260,7 +3262,7 @@
  * every stage button has, so focus shows as a shadow under it, one ring further out. */
 .cw-stage-console
   .cw-stage-bottom
-  .cw-stage-storyboard-block[aria-current="time"]:focus-visible {
+  .cw-stage-storyboard-block[aria-current="time"]:focus-visible:where(:not([data-dragging="true"] *)) {
   box-shadow: 0 0 0 4px var(--stage-focus);
 }
 /* Above the grid layer, so a grid line does not run through a block's name; the
@@ -3408,6 +3410,18 @@
 }
 .cw-stage-storyboard-block-shell[data-dragging="true"] .cw-stage-storyboard-block {
   cursor: grabbing;
+}
+/* While it is carried, a block shows how it is carried and nothing of keyboard
+   focus: not the fill focus gives a block, which the rules above leave out under a
+   dragged shell, and not the outline every stage button has. The block under the
+   playhead keeps its own white ring, and the selected block its fill. A keyboard user
+   is never in a drag, so no focus is hidden from anyone; once the block is let go,
+   the ring of keyboard focus is shown again as before. */
+.cw-stage-console
+  .cw-stage-bottom
+  .cw-stage-storyboard-block-shell[data-dragging="true"]
+  .cw-stage-storyboard-block:not([aria-current="time"]) {
+  outline: none;
 }
 /* Where a carried block would start from once let go: a line at that time, where the
  * blocks lay the time out. Its centre is the time, so half of it is on either side.

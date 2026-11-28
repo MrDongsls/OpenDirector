@@ -402,6 +402,30 @@ const payloadOf = (document) => {
   const { schemaVersion, ...payload } = structuredClone(document);
   return payload;
 };
+/** Holds back the reply to every command of one type until it is let go, so the page
+ * is seen while such a command is in flight. `reached` comes true once one has
+ * arrived here and waits, `release()` lets its reply go on, and `released` comes true
+ * once it has. The route stays until the caller removes it. */
+const holdReplies = async (type) => {
+  let release, reportReached, reportReleased;
+  const gate = new Promise((resolve) => {
+    release = resolve;
+  });
+  const reached = new Promise((resolve) => {
+    reportReached = resolve;
+  });
+  const released = new Promise((resolve) => {
+    reportReleased = resolve;
+  });
+  await page.route("**/commands", async (route) => {
+    if (route.request().postDataJSON()?.type !== type) return route.continue();
+    reportReached();
+    await gate;
+    await route.continue();
+    reportReleased();
+  });
+  return { reached, release, released };
+};
 
 try {
   await page.goto(`${base}/ai-tool/ai-canvas/${projectId}?creation=unified`);
@@ -721,29 +745,12 @@ try {
   // The same camera again is another block with its own identity, not a longer one.
   // The append's reply is held back once to see the state while the command is in
   // flight: `+` is disabled, names why, and a press opens no chooser.
-  let releaseAppend, reportHeld, reportReleased;
-  const released = new Promise((resolve) => {
-    releaseAppend = resolve;
-  });
-  const held = new Promise((resolve) => {
-    reportHeld = resolve;
-  });
-  const letGo = new Promise((resolve) => {
-    reportReleased = resolve;
-  });
-  await page.route("**/commands", async (route) => {
-    const type = route.request().postDataJSON()?.type;
-    if (type !== "director.storyboard.append") return route.continue();
-    reportHeld();
-    await released;
-    await route.continue();
-    reportReleased();
-  });
+  const appendReply = await holdReplies("director.storyboard.append");
   await openChooser();
   await chooser
     .getByRole("button", { name: L.defaultCamera, exact: true })
     .click();
-  await held;
+  await appendReply.reached;
   await page.waitForFunction(
     () =>
       document.querySelector(".cw-stage-storyboard-add")?.disabled === true,
@@ -764,8 +771,8 @@ try {
     busyBox.y + busyBox.height / 2,
   );
   assert.equal(await chooser.count(), 0, "no second command starts");
-  releaseAppend();
-  await letGo;
+  appendReply.release();
+  await appendReply.released;
   await page.unroute("**/commands");
   const second = await stored(2, "second Storyboard block persisted");
   assert.equal(await add.isEnabled(), true, "`+` is usable again once the command landed");
@@ -1827,6 +1834,45 @@ try {
     firstId,
     "the dragged block is over the blocks it passes",
   );
+  /** How the first block itself is painted: its outline, its shadow, its fill, its
+   * edge and the colour of its name. */
+  const paintOfFirst = () =>
+    blocks.first().evaluate((element) => {
+      const style = getComputedStyle(element);
+      return [
+        style.outlineStyle,
+        style.outlineWidth,
+        style.outlineColor,
+        style.outlineOffset,
+        style.boxShadow,
+        style.backgroundColor,
+        style.borderColor,
+        style.color,
+      ];
+    });
+  /** Whether the first block shows the ring keyboard focus gives a stage button: an
+   * outline, or a shadow, in the focus colour the page names. */
+  const keyboardRing = async () => {
+    const { focus, outline, shadow } = await blocks.first().evaluate((element) => {
+      const style = getComputedStyle(element);
+      return {
+        focus: style.getPropertyValue("--stage-focus").trim(),
+        outline: [style.outlineStyle, style.outlineColor],
+        shadow: style.boxShadow,
+      };
+    });
+    const colour = await painted(focus);
+    return {
+      shown:
+        (outline[0] !== "none" && outline[1] === colour) || shadow.includes(colour),
+    };
+  };
+  const carriedPaint = await paintOfFirst();
+  assert.equal(
+    await blocks.first().evaluate((element) => element.matches(":focus-visible")),
+    false,
+    "this carry is an ordinary one: the block is not in keyboard focus",
+  );
   await shootTimeline("carried");
   await page.keyboard.press("Escape");
   assert.deepEqual(await liftOf(), restingLift, "Escape lets the dragged block down");
@@ -1840,6 +1886,39 @@ try {
   assert.deepEqual((await blockStates()).map(({ id }) => id), startingIds);
   assert.equal(await activeBlock().getAttribute("data-block-id"), firstId);
   assert.deepEqual(gestureCommands, [], "Escape writes nothing");
+
+  // That Escape was a key press, and from it the block that had the press is in
+  // keyboard focus. Pressed and carried again, it is the block it was a moment ago,
+  // selected and under the playhead, and it is painted as it was then: lifted over the
+  // others, with no ring and no fill of keyboard focus. A keyboard user is never in a
+  // drag, so no focus is hidden from anyone. Once the drag is over the ring is back.
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await moveInFrames(from.x + 40, from.y);
+  await settledBoxes(
+    (shown) => Math.abs(shown[0].x - (restingBoxes[0].x + 40)) <= 1,
+  );
+  assert.equal(
+    await blocks.first().evaluate((element) => element.matches(":focus-visible")),
+    true,
+    "after the Escape the block pressed again is in keyboard focus",
+  );
+  assert.equal(
+    (await keyboardRing()).shown,
+    false,
+    "a carried block shows no ring of keyboard focus",
+  );
+  assert.deepEqual(
+    await paintOfFirst(),
+    carriedPaint,
+    "carried with keyboard focus, the block is painted as it was without it",
+  );
+  await shootTimeline("carried-with-keyboard-focus");
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+  assert.deepEqual(await blockBoxes(), restingBoxes, "the second Escape puts the block back at once");
+  assert.equal((await keyboardRing()).shown, true, "once the drag is over, the ring of keyboard focus is back");
+  assert.deepEqual(gestureCommands, [], "a drag cancelled twice writes nothing");
 
   assert.equal(await resizeHandle(0, "left").count(), 0, "time zero has no resize handle");
   const beforeCancel = await resizeHandle(0, "right").boundingBox();
@@ -1952,24 +2031,7 @@ try {
   // state it passes through is seen: the release sets the new order at once, with the
   // carried block let down in the same frame and the playhead at the block's new start,
   // and the reply moves nothing.
-  let releaseReply, reportReorder, replyGone;
-  const replyReleased = new Promise((resolve) => {
-    releaseReply = resolve;
-  });
-  const reorderInFlight = new Promise((resolve) => {
-    reportReorder = resolve;
-  });
-  const letReplyGo = new Promise((resolve) => {
-    replyGone = resolve;
-  });
-  await page.route("**/commands", async (route) => {
-    if (route.request().postDataJSON()?.type !== "director.storyboard.reorder")
-      return route.continue();
-    reportReorder();
-    await replyReleased;
-    await route.continue();
-    replyGone();
-  });
+  const reorderReply = await holdReplies("director.storyboard.reorder");
   await page.evaluate(`(() => {
     window.__storyboardTrackFrames = [];
     // The playhead's time, read in the same frames: one entry per frame of the track.
@@ -1985,11 +2047,11 @@ try {
   })()`);
   await passFrames(4);
   await page.mouse.up();
-  await reorderInFlight;
+  await reorderReply.reached;
   assert.equal(await markers.count(), 0, "the release takes the line away");
   await passFrames(4);
-  releaseReply();
-  await letReplyGo;
+  reorderReply.release();
+  await reorderReply.released;
   await page.unroute("**/commands");
   await expectSavedShape(
     reordered,
@@ -2348,24 +2410,7 @@ try {
   // The refused reply is held back, so the track is seen as the release left it: the
   // new order and the playhead at the dragged block's new start, before the server
   // has answered.
-  let releaseRefusal, reportRefusal, refusalGone;
-  const refusalReleased = new Promise((resolve) => {
-    releaseRefusal = resolve;
-  });
-  const refusalInFlight = new Promise((resolve) => {
-    reportRefusal = resolve;
-  });
-  const letRefusalGo = new Promise((resolve) => {
-    refusalGone = resolve;
-  });
-  await page.route("**/commands", async (route) => {
-    if (route.request().postDataJSON()?.type !== "director.storyboard.reorder")
-      return route.continue();
-    reportRefusal();
-    await refusalReleased;
-    await route.continue();
-    refusalGone();
-  });
+  const refusalReply = await holdReplies("director.storyboard.reorder");
   const oneSecondHome = await center(blocks.nth(1));
   const endHome = await center(blocks.last());
   await page.mouse.move(oneSecondHome.x, oneSecondHome.y);
@@ -2381,7 +2426,7 @@ try {
   );
   assert.equal(await playhead(), "1", "the playhead keeps its time while the block is carried");
   await page.mouse.up();
-  await refusalInFlight;
+  await refusalReply.reached;
   assert.deepEqual(
     (await blockStates()).map(({ id }) => id),
     [secondId, firstId, thirdId],
@@ -2405,8 +2450,8 @@ try {
     thirdId,
     "the outline is on the dragged block at its new start",
   );
-  releaseRefusal();
-  await letRefusalGo;
+  refusalReply.release();
+  await refusalReply.released;
   await page.unroute("**/commands");
   await page.locator(".cw-stage-error").filter({ hasText: L.revisionConflict }).waitFor();
   page.off("request", observeMoves);
@@ -2474,6 +2519,119 @@ try {
     const block = document.querySelectorAll('[data-testid="director-stage-storyboard-block"]')[1];
     return block && Math.abs(parseFloat(block.parentElement.style.width) - 100 / 6) < 0.001;
   });
+
+  // A drag that was cancelled is over: the block is back, let down, and nothing is
+  // written. Until the mouse is let go, though, the press is still the track's own.
+  // The main timeline is now longer than the Storyboard, so the lane has an empty
+  // stretch after its last block: there the pointer is over the lane itself, whose
+  // click moves the playhead. Above it lies the ruler, under the playhead's slider.
+  // After each way of cancelling a drag the pointer goes to the empty stretch, and
+  // then to the ruler, and is let go: the playhead, the block under it, the selection
+  // and the stored document stay as they were, and nothing is written.
+  const laneBox = await surface.boundingBox();
+  const laneResting = await blockBoxes();
+  const laneEmptyFrom = laneResting.at(-1).x + laneResting.at(-1).width;
+  assert.ok(
+    laneBox.x + laneBox.width - laneEmptyFrom > 40,
+    `the lane has an empty stretch after its last block: ${laneBox.x + laneBox.width - laneEmptyFrom}px`,
+  );
+  const emptyLane = {
+    x: (laneEmptyFrom + laneBox.x + laneBox.width) / 2,
+    y: laneResting[0].y + laneResting[0].height / 2,
+  };
+  const rulerBox = await timeline.locator(".cw-stage-track-ruler-scale").boundingBox();
+  const onRuler = { x: emptyLane.x, y: rulerBox.y + rulerBox.height / 2 };
+  // Where the pointer is let go is what it is called here: the lane itself, under no
+  // block; and the ruler, where the pointer meets the playhead's own slider.
+  for (const [where, point, owner] of [
+    ["the empty lane", emptyLane, ".cw-stage-track-lane"],
+    ["the ruler", onRuler, ".cw-stage-playhead-slider"],
+  ])
+    assert.equal(
+      await page.evaluate(
+        ([x, y, owner]) =>
+          !!document.elementFromPoint(x, y)?.closest(owner) &&
+          !document.elementFromPoint(x, y)?.closest('[data-testid="director-stage-storyboard-block"]'),
+        [point.x, point.y, owner],
+      ),
+      true,
+      `where the pointer is let go is ${where}, and no block`,
+    );
+  const beforeCancelledRelease = readEditedStage(await state());
+  await playheadSlider.fill("1");
+  /** What letting go could change, as it is now. */
+  const afterLettingGo = async () => ({
+    playhead: await playhead(),
+    under: (await activeBlock().count())
+      ? await activeBlock().getAttribute("data-block-id")
+      : null,
+    selected: (await blockStates()).map(({ selected }) => selected),
+    sent: [...gestureCommands],
+  });
+  const beforeLettingGo = await afterLettingGo();
+  const carriedHome = await center(blocks.first());
+  // Carried past the one-second block after it: there letting go would change the
+  // order, and the block would start where that one-second block ends.
+  const carriedBy = laneBox.width * 0.25;
+  const cancelledWays = [
+    ["Escape", () => page.keyboard.press("Escape")],
+    [
+      "a cancelled pointer",
+      () =>
+        blocks.first().dispatchEvent("pointercancel", {
+          pointerId: 1,
+          pointerType: "mouse",
+          isPrimary: true,
+        }),
+    ],
+    [
+      "a window that loses its focus",
+      () => page.evaluate(() => window.dispatchEvent(new Event("blur"))),
+    ],
+  ];
+  const afterCancelled = [];
+  for (const [how, cancel] of cancelledWays) {
+    for (const [where, point] of [
+      ["the empty lane", emptyLane],
+      ["the ruler", onRuler],
+    ]) {
+      await page.mouse.move(carriedHome.x, carriedHome.y);
+      await page.mouse.down();
+      await moveInFrames(carriedHome.x + carriedBy, carriedHome.y);
+      const carried = await settledBoxes(
+        (shown) => Math.abs(shown[0].x - (laneResting[0].x + carriedBy)) <= 1,
+      );
+      within(carried[0].x, laneResting[0].x + carriedBy, `${how}: the block is carried`);
+      const line = await markers.boundingBox();
+      assert.ok(line, `${how}: a line says where the carried block would start`);
+      within(
+        line.x + line.width / 2,
+        laneBox.x + (beforeCancelledRelease.data.shots[1].duration / beforeCancelledRelease.data.duration) * laneBox.width,
+        `${how}: letting go here would change the order`,
+      );
+      await cancel();
+      assert.deepEqual(await blockBoxes(), laneResting, `${how} puts the carried block back at once`);
+      assert.deepEqual(await boxLooks(), restLook, `${how} lets the block down`);
+      assert.equal(await markers.count(), 0, `${how} takes the line away`);
+      await moveInFrames(point.x, point.y);
+      await page.mouse.up();
+      afterCancelled.push([how, where, await afterLettingGo()]);
+      // The next drag starts from the same playhead, so each release is read on its own.
+      await playheadSlider.fill("1");
+    }
+  }
+  assert.deepEqual(
+    afterCancelled,
+    cancelledWays.flatMap(([how]) =>
+      ["the empty lane", "the ruler"].map((where) => [how, where, beforeLettingGo])),
+    "after a cancelled drag, letting go on the empty lane or on the ruler moves no playhead, selects nothing and writes nothing",
+  );
+  assert.deepEqual(
+    readEditedStage(await state()),
+    beforeCancelledRelease,
+    "a cancelled drag, let go on the lane or on the ruler, writes nothing",
+  );
+
   const longerUnit = (await blocks.nth(1).boundingBox()).width;
   const expectedTerminalDuration = endSaved.data.shots[2].duration + 0.5;
   const longerEnd = await center(resizeHandle(2, "right"));
@@ -5098,6 +5256,8 @@ try {
         "a release that changes the order takes the playhead with the dragged block, once and in the frame of the release, to where the block now starts, and the outline is on it there; a save the server refuses puts the order and the playhead back together, names the reason and attempts one write",
         "while a block is carried `+`, the main duration, camera deletion, undo and redo wait, and no delete button is in the track",
         "Escape, a cancelled pointer and a lost focus put the carried block back at once; a release that keeps the order puts it back too; none of them writes or moves the playhead",
+        "after each of those cancellations, letting go on an empty stretch of the lane or on the ruler moves no playhead, selects nothing and writes nothing",
+        "a block carried while it is in keyboard focus, as after an Escape, is painted as it is carried without it: no ring and no fill of keyboard focus; once the drag is over the ring is back",
         "resize cancellation and zero-length and overflowing resizes write nothing; persisted ripple timing, and one-step undo and redo",
         "no page errors",
       ],
