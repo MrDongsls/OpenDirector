@@ -258,6 +258,221 @@ try {
     },
     { label: "Position X", value: beforeDrag },
   );
+  // How far the selected subject stands above the ground is drawn in DOM over
+  // the WebGL frame. At 2x it has to land where the frame lands, follow the
+  // drag while the pointer is still down, and take no pointer itself.
+  const positionY = page.getByLabel("Position Y", { exact: true });
+  const readElevation = () =>
+    page.evaluate(() => {
+      const layer = document.querySelector(".cw-stage-elevation");
+      const label = document.querySelector(".cw-stage-elevation-value");
+      const ring = document.querySelector(".cw-stage-elevation-ring");
+      const rect = (element) => {
+        if (!element) return null;
+        const bounds = element.getBoundingClientRect();
+        return { x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height };
+      };
+      return {
+        shown:
+          layer instanceof HTMLElement &&
+          getComputedStyle(layer).display !== "none",
+        text: (label?.textContent ?? "").trim(),
+        aria: label?.getAttribute("aria-label") ?? null,
+        layer: rect(layer),
+        label: rect(label),
+        ring: rect(ring),
+        lines: [...document.querySelectorAll(".cw-stage-elevation-line")].map(
+          (line) => ({
+            shown: getComputedStyle(line).display !== "none",
+            from: {
+              x: Number(line.getAttribute("x1")),
+              y: Number(line.getAttribute("y1")),
+            },
+            to: {
+              x: Number(line.getAttribute("x2")),
+              y: Number(line.getAttribute("y2")),
+            },
+          }),
+        ),
+      };
+    });
+  const waitForElevation = (shown) =>
+    page.waitForFunction(
+      (shown) => {
+        const layer = document.querySelector(".cw-stage-elevation");
+        return (
+          layer instanceof HTMLElement &&
+          (getComputedStyle(layer).display !== "none") === shown
+        );
+      },
+      shown,
+    );
+  const metres = (text) => Number(text.replace(/[^\d.]/g, ""));
+  const near = (actual, expected, tolerance, what) =>
+    assert.ok(
+      Math.hypot(actual.x - expected.x, actual.y - expected.y) <= tolerance,
+      `${what}: (${actual.x.toFixed(1)}, ${actual.y.toFixed(1)}) against (${expected.x.toFixed(1)}, ${expected.y.toFixed(1)})`,
+    );
+  await waitForElevation(false);
+
+  // The Y arrow runs up from where the X arrow starts.
+  const liftAhead = projectPointAt(box, { x: first.x, y: 1, z: first.z });
+  const liftDirection = { x: liftAhead.x - handleCenter.x, y: liftAhead.y - handleCenter.y };
+  const liftLength = Math.hypot(liftDirection.x, liftDirection.y);
+  const liftStart = {
+    x: handleCenter.x + (liftDirection.x / liftLength) * box.width * 0.03,
+    y: handleCenter.y + (liftDirection.y / liftLength) * box.width * 0.03,
+  };
+  const liftBy = {
+    x: (liftDirection.x / liftLength) * box.width * 0.08,
+    y: (liftDirection.y / liftLength) * box.width * 0.08,
+  };
+  const beforeLift = Number(await positionY.inputValue());
+  await page.mouse.move(liftStart.x, liftStart.y);
+  await page.mouse.down();
+  await page.mouse.move(liftStart.x + liftBy.x, liftStart.y + liftBy.y, {
+    steps: 12,
+  });
+  // Read before the pointer is let go: nothing is saved yet, and the readout
+  // has to be on the drag's live transform all the same.
+  const during = await readElevation();
+  await page.mouse.up();
+  const afterLift = Number(await positionY.inputValue());
+  assert.ok(afterLift > beforeLift + 0.1, `the visible Y gizmo lifts Person 1 (before ${beforeLift}, after ${afterLift})`);
+  assert.ok(during.shown && metres(during.text) > 0.1, `the readout follows the lift while the pointer is down (${JSON.stringify(during.text)})`);
+
+  await page.waitForFunction(
+    ({ height }) =>
+      document.querySelector(".cw-stage-elevation-value")?.textContent?.trim() ===
+      `${height} m`,
+    { height: metres(during.text).toFixed(2) },
+  );
+  const lifted = await readElevation();
+  // The feet of a person placed on the ground sit a few centimetres above its
+  // origin, which is what the position field shows.
+  assert.ok(
+    Math.abs(metres(lifted.text) - (afterLift - beforeLift)) < 0.02,
+    `the readout is the height above the ground (${lifted.text}; the field moved from ${beforeLift} to ${afterLift})`,
+  );
+  assert.equal(lifted.aria, `Height above ground ${metres(lifted.text).toFixed(2)} m`);
+
+  // Geometry in CSS pixels, where the frame's own projection puts the ground
+  // point and the subject's lowest point.
+  const height = metres(lifted.text);
+  const ground = projectPointAt(box, { x: first.x, y: 0, z: first.z });
+  const feet = projectPointAt(box, { x: first.x, y: height, z: first.z });
+  const origin = { x: lifted.layer.x, y: lifted.layer.y };
+  const at = (point) => ({ x: point.x + origin.x, y: point.y + origin.y });
+  assert.equal(lifted.lines.length, 2);
+  assert.ok(lifted.lines[0].shown && lifted.lines[1].shown, "a long line frames its value");
+  near(at(lifted.lines[0].from), ground, 5, "the line starts on the ground under the subject");
+  near(at(lifted.lines[1].to), feet, 5, "the line ends at the subject's lowest point");
+  const gapMiddle = at({
+    x: (lifted.lines[0].to.x + lifted.lines[1].from.x) / 2,
+    y: (lifted.lines[0].to.y + lifted.lines[1].from.y) / 2,
+  });
+  const labelMiddle = {
+    x: lifted.label.x + lifted.label.width / 2,
+    y: lifted.label.y + lifted.label.height / 2,
+  };
+  const lineMiddle = {
+    x: (at(lifted.lines[0].from).x + at(lifted.lines[1].to).x) / 2,
+    y: (at(lifted.lines[0].from).y + at(lifted.lines[1].to).y) / 2,
+  };
+  near(gapMiddle, labelMiddle, 1.5, "the value sits in the line's gap");
+  near(labelMiddle, lineMiddle, 5.5, "the value sits halfway along the line");
+  const gap = Math.hypot(
+    lifted.lines[1].from.x - lifted.lines[0].to.x,
+    lifted.lines[1].from.y - lifted.lines[0].to.y,
+  );
+  assert.ok(
+    Math.abs(gap - (lifted.label.height + 6)) < 1.5,
+    `the gap is the value's height and a little air (${gap} for a value ${lifted.label.height} high)`,
+  );
+  near(
+    { x: lifted.ring.x + lifted.ring.width / 2, y: lifted.ring.y + lifted.ring.height / 2 },
+    ground,
+    5,
+    "the ring marks where the subject would land",
+  );
+  assert.ok(
+    Math.abs(lifted.ring.width - 12) < 1,
+    `the ring keeps a twelve-pixel diameter (${lifted.ring.width})`,
+  );
+  const under = await page.evaluate(
+    ({ x, y }) => {
+      const hit = document.elementFromPoint(x, y);
+      return { tag: hit?.tagName ?? null, over: Boolean(hit?.closest(".cw-stage-scene")) };
+    },
+    labelMiddle,
+  );
+  assert.deepEqual(
+    under,
+    { tag: "CANVAS", over: true },
+    "the readout takes no pointer: the frame is what lies under the value",
+  );
+  // ELEVATION_SHOT names a file for a picture of the readout at 2x.
+  if (process.env.ELEVATION_SHOT)
+    await page.screenshot({
+      path: process.env.ELEVATION_SHOT,
+      clip: {
+        x: ground.x - box.width * 0.12,
+        y: feet.y - box.height * 0.12,
+        width: box.width * 0.24,
+        height: box.height * 0.36,
+      },
+    });
+
+  // The viewfinder shows a camera's picture; the readout belongs to the
+  // orbit view and comes back with it.
+  const viewfinderButton = page.getByRole("button", {
+    name: "Viewfinder",
+    exact: true,
+  });
+  await viewfinderButton.click();
+  await page.locator(".cw-stage-fovbar").waitFor();
+  await waitForElevation(false);
+  await viewfinderButton.click();
+  await page.locator(".cw-stage-fovbar").waitFor({ state: "detached" });
+  await waitForElevation(true);
+
+  // An export shows its progress in place of the gizmo and the readout, and
+  // gives the readout back when it ends, here by being cancelled. Sixty frames
+  // a second keep it running long enough to be seen and cancelled.
+  await page
+    .getByRole("button", { name: "Render preview MP4", exact: true })
+    .click();
+  const exportDialog = page.getByRole("dialog", { name: "Export video" });
+  await exportDialog.waitFor();
+  await exportDialog.getByLabel("Frame rate").selectOption("60");
+  await exportDialog
+    .getByRole("button", { name: "Export", exact: true })
+    .click();
+  const rendering = page.locator(".cw-render-status");
+  await rendering.waitFor();
+  await waitForElevation(false);
+  await rendering
+    .getByRole("button", { name: "Cancel rendering", exact: true })
+    .click();
+  await rendering.waitFor({ state: "detached" });
+  await waitForElevation(true);
+
+  await page
+    .locator(".cw-stage-console")
+    .getByRole("button", { name: "Undo", exact: true })
+    .click();
+  await page.waitForFunction(
+    ({ label, value }) => {
+      const field = document.querySelector(`[aria-label="${label}"]`);
+      return (
+        field instanceof HTMLInputElement &&
+        Math.abs(Number(field.value) - value) < 0.01
+      );
+    },
+    { label: "Position Y", value: beforeLift },
+  );
+  await waitForElevation(false);
+
   const screenshot = await page.screenshot();
   const gizmoPixels = await coloredPixelsNear(
     screenshot,
@@ -286,7 +501,18 @@ try {
       `click ${index} landed at (${actual.x}, ${actual.z}), expected (${expected.x}, ${expected.z}), error ${distance}`,
     );
   }
-  console.log(JSON.stringify({ passed: true, projectId, objects }));
+  console.log(
+    JSON.stringify({
+      passed: true,
+      projectId,
+      objects,
+      checks: [
+        "the readout follows a Y drag while the pointer is down and reads the height above the ground after it",
+        "at 2x the line, its value and the ring land where the frame's projection puts them",
+        "the readout takes no pointer, leaves with the viewfinder, and comes back after an export",
+      ],
+    }),
+  );
 } finally {
   await browser.close();
 }

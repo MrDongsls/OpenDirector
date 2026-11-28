@@ -83,6 +83,14 @@ import {
   groundedPositionY,
   STAGE_GROUND_LEVEL,
 } from "./stageGrounding.ts";
+import {
+  formatStageElevation,
+  layoutStageElevation,
+  stageElevationHeight,
+  stageElevationRingPath,
+  stageElevationRingRadius,
+  stageElevationScreenPoint,
+} from "./stageElevation.ts";
 import type {
   DirectorStageLeftTab,
   DirectorStageInteractionMode,
@@ -1758,6 +1766,11 @@ export function DirectorStage({
    * still or the MP4; the document keeps its own grid and aspect. */
   const viewRef = useRef(viewFlags);
   viewRef.current = viewFlags;
+  // The frame loop outlives renders, so its text follows a language change.
+  const translateRef = useRef(t);
+  translateRef.current = t;
+  const renderProgressRef = useRef(renderProgress);
+  renderProgressRef.current = renderProgress;
   const cameraPreviewRef = useRef(cameraPreview);
   cameraPreviewRef.current = cameraPreview;
   const viewfinderRef = useRef(false);
@@ -2834,6 +2847,136 @@ export function DirectorStage({
         tag.style.top = `${position.y}px`;
       }
     };
+    // How far a lifted subject stands above the ground: a line down to where it
+    // would land, a ring there, and the value between. Like the names it is DOM
+    // over the orbit view, so no capture, export or camera preview holds it.
+    const svgNamespace = "http://www.w3.org/2000/svg";
+    const elevationLayer = document.createElement("div");
+    elevationLayer.className = "cw-stage-elevation";
+    elevationLayer.style.display = "none";
+    const elevationSvg = document.createElementNS(svgNamespace, "svg");
+    const elevationRing = document.createElementNS(svgNamespace, "path");
+    elevationRing.setAttribute("class", "cw-stage-elevation-ring");
+    const elevationLines = [0, 1].map(() => {
+      const line = document.createElementNS(svgNamespace, "line");
+      line.setAttribute("class", "cw-stage-elevation-line");
+      return line;
+    });
+    elevationSvg.append(elevationRing, ...elevationLines);
+    const elevationLabel = document.createElement("span");
+    elevationLabel.className = "cw-stage-elevation-value";
+    elevationLayer.append(elevationSvg, elevationLabel);
+    container.append(elevationLayer);
+    const elevationBounds = new THREE.Box3();
+    const elevationFoot = new THREE.Vector3();
+    const elevationBottom = new THREE.Vector3();
+    const ndcPoint = new THREE.Vector3();
+    const elevationSize = { width: 0, height: 0 };
+    let elevationShown = false;
+    let elevationText = "";
+    let elevationAria = "";
+    let elevationTranslate: typeof t | null = null;
+    const hideElevation = () => {
+      if (!elevationShown) return;
+      elevationShown = false;
+      elevationLayer.style.display = "none";
+    };
+    const updateElevation = () => {
+      const selectedId = selectedRef.current;
+      const group = selectedId
+        ? root.children.find(
+            (child) => child.userData.objectId === selectedId,
+          )
+        : undefined;
+      if (!group) return hideElevation();
+      // The gizmo owns the transform during a drag, so the rendered subject is
+      // measured as it stands now, never the saved pose.
+      elevationBounds.setFromObject(group);
+      const height = stageElevationHeight(elevationBounds.min.y);
+      if (height === null) return hideElevation();
+      const split = splitRef.current;
+      const layerWidth = split.open
+        ? Math.round(renderSize.x * split.ratio)
+        : renderSize.x;
+      if (!elevationShown) {
+        elevationShown = true;
+        elevationLayer.style.display = "";
+      }
+      // The layer stops where the working pane does, so nothing of it can
+      // cross into the split view's camera pane.
+      elevationLayer.style.width = split.open ? `${layerWidth}px` : "";
+      const translate = translateRef.current;
+      const value = formatStageElevation(height);
+      const text = translate("editors.stage.ui.elevationValue", {
+        height: value,
+      });
+      if (text.length !== elevationText.length || translate !== elevationTranslate) {
+        // A value of another width is rare: a digit more, or another language.
+        // Measuring then costs one layout, not one per frame of a drag.
+        elevationTranslate = translate;
+        elevationText = text;
+        elevationLabel.textContent = text;
+        elevationLabel.style.display = "";
+        elevationSize.width = elevationLabel.offsetWidth;
+        elevationSize.height = elevationLabel.offsetHeight;
+      } else if (text !== elevationText) {
+        elevationText = text;
+        elevationLabel.textContent = text;
+      }
+      // The line drops from under what is rendered, not from where the model's
+      // own origin happens to sit.
+      elevationBounds.getCenter(elevationBottom);
+      elevationFoot.set(elevationBottom.x, STAGE_GROUND_LEVEL, elevationBottom.z);
+      elevationBottom.y = elevationBounds.min.y;
+      // Orbiting and the stride keys move the camera between renders; its
+      // inverse from the last one would draw this frame a frame late.
+      camera.updateMatrixWorld();
+      const toViewport = (point: { x: number; y: number }) =>
+        projectToContainer(ndcPoint.set(point.x, point.y, 0));
+      const project = (point: THREE.Vector3) =>
+        stageElevationScreenPoint(point, camera, toViewport);
+      const foot = project(elevationFoot);
+      const bottom = project(elevationBottom);
+      if (!foot || !bottom) return hideElevation();
+      const layout = layoutStageElevation(foot, bottom, elevationSize, {
+        width: layerWidth,
+        height: renderSize.y,
+      });
+      elevationLines.forEach((line, index) => {
+        const segment = layout.segments[index];
+        line.style.display = segment ? "" : "none";
+        if (!segment) return;
+        line.setAttribute("x1", segment[0].x.toFixed(1));
+        line.setAttribute("y1", segment[0].y.toFixed(1));
+        line.setAttribute("x2", segment[1].x.toFixed(1));
+        line.setAttribute("y2", segment[1].y.toFixed(1));
+      });
+      const ring = stageElevationRingPath(
+        elevationFoot,
+        stageElevationRingRadius(foot.depth, camera.fov, renderSize.y),
+        project,
+      );
+      if (ring !== elevationRing.getAttribute("d"))
+        elevationRing.setAttribute("d", ring);
+      const { x, y } = layout.label;
+      // A value that would leave the viewport is not half shown; the line and
+      // ring simply run to its edge.
+      const inside =
+        x >= 0 &&
+        y >= 0 &&
+        x + elevationSize.width <= layerWidth &&
+        y + elevationSize.height <= renderSize.y;
+      elevationLabel.style.display = inside ? "" : "none";
+      elevationLabel.style.left = `${x.toFixed(1)}px`;
+      elevationLabel.style.top = `${y.toFixed(1)}px`;
+      const aria = translate("editors.stage.ui.elevationAria", {
+        height: value,
+      });
+      if (aria !== elevationAria) {
+        elevationAria = aria;
+        elevationLabel.setAttribute("aria-label", aria);
+      }
+    };
     let lastReadout = "";
     let gestureCameraId: string | null = null;
     const orbitStart = () => {
@@ -3136,6 +3279,13 @@ export function DirectorStage({
       renderer.getSize(renderSize);
       const logicalWidth = renderSize.x;
       const logicalHeight = renderSize.y;
+      // The readout belongs to the orbit view and, like the gizmo, to editing:
+      // the viewfinder shows a camera, and an export shows its progress. The
+      // export's own controller outlives the export, so the progress is what
+      // says whether one is running.
+      if (viewfinderRef.current || renderProgressRef.current !== null)
+        hideElevation();
+      else updateElevation();
       renderer.setViewport(0, 0, logicalWidth, logicalHeight);
       if (splitRef.current.open) {
         // Split view: the working orbit keeps the left share. The chosen tab fills
@@ -3316,6 +3466,7 @@ export function DirectorStage({
       rotate.removeEventListener("dragging-changed", rotateDragChanged);
       scale.removeEventListener("dragging-changed", scaleDragChanged);
       indicator.remove();
+      elevationLayer.remove();
       controls.dispose();
       renderer.domElement.removeEventListener("pointercancel", pointerCancel);
       window.removeEventListener("blur", pointerCancel);

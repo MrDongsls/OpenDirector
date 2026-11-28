@@ -24,6 +24,9 @@ const L = {
     dynamicPreview: "Dynamic",
     selectGizmo: "Select",
     dropGround: "Drop to ground",
+    elevationUnit: " m",
+    elevationValue: "{height} m",
+    elevationAria: "Height above ground {height} m",
     playhead: "Stage playhead",
     recordKeyframe: "Record a keyframe here",
     openStage: "Open Director Stage",
@@ -42,6 +45,9 @@ const L = {
     dynamicPreview: "动态",
     selectGizmo: "选择",
     dropGround: "落到地面",
+    elevationUnit: " 米",
+    elevationValue: "{height} 米",
+    elevationAria: "离地高度 {height} 米",
     playhead: "舞台播放位置",
     recordKeyframe: "在此记录关键帧",
     openStage: "打开导演台",
@@ -411,6 +417,49 @@ try {
   await waitForFieldValue(L.positionY, 0);
 
   const positionY = page.getByLabel(L.positionY, { exact: true });
+
+  // How far the selected subject stands above the ground is read from its
+  // lowest rendered point, in DOM over the frame. The seed seats the subject's
+  // origin on the ground, and the built-in person's feet start a little above
+  // that origin: the same few centimetres drop-to-ground takes back.
+  const elevationValue = page.locator(".cw-stage-elevation-value");
+  const elevationText = () => elevationValue.textContent().then((text) => text.trim());
+  const elevationNumber = async () => {
+    const text = await elevationText();
+    assert.ok(
+      text.endsWith(L.elevationUnit),
+      `the readout names its unit (${text})`,
+    );
+    const value = text.slice(0, -L.elevationUnit.length);
+    assert.ok(/^\d+\.\d\d$/.test(value), `the readout keeps two decimals (${text})`);
+    return Number(value);
+  };
+  const waitForElevation = (shown) =>
+    page.waitForFunction(
+      (shown) => {
+        const layer = document.querySelector(".cw-stage-elevation");
+        const label = document.querySelector(".cw-stage-elevation-value");
+        return (
+          layer instanceof HTMLElement &&
+          label instanceof HTMLElement &&
+          (getComputedStyle(layer).display !== "none" &&
+            getComputedStyle(label).display !== "none") === shown
+        );
+      },
+      shown,
+    );
+  await waitForElevation(true);
+  const seated = await elevationNumber();
+  assert.ok(
+    seated > 0.03 && seated < 0.06,
+    `a subject seated by its origin reads the height of its feet (${seated})`,
+  );
+  assert.equal(await elevationText(), L.elevationValue.replace("{height}", seated.toFixed(2)));
+  assert.equal(
+    await elevationValue.getAttribute("aria-label"),
+    L.elevationAria.replace("{height}", seated.toFixed(2)),
+  );
+
   const stageBox = await page.locator(".cw-stage-scene").boundingBox();
   assert.ok(stageBox, "stage viewport is visible for underground placement");
   const undergroundCenter = projectToViewport(0, -0.45, 0, stageBox);
@@ -422,6 +471,8 @@ try {
   );
   await positionY.fill("-1");
   await waitForFieldValue(L.positionY, -1);
+  // Below the ground the translucent ground says so; there is no height to read.
+  await waitForElevation(false);
   await dropGround.click();
   const groundedY = await page.waitForFunction(
     (label) => {
@@ -452,6 +503,34 @@ try {
   );
   await positionY.fill("0");
   await waitForFieldValue(L.positionY, 0);
+  await waitForElevation(true);
+  assert.ok(
+    Math.abs((await elevationNumber()) - seated) < 0.006,
+    "the readout comes back with the lift",
+  );
+  // Dropped, the subject reads nothing; lifted by a known amount, it reads that
+  // amount and the feet's height together, which is what another drop takes back.
+  await dropGround.click();
+  await waitForElevation(false);
+  const lift = 1.26;
+  await positionY.fill(String(lift));
+  await waitForFieldValue(L.positionY, lift);
+  await waitForElevation(true);
+  const lifted = await elevationNumber();
+  assert.ok(
+    Math.abs(lifted - lift - seated) < 0.011,
+    `a lifted subject reads its height above the ground (${lifted}, lifted ${lift} from the ground with feet ${seated})`,
+  );
+  assert.equal(await elevationText(), L.elevationValue.replace("{height}", lifted.toFixed(2)));
+  assert.equal(
+    await elevationValue.getAttribute("aria-label"),
+    L.elevationAria.replace("{height}", lifted.toFixed(2)),
+  );
+  await dropGround.click();
+  await waitForElevation(false);
+  await positionY.fill("0");
+  await waitForFieldValue(L.positionY, 0);
+  await waitForElevation(true);
   await page.waitForTimeout(150);
 
   await dragXHandle();

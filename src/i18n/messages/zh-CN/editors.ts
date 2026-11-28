@@ -490,6 +490,8 @@ export const editors = {
   "editors.stage.ui.gizmoRotate": "旋转",
   "editors.stage.ui.gizmoScale": "缩放",
   "editors.stage.ui.gizmoDropGround": "落到地面",
+  "editors.stage.ui.elevationValue": "{height} 米",
+  "editors.stage.ui.elevationAria": "离地高度 {height} 米",
   "editors.stage.ui.gizmoModeAria": "预览变换操作轴",
   "editors.stage.ui.gizmoAnimatedHint":
     "此主体已有变换关键帧，拖拽会在播放头记录姿势关键帧。",

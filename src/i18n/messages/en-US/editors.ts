@@ -540,6 +540,8 @@ export const editors = {
   "editors.stage.ui.gizmoRotate": "Rotate",
   "editors.stage.ui.gizmoScale": "Scale",
   "editors.stage.ui.gizmoDropGround": "Drop to ground",
+  "editors.stage.ui.elevationValue": "{height} m",
+  "editors.stage.ui.elevationAria": "Height above ground {height} m",
   "editors.stage.ui.gizmoModeAria": "Preview transform handles",
   "editors.stage.ui.gizmoAnimatedHint":
     "This subject has transform keyframes, so dragging records a pose keyframe at the playhead.",
