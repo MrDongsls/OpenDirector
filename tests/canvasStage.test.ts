@@ -1198,6 +1198,41 @@ test("storyboard times and verdicts match the Python service case for case", () 
   }
 });
 
+test("blocks laid out in another order match the Python service case for case", () => {
+  // The same fixture drives tests/test_creation_director.py, where the shared command
+  // is also made to store each case. Expected values follow from the written rule,
+  // each start being the millisecond-normalized sum of the lengths before it; they
+  // were not recorded from either implementation.
+  const fixture = JSON.parse(
+    readFileSync(new URL("./fixtures/director-storyboard.json", import.meta.url), "utf8"),
+  ) as {
+    reorders: {
+      name: string;
+      duration: number;
+      shots: [string, string, number, number][];
+      order: string[];
+      laid: [string, string, number, number][];
+      end: number;
+    }[];
+  };
+  for (const { name, duration, shots, order, laid, end } of fixture.reorders) {
+    const packed = packStageStoryboard(
+      shots.map(([id, cameraId, start, span]) => ({ id, cameraId, start, duration: span })),
+      order,
+    );
+    // Every block keeps its identity, its camera and its length, and starts where the
+    // one before it ends.
+    assert.deepEqual(
+      packed.map(({ id, cameraId, start, duration: span }) => [id, cameraId, start, span]),
+      laid,
+      name,
+    );
+    const stage = stageOf(packed, duration);
+    assert.equal(stageStoryboardIssue(stage), null, `${name}: laid out, the track is continuous`);
+    assert.equal(readStageStoryboard(stage).end, end, `${name}: where the last block ends`);
+  }
+});
+
 // --- Preview source: which block owns a time, independent of what the stage stores ---
 
 test("the block under a time: a shared boundary belongs to the block on its right", () => {

@@ -915,6 +915,43 @@ def test_storyboard_times_and_verdicts_match_the_typescript_domain_case_for_case
                 None if track['next'] is None else tuple(track['next'])), track['name']
 
 
+def test_storyboard_reorders_match_the_typescript_domain_case_for_case():
+    """tests/fixtures/director-storyboard.json drives tests/canvasStage.test.ts with the same cases."""
+    from pathlib import Path
+    from opendirector.domain.creation.storyboard import pack_storyboard, storyboard_end, storyboard_issue
+    fixture = json.loads((Path(__file__).parent / 'fixtures' / 'director-storyboard.json').read_text(encoding='utf-8'))
+    for case in fixture['reorders']:
+        by_id = {i: shot(i, c, s, d) for i, c, s, d in case['shots']}
+        packed = pack_storyboard([by_id[i] for i in case['order']])
+        # Every block keeps its identity, its camera and its length, and starts where the one before it ends.
+        assert [(s['id'], s['cameraId'], s['start'], s['duration']) for s in packed] == [
+            tuple(x) for x in case['laid']], case['name']
+        assert storyboard_issue(packed, case['duration'], {c for _, c, _, _ in case['shots']}) is None, case['name']
+        assert storyboard_end(packed) == case['end'], case['name']
+
+
+def test_a_reorder_stores_each_case_of_the_shared_fixture(project):
+    """What the canvas predicts for a drag is what the shared command stores, case for case.
+
+    Each track is stored the way an older service wrote it, so lengths that were never
+    rounded to milliseconds are kept and are laid out from the values as stored.
+    """
+    store, pid, session = project
+    from pathlib import Path
+    fixture = json.loads((Path(__file__).parent / 'fixtures' / 'director-storyboard.json').read_text(encoding='utf-8'))
+    for case in fixture['reorders']:
+        identity = store_legacy_stage(store, pid, session, [
+            shot(i, c, s, d) for i, c, s, d in case['shots']], duration=case['duration'])
+        before = stored_stage(store, pid, identity)
+        receipt = send(store, pid, 'director.storyboard.reorder', session=session,
+                       versions=[ver('editor_document', before)], documentId=identity, blockIds=case['order'])
+        assert receipt.status in ('applied', 'noop'), (case['name'], receipt)
+        stored = stored_stage(store, pid, identity).data.shots
+        assert [(s.id, s.cameraId, s.start, s.duration) for s in stored] == [
+            tuple(x) for x in case['laid']], case['name']
+        assert read_storyboard(store, pid, identity)['storyboardEnd'] == case['end'], case['name']
+
+
 def test_storyboard_reorder_preserves_repeated_cameras_and_durations(project):
     store, pid, session = project
     document_id, _ = create_director_stage(
