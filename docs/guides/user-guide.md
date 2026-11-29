@@ -176,6 +176,18 @@ Editable JSON describes the timeline within the same project and does not embed 
 
 Keep the page and editor open while rendering. Closing the editor or canceling stops the current render. MP4 rendering requires the browser; the assistant cannot render a final video after the browser is closed.
 
+### Direct the stage: the Director View, cameras and presets
+
+The main viewport of the Director Stage is your own view of the stage as the director. Dragging the view changes only the angle you look from: it changes no camera and adds nothing to undo. **Reset view** returns to where the stage opened.
+
+Every camera is a rig in the scene with two ends: its body and its viewpoint. Click either end to select it, in the viewport or in the object tree, and drag it with the move tool. Dragging the viewpoint changes where that camera looks. A selected camera can be moved, but not rotated or scaled.
+
+To add a camera, click a preset on the **Cameras** tab, then click a character or an object in the viewport. The new camera is placed beside it with the preset's framing, is selected, and the preview shows it. Press `Esc` to cancel. Clicking empty space places nothing. The presets are unavailable until the stage has a character or an object.
+
+To see what a camera sees, use the drop-down on the camera-preview frame: it chooses the Storyboard or one camera. Drag the frame by its handle and collapse it with its switch. The viewfinder shows the same choice full size, and the right pane of a split view has tabs of its own. Selecting a camera in the object tree does not change what the camera preview shows.
+
+The camera-preview frame takes the shape of the camera's own aspect ratio, and the stage's when it shows the Storyboard.
+
 ### Arrange a Director Stage Storyboard
 
 The Storyboard is the **Shots** row of the Director Stage timeline: blocks that each show one camera, laid end to end from zero. Choose **+** on that row to add a camera as a new block at the end. The new block is selected and the playhead moves to where it starts.
