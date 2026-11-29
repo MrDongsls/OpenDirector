@@ -153,20 +153,30 @@ try {
   // The drawer reopens the collection: preview, selection and the
   // add-to-canvas channel all act on the pinned still.
   await openStage(itemId);
-  const viewfinder = page.getByLabel("Viewfinder", { exact: true });
-  await viewfinder.check();
+  // The viewfinder is a pressed button, not a checkbox.
+  const viewfinder = page.getByRole("button", {
+    name: "Viewfinder",
+    exact: true,
+  });
+  await viewfinder.click();
+  assert.equal(await viewfinder.getAttribute("aria-pressed"), "true");
   await page.waitForTimeout(150);
   assert.equal(
     await page.locator(".cw-stage-gizmo").isVisible(),
     false,
     "viewfinder hides director gizmos",
   );
+  // Every name layer the viewport holds is hidden; the development server mounts
+  // the viewport twice and leaves one empty layer behind.
   assert.equal(
-    await page.locator(".cw-stage-names").isVisible(),
-    false,
+    await page.locator(".cw-stage-names").evaluateAll((elements) =>
+      elements.every((element) => getComputedStyle(element).display === "none"),
+    ),
+    true,
     "viewfinder hides director labels",
   );
-  await viewfinder.uncheck();
+  await viewfinder.click();
+  assert.equal(await viewfinder.getAttribute("aria-pressed"), "false");
   await page
     .getByRole("button", { name: /^Shot materials/, exact: false })
     .click();
