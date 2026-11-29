@@ -281,10 +281,18 @@ try {
       client.install(injected);
     }, { id: f.id, stageId: f.stage });
     await page.waitForFunction(() => window.__stageProjection.held() === 1);
+    // The console opens in static mode; the timeline transport with the stage
+    // duration lives in dynamic mode.
+    await page.getByRole("button", { name: "Dynamic", exact: true }).click();
     await page.getByLabel("Stage duration", { exact: true }).fill("0.5");
     await page.getByLabel("Stage duration", { exact: true }).press("Enter");
     await page
       .getByRole("button", { name: "Render preview MP4", exact: true })
+      .click();
+    // The render button opens the export dialog; the render starts on Export.
+    await page
+      .getByRole("dialog", { name: "Export video" })
+      .getByRole("button", { name: "Export", exact: true })
       .click();
     await page
       .getByRole("button", { name: "Add preview video to canvas", exact: true })
