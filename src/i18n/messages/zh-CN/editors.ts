@@ -440,6 +440,7 @@ export const editors = {
   "editors.stage.ui.aspectMask": "画幅遮罩",
   "editors.stage.ui.cameraHint": "选择机位后，在右侧调整取景。",
   "editors.stage.ui.cameraPresetPlacementHint": "点击画面中的角色或物体，按此预设放置新的机位 · Esc 取消。",
+  "editors.stage.ui.cameraPresetNeedsSubject": "舞台上还没有角色或物体，添加后才能按预设置放机位。",
   "editors.stage.ui.viewpoint": "视点",
   "editors.stage.ui.viewfinder": "取景器",
   "editors.stage.ui.viewfinderFov": "取景器 FOV",

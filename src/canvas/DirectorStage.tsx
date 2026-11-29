@@ -1745,6 +1745,9 @@ export function DirectorStage({
     viewState.interactionMode.kind === "cameraPreset"
       ? viewState.interactionMode.preset
       : null;
+  /** A preset is placed on a subject, so a stage without one has nothing to place a
+   * camera on. A new stage opens without subjects. */
+  const hasSubjects = stage.objects.length > 0;
   const assetRole = viewState.assetRole;
   const leftTab = viewState.leftTab;
   const treeGroups = viewState.treeGroups;
@@ -2838,6 +2841,12 @@ export function DirectorStage({
     hud.mode.textContent = t("editors.stage.ui.directorView");
     hud.reset.textContent = t("editors.stage.ui.resetView");
   }, [t, ready]);
+  // A preset is placed by clicking a subject. Once the stage has none left, an armed
+  // preset has nowhere to go and is cancelled rather than left waiting.
+  useEffect(() => {
+    if (!hasSubjects && viewState.interactionMode.kind === "cameraPreset")
+      setView({ type: "cancelCameraPreset" });
+  }, [hasSubjects, viewState.interactionMode]);
 
   useEffect(() => {
     active.current = true;
@@ -6302,12 +6311,18 @@ export function DirectorStage({
           {leftTab === "cameras" && (
             <>
               <h4>{t("editors.stage.ui.cameraPresets")}</h4>
+              {!hasSubjects && (
+                <p className="cw-domain-note" role="status">
+                  {t("editors.stage.ui.cameraPresetNeedsSubject")}
+                </p>
+              )}
               <div className="cw-stage-preset-grid">
                 {(Object.keys(CAMERA_PRESETS) as CameraPresetId[]).map(
                   (preset) => (
                     <button
                       key={preset}
                       aria-pressed={pendingCameraPreset === preset}
+                      disabled={!hasSubjects}
                       onClick={() => armCameraPreset(preset)}
                     >
                       {t(`editors.stage.ui.preset.${preset}` as never)}

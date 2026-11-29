@@ -490,6 +490,7 @@ export const editors = {
   "editors.stage.ui.aspectMask": "Aspect mask",
   "editors.stage.ui.cameraHint": "Select a camera to edit its framing on the right.",
   "editors.stage.ui.cameraPresetPlacementHint": "Click a character or object in the viewport to place a new camera with this preset · Esc cancels.",
+  "editors.stage.ui.cameraPresetNeedsSubject": "The stage has no character or object yet. Add one before placing a camera preset.",
   "editors.stage.ui.viewpoint": "Viewpoint",
   "editors.stage.ui.viewfinder": "Viewfinder",
   "editors.stage.ui.viewfinderFov": "Viewfinder FOV",
