@@ -1,5 +1,6 @@
 import type {
   StageAssetRole,
+  StageCameraEndpointKind,
   StageObject,
   StagePreviewSource,
 } from "./stageDocument.ts";
@@ -22,6 +23,21 @@ export type DirectorStageViewFlag =
   | "viewIndicator";
 
 export type DirectorStageGizmo = "select" | "translate" | "rotate" | "scale";
+
+export type DirectorStageCameraPreset =
+  | "frontMedium"
+  | "frontClose"
+  | "frontWide"
+  | "sideTrack"
+  | "sideClose"
+  | "backMedium"
+  | "overheadWide"
+  | "highAngle"
+  | "lowAngle"
+  | "lowWide"
+  | "overShoulder"
+  | "bird"
+  | "dutch";
 
 export type DirectorStageSelection =
   | { kind: "object"; objectId: string }
@@ -58,6 +74,7 @@ export type DirectorStageInteractionMode =
       objectKind: StageObject["kind"];
       sourceObjectId: string | null;
     }
+  | { kind: "cameraPreset"; preset: DirectorStageCameraPreset };
 
 export interface DirectorStageViewFlags {
   ground: boolean;
@@ -95,6 +112,9 @@ export interface DirectorStageViewState {
   /** What the camera surfaces show. View state only: switching it is not an edit, and it
    * names a camera by identity without holding anything of the camera or the stage. */
   previewSource: StagePreviewSource;
+  /** Which end of the selected camera is being edited: its body or its viewpoint. It
+   * qualifies a camera selection and is read only while the selection is a camera. */
+  cameraEndpoint: StageCameraEndpointKind;
   focusedSurface: DirectorStageFocusedSurface;
   interactionMode: DirectorStageInteractionMode;
   cameraPreview: boolean;
@@ -110,6 +130,7 @@ export interface DirectorStageViewState {
   drawerOpen: boolean;
   selectedStillIds: ReadonlySet<string>;
   previewStillId: string | null;
+  lastExportFps: number | null;
   exportDialog: DirectorStageExportDialog;
   activeGizmo: DirectorStageGizmo;
   layout: DirectorStageLayout;
@@ -120,6 +141,12 @@ export type DirectorStageViewAction =
   | { type: "selectCamera"; cameraId: string | null }
   | { type: "selectStoryboardBlock"; blockId: string | null }
   | { type: "setPreviewSource"; source: StagePreviewSource }
+  /** Selects a camera and the end of it being edited, body or viewpoint. */
+  | {
+      type: "selectCameraEndpoint";
+      cameraId: string;
+      endpoint: StageCameraEndpointKind;
+    }
   | { type: "focusSurface"; surface: DirectorStageFocusedSurface }
   | { type: "toggleCameraPreview" }
   | { type: "setCameraPreview"; enabled: boolean }
@@ -131,6 +158,8 @@ export type DirectorStageViewAction =
       sourceObjectId: string | null;
     }
   | { type: "cancelPlacement" }
+  | { type: "armCameraPreset"; preset: DirectorStageCameraPreset }
+  | { type: "cancelCameraPreset" }
   | { type: "openSplit"; cameraId: string | null; ratio?: number }
   | { type: "closeSplit" }
   | { type: "setSplitRatio"; ratio: number }
@@ -233,6 +262,7 @@ export function createDirectorStageViewState(
       : null,
     selectedStoryboardBlockId: null,
     previewSource,
+    cameraEndpoint: "camera",
     focusedSurface: "console",
     interactionMode: { kind: "edit" },
     cameraPreview: true,
@@ -247,6 +277,7 @@ export function createDirectorStageViewState(
     drawerOpen: false,
     selectedStillIds: new Set<string>(),
     previewStillId: null,
+    lastExportFps: null,
     exportDialog: { kind: "closed", source: "", clarity: 1280, fps: 30 },
     activeGizmo: "translate",
     layout: {
@@ -275,11 +306,23 @@ export function directorStageViewReducer(
           : null,
       };
     case "selectCamera":
+      // A camera offers translation only, and is first edited through its body.
       return {
         ...state,
         selection: action.cameraId
           ? { kind: "camera", cameraId: action.cameraId }
           : null,
+        cameraEndpoint: "camera",
+        activeGizmo: "translate",
+      };
+    case "selectCameraEndpoint":
+      // Selecting writes neither the document nor the preview source: the camera
+      // stays as it is, and only the edited end and the gizmo follow.
+      return {
+        ...state,
+        selection: { kind: "camera", cameraId: action.cameraId },
+        cameraEndpoint: action.endpoint,
+        activeGizmo: "translate",
       };
     case "selectStoryboardBlock":
       return { ...state, selectedStoryboardBlockId: action.blockId };
@@ -316,6 +359,19 @@ export function directorStageViewReducer(
       };
     case "cancelPlacement":
       if (state.interactionMode.kind !== "placement") return state;
+      return { ...state, interactionMode: { kind: "edit" } };
+    case "armCameraPreset":
+      if (
+        state.interactionMode.kind === "cameraPreset" &&
+        state.interactionMode.preset === action.preset
+      )
+        return { ...state, interactionMode: { kind: "edit" } };
+      return {
+        ...state,
+        interactionMode: { kind: "cameraPreset", preset: action.preset },
+      };
+    case "cancelCameraPreset":
+      if (state.interactionMode.kind !== "cameraPreset") return state;
       return { ...state, interactionMode: { kind: "edit" } };
     case "openSplit":
       return {
@@ -410,16 +466,20 @@ export function directorStageViewReducer(
       };
     case "setPreviewStill":
       return { ...state, previewStillId: action.stillId };
-    case "openExport":
+    case "openExport": {
+      // The dialog reopens at the frame rate the director last exported with.
+      const fps = state.lastExportFps ?? action.fps;
       return {
         ...state,
+        lastExportFps: fps,
         exportDialog: {
           kind: "open",
           source: action.source,
           clarity: action.clarity,
-          fps: action.fps,
+          fps,
         },
       };
+    }
     case "closeExport":
       if (state.exportDialog.kind === "closed") return state;
       return {
@@ -442,9 +502,14 @@ export function directorStageViewReducer(
       if (state.exportDialog.kind === "closed") return state;
       return {
         ...state,
+        lastExportFps: action.fps,
         exportDialog: { ...state.exportDialog, fps: action.fps },
       };
     case "setGizmo":
+      // A selected camera is edited through its body or viewpoint by translation
+      // only; the other modes stay available for subjects.
+      if (state.selection?.kind === "camera" && action.gizmo !== "translate")
+        return { ...state, activeGizmo: "translate" };
       return { ...state, activeGizmo: action.gizmo };
     case "setLayoutSize": {
       const key = LAYOUT_KEYS[action.target];

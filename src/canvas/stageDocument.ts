@@ -90,6 +90,14 @@ export interface StageCamera {
   /** Roll around the view axis in radians; 0 is level. */
   roll?: number;
 }
+export type StageCameraEndpointKind = "camera" | "viewpoint";
+export interface StageCameraEndpoint {
+  /** Stable presentation identity derived from the owning camera rig. */
+  id: string;
+  cameraId: string;
+  kind: StageCameraEndpointKind;
+  position: Vector3Value;
+}
 export interface StageCameraVectorFrame {
   id: string;
   time: number;
@@ -1147,6 +1155,43 @@ export function sampleStageCamera(
     fov: channelAt(c.pose.fov, channels.focalLength, time, lerp),
     ...(c.pose.roll ? { roll: c.pose.roll } : {}),
   };
+}
+export function stageCameraEndpointId(
+  cameraId: string,
+  kind: StageCameraEndpointKind,
+): string {
+  return `${cameraId}:${kind}`;
+}
+export function sampleStageCameraEndpoint(
+  stage: LocalStageDocument,
+  cameraId: string,
+  kind: StageCameraEndpointKind,
+  time: number,
+  t: Translate = defaultTranslate,
+): StageCameraEndpoint {
+  const pose = sampleStageCamera(stage, cameraId, time, t);
+  return {
+    id: stageCameraEndpointId(cameraId, kind),
+    cameraId,
+    kind,
+    position: kind === "camera" ? { ...pose.position } : { ...pose.target },
+  };
+}
+export function editStageCameraEndpointAt(
+  stage: LocalStageDocument,
+  cameraId: string,
+  kind: StageCameraEndpointKind,
+  time: number,
+  position: Vector3Value,
+  t: Translate = defaultTranslate,
+): LocalStageDocument {
+  return editStageCameraAt(
+    stage,
+    cameraId,
+    time,
+    kind === "camera" ? { position } : { target: position },
+    t,
+  );
 }
 /**
  * Sample the authored up channel for a camera at a time. The up channel is

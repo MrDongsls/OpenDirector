@@ -251,6 +251,13 @@
       "note": "Director Stage pointer alignment acceptance: fractional ground placement, selection, gizmo rendering and DPR-scaled viewport projection stay aligned."
     },
     {
+      "file": "director_stage_camera_preset.mjs",
+      "lanes": [
+        "gate"
+      ],
+      "note": "Director Stage camera preset acceptance: arm a preset, click a scene object to create a new camera aligned to its local facing, and persist the placement in both locales."
+    },
+    {
       "file": "director_stage_storyboard.mjs",
       "lanes": [
         "gate"

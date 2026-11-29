@@ -1765,18 +1765,6 @@
   border-color: #707070;
   background: #292929;
 }
-.cw-stage-camera-list {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-.cw-stage-camera-list .cw-stage-camera-row {
-  display: flex;
-  gap: 4px;
-}
-.cw-stage-camera-list .cw-stage-camera-row > button:first-child {
-  flex: 1;
-}
 .cw-stage-import-button {
   width: 100%;
   margin-top: 2px;
@@ -1839,6 +1827,10 @@
 }
 .cw-stage-viewinfo span {
   font-variant-numeric: tabular-nums;
+}
+.cw-stage-viewinfo strong {
+  color: #e5e5e5;
+  font-weight: 600;
 }
 .cw-stage-viewinfo button {
   pointer-events: auto;
@@ -2389,6 +2381,39 @@
 .cw-stage-console .cw-stage-tree-row {
   min-height: 28px;
   padding-left: 18px;
+}
+.cw-stage-console .cw-stage-tree-row-child {
+  padding-left: 34px;
+}
+.cw-stage-console .cw-stage-camera-tree-group {
+  margin: 2px 0 4px;
+}
+.cw-stage-console .cw-stage-camera-tree-row {
+  padding-left: 18px;
+}
+.cw-stage-console .cw-stage-camera-tree-row-child {
+  margin-left: 16px;
+  padding-left: 18px;
+  border-left: 1px solid #343434;
+}
+.cw-stage-console .cw-stage-tree-row > button:first-child .cw-stage-tree-icon {
+  display: inline-flex;
+  width: 16px;
+  height: 16px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 0;
+  color: #8ea6ff;
+  font-size: 13px;
+  line-height: 1;
+}
+.cw-stage-console .cw-stage-tree-row > button:first-child .cw-stage-viewpoint-tree-icon {
+  color: #ffc861;
+  font-size: 14px;
+}
+.cw-stage-console .cw-stage-camera-tree-row-child > button:first-child {
+  color: var(--stage-text-muted);
+  font-size: 11px;
 }
 .cw-stage-console .cw-stage-tree-row > button:first-child {
   min-height: 26px;

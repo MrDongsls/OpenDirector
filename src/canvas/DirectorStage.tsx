@@ -40,10 +40,13 @@ import {
   probeStageAsset,
   sampleStage,
   sampleStageCamera,
+  sampleStageCameraEndpoint,
   sampleStageCameraUp,
+  stageCameraEndpointId,
   editStageObjectAt,
   editStageObjectPlacement,
   editStageCameraAt,
+  editStageCameraEndpointAt,
   captureStagePreviewFrame,
   stageOutputSize,
   unregisteredStageAssets,
@@ -62,6 +65,7 @@ import {
 import type {
   LocalStageDocument,
   StageCamera,
+  StageCameraEndpointKind,
   StageSample,
   StageSampleObject,
   StageMotionClip,
@@ -94,6 +98,7 @@ import {
 import type {
   DirectorStageLeftTab,
   DirectorStageInteractionMode,
+  DirectorStageCameraPreset,
   DirectorStageResizeTarget,
   DirectorStageViewAction,
 } from "./directorStageViewState";
@@ -273,6 +278,15 @@ interface ImportedRuntime {
   activeClip?: THREE.AnimationClip;
   restPose: RestPose[];
 }
+interface CameraHelperRuntime {
+  root: THREE.Group;
+  camera: THREE.Group;
+  viewpoint: THREE.Group;
+  cameraHitTarget: THREE.Mesh;
+  viewpointHitTarget: THREE.Mesh;
+  sightLine: THREE.LineSegments;
+  frustum: THREE.LineSegments;
+}
 interface StageRuntime {
   renderer: THREE.WebGLRenderer;
   scene: THREE.Scene;
@@ -285,6 +299,9 @@ interface StageRuntime {
   grid: StageInfiniteGrid;
   /** Viewport-local helper group (motion paths, height guides). */
   helpers: THREE.Group;
+  /** Director-only camera and viewpoint handles. */
+  cameraHelpers: THREE.Group;
+  cameraRigs: Map<string, CameraHelperRuntime>;
   imported: Map<string, ImportedRuntime>;
   /** In-flight or resolved loads keyed by pinned asset id or source URL, so
    * concurrent effect runs share one load and one set of GPU resources. */
@@ -327,6 +344,16 @@ function setStageGroundReveal(ground: THREE.Mesh, reveal: boolean) {
   material.needsUpdate = true;
 }
 
+/** The orbit camera is a viewport concern, never the persisted stage camera. */
+const DEFAULT_DIRECTOR_VIEW: StageCamera = {
+  position: { x: 8, y: 6, z: 10 },
+  target: { x: 0, y: 1, z: 0 },
+  fov: 45,
+};
+const CAMERA_HELPER_DISPLAY_SCALE = 0.25;
+const VIEWPOINT_HELPER_DISPLAY_SCALE = 0.4;
+const CAMERA_ENDPOINT_HIT_RADIUS = 0.24;
+const VIEWPOINT_ENDPOINT_HIT_RADIUS = 0.2;
 function applyStageEnvironment(
   scene: THREE.Scene,
   descriptor: StageEnvironmentDescriptor,
@@ -580,10 +607,7 @@ function materializeStageThumbnails(
   return changed ? { ...stage, objects } : stage;
 }
 
-type CameraPresetId =
-  | "frontMedium" | "frontClose" | "frontWide" | "sideTrack" | "sideClose"
-  | "backMedium" | "overheadWide" | "highAngle" | "lowAngle" | "lowWide"
-  | "overShoulder" | "bird" | "dutch";
+type CameraPresetId = DirectorStageCameraPreset;
 const CAMERA_PRESETS: Record<CameraPresetId, { offset: Vector3Value; fov: number; roll?: number }> = {
   frontMedium: { offset: { x: 0, y: 0.6, z: 6 }, fov: 45 },
   frontClose: { offset: { x: 0, y: 0.5, z: 2.6 }, fov: 40 },
@@ -599,6 +623,36 @@ const CAMERA_PRESETS: Record<CameraPresetId, { offset: Vector3Value; fov: number
   bird: { offset: { x: 0, y: 13, z: 0.01 }, fov: 45 },
   dutch: { offset: { x: 0, y: 0.8, z: 5.5 }, fov: 45, roll: 0.32 },
 };
+function cameraPresetPoseForObject(
+  preset: CameraPresetId,
+  subject: Pick<StageSampleObject, "kind" | "position" | "rotation">,
+): StageCamera {
+  const spec = CAMERA_PRESETS[preset];
+  const center = {
+    x: subject.position.x,
+    y: subject.position.y + (subject.kind === "person" ? 1.3 : 0.5),
+    z: subject.position.z,
+  };
+  // Preset offsets describe a camera in the object's local X/Z plane. Rotate
+  // that offset by the sampled subject yaw so "front" follows the subject.
+  const cos = Math.cos(subject.rotation.y);
+  const sin = Math.sin(subject.rotation.y);
+  const offset = {
+    x: spec.offset.x * cos + spec.offset.z * sin,
+    y: spec.offset.y,
+    z: -spec.offset.x * sin + spec.offset.z * cos,
+  };
+  return {
+    position: {
+      x: center.x + offset.x,
+      y: center.y + offset.y,
+      z: center.z + offset.z,
+    },
+    target: center,
+    fov: spec.fov,
+    roll: spec.roll ?? 0,
+  };
+}
 const axes = ["x", "y", "z"] as const;
 const titles: Record<StageObject["kind"], MessageKey> = {
   person: "editors.stage.ui.objectPerson",
@@ -886,6 +940,101 @@ function poseJoints(group: THREE.Object3D, value: StageSampleObject) {
     if (elbow) elbow.rotation.x = pose[`${side}Elbow`];
   }
 }
+function updateLineSegments(
+  line: THREE.LineSegments,
+  points: THREE.Vector3[],
+) {
+  line.geometry.dispose();
+  line.geometry = new THREE.BufferGeometry().setFromPoints(points);
+}
+function buildCameraRigHelper(cameraId: string): CameraHelperRuntime {
+  const root = new THREE.Group();
+  root.userData.cameraRigId = cameraId;
+
+  const camera = new THREE.Group();
+  camera.userData.cameraEndpoint = {
+    id: stageCameraEndpointId(cameraId, "camera"),
+    cameraId,
+    kind: "camera" as const,
+  };
+  const body = new THREE.Mesh(
+    new THREE.BoxGeometry(0.36, 0.24, 0.44),
+    new THREE.MeshBasicMaterial({ color: 0x8ea6ff }),
+  );
+  body.position.z = -0.08;
+  camera.add(body);
+  camera.scale.setScalar(CAMERA_HELPER_DISPLAY_SCALE);
+
+  // Keep the visual marker small without making it frustratingly precise to
+  // select. These transparent meshes are director-only hit targets; their
+  // endpoint metadata is the same stable identity used by the visible group.
+  const cameraHitTarget = new THREE.Mesh(
+    new THREE.SphereGeometry(CAMERA_ENDPOINT_HIT_RADIUS, 8, 6),
+    new THREE.MeshBasicMaterial({
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+    }),
+  );
+  cameraHitTarget.userData.cameraEndpoint = camera.userData.cameraEndpoint;
+
+  const viewpoint = new THREE.Group();
+  viewpoint.userData.cameraEndpoint = {
+    id: stageCameraEndpointId(cameraId, "viewpoint"),
+    cameraId,
+    kind: "viewpoint" as const,
+  };
+  viewpoint.add(
+    new THREE.Mesh(
+      new THREE.SphereGeometry(0.12, 16, 12),
+      new THREE.MeshBasicMaterial({ color: 0xffc861 }),
+    ),
+  );
+  viewpoint.scale.setScalar(VIEWPOINT_HELPER_DISPLAY_SCALE);
+  const viewpointHitTarget = new THREE.Mesh(
+    new THREE.SphereGeometry(VIEWPOINT_ENDPOINT_HIT_RADIUS, 8, 6),
+    new THREE.MeshBasicMaterial({
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+    }),
+  );
+  viewpointHitTarget.userData.cameraEndpoint = viewpoint.userData.cameraEndpoint;
+
+  const sightLine = new THREE.LineSegments(
+    new THREE.BufferGeometry(),
+    new THREE.LineBasicMaterial({ color: 0xffc861 }),
+  );
+  const frustum = new THREE.LineSegments(
+    new THREE.BufferGeometry(),
+    new THREE.LineBasicMaterial({ color: 0x8ea6ff }),
+  );
+  root.add(camera, viewpoint, cameraHitTarget, viewpointHitTarget, sightLine, frustum);
+  return {
+    root,
+    camera,
+    viewpoint,
+    cameraHitTarget,
+    viewpointHitTarget,
+    sightLine,
+    frustum,
+  };
+}
+function cameraEndpointOf(
+  object: THREE.Object3D,
+): { id: string; cameraId: string; kind: StageCameraEndpointKind } | undefined {
+  const value: unknown = object.userData.cameraEndpoint;
+  if (typeof value !== "object" || value === null) return undefined;
+  if (!("id" in value) || typeof value.id !== "string") return undefined;
+  if (!("cameraId" in value) || typeof value.cameraId !== "string")
+    return undefined;
+  if (
+    !("kind" in value) ||
+    (value.kind !== "camera" && value.kind !== "viewpoint")
+  )
+    return undefined;
+  return { id: value.id, cameraId: value.cameraId, kind: value.kind };
+}
 function disposeObject(object: THREE.Object3D) {
   const materials = new Set<THREE.Material>();
   object.traverse((child) => {
@@ -898,6 +1047,31 @@ function disposeObject(object: THREE.Object3D) {
     }
   });
   materials.forEach((material) => material.dispose());
+}
+/**
+ * A still is a clean frame. What only the director works with goes out of it for
+ * that one render and comes back afterwards: the camera rigs, the motion paths and
+ * guides, the grid and the gizmos. The preview surfaces and the Storyboard pictures
+ * leave the rigs out where they draw, and the export drops the rigs' group.
+ */
+function hideDirectorOnlyLayers(runtime: StageRuntime): () => void {
+  const layers = [
+    runtime.cameraHelpers,
+    runtime.helpers,
+    runtime.grid,
+    runtime.translate.getHelper(),
+    runtime.rotate.getHelper(),
+    runtime.scale.getHelper(),
+  ];
+  const visibility = layers.map((layer) => [layer, layer.visible] as const);
+  layers.forEach((layer) => {
+    layer.visible = false;
+  });
+  return () => {
+    visibility.forEach(([layer, visible]) => {
+      layer.visible = visible;
+    });
+  };
 }
 /** Removes the translate gizmo's center view-plane handle. Unlike the plane
  * quads (showXY/showYZ/showXZ hide their visuals and pickers together), the
@@ -918,7 +1092,7 @@ function removeCenterHandle(controls: TransformControls) {
     for (const child of [...group.children])
       if (child.name === "XYZ") group.remove(child);
 }
-function setCamera(runtime: StageRuntime, value: StageCamera) {
+function setDirectorView(runtime: StageRuntime, value: StageCamera) {
   runtime.camera.position.set(
     value.position.x,
     value.position.y,
@@ -928,19 +1102,17 @@ function setCamera(runtime: StageRuntime, value: StageCamera) {
   runtime.camera.updateProjectionMatrix();
   runtime.controls.target.set(value.target.x, value.target.y, value.target.z);
   runtime.controls.update();
+  applyRoll(runtime.camera, value);
 }
 /** Pose cameras carry roll; apply it after lookAt by rotating on the view axis. */
 function applyRoll(camera: THREE.PerspectiveCamera, value: StageCamera) {
   camera.lookAt(value.target.x, value.target.y, value.target.z);
   camera.rotateZ(value.roll ?? 0);
 }
-function displayPose(runtime: StageRuntime, pose: StageSample) {
-  setCamera(runtime, pose.camera);
-  displayObjects(runtime, pose);
-}
 /** Pose the scene's objects as a sample has them at its time. The camera is not this
  * function's: a thumbnail poses the objects for its own frame and then for the
- * viewport's, and the viewport's camera is never moved. */
+ * viewport's, and the viewport's camera is never moved. The viewport camera is the
+ * director's own view; stage cameras are drawn by poseCameraFor() in separate passes. */
 function displayObjects(runtime: StageRuntime, pose: StageSample) {
   // The gizmo owns object transforms while a drag is in flight; an async
   // GLTF-load or undo re-pose must not stomp it.
@@ -1532,6 +1704,8 @@ export function DirectorStage({
     selection?.kind === "camera" ? selection.cameraId : null;
   const selectedCameraRef = useRef(selectedCameraId);
   selectedCameraRef.current = selectedCameraId;
+  /** Which end of the selected camera the gizmo edits. Read while a camera is selected. */
+  const cameraEndpoint = viewState.cameraEndpoint;
   const cameraPreview = viewState.cameraPreview;
   const previewMode = viewState.previewMode;
   const splitView = viewState.splitView.kind === "open";
@@ -1549,6 +1723,10 @@ export function DirectorStage({
       : null;
   const pendingKind = pendingPlacement?.objectKind ?? null;
   const pendingPlacementSourceId = pendingPlacement?.sourceObjectId ?? null;
+  const pendingCameraPreset =
+    viewState.interactionMode.kind === "cameraPreset"
+      ? viewState.interactionMode.preset
+      : null;
   const assetRole = viewState.assetRole;
   const leftTab = viewState.leftTab;
   const treeGroups = viewState.treeGroups;
@@ -1575,6 +1753,12 @@ export function DirectorStage({
       objectKind
         ? { type: "armPlacement", objectKind, sourceObjectId }
         : { type: "cancelPlacement" },
+    );
+  const setPendingCameraPreset = (preset: CameraPresetId | null) =>
+    setView(
+      preset
+        ? { type: "armCameraPreset", preset }
+        : { type: "cancelCameraPreset" },
     );
   const setSplitRatio = (ratio: number) =>
     setView({ type: "setSplitRatio", ratio });
@@ -1755,6 +1939,11 @@ export function DirectorStage({
   pendingPlacementRef.current = pendingPlacement;
   const viewSettingsButtonRef = useRef<HTMLButtonElement | null>(null);
   const viewMenuRef = useRef<HTMLDivElement | null>(null);
+  const pendingCameraPresetRef = useRef<CameraPresetId | null>(null);
+  pendingCameraPresetRef.current = pendingCameraPreset;
+  const cameraPresetPlacementRef = useRef<
+    (preset: CameraPresetId, objectId: string) => void
+  >(() => {});
   const placeRef = useRef<(x: number, z: number) => void>(() => {});
   const splitRef = useRef({
     open: false,
@@ -1823,6 +2012,12 @@ export function DirectorStage({
   const [sceneRevision, setSceneRevision] = useState(0);
   /** Call where the scene itself changes and no document field does. */
   const sceneGained = () => setSceneRevision((count) => count + 1);
+  // The view HUD is plain DOM built inside the mount-only runtime effect;
+  // this ref lets a locale switch re-render its labels.
+  const viewHudRef = useRef<{
+    mode: HTMLElement;
+    reset: HTMLElement;
+  } | null>(null);
   const mount = useRef<HTMLDivElement>(null),
     runtime = useRef<StageRuntime | null>(null),
     stageRef = useRef(stage),
@@ -1940,12 +2135,6 @@ export function DirectorStage({
    * loop, the transport and the flows that await. */
   const editingSampleNow = (): StageSample =>
     sampleStageEditingViewport(previewStageRef.current, previewSourceRef.current, timeRef.current);
-  const previewCameraIdNow = () =>
-    stagePreviewCameraId(
-      stageRef.current,
-      previewSourceRef.current,
-      timeRef.current,
-    );
   const sampled = useMemo(
     () => sampleStageEditingViewport(previewStage, previewSource, time),
     [previewStage, previewSource, time],
@@ -1966,9 +2155,10 @@ export function DirectorStage({
       : commit.saving
         ? t("canvas.workspace.error.editorSaving")
         : undefined;
-  /** The one preview-source selector. The inspector shows it in two places; both are
-   * this element, so there is one option list and one choice to make. It shows the
-   * resolved source, so a disabled option is never the selected one. */
+  /** The one preview-source selector. The inspector shows it in two places and the
+   * camera-preview frame shows it in its control bar; all are this element, so there is
+   * one option list and one choice to make. It shows the resolved source, so a disabled
+   * option is never the selected one. */
   const previewSourceSelect = (
     <StagePreviewSourceSelect
       value={resolvedPreviewSource}
@@ -1979,14 +2169,6 @@ export function DirectorStage({
       onSelect={choosePreviewSource}
     />
   );
-  /** A camera list keeps moving the preview. While the preview shows one camera, picking
-   * a camera in a list shows that one: the rows used to do it through the stored active
-   * camera they still write, which the viewport followed. A Storyboard preview stays on
-   * the Storyboard, as a camera-row click never overrode it. */
-  const followCameraRow = (cameraId: string) => {
-    if (resolvedPreviewSource.kind !== "camera") return;
-    choosePreviewSource({ kind: "camera", cameraId });
-  };
   // The chooser belongs to the `+`; it cannot stay open without the track that holds it.
   const storyboardTrackShown =
     previewMode === "dynamic" && (expandedTimelineGroups.shots ?? true);
@@ -2051,7 +2233,7 @@ export function DirectorStage({
     ? stage.cameras.find((camera) => camera.id === selectedCameraId)
     : undefined;
   const cameraValue = selectedCamera
-    ? sampleStageCamera(stage, selectedCamera.id, time)
+    ? sampleStageCamera(stage, selectedCamera.id, time, t)
     : undefined;
   const outputSize = stageOutputSize(stage.aspectRatio);
   const exportSize = stageOutputSize(stage.aspectRatio, exportClarity);
@@ -2366,7 +2548,8 @@ export function DirectorStage({
         storyboardBusyNow()) return;
     if (
       runtime.current?.translate.dragging ||
-      runtime.current?.rotate.dragging
+      runtime.current?.rotate.dragging ||
+      runtime.current?.scale.dragging
     )
       return;
     installHistory(navigateStageHistory(history.current, direction), direction);
@@ -2400,6 +2583,11 @@ export function DirectorStage({
       ),
     );
   };
+  /** Selects a camera and the end of it being edited, its body or its viewpoint. */
+  const selectCameraEndpoint = (
+    cameraId: string,
+    endpoint: StageCameraEndpointKind,
+  ) => setView({ type: "selectCameraEndpoint", cameraId, endpoint });
   const previewCamera = (patch: Partial<StageCamera>) => {
     if (!selectedCameraId) return;
     previewValueEdit((current) =>
@@ -2473,7 +2661,11 @@ export function DirectorStage({
       ],
     });
   };
-  const addCamera = () => {
+  /** Adds one camera at a given pose and makes it the camera to work with: selected
+   * here, active in the document and shown by the preview. Placing a preset is the only
+   * way the interface adds a camera; it works the pose out from the subject and calls
+   * this, so both start a camera the same way. */
+  const addCamera = (pose: StageCamera) => {
     const id = crypto.randomUUID();
     edit((current) => ({
       ...current,
@@ -2486,9 +2678,7 @@ export function DirectorStage({
           name: t("editors.stage.ui.cameraName", {
             number: current.cameras.length + 1,
           }),
-          // The new camera starts from the pose the preview is showing.
-          pose: sampleStageEditingViewport(current, previewSourceRef.current, timeRef.current)
-            .camera,
+          pose,
           keyframes: [],
         },
       ],
@@ -2619,6 +2809,15 @@ export function DirectorStage({
     return () => window.removeEventListener("keydown", onKey, true);
   }, []);
 
+  // The view HUD is created inside the mount-only runtime effect; keep its
+  // labels in the active language when the locale changes mid-session.
+  useEffect(() => {
+    const hud = viewHudRef.current;
+    if (!hud) return;
+    hud.mode.textContent = t("editors.stage.ui.directorView");
+    hud.reset.textContent = t("editors.stage.ui.resetView");
+  }, [t, ready]);
+
   useEffect(() => {
     active.current = true;
     const container = mount.current;
@@ -2718,6 +2917,9 @@ export function DirectorStage({
     const helpers = new THREE.Group();
     helpers.name = "stage-helpers";
     scene.add(helpers);
+    const cameraHelpers = new THREE.Group();
+    cameraHelpers.name = "stage-camera-helpers";
+    scene.add(cameraHelpers);
     const current: StageRuntime = {
       renderer,
       scene,
@@ -2729,12 +2931,16 @@ export function DirectorStage({
       root,
       grid,
       helpers,
+      cameraHelpers,
+      cameraRigs: new Map(),
       imported: new Map(),
       assetCache: new Map(),
     };
     runtime.current = current;
     applyStageEnvironment(scene, stageEnvironmentRef.current, undefined, renderer);
-    setCamera(current, editingSampleNow().camera);
+    // The viewport opens on the director's own view of the stage, never through a
+    // stage camera: those are seen in the preview surfaces.
+    setDirectorView(current, DEFAULT_DIRECTOR_VIEW);
     let viewportSize: { width: number; height: number } | null = null;
     const resize = () => {
       // Use the rendered CSS box as the source of truth. clientHeight can
@@ -2773,7 +2979,11 @@ export function DirectorStage({
     };
     const indicator = document.createElement("div");
     indicator.className = "cw-stage-viewinfo";
+    const mode = document.createElement("strong");
+    mode.className = "cw-stage-viewmode";
+    mode.textContent = t("editors.stage.ui.directorView");
     const readout = document.createElement("span");
+    readout.className = "cw-stage-viewreadout";
     const resetView = document.createElement("button");
     resetView.type = "button";
     resetView.textContent = t("editors.stage.ui.resetView");
@@ -2784,8 +2994,9 @@ export function DirectorStage({
       camera.updateProjectionMatrix();
       controls.update();
     });
-    indicator.append(readout, resetView);
+    indicator.append(mode, readout, resetView);
     container.append(indicator);
+    viewHudRef.current = { mode, reset: resetView };
     const nameLayer = document.createElement("div");
     nameLayer.className = "cw-stage-names";
     container.append(nameLayer);
@@ -2978,28 +3189,14 @@ export function DirectorStage({
       }
     };
     let lastReadout = "";
-    let gestureCameraId: string | null = null;
+    // Orbiting inspects the stage from a director viewpoint; it must not
+    // author a camera pose. Camera position and direction are edited only by
+    // the camera and viewpoint translation endpoints below.
     const orbitStart = () => {
       setPlaying(false);
       playingRef.current = false;
-      // The pose an orbit leaves behind is committed to the camera the preview shows.
-      gestureCameraId = previewCameraIdNow();
-    };
-    const orbitEnd = () => {
-      if (!gestureCameraId) return;
-      const id = gestureCameraId;
-      gestureCameraId = null;
-      const pose = {
-        position: vector(camera.position),
-        target: vector(controls.target),
-        fov: camera.fov,
-      };
-      gestureEdit.current((current) =>
-        editStageCameraAt(current, id, timeRef.current, pose),
-      );
     };
     controls.addEventListener("start", orbitStart);
-    controls.addEventListener("end", orbitEnd);
     let dragTarget: THREE.Object3D | null = null;
     // Both gizmos share one handler; whichever starts a drag disables its
     // sibling so the released pointer cannot also grab the other gizmo.
@@ -3008,9 +3205,8 @@ export function DirectorStage({
       (event: { value: unknown }) => {
         if (event.value) {
           dragTarget = gizmo.object;
-          // The same pointerdown also started an orbit gesture; a drag frozen
-          // before any camera move must not commit a pose when it ends.
-          gestureCameraId = null;
+          // The same pointerdown also started an orbit gesture, so the drag
+          // pauses playback as an orbit does.
           setPlaying(false);
           playingRef.current = false;
           controls.enabled = false;
@@ -3027,6 +3223,19 @@ export function DirectorStage({
         const group = dragTarget;
         dragTarget = null;
         if (!group || gizmo.object !== group) return;
+        const endpoint = cameraEndpointOf(group);
+        if (endpoint) {
+          gestureEdit.current((current) =>
+            editStageCameraEndpointAt(
+              current,
+              endpoint.cameraId,
+              endpoint.kind,
+              timeRef.current,
+              vector(group.position),
+            ),
+          );
+          return;
+        }
         const item = stageRef.current.objects.find(
           (entry) => entry.id === group.userData.objectId,
         );
@@ -3080,7 +3289,35 @@ export function DirectorStage({
         (-(event.clientY - rect.top) / rect.height) * 2 + 1,
       );
       raycaster.setFromCamera(pointer, camera);
-      // An armed preset lands where the click meets the ground plane;
+      /** The first thing under the pointer that has an identity: a subject, or in the
+       * director view a camera's body or viewpoint. A rig's sight line and frustum are
+       * drawn but not clicked; a hit on one keeps looking for what lies behind it. */
+      const pick = (targets: THREE.Object3D[]) => {
+        for (const intersection of raycaster.intersectObjects(targets, true)) {
+          let candidate: THREE.Object3D | undefined = intersection.object;
+          while (
+            candidate &&
+            !candidate.userData.objectId &&
+            !cameraEndpointOf(candidate)
+          )
+            candidate = candidate.parent ?? undefined;
+          if (candidate) return candidate;
+        }
+        return undefined;
+      };
+      // Camera presets are a two-step interaction: choose the preset first,
+      // then choose the scene subject that owns the new camera. Empty-space
+      // clicks and camera guides do not consume the armed preset.
+      if (pendingCameraPresetRef.current && !viewfinderRef.current) {
+        const objectId = pick(root.children)?.userData.objectId;
+        if (typeof objectId === "string") {
+          const preset = pendingCameraPresetRef.current;
+          pendingCameraPresetRef.current = null;
+          cameraPresetPlacementRef.current(preset, objectId);
+        }
+        return;
+      }
+      // An armed object placement lands where the click meets the ground plane;
       // placement stays disabled while the viewfinder reframes the view.
       if (pendingPlacementRef.current && !viewfinderRef.current) {
         const hit = raycaster.ray.intersectPlane(
@@ -3090,24 +3327,37 @@ export function DirectorStage({
         if (hit) placeRef.current(hit.x, hit.z);
         return;
       }
-      const pick = () => raycaster.intersectObjects(root.children, true)[0]?.object;
       let found: THREE.Object3D | undefined;
       const source = previewSourceRef.current;
       const at = stagePreviewFrameTime(previewStageRef.current, source, timeRef.current);
-      if (viewfinderRef.current && !splitRef.current.open && at < timeRef.current && !gizmoOwnsObjects()) {
-        found = withHeldObjects(source, at, () => {
+      if (viewfinderRef.current && !splitRef.current.open) {
+        // The viewfinder is a camera's picture, drawn through the preview camera and
+        // without the rigs, so it is read through that camera and never picks an
+        // endpoint: those are clicked in the director view alone.
+        const throughPreview = () => {
           root.updateMatrixWorld(true);
           raycaster.setFromCamera(pointer, poseCameraFor(source, at));
-          return pick();
-        });
+          return pick(root.children);
+        };
+        // Past the Storyboard's last block the picture holds that frame while the
+        // playhead runs on; pick what is shown unless a drag owns the objects.
+        if (at < timeRef.current && !gizmoOwnsObjects())
+          found = withHeldObjects(source, at, throughPreview);
+        else found = throughPreview();
         root.updateMatrixWorld(true);
       } else {
-        found = pick();
+        found = pick(
+          viewfinderRef.current
+            ? root.children
+            : [...root.children, ...cameraHelpers.children],
+        );
       }
-      while (found && !found.userData.objectId)
-        found = found.parent ?? undefined;
-      if (found) setSelected(found.userData.objectId as string);
-      else if (!wasGizmoPointer) setSelected(null);
+      if (found) {
+        const endpoint = cameraEndpointOf(found);
+        if (endpoint) selectCameraEndpoint(endpoint.cameraId, endpoint.kind);
+        else if (typeof found.userData.objectId === "string")
+          setSelected(found.userData.objectId);
+      } else if (!wasGizmoPointer) setSelected(null);
     };
     const pointerCancel = () => {
       start = null;
@@ -3155,21 +3405,28 @@ export function DirectorStage({
     renderer.domElement.addEventListener("webglcontextlost", contextLost);
     let frame = 0;
     /** Pose the picture-in-picture camera for a preview source at the playhead: the
-     * camera a split tab names, or the one a Storyboard or a pinned camera shows. */
+     * camera a split tab names, or the one a Storyboard or a pinned camera shows. A
+     * camera may have an aspect of its own: the preview then takes that camera's
+     * shape, unless the surface it is drawn into fixes one. */
     const poseCameraFor = (source: StagePreviewSource, at: number, aspect?: number) => {
-      const size = stageOutputSize(stageRef.current.aspectRatio);
       const stage = previewStageRef.current;
       const liveCameraId = stagePreviewCameraId(
         stage,
         source,
         at,
       );
+      // A split view or monitor can outlive the rig it references; fall back to the
+      // storyboard sample instead of throwing inside the frame loop.
+      const rig = liveCameraId
+        ? stage.cameras.find((camera) => camera.id === liveCameraId)
+        : undefined;
       const pose = liveCameraId
         ? sampleStageCamera(stage, liveCameraId, at, t)
         : defaultStageCamera();
       const up = liveCameraId
         ? sampleStageCameraUp(stage, liveCameraId, at)
         : { x: 0, y: 1, z: 0 };
+      const size = stageOutputSize(rig?.aspectRatio ?? stageRef.current.aspectRatio);
       poseStagePreviewCamera(
         pipCamera,
         pose,
@@ -3461,12 +3718,12 @@ export function DirectorStage({
       observer.disconnect();
       window.removeEventListener("resize", resize);
       controls.removeEventListener("start", orbitStart);
-      controls.removeEventListener("end", orbitEnd);
       translate.removeEventListener("dragging-changed", translateDragChanged);
       rotate.removeEventListener("dragging-changed", rotateDragChanged);
       scale.removeEventListener("dragging-changed", scaleDragChanged);
       indicator.remove();
       elevationLayer.remove();
+      viewHudRef.current = null;
       controls.dispose();
       renderer.domElement.removeEventListener("pointercancel", pointerCancel);
       window.removeEventListener("blur", pointerCancel);
@@ -3539,6 +3796,103 @@ export function DirectorStage({
         });
     }
   }, [stage.objects, ready]);
+  useEffect(() => {
+    const current = runtime.current;
+    if (!current || !ready) return;
+    const cameraIds = new Set(stage.cameras.map((rig) => rig.id));
+    for (const [cameraId, helper] of current.cameraRigs) {
+      if (cameraIds.has(cameraId)) continue;
+      helper.root.removeFromParent();
+      disposeObject(helper.root);
+      current.cameraRigs.delete(cameraId);
+    }
+    for (const rig of stage.cameras) {
+      let helper = current.cameraRigs.get(rig.id);
+      if (!helper) {
+        helper = buildCameraRigHelper(rig.id);
+        current.cameraRigs.set(rig.id, helper);
+        current.cameraHelpers.add(helper.root);
+      }
+      const pose = sampleStageCamera(stage, rig.id, time, t);
+      const cameraEndpoint = sampleStageCameraEndpoint(
+        stage,
+        rig.id,
+        "camera",
+        time,
+        t,
+      );
+      const viewpointEndpoint = sampleStageCameraEndpoint(
+        stage,
+        rig.id,
+        "viewpoint",
+        time,
+        t,
+      );
+      const cameraPosition = new THREE.Vector3(
+        cameraEndpoint.position.x,
+        cameraEndpoint.position.y,
+        cameraEndpoint.position.z,
+      );
+      const viewpointPosition = new THREE.Vector3(
+        viewpointEndpoint.position.x,
+        viewpointEndpoint.position.y,
+        viewpointEndpoint.position.z,
+      );
+      helper.camera.position.copy(cameraPosition);
+      helper.camera.lookAt(viewpointPosition);
+      helper.cameraHitTarget.position.copy(cameraPosition);
+      helper.viewpoint.position.copy(viewpointPosition);
+      helper.viewpointHitTarget.position.copy(viewpointPosition);
+      updateLineSegments(helper.sightLine, [cameraPosition, viewpointPosition]);
+
+      const direction = viewpointPosition
+        .clone()
+        .sub(cameraPosition)
+        .normalize();
+      const upSeed =
+        Math.abs(direction.dot(new THREE.Vector3(0, 1, 0))) > 0.95
+          ? new THREE.Vector3(1, 0, 0)
+          : new THREE.Vector3(0, 1, 0);
+      const right = direction.clone().cross(upSeed).normalize();
+      const up = right.clone().cross(direction).normalize();
+      // The frustum is part of the camera marker, so keep its wireframe at
+      // the same 1/4 display scale as the camera body.
+      const distance =
+        Math.max(1.2, cameraPosition.distanceTo(viewpointPosition) * 0.35) *
+        CAMERA_HELPER_DISPLAY_SCALE;
+      const [ratioWidth, ratioHeight] = (rig.aspectRatio ?? stage.aspectRatio)
+        .split(":")
+        .map(Number);
+      const aspect = (ratioWidth ?? 16) / (ratioHeight ?? 9);
+      const halfHeight = distance * Math.tan(THREE.MathUtils.degToRad(pose.fov) / 2);
+      const halfWidth = halfHeight * aspect;
+      const center = cameraPosition.clone().addScaledVector(direction, distance);
+      const corners = [
+        center.clone().addScaledVector(right, halfWidth).addScaledVector(up, halfHeight),
+        center.clone().addScaledVector(right, -halfWidth).addScaledVector(up, halfHeight),
+        center.clone().addScaledVector(right, -halfWidth).addScaledVector(up, -halfHeight),
+        center.clone().addScaledVector(right, halfWidth).addScaledVector(up, -halfHeight),
+      ];
+      updateLineSegments(helper.frustum, [
+        cameraPosition,
+        corners[0]!,
+        cameraPosition,
+        corners[1]!,
+        cameraPosition,
+        corners[2]!,
+        cameraPosition,
+        corners[3]!,
+        corners[0]!,
+        corners[1]!,
+        corners[1]!,
+        corners[2]!,
+        corners[2]!,
+        corners[3]!,
+        corners[3]!,
+        corners[0]!,
+      ]);
+    }
+  }, [stage, time, ready, t]);
   useEffect(() => {
     const current = runtime.current;
     if (!current || !ready) return;
@@ -3627,7 +3981,7 @@ export function DirectorStage({
             setAssetNotice(
               t("editors.stage.ui.thumbnailFailed", { name: item.name }),
             );
-          displayPose(current, editingSampleNow());
+          displayObjects(current, editingSampleNow());
         } catch {
           if (cancelled || !active.current) return;
           // The placeholder stays. A picture made before the load landed is made
@@ -3732,6 +4086,38 @@ export function DirectorStage({
     tintStageSelection(current.root, selected);
   }, [selected, stage.objects, ready]);
   useEffect(() => {
+    const current = runtime.current;
+    if (!current) return;
+    for (const [cameraId, helper] of current.cameraRigs) {
+      const cameraSelected =
+        selectedCameraId === cameraId && cameraEndpoint === "camera";
+      const viewpointSelected =
+        selectedCameraId === cameraId && cameraEndpoint === "viewpoint";
+      helper.camera.traverse((child) => {
+        if (
+          child instanceof THREE.Mesh &&
+          child.material instanceof THREE.MeshBasicMaterial
+        )
+          child.material.color.set(cameraSelected ? 0xffffff : 0x8ea6ff);
+      });
+      helper.viewpoint.traverse((child) => {
+        if (
+          child instanceof THREE.Mesh &&
+          child.material instanceof THREE.MeshBasicMaterial
+        )
+          child.material.color.set(viewpointSelected ? 0xffffff : 0xffc861);
+      });
+      if (helper.sightLine.material instanceof THREE.LineBasicMaterial)
+        helper.sightLine.material.color.set(
+          viewpointSelected ? 0xffffff : 0xffc861,
+        );
+      if (helper.frustum.material instanceof THREE.LineBasicMaterial)
+        helper.frustum.material.color.set(
+          cameraSelected ? 0xffffff : 0x8ea6ff,
+        );
+    }
+  }, [selectedCameraId, cameraEndpoint, stage.cameras, ready]);
+  useEffect(() => {
     if (!runtime.current) return;
     runtime.current.controls.enabled =
       renderProgress === null && !viewfinder;
@@ -3743,25 +4129,48 @@ export function DirectorStage({
     const group = current.root.children.find(
       (child) => child.userData.objectId === selected,
     );
-    const attach = (gizmo: TransformControls, visible: boolean) => {
-      if (item && !item.locked && group && renderProgress === null && visible) {
+    // The gizmo edits the selected camera's body or viewpoint, whichever end is
+    // selected; a subject is edited as a whole.
+    const endpointGroup = selectedCameraId
+      ? current.cameraRigs.get(selectedCameraId)?.[cameraEndpoint]
+      : undefined;
+    const attach = (
+      gizmo: TransformControls,
+      visible: boolean,
+      target: THREE.Object3D | undefined,
+    ) => {
+      // A camera is moved, never rotated or scaled: its direction is the viewpoint's.
+      const allowed = selectedCameraId
+        ? gizmo === current.translate
+        : !!item && !item.locked;
+      if (allowed && target && renderProgress === null && visible) {
         const helper = gizmo.getHelper();
         if (!helper.parent) current.scene.add(helper);
-        gizmo.attach(group);
+        gizmo.attach(target);
       } else gizmo.detach();
     };
-    attach(current.translate, activeGizmo === "translate");
-    attach(current.rotate, activeGizmo === "rotate");
-    attach(current.scale, activeGizmo === "scale");
-  }, [selected, stage.objects, ready, renderProgress, activeGizmo]);
+    attach(current.translate, activeGizmo === "translate", endpointGroup ?? group);
+    attach(current.rotate, activeGizmo === "rotate", group);
+    attach(current.scale, activeGizmo === "scale", group);
+  }, [
+    selected,
+    selectedCameraId,
+    cameraEndpoint,
+    stage.objects,
+    ready,
+    renderProgress,
+    activeGizmo,
+  ]);
   useEffect(() => {
     if (!runtime.current) return;
     // The preview renderer stays in the visible fullscreen viewport. Output
     // dimensions belong to still capture/export, not to stage edits;
     // changing the document or playhead must not stretch the pointer surface. The
     // sample changes with the document, the playhead and the preview source alike, so
-    // choosing another source re-poses the view in the same render that shows it.
-    displayPose(runtime.current, sampled);
+    // choosing another source poses the objects as that source shows them, in the same
+    // render. Only the objects follow the sample: the director's own view is not the
+    // sample's camera and stays where the director left it.
+    displayObjects(runtime.current, sampled);
   }, [sampled, ready]);
   useEffect(() => {
     if (!playing || previewMode !== "dynamic") return;
@@ -3973,42 +4382,31 @@ export function DirectorStage({
       setHelpOpen(true);
     }
   };
-  const presetCenter = (): Vector3Value => {
-    const subject = sampleStage(stageRef.current, timeRef.current).objects.find(
-      (entry) => entry.id === selected,
-    );
-    if (subject)
-      return {
-        x: subject.position.x,
-        y: subject.position.y + (subject.kind === "person" ? 1.3 : 0.5),
-        z: subject.position.z,
-      };
-    return { x: 0, y: 1, z: 0 };
-  };
-  /** The camera a pose committed from the viewport or the transport lands on: the one
-   * the preview shows. Only a stage without any camera falls back to the stored one. */
+  /** The camera a pose committed from the transport lands on: the one the preview
+   * shows. Only a stage without any camera falls back to the stored one. */
   const poseCommitCameraId = (doc: LocalStageDocument) =>
     stagePreviewCameraId(
       doc,
       previewSourceRef.current,
       timeRef.current,
     ) ?? doc.activeCameraId;
-  const applyCameraPreset = (preset: CameraPresetId) => {
-    const center = presetCenter();
-    const spec = CAMERA_PRESETS[preset];
-    gestureEdit.current((doc) =>
-      editStageCameraAt(doc, poseCommitCameraId(doc), timeRef.current, {
-        position: {
-          x: center.x + spec.offset.x,
-          y: center.y + spec.offset.y,
-          z: center.z + spec.offset.z,
-        },
-        target: center,
-        fov: spec.fov,
-        ...(spec.roll ? { roll: spec.roll } : {}),
-      }),
+  /** Places a new camera with a preset beside the subject the director clicked: the
+   * preset's offset is turned to follow the subject's facing. It ends the armed
+   * placement; adding the camera itself is the one path every camera is added by. */
+  const addCameraForPreset = (
+    preset: CameraPresetId,
+    objectId: string,
+  ) => {
+    const subject = sampleStage(stageRef.current, timeRef.current).objects.find(
+      (entry) => entry.id === objectId,
     );
+    if (!subject) return;
+    addCamera(cameraPresetPoseForObject(preset, subject));
+    setPendingCameraPreset(null);
   };
+  cameraPresetPlacementRef.current = addCameraForPreset;
+  const armCameraPreset = (preset: CameraPresetId) =>
+    setPendingCameraPreset(preset);
   const commitLiveFov = () => {
     const fov = liveFov.current;
     liveFov.current = null;
@@ -4078,20 +4476,12 @@ export function DirectorStage({
       ground.material instanceof THREE.MeshStandardMaterial &&
       ground.material.transparent &&
       ground.material.opacity === STAGE_UNDERGROUND_GROUND_OPACITY;
-    const previousGridVisible = current.grid.visible;
     const previousBackground = current.scene.background;
     current.renderer.setPixelRatio(1);
     current.renderer.setSize(size.width, size.height, false);
     current.camera.aspect = size.width / size.height;
     current.camera.updateProjectionMatrix();
-    const helpers = [current.translate, current.rotate].map((gizmo) => ({
-      helper: gizmo.getHelper(),
-      visible: gizmo.getHelper().visible,
-    }));
-    for (const { helper } of helpers) helper.visible = false;
-    // Viewport helpers (paths, guides) stay out of the captured frame.
-    const helpersVisible = current.helpers.visible;
-    current.helpers.visible = false;
+    const restoreDirectorLayers = hideDirectorOnlyLayers(current);
     try {
       if (ground instanceof THREE.Mesh) setStageGroundReveal(ground, false);
       applyStageEnvironment(current.scene, environment, undefined, current.renderer);
@@ -4101,9 +4491,10 @@ export function DirectorStage({
         previousBackground.userData.stageBackgroundAssetId === environment.backgroundAsset.assetId
       )
         current.scene.background = previousBackground;
-      current.grid.visible = false;
+      // The still goes through the viewport's camera, which stays the director's view:
+      // a still never poses a camera. The objects are where the preview frame has them.
       const frame = sampleStagePreview(stageRef.current, previewSourceRef.current, timeRef.current, t);
-      displayPose(current, frame);
+      displayObjects(current, frame);
       current.renderer.render(current.scene, current.camera);
       return dom.toDataURL("image/png");
     } finally {
@@ -4135,16 +4526,16 @@ export function DirectorStage({
         )
           sceneGained();
       });
-      current.grid.visible = previousGridVisible;
       const restoredGround = current.scene.getObjectByName(STAGE_GROUND_NAME);
       if (restoredGround instanceof THREE.Mesh) {
         if (previousGroundVisible !== undefined)
           restoredGround.visible = previousGroundVisible;
         setStageGroundReveal(restoredGround, previousGroundReveal);
       }
-      for (const { helper, visible } of helpers) helper.visible = visible;
-      current.helpers.visible = helpersVisible;
-      displayPose(current, editingSampleNow());
+      restoreDirectorLayers();
+      // A frame held past the Storyboard's end posed the objects at another time
+      // than the playhead; the viewport shows them at the playhead again.
+      displayObjects(current, editingSampleRef.current);
       updateStageInfiniteGridObjects(current.grid, current.root);
       updateStageInfiniteGrid(current.grid, current.camera);
       current.renderer.render(current.scene, current.camera);
@@ -4508,12 +4899,14 @@ export function DirectorStage({
     let renderer: THREE.WebGLRenderer | undefined;
     // The export scene must not contain the placement gizmos; restore them
     // even on abort or throw, but only while this preview runtime still lives.
-    const helpers = [previewRuntime.translate, previewRuntime.rotate].map(
-      (gizmo) => ({
-        helper: gizmo.getHelper(),
-        inScene: gizmo.getHelper().parent === previewRuntime.scene,
-      }),
-    );
+    const helpers = [
+      previewRuntime.translate,
+      previewRuntime.rotate,
+      previewRuntime.scale,
+    ].map((gizmo) => ({
+      helper: gizmo.getHelper(),
+      inScene: gizmo.getHelper().parent === previewRuntime.scene,
+    }));
     for (const { helper } of helpers) previewRuntime.scene.remove(helper);
     try {
       const plan = stageExportPlan(exportStage, source, t);
@@ -4540,6 +4933,7 @@ export function DirectorStage({
       applyStageEnvironment(scene, projectStageEnvironment(exportStage));
       // The export must not contain the viewport helpers either.
       scene.getObjectByName("stage-helpers")?.removeFromParent();
+      scene.getObjectByName("stage-camera-helpers")?.removeFromParent();
       scene.getObjectByName(STAGE_GRID_NAME)?.removeFromParent();
       const root = scene.getObjectByName("stage-objects")!;
       const renderImported = new Map<string, ImportedRuntime>();
@@ -4977,20 +5371,52 @@ export function DirectorStage({
               stage.cameras
                 .filter((rig) => matchesTreeQuery(rig.name))
                 .map((rig) => (
-                  <div className="cw-stage-tree-row" key={rig.id} role="treeitem">
-                    <button
-                      aria-selected={selectedCameraId === rig.id}
-                      onClick={() => {
-                        setSelectedCamera(rig.id);
-                        edit((current) => ({
-                          ...current,
-                          activeCameraId: rig.id,
-                        }));
-                        followCameraRow(rig.id);
-                      }}
+                  // Clicking a camera or its viewpoint only selects it: neither writes
+                  // the stored active camera nor moves the preview source.
+                  <div key={rig.id} role="group">
+                    <div
+                      className="cw-stage-tree-row cw-stage-camera-tree-row"
+                      role="treeitem"
                     >
-                      {rig.name}
-                    </button>
+                      <button
+                        aria-selected={
+                          selectedCameraId === rig.id && cameraEndpoint === "camera"
+                        }
+                        onClick={() => selectCameraEndpoint(rig.id, "camera")}
+                      >
+                        <span className="cw-stage-tree-icon" aria-hidden="true">
+                          ◉
+                        </span>
+                        {rig.name}
+                      </button>
+                      <button
+                        className="cw-stage-row-action"
+                        aria-label={t("editors.stage.ui.splitPreview", {
+                          name: rig.name,
+                        })}
+                        onClick={() => {
+                          setView({ type: "openSplit", cameraId: rig.id });
+                        }}
+                      >
+                        ↗
+                      </button>
+                    </div>
+                    <div
+                      className="cw-stage-tree-row cw-stage-tree-row-child cw-stage-camera-tree-row-child"
+                      role="treeitem"
+                    >
+                      <button
+                        aria-selected={
+                          selectedCameraId === rig.id && cameraEndpoint === "viewpoint"
+                        }
+                        onClick={() => selectCameraEndpoint(rig.id, "viewpoint")}
+                      >
+                        <span className="cw-stage-tree-icon" aria-hidden="true">
+                          ⊙
+                        </span>
+                        {t("editors.stage.ui.viewpoint")}
+                      </button>
+                    </div>
                   </div>
                 ))}
           </div>
@@ -5043,6 +5469,8 @@ export function DirectorStage({
             event.preventDefault();
             if (storyboardChooserOpen) setStoryboardChooserOpen(false);
             else if (pendingPlacementRef.current) setPendingKind(null);
+            else if (pendingCameraPresetRef.current)
+              setPendingCameraPreset(null);
             else requestClose();
           }
           if (event.key === "Tab") {
@@ -5249,6 +5677,9 @@ export function DirectorStage({
           })}
         </div>
       )}
+      {/* The camera-preview frame: a handle to move it, the preview-source selector
+          while it is open, and a toggle to collapse it. The selector is the same
+          element the inspector shows, so the preview has one choice to make. */}
       <div
         ref={pipFrameRef}
         className={`cw-stage-pipframe${cameraPreview ? "" : " is-collapsed"}`}
@@ -5298,6 +5729,7 @@ export function DirectorStage({
           {!cameraPreview && (
             <span className="cw-stage-pip-label">{t("editors.stage.ui.cameraPreview")}</span>
           )}
+          {cameraPreview && previewSourceSelect}
           <button
             type="button"
             className="cw-stage-pip-toggle"
@@ -5829,54 +6261,25 @@ export function DirectorStage({
           )}
           {leftTab === "cameras" && (
             <>
-              <button onClick={addCamera}>
-                {t("editors.stage.ui.addCamera")}
-              </button>
-              <div className="cw-stage-object-list cw-stage-camera-list">
-                {stage.cameras.map((rig) => (
-                  <div className="cw-stage-camera-row" key={rig.id}>
-                    <button
-                      aria-pressed={resolvedPreviewSource.kind === "camera" && resolvedPreviewSource.cameraId === rig.id}
-                      onClick={() => {
-                        edit((current) => ({
-                          ...current,
-                          activeCameraId: rig.id,
-                        }));
-                        followCameraRow(rig.id);
-                      }}
-                    >
-                      {rig.name}
-                    </button>
-                    <button
-                      className="cw-stage-row-action"
-                      aria-label={t("editors.stage.ui.splitPreview", {
-                        name: rig.name,
-                      })}
-                      title={t("editors.stage.ui.splitPreview", {
-                        name: rig.name,
-                      })}
-                      onClick={() => {
-                        setView({ type: "openSplit", cameraId: rig.id });
-                      }}
-                    >
-                      ↗
-                    </button>
-                  </div>
-                ))}
-              </div>
               <h4>{t("editors.stage.ui.cameraPresets")}</h4>
               <div className="cw-stage-preset-grid">
                 {(Object.keys(CAMERA_PRESETS) as CameraPresetId[]).map(
                   (preset) => (
-                    <button key={preset} onClick={() => applyCameraPreset(preset)}>
+                    <button
+                      key={preset}
+                      aria-pressed={pendingCameraPreset === preset}
+                      onClick={() => armCameraPreset(preset)}
+                    >
                       {t(`editors.stage.ui.preset.${preset}` as never)}
                     </button>
                   ),
                 )}
               </div>
               <h4>{t("editors.stage.ui.cameraMoves")}</h4>
-              <p className="cw-domain-note">
-                {t("editors.stage.ui.cameraHint")}
+              <p className="cw-domain-note" role="status">
+                {pendingCameraPreset
+                  ? t("editors.stage.ui.cameraPresetPlacementHint")
+                  : t("editors.stage.ui.cameraHint")}
               </p>
             </>
           )}
@@ -6270,9 +6673,6 @@ export function DirectorStage({
               </InspectorPropertyRow>
               </InspectorPropertyList>
               <div className="cw-stage-camera-actions">
-                <button onClick={addCamera}>
-                  {t("editors.stage.ui.copyCamera")}
-                </button>
                 <button
                   disabled={
                     stage.cameras.length <= 1 || !onEditStoryboard ||
@@ -7043,8 +7443,13 @@ export function DirectorStage({
               className="cw-stage-export"
               onSubmit={(event) => {
                 event.preventDefault();
+                const fpsField = event.currentTarget.elements.namedItem("stage-fps");
+                const selectedFps =
+                  fpsField instanceof HTMLSelectElement
+                    ? Number(fpsField.value)
+                    : exportFps;
                 setView({ type: "closeExport" });
-                void renderVideo(exportSource, exportClarity, exportFps);
+                void renderVideo(exportSource, exportClarity, selectedFps);
               }}
             >
               <header className="cw-stage-export-head">
@@ -7110,6 +7515,7 @@ export function DirectorStage({
               <label className="cw-stage-export-field">
                 {t("editors.stage.ui.exportFpsLabel")}
                 <select
+                  name="stage-fps"
                   value={exportFps}
                   onChange={(event) =>
                     setExportFps(Number(event.target.value))
