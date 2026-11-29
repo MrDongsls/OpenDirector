@@ -23,6 +23,42 @@ async function call(path, body, extra = {}) {
 
 assert.equal((await call("/api/creation-test-health")).isolated, true);
 
+/** The view every stage opens with. The viewport camera is the director's own and
+ * never a stage camera, so a point of the stage is put on screen from here. */
+const DIRECTOR_VIEW = {
+  eye: { x: 8, y: 6, z: 10 },
+  target: { x: 0, y: 1, z: 0 },
+  fov: 45,
+};
+const DIRECTOR_BASIS = (() => {
+  const sub = (a, b) => ({ x: a.x - b.x, y: a.y - b.y, z: a.z - b.z });
+  const cross = (a, b) => ({
+    x: a.y * b.z - a.z * b.y,
+    y: a.z * b.x - a.x * b.z,
+    z: a.x * b.y - a.y * b.x,
+  });
+  const dot = (a, b) => a.x * b.x + a.y * b.y + a.z * b.z;
+  const unit = (a) => {
+    const length = Math.hypot(a.x, a.y, a.z);
+    return { x: a.x / length, y: a.y / length, z: a.z / length };
+  };
+  const forward = unit(sub(DIRECTOR_VIEW.target, DIRECTOR_VIEW.eye));
+  const right = unit(cross(forward, { x: 0, y: 1, z: 0 }));
+  return { sub, dot, forward, right, up: cross(right, forward) };
+})();
+/** Where a point of the stage lies on screen in the director view, inside the box
+ * of the viewport. */
+const directorViewPoint = (point, box) => {
+  const view = DIRECTOR_BASIS.sub(point, DIRECTOR_VIEW.eye);
+  const halfHeight =
+    DIRECTOR_BASIS.dot(view, DIRECTOR_BASIS.forward) *
+    Math.tan((DIRECTOR_VIEW.fov * Math.PI) / 360);
+  return {
+    x: box.x + ((DIRECTOR_BASIS.dot(view, DIRECTOR_BASIS.right) / (halfHeight * (box.width / box.height)) + 1) / 2) * box.width,
+    y: box.y + ((1 - DIRECTOR_BASIS.dot(view, DIRECTOR_BASIS.up) / halfHeight) / 2) * box.height,
+  };
+};
+
 const projectId = crypto.randomUUID();
 await call(`/api/creation/projects/${projectId}/commands`, {
   commandId: crypto.randomUUID(),
@@ -369,16 +405,55 @@ try {
     .getByRole("treeitem")
     .getByRole("button", { name: "Camera 1", exact: true })
     .click();
+  assert.equal(
+    await page.getByLabel("Camera name", { exact: true }).inputValue(),
+    "Camera 1",
+    "the inspector follows the camera selected in the tree",
+  );
+  // A camera is added by placing a preset on a subject: the preset is armed, the
+  // subject is clicked where the director's view shows it, and the new camera is
+  // the one selected. Selecting in the tree moves nothing else.
   await page
-    .getByRole("button", { name: "Duplicate as new camera", exact: true })
+    .getByRole("treeitem")
+    .getByRole("button", { name: "Person 1", exact: true })
     .click();
+  const subjectAxis = (axis) =>
+    page.getByLabel(`Position ${axis}`, { exact: true }).inputValue();
+  const subject = {
+    x: Number(await subjectAxis("X")),
+    y: Number(await subjectAxis("Y")),
+    z: Number(await subjectAxis("Z")),
+  };
+  const preset = page.getByRole("button", {
+    name: "Front medium",
+    exact: true,
+  });
+  await preset.click();
+  assert.equal(await preset.getAttribute("aria-pressed"), "true");
+  const sceneBox = await page.locator(".cw-stage-scene").boundingBox();
+  assert.ok(sceneBox);
+  const subjectPoint = directorViewPoint(
+    { x: subject.x, y: subject.y + 0.9, z: subject.z },
+    sceneBox,
+  );
+  await page.mouse.click(subjectPoint.x, subjectPoint.y);
+  assert.equal(await preset.getAttribute("aria-pressed"), "false");
   assert.equal(
     await page.getByLabel("Camera name", { exact: true }).inputValue(),
     "Camera 2",
-    "duplicating a camera selects the new camera in the inspector",
+    "placing a preset selects the new camera in the inspector",
   );
   const cameraPreview = page.getByRole("button", { name: "Camera preview", exact: true });
   assert.equal(await cameraPreview.getAttribute("aria-expanded"), "true");
+  // The camera preview shows the camera that was placed: its selector is the same
+  // element the inspector shows.
+  assert.equal(
+    await page.locator(".cw-stage-pipframe select").inputValue(),
+    `camera:${await page
+      .getByRole("combobox", { name: "Edit camera", exact: true })
+      .inputValue()}`,
+    "the camera preview shows the placed camera",
+  );
   await cameraPreview.click();
   assert.equal(await cameraPreview.getAttribute("aria-expanded"), "false");
   await cameraPreview.click();
@@ -415,8 +490,9 @@ console.log(
       "the top-bar shortcuts entry reopens the panel",
       "Escape closes the help panel without closing the editor",
       "transform sliders drive the exact inputs and persist",
-      "the right inspector duplicates a camera",
-      "the independent preview follows the selected camera",
+      "a tree row selects a camera and the inspector follows",
+      "a preset places a second camera and selects it",
+      "the camera preview shows the placed camera and collapses and expands in place",
       "no page errors",
     ],
   }),
