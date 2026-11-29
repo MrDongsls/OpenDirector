@@ -1052,7 +1052,8 @@ function disposeObject(object: THREE.Object3D) {
  * A still is a clean frame. What only the director works with goes out of it for
  * that one render and comes back afterwards: the camera rigs, the motion paths and
  * guides, the grid and the gizmos. The preview surfaces and the Storyboard pictures
- * leave the rigs out where they draw, and the export drops the rigs' group.
+ * leave the rigs and the gizmos out where they draw, and the export drops the rigs'
+ * group.
  */
 function hideDirectorOnlyLayers(runtime: StageRuntime): () => void {
   const layers = [
@@ -3487,16 +3488,27 @@ export function DirectorStage({
       updateStageInfiniteGrid(grid, previewCamera);
       const renderFrame = () => renderer.render(scene, previewCamera);
       // A preview surface shows the stage as a camera sees it, never with the
-      // director's rigs. This runs every frame, so it only switches their visibility;
-      // how the other viewport layers reach a preview is unchanged.
-      const rigsVisible = cameraHelpers.visible;
-      cameraHelpers.visible = false;
+      // director's rigs or the transform handles that stand on whatever is
+      // selected. This runs every frame, so it only switches visibility; how the
+      // other viewport layers reach a preview is unchanged.
+      const hidden = [
+        cameraHelpers,
+        translate.getHelper(),
+        rotate.getHelper(),
+        scale.getHelper(),
+      ];
+      const visibility = hidden.map((layer) => layer.visible);
+      hidden.forEach((layer) => {
+        layer.visible = false;
+      });
       try {
         // The drag's live transforms take precedence until the gesture ends.
         if (at === timeRef.current || gizmoOwnsObjects()) renderFrame();
         else withHeldObjects(source, at, renderFrame);
       } finally {
-        cameraHelpers.visible = rigsVisible;
+        hidden.forEach((layer, index) => {
+          layer.visible = visibility[index];
+        });
       }
     };
     /** One frame of the viewport, as it is now, without asking for the next. The loop
