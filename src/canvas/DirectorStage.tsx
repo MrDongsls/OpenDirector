@@ -3455,9 +3455,18 @@ export function DirectorStage({
       const previewCamera = poseCameraFor(source, at, aspect);
       updateStageInfiniteGrid(grid, previewCamera);
       const renderFrame = () => renderer.render(scene, previewCamera);
-      // The drag's live transforms take precedence until the gesture ends.
-      if (at === timeRef.current || gizmoOwnsObjects()) renderFrame();
-      else withHeldObjects(source, at, renderFrame);
+      // A preview surface shows the stage as a camera sees it, never with the
+      // director's rigs. This runs every frame, so it only switches their visibility;
+      // how the other viewport layers reach a preview is unchanged.
+      const rigsVisible = cameraHelpers.visible;
+      cameraHelpers.visible = false;
+      try {
+        // The drag's live transforms take precedence until the gesture ends.
+        if (at === timeRef.current || gizmoOwnsObjects()) renderFrame();
+        else withHeldObjects(source, at, renderFrame);
+      } finally {
+        cameraHelpers.visible = rigsVisible;
+      }
     };
     /** One frame of the viewport, as it is now, without asking for the next. The loop
      * below asks; a thumbnail pass draws the frame again itself, to put back what it
@@ -3637,7 +3646,8 @@ export function DirectorStage({
     };
     /** Hide what only the viewport shows, and tell how to put it back. A thumbnail
      * pictures the scene the way a still or an export does: without the gizmos, the
-     * motion paths and guides, the grid, the ground's reveal and the selection glow. */
+     * camera rigs, the motion paths and guides, the grid, the ground's reveal and the
+     * selection glow. */
     const hideViewport = () => {
       const gizmos = [translate, rotate, scale].map((gizmo) => {
         const helper = gizmo.getHelper();
@@ -3647,12 +3657,14 @@ export function DirectorStage({
           helper.visible = visible;
         };
       });
+      const rigsVisible = cameraHelpers.visible;
       const helpersVisible = helpers.visible;
       const gridVisible = grid.visible;
       const groundVisible = ground.visible;
       const groundRevealed =
         ground.material.transparent &&
         ground.material.opacity === STAGE_UNDERGROUND_GROUND_OPACITY;
+      cameraHelpers.visible = false;
       helpers.visible = false;
       grid.visible = false;
       ground.visible = stageEnvironmentRef.current.ground.visible;
@@ -3660,6 +3672,7 @@ export function DirectorStage({
       tintStageSelection(root, null);
       return () => {
         for (const restore of gizmos) restore();
+        cameraHelpers.visible = rigsVisible;
         helpers.visible = helpersVisible;
         grid.visible = gridVisible;
         ground.visible = groundVisible;
