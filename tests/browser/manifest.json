@@ -305,7 +305,7 @@
       "lanes": [
         "manual"
       ],
-      "note": "Visual-alignment V1: captures the Director Stage shell and asserts the reference workbench geometry at 1700x1100 or 1920x1080; the camera-preview frame's selector, handle and toggle, and a preview without transform handles. DIRECTOR_STAGE_LOCALE reruns it in another UI language and ends that run's picture names with the language code."
+      "note": "Visual-alignment V1: captures the Director Stage shell and asserts the reference workbench geometry at 1700x1100 or 1920x1080; the camera-preview frame's selector, handle and toggle, and a preview without transform handles; a camera's own aspect ratio shapes the preview frame while the Storyboard takes the stage's. DIRECTOR_STAGE_LOCALE reruns it in another UI language and ends that run's picture names with the language code."
     },
     {
       "file": "director_stage_interaction.mjs",

@@ -149,6 +149,35 @@ await page.addInitScript((value) => {
   localStorage.setItem("opendirector.locale.v1", value);
   localStorage.setItem("opendirector.modelSetup.v1", "dismissed");
 }, locale);
+/** Send one command the way an external caller does, in the session the page holds
+ * the project with: a project is open in one session at a time. */
+let browserSession;
+page.on("request", (request) => {
+  browserSession = request.headers()["x-opendirector-session"] ?? browserSession;
+});
+const send = async (type, payload) => {
+  const response = await fetch(
+    `${api}/api/creation/projects/${projectId}/commands`,
+    {
+      method: "POST",
+      headers: {
+        ...headers,
+        ...(browserSession ? { "X-OpenDirector-Session": browserSession } : {}),
+      },
+      body: JSON.stringify({
+        commandId: crypto.randomUUID(),
+        projectId,
+        type,
+        payload,
+      }),
+    },
+  );
+  assert.ok(
+    response.ok,
+    `${type}: ${response.status}: ${await response.clone().text()}`,
+  );
+  return response.json();
+};
 
 const outputDirectory = path.resolve("artifacts/director-stage/visual");
 fs.mkdirSync(outputDirectory, { recursive: true });
@@ -634,6 +663,110 @@ try {
   assert.equal(rightBackground, "rgb(26, 26, 26)");
 
   await page.screenshot({ path: screenshotPath, fullPage: false });
+
+  // ─── A camera's own aspect ratio shapes its preview; the Storyboard takes the
+  // stage's. The interface has no field for a camera's own aspect, so a second
+  // Director Stage is stored the way an Agent stores one, with three cameras that
+  // differ only in it. Its one block is cut by the tall camera.
+  await apply.click();
+  await apply.waitFor({ state: "detached" });
+  const stored = (await call(`/api/creation/projects/${projectId}`))
+    .editorDocuments.find((document) => document.kind === "director");
+  assert.ok(stored, "the journey's stage is stored");
+  const { schemaVersion, ...source } = structuredClone(stored);
+  const WIDE = "cam-wide";
+  const TALL = "cam-tall";
+  const SQUARE = "cam-square";
+  const shapeCamera = (id, name, aspectRatio) => ({
+    id,
+    name,
+    aspectRatio,
+    pose: {
+      position: { x: 0, y: 1, z: 5 },
+      target: { x: 0, y: 1, z: 0 },
+      fov: 45,
+    },
+    keyframes: [],
+    channels: { position: [], target: [], up: [], focalLength: [] },
+  });
+  const shapeDocumentId = crypto.randomUUID();
+  const shapeItemId = crypto.randomUUID();
+  await send("editor.create", {
+    document: {
+      ...source,
+      id: shapeDocumentId,
+      revision: 1,
+      inputConnections: [],
+      data: {
+        ...source.data,
+        aspectRatio: "16:9",
+        cameraSource: "storyboard",
+        activeCameraId: WIDE,
+        shots: [{ id: "tall-shot", cameraId: TALL, start: 0, duration: 2 }],
+        cameras: [
+          shapeCamera(WIDE, "Wide", "16:9"),
+          shapeCamera(TALL, "Tall", "9:16"),
+          shapeCamera(SQUARE, "Square", "1:1"),
+        ],
+      },
+    },
+  });
+  await send("canvas.show", {
+    item: {
+      id: shapeItemId,
+      projectId,
+      kind: "external",
+      title: "Shapes",
+      position: { x: 2040, y: 262 },
+      width: 340,
+      height: 180,
+      zIndex: 0,
+      locked: false,
+      parentId: null,
+      binding: {
+        role: "editor",
+        objectRef: {
+          objectType: "editor_document",
+          id: shapeDocumentId,
+          kind: "director",
+        },
+      },
+    },
+  });
+  const shapeNode = page.locator(`.react-flow__node[data-id="${shapeItemId}"]`);
+  await shapeNode.waitFor();
+  await shapeNode.click();
+  await page.getByRole("button", { name: L.openStage, exact: true }).click();
+  await apply.waitFor();
+  const shapeFrame = page.locator(".cw-stage-pipframe");
+  const shapeSource = shapeFrame.getByRole("combobox", {
+    name: L.previewSource,
+    exact: true,
+  });
+  await shapeFrame.waitFor();
+  /** The frame is laid out at the aspect of what it shows. */
+  const frameShows = async (ratio, what) => {
+    await page.waitForTimeout(250);
+    const box = await shapeFrame.boundingBox();
+    assert.ok(box, what);
+    assert.ok(
+      Math.abs(box.width / box.height - ratio) <= 0.02,
+      `${what}: the frame is ${box.width}x${box.height}`,
+    );
+  };
+  assert.equal(await shapeSource.inputValue(), "storyboard");
+  await frameShows(16 / 9, "the Storyboard takes the stage's shape, not its block's camera's");
+  for (const [camera, ratio, what] of [
+    [TALL, 9 / 16, "a camera with an aspect of its own shapes the frame"],
+    [SQUARE, 1, "each camera shapes the frame by its own aspect"],
+    [WIDE, 16 / 9, "a camera without a difference takes the stage's shape"],
+    ["storyboard", 16 / 9, "back on the Storyboard the frame takes the stage's shape"],
+  ]) {
+    await shapeSource.selectOption(
+      camera === "storyboard" ? camera : `camera:${camera}`,
+    );
+    await frameShows(ratio, what);
+  }
 } finally {
   await browser.close();
 }
