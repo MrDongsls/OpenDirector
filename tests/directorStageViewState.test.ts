@@ -21,11 +21,13 @@ test("initial view state contains only ephemeral stage-session concerns", () => 
   assert.deepEqual(state.selection, { kind: "object", objectId: "person" });
   assert.equal(state.interactionMode.kind, "edit");
   assert.equal(state.cameraPreview, true);
+  assert.equal(state.cameraEndpoint, "camera");
   assert.equal(state.previewMode, "static");
   assert.deepEqual(state.splitView, { kind: "closed", ratio: 0.5 });
   assert.equal(state.drawerOpen, false);
   assert.equal(state.helpOpen, false);
   assert.deepEqual(state.selectedStillIds, new Set<string>());
+  assert.equal(state.lastExportFps, null);
   assert.deepEqual(state.exportDialog, {
     kind: "closed",
     source: "",
@@ -94,6 +96,48 @@ test("placement can retain the preview object's source identity", () => {
     objectKind: "gltf",
     sourceObjectId: "imported-character",
   });
+});
+test("camera presets arm an exclusive target-object placement mode", () => {
+  const initial = createDirectorStageViewState(null, CAMERA_1);
+  const armed = reduce(initial, {
+    type: "armCameraPreset",
+    preset: "frontMedium",
+  });
+
+  assert.deepEqual(armed.interactionMode, {
+    kind: "cameraPreset",
+    preset: "frontMedium",
+  });
+  assert.deepEqual(
+    reduce(armed, { type: "cancelCameraPreset" }).interactionMode,
+    { kind: "edit" },
+  );
+  // Cancelling what was never armed changes nothing.
+  assert.equal(reduce(initial, { type: "cancelCameraPreset" }), initial);
+  // The armed preset is one interaction mode among the others: placing a subject,
+  // the viewfinder and another preset each replace it.
+  assert.deepEqual(
+    reduce(
+      armed,
+      { type: "armPlacement", objectKind: "person", sourceObjectId: null },
+    ).interactionMode,
+    { kind: "placement", objectKind: "person", sourceObjectId: null },
+  );
+  assert.deepEqual(
+    reduce(armed, { type: "toggleViewfinder" }).interactionMode,
+    { kind: "viewfinder" },
+  );
+  assert.deepEqual(
+    reduce(armed, { type: "armCameraPreset", preset: "sideTrack" })
+      .interactionMode,
+    { kind: "cameraPreset", preset: "sideTrack" },
+  );
+  // Pressing the preset that is already armed disarms it.
+  assert.deepEqual(
+    reduce(armed, { type: "armCameraPreset", preset: "frontMedium" })
+      .interactionMode,
+    { kind: "edit" },
+  );
 });
 test("split view owns its ratio and camera without changing selection", () => {
   const initial = createDirectorStageViewState("person", CAMERA_1);
@@ -165,6 +209,8 @@ test("view flags, focus, panels, drawer selection, export, and gizmo mode reduce
     clarity: 1280,
     fps: 30,
   });
+  // The frame rate the director chose is remembered with the dialog.
+  assert.equal(state.lastExportFps, 30);
 
   const cleared = reduce(state, { type: "clearStillSelection" });
   assert.deepEqual(cleared.selectedStillIds, new Set<string>());
@@ -178,6 +224,19 @@ test("view flags, focus, panels, drawer selection, export, and gizmo mode reduce
       fps: 30,
     },
   );
+  // A closed dialog reopens at the frame rate last exported with, not at the
+  // caller's default; the source and the clarity are the caller's each time.
+  const reopened = reduce(
+    reduce(cleared, { type: "closeExport" }),
+    { type: "openExport", source: "camera-2", clarity: 1920, fps: 60 },
+  );
+  assert.deepEqual(reopened.exportDialog, {
+    kind: "open",
+    source: "camera-2",
+    clarity: 1920,
+    fps: 30,
+  });
+  assert.equal(reopened.lastExportFps, 30);
 });
 
 test("explicit setters cover the remaining session boundaries", () => {
@@ -282,6 +341,110 @@ test("a Storyboard block is selected on its own, apart from the camera it refere
       .selectedStoryboardBlockId,
     null,
   );
+});
+
+test("a camera is edited through its body or its viewpoint, by translation only", () => {
+  // A subject keeps whichever gizmo mode the director chose.
+  const subject = reduce(createDirectorStageViewState("object-1", CAMERA_1), {
+    type: "setGizmo",
+    gizmo: "rotate",
+  });
+  assert.equal(subject.activeGizmo, "rotate");
+
+  const camera = reduce(subject, { type: "selectCamera", cameraId: "camera-1" });
+  assert.deepEqual(camera.selection, { kind: "camera", cameraId: "camera-1" });
+  assert.equal(camera.cameraEndpoint, "camera");
+  assert.equal(camera.activeGizmo, "translate");
+  for (const gizmo of ["select", "rotate", "scale"] as const)
+    assert.equal(
+      reduce(camera, { type: "setGizmo", gizmo }).activeGizmo,
+      "translate",
+      gizmo,
+    );
+
+  // The viewpoint is one end of the same camera, not a third kind of selection.
+  const viewpoint = reduce(camera, {
+    type: "selectCameraEndpoint",
+    cameraId: "camera-1",
+    endpoint: "viewpoint",
+  });
+  assert.deepEqual(viewpoint.selection, { kind: "camera", cameraId: "camera-1" });
+  assert.equal(viewpoint.cameraEndpoint, "viewpoint");
+  assert.equal(viewpoint.activeGizmo, "translate");
+  for (const gizmo of ["select", "rotate", "scale"] as const)
+    assert.equal(
+      reduce(viewpoint, { type: "setGizmo", gizmo }).activeGizmo,
+      "translate",
+      gizmo,
+    );
+  assert.equal(
+    reduce(viewpoint, {
+      type: "selectCameraEndpoint",
+      cameraId: "camera-1",
+      endpoint: "camera",
+    }).cameraEndpoint,
+    "camera",
+  );
+
+  // Another camera starts at its body, and so does one chosen by its name alone.
+  assert.equal(
+    reduce(viewpoint, {
+      type: "selectCameraEndpoint",
+      cameraId: "camera-2",
+      endpoint: "viewpoint",
+    }).cameraEndpoint,
+    "viewpoint",
+  );
+  assert.equal(
+    reduce(viewpoint, { type: "selectCamera", cameraId: "camera-2" }).cameraEndpoint,
+    "camera",
+  );
+  assert.equal(
+    reduce(viewpoint, { type: "selectCamera", cameraId: "camera-1" }).cameraEndpoint,
+    "camera",
+  );
+});
+
+test("selecting a camera or its end leaves the preview source as it was chosen", () => {
+  // Selecting is not choosing what to look at: neither the preview source nor the
+  // selected Storyboard block moves, whether the preview shows a camera or the
+  // Storyboard.
+  const storyboard = { kind: "storyboard" } as const;
+  const pinned = { kind: "camera", cameraId: "camera-2" } as const;
+  for (const source of [storyboard, pinned]) {
+    const initial = createDirectorStageViewState("person", source);
+    const before = reduce(initial, { type: "selectStoryboardBlock", blockId: "block-a" });
+    const selected = reduce(
+      before,
+      { type: "selectCamera", cameraId: "camera-1" },
+      { type: "selectCameraEndpoint", cameraId: "camera-1", endpoint: "viewpoint" },
+    );
+    assert.deepEqual(selected.selection, { kind: "camera", cameraId: "camera-1" });
+    assert.equal(selected.cameraEndpoint, "viewpoint");
+    assert.deepEqual(selected.previewSource, source);
+    assert.equal(selected.selectedStoryboardBlockId, "block-a");
+    assert.equal(selected.cameraPreview, initial.cameraPreview);
+  }
+  // The other way round holds too: what the preview shows is no selection of its own.
+  const switched = reduce(
+    createDirectorStageViewState("person", pinned),
+    { type: "setPreviewSource", source: storyboard },
+  );
+  assert.deepEqual(switched.selection, { kind: "object", objectId: "person" });
+  assert.equal(switched.cameraEndpoint, "camera");
+  assert.equal(switched.activeGizmo, "translate");
+});
+
+test("the preview source is independent from the main selection", () => {
+  const initial = createDirectorStageViewState("object-1", CAMERA_1);
+  const preview = directorStageViewReducer(initial, {
+    type: "setPreviewSource",
+    source: { kind: "camera", cameraId: "camera-2" },
+  });
+
+  assert.deepEqual(preview.previewSource, { kind: "camera", cameraId: "camera-2" });
+  assert.deepEqual(preview.selection, { kind: "object", objectId: "object-1" });
+  assert.equal(preview.cameraPreview, true);
 });
 
 test("layout resizing clamps each surface without changing the others", () => {
