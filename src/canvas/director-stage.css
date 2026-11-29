@@ -909,13 +909,15 @@
   outline: 9999px solid #050509b8;
   border: 1px solid #6b4fa0;
 }
-/* Frame drawn around the scissored camera-preview pass. */
+/* Frame drawn around the scissored camera-preview pass. It has the shape of what the
+ * preview shows: the element carries --stage-pip-aspect, and falls back to the stage's
+ * aspect where that is not set. */
 .cw-stage-pipframe {
   position: absolute;
   right: 12px;
   top: 64px;
   width: min(320px, 25%);
-  aspect-ratio: var(--stage-aspect, 1.7778);
+  aspect-ratio: var(--stage-pip-aspect, var(--stage-aspect, 1.7778));
   z-index: 6;
   pointer-events: none;
   border: 1px solid #6b4fa0;
@@ -2135,13 +2137,15 @@
 .cw-stage-console .cw-stage-pipframe {
   --stage-pip-min-x: calc(var(--stage-left-width) + 12px);
   --stage-pip-min-y: calc(var(--stage-topbar-height) + 12px);
+  /* The frame is sized by the aspect of what it shows, so a tall camera stays inside
+   * the viewport's height just as a wide one does. */
   --stage-pip-width: min(
     264px,
     calc(100vw - var(--stage-left-width) - var(--stage-right-width) - 28px),
-    calc((100dvh - var(--stage-pip-min-y) - var(--stage-pip-bottom, 0px) - 12px) * var(--stage-aspect))
+    calc((100dvh - var(--stage-pip-min-y) - var(--stage-pip-bottom, 0px) - 12px) * var(--stage-pip-aspect, var(--stage-aspect)))
   );
   --stage-pip-max-x: calc(100% - var(--stage-right-width) - 16px - var(--stage-pip-width));
-  --stage-pip-max-y: calc(100% - var(--stage-pip-bottom, 0px) - 12px - var(--stage-pip-width) / var(--stage-aspect));
+  --stage-pip-max-y: calc(100% - var(--stage-pip-bottom, 0px) - 12px - var(--stage-pip-width) / var(--stage-pip-aspect, var(--stage-aspect)));
   left: clamp(var(--stage-pip-min-x), var(--stage-pip-x, var(--stage-pip-max-x)), var(--stage-pip-max-x));
   right: auto;
   top: clamp(var(--stage-pip-min-y), var(--stage-pip-y, calc(var(--stage-topbar-height) + 16px)), var(--stage-pip-max-y));

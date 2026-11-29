@@ -1171,6 +1171,24 @@ const formatStageNumber = (value: number) => {
   const rounded = Number(value.toFixed(2));
   return Object.is(rounded, -0) ? "0" : String(rounded);
 };
+/** The aspect of an output size, as its width divided by its height. */
+const aspectOf = (size: { width: number; height: number }) =>
+  size.width / size.height;
+/** The shape of what a preview source shows. A camera that has an aspect of its own is
+ * previewed in that shape; a camera without one, and the Storyboard, take the stage's.
+ * The Storyboard is cut from its cameras but delivered as one video, so its frame does
+ * not change shape from block to block. The camera-preview frame is laid out with this
+ * value and its picture is posed with the same one. */
+function previewAspectOf(
+  stage: Pick<LocalStageDocument, "aspectRatio" | "cameras">,
+  source: StagePreviewSource,
+): number {
+  const rig =
+    source.kind === "camera"
+      ? stage.cameras.find((camera) => camera.id === source.cameraId)
+      : undefined;
+  return aspectOf(stageOutputSize(rig?.aspectRatio ?? stage.aspectRatio));
+}
 
 function StageAssetTabIcon({ tab }: { tab: DirectorStageLeftTab }) {
   return (
@@ -2131,6 +2149,9 @@ export function DirectorStage({
     () => resolveStagePreviewSource(stage, previewSource),
     [stage, previewSource],
   );
+  /** The camera-preview frame has the shape of what it shows. Its picture is posed
+   * with the same value, so the frame and the picture never disagree. */
+  const previewAspectRatio = previewAspectOf(stage, resolvedPreviewSource);
   /** The preview as it is now, for the code that runs between renders: the viewport
    * loop, the transport and the flows that await. */
   const editingSampleNow = (): StageSample =>
@@ -3336,7 +3357,7 @@ export function DirectorStage({
         // endpoint: those are clicked in the director view alone.
         const throughPreview = () => {
           root.updateMatrixWorld(true);
-          raycaster.setFromCamera(pointer, poseCameraFor(source, at));
+          raycaster.setFromCamera(pointer, poseCameraFor(source, at, stageAspectNow()));
           return pick(root.children);
         };
         // Past the Storyboard's last block the picture holds that frame while the
@@ -3404,6 +3425,11 @@ export function DirectorStage({
     };
     renderer.domElement.addEventListener("webglcontextlost", contextLost);
     let frame = 0;
+    /** The viewfinder fills the viewport inside the frame the stylesheet outlines at the
+     * stage's aspect, so it keeps the stage's shape whatever camera it shows. Only the
+     * camera-preview frame takes a camera's own shape. */
+    const stageAspectNow = () =>
+      aspectOf(stageOutputSize(stageRef.current.aspectRatio));
     /** Pose the picture-in-picture camera for a preview source at the playhead: the
      * camera a split tab names, or the one a Storyboard or a pinned camera shows. A
      * camera may have an aspect of its own: the preview then takes that camera's
@@ -3416,22 +3442,18 @@ export function DirectorStage({
         at,
       );
       // A split view or monitor can outlive the rig it references; fall back to the
-      // storyboard sample instead of throwing inside the frame loop.
-      const rig = liveCameraId
-        ? stage.cameras.find((camera) => camera.id === liveCameraId)
-        : undefined;
+      // default camera instead of throwing inside the frame loop.
       const pose = liveCameraId
         ? sampleStageCamera(stage, liveCameraId, at, t)
         : defaultStageCamera();
       const up = liveCameraId
         ? sampleStageCameraUp(stage, liveCameraId, at)
         : { x: 0, y: 1, z: 0 };
-      const size = stageOutputSize(rig?.aspectRatio ?? stageRef.current.aspectRatio);
       poseStagePreviewCamera(
         pipCamera,
         pose,
         up,
-        aspect ?? size.width / size.height,
+        aspect ?? previewAspectOf(stage, source),
         liveFovRef.current ?? pose.fov,
       );
       return pipCamera;
@@ -3584,7 +3606,7 @@ export function DirectorStage({
       // pass keeps the orbit view so the working frame is never lost.
       if (viewfinderRef.current) {
         setStageGroundReveal(ground, false);
-        renderPreview(previewSourceRef.current);
+        renderPreview(previewSourceRef.current, stageAspectNow());
       } else {
         setStageGroundReveal(ground, revealUnderground);
         updateStageInfiniteGrid(grid, camera);
@@ -5692,10 +5714,15 @@ export function DirectorStage({
       )}
       {/* The camera-preview frame: a handle to move it, the preview-source selector
           while it is open, and a toggle to collapse it. The selector is the same
-          element the inspector shows, so the preview has one choice to make. */}
+          element the inspector shows, so the preview has one choice to make. The
+          stylesheet lays the frame out at --stage-pip-aspect, which follows what the
+          preview shows; the stage's own --stage-aspect stays one value. */}
       <div
         ref={pipFrameRef}
         className={`cw-stage-pipframe${cameraPreview ? "" : " is-collapsed"}`}
+        style={
+          { "--stage-pip-aspect": String(previewAspectRatio) } as React.CSSProperties
+        }
       >
         <div className="cw-stage-pip-controls">
           <button
