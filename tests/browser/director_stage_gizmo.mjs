@@ -21,7 +21,7 @@ const L = {
     viewpoint: "Viewpoint",
     cameraX: "Camera X",
     targetX: "Target X",
-    object: "Person 1",
+    object: "Subject",
     rotationX: "Rotation X",
     undo: "Undo",
     redo: "Redo",
@@ -43,11 +43,13 @@ const L = {
     positionX: "位置 X",
     positionY: "位置 Y",
     positionZ: "位置 Z",
-    camera: "摄像机 1",
+    // The seed stage is imported as it is written, so its camera keeps the
+    // name the file gives it in either language.
+    camera: "Camera 1",
     viewpoint: "视点",
     cameraX: "机位 X",
     targetX: "目标 X",
-    object: "人物 1",
+    object: "Subject",
     rotationX: "旋转 X",
     undo: "撤销",
     redo: "重做",
@@ -248,6 +250,10 @@ const dragXHandleAt = async (position) => {
 const fieldNumber = (label) =>
   page.getByLabel(label, { exact: true }).inputValue().then(Number);
 
+/** Of the pixels within `radius` of `center`, how many are bright and neutral.
+ * Every pixel is counted: the director view the stage opens with stands farther
+ * from the subject than the stage camera it was once seen through, and the lit
+ * part below the ground is then only a few pixels wide. */
 const neutralPixelsNear = async (screenshot, center, radius) =>
   page.evaluate(
     ({ dataUrl, center, radius }) =>
@@ -274,12 +280,12 @@ const neutralPixelsNear = async (screenshot, center, radius) =>
           for (
             let py = Math.max(0, Math.floor(y - r));
             py < Math.min(canvas.height, Math.ceil(y + r));
-            py += 2
+            py += 1
           ) {
             for (
               let px = Math.max(0, Math.floor(x - r));
               px < Math.min(canvas.width, Math.ceil(x + r));
-              px += 2
+              px += 1
             ) {
               const offset = (py * canvas.width + px) * 4;
               const red = pixels[offset];
@@ -542,9 +548,9 @@ try {
 
   // Camera helpers are scene entities, not tree-only controls. Clicking the
   // projected camera endpoint must select the camera from the director view.
-  const stageBox = await page.locator(".cw-stage-scene").boundingBox();
-  assert.ok(stageBox, "stage viewport is visible for camera selection");
-  const cameraEndpoint = projectToViewport(5, 3.5, 7, stageBox);
+  const cameraBox = await page.locator(".cw-stage-scene").boundingBox();
+  assert.ok(cameraBox, "stage viewport is visible for camera selection");
+  const cameraEndpoint = projectToViewport(5, 3.5, 7, cameraBox);
   await page.mouse.click(cameraEndpoint.x, cameraEndpoint.y);
   await page.waitForFunction(() =>
     document.querySelector(
@@ -619,7 +625,9 @@ try {
   assert.ok(Math.abs(undone) < 0.01, `undo restored X (got ${undone})`);
 
   // Undo-and-apply persists the un-dragged pose with only the t=0 anchor the
-  // numeric-field parking authored; the drag itself adds no frame.
+  // numeric-field parking authored; the drag itself adds no frame. The camera
+  // carries one frame as well: the viewpoint edit above keyed its target at the
+  // playhead, back where it started.
   await page.getByRole("button", { name: L.apply, exact: true }).click();
   const appliedUndo = await until((snapshot) => {
     const result = director(snapshot, snapshot.canvasItems.find(
@@ -627,19 +635,22 @@ try {
     )?.id);
     // Wait for the applied draft itself: the freshly created document also
     // exists before the apply and stages no longer seed a default subject.
-    // The parked subject carries the one t=0 anchor its numeric-field
-    // parking authored; the drag itself must add no frame beyond it.
     return (
       result.document?.kind === "director" &&
       result.document.data.objects.length === 1 &&
-      keyframeCount(result.document) === 1
+      keyframeCount(result.document) === 2
     );
   }, "stage document persisted after undo apply");
   const undoItemId = appliedUndo.canvasItems.find(
     (candidate) => candidate.visible && candidate.kind === "external",
   ).id;
   const undoDocument = director(appliedUndo, undoItemId).document;
-  assert.equal(keyframeCount(undoDocument), 1);
+  assert.equal(undoDocument.data.objects[0].keyframes.length, 1);
+  assert.equal(
+    undoDocument.data.cameras[0].keyframes.length,
+    1,
+    "the camera holds the viewpoint's frame and no other",
+  );
   assert.ok(
     Math.abs(undoDocument.data.objects[0].position.x) < 0.01,
     "undo apply persisted the original X",
@@ -730,15 +741,22 @@ try {
 
   // Orbiting is a director-view inspection gesture, not a camera edit. The
   // camera and viewpoint gizmos are the only controls allowed to author the
-  // camera pose.
+  // camera pose. The camera is selected, so its endpoints are on read in the
+  // inspector and its gizmo is in the scene.
+  await stageTree.getByRole("button", { name: L.camera, exact: true }).click();
   const beforeOrbitCameraX = await fieldNumber(L.cameraX);
   const beforeOrbitTargetX = await fieldNumber(L.targetX);
+  const beforeOrbitReadout = await page
+    .locator(".cw-stage-viewreadout")
+    .textContent();
   const orbitBox = await page.locator(".cw-stage-scene").boundingBox();
   assert.ok(orbitBox, "stage viewport is visible for orbit regression");
-  const orbitY = orbitBox.y + orbitBox.height * 0.82;
-  await page.mouse.move(orbitBox.x + orbitBox.width * 0.82, orbitY);
+  // An open stretch of the viewport, above the timeline and clear of the view
+  // readout at its foot and of the camera preview in the corner.
+  const orbitY = orbitBox.y + orbitBox.height * 0.3;
+  await page.mouse.move(orbitBox.x + orbitBox.width * 0.6, orbitY);
   await page.mouse.down();
-  await page.mouse.move(orbitBox.x + orbitBox.width * 0.68, orbitY, {
+  await page.mouse.move(orbitBox.x + orbitBox.width * 0.5, orbitY, {
     steps: 8,
   });
   await page.mouse.up();
@@ -750,6 +768,12 @@ try {
   assert.ok(
     Math.abs((await fieldNumber(L.targetX)) - beforeOrbitTargetX) < 0.01,
     "orbiting leaves the viewpoint endpoint unchanged",
+  );
+  // The orbit did move the director's own view: its readout is not what it was.
+  assert.notEqual(
+    await page.locator(".cw-stage-viewreadout").textContent(),
+    beforeOrbitReadout,
+    "the drag turned the director's view",
   );
 
   await page.getByRole("button", { name: L.apply, exact: true }).click();
@@ -782,9 +806,13 @@ try {
     "base transform carries the dragged pose",
   );
   const pose = document.data.cameras[0].pose;
-  assert.deepEqual(pose.position, { x: 5, y: 3.5, z: 7 });
-  assert.deepEqual(pose.target, { x: 0, y: 1, z: 0 });
-  assert.equal(pose.fov, 45);
+  // The server's camera contract carries roll always, zero included.
+  assert.deepEqual(pose, {
+    position: { x: 5, y: 3.5, z: 7 },
+    target: { x: 0, y: 1, z: 0 },
+    fov: 45,
+    roll: 0,
+  });
   assert.equal(
     document.data.cameras[0].keyframes.length,
     1,
