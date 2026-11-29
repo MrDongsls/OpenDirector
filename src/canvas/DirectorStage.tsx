@@ -4509,7 +4509,6 @@ export function DirectorStage({
     // captured at exactly the encoder resolution on high-DPI displays.
     const previous = current.renderer.getSize(new THREE.Vector2());
     const ratio = current.renderer.getPixelRatio();
-    const aspect = current.camera.aspect;
     const environment = projectStageEnvironment(
       parseLocalStageValue(stageRef.current, t),
     );
@@ -4521,10 +4520,26 @@ export function DirectorStage({
       ground.material.transparent &&
       ground.material.opacity === STAGE_UNDERGROUND_GROUND_OPACITY;
     const previousBackground = current.scene.background;
+    // A still is the picture of the preview source, taken through a camera of its own and
+    // posed as the preview surfaces pose theirs, at the frame time a preview shows. The
+    // output's size fixes the picture's shape. The viewport's camera is the director's
+    // view and stays exactly as it is, its aspect included.
+    const source = previewSourceRef.current;
+    const frame = sampleStagePreview(stageRef.current, source, timeRef.current, t);
+    const shape = aspectOf(size);
+    const stillCamera = new THREE.PerspectiveCamera(frame.camera.fov, shape, 0.05, 1000);
+    poseStagePreviewCamera(
+      stillCamera,
+      frame.camera,
+      sampleStageCameraUp(
+        stageRef.current,
+        frame.cameraId,
+        stagePreviewFrameTime(stageRef.current, source, timeRef.current),
+      ),
+      shape,
+    );
     current.renderer.setPixelRatio(1);
     current.renderer.setSize(size.width, size.height, false);
-    current.camera.aspect = size.width / size.height;
-    current.camera.updateProjectionMatrix();
     const restoreDirectorLayers = hideDirectorOnlyLayers(current);
     try {
       if (ground instanceof THREE.Mesh) setStageGroundReveal(ground, false);
@@ -4535,17 +4550,13 @@ export function DirectorStage({
         previousBackground.userData.stageBackgroundAssetId === environment.backgroundAsset.assetId
       )
         current.scene.background = previousBackground;
-      // The still goes through the viewport's camera, which stays the director's view:
-      // a still never poses a camera. The objects are where the preview frame has them.
-      const frame = sampleStagePreview(stageRef.current, previewSourceRef.current, timeRef.current, t);
+      // The objects are where the preview frame has them.
       displayObjects(current, frame);
-      current.renderer.render(current.scene, current.camera);
+      current.renderer.render(current.scene, stillCamera);
       return dom.toDataURL("image/png");
     } finally {
       current.renderer.setPixelRatio(ratio);
       current.renderer.setSize(previous.x, previous.y, false);
-      current.camera.aspect = aspect;
-      current.camera.updateProjectionMatrix();
       const restoredEnvironment = stageEnvironmentRef.current;
       applyStageEnvironment(
         current.scene,
