@@ -19,6 +19,12 @@ export function nodePorts(kind: CanvasNodeKind) {
     target: !["group", "stack", "tool", "external"].includes(kind),
   };
 }
+
+/** Node kinds whose frame anchors no edge; every other kind renders both anchors.
+ * Deliberately not `nodePorts`: anchors only attach edges, and provenance edges start
+ * at a timeline while a folded stack carries its members' edges. A group frames, and
+ * the Director Stage node is no edge endpoint. */
+export const UNANCHORED_KINDS: readonly CanvasNodeKind[] = ["group", "external"];
 /** Source → downstream matrix shared by menus, gestures and commands. */
 export const downstreamKinds: Partial<
   Record<CanvasNodeKind, readonly CanvasNodeKind[]>
