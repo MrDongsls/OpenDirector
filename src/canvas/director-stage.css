@@ -2229,7 +2229,10 @@
 .cw-stage-console .cw-stage-pip-controls select {
   min-width: 0;
   max-width: calc(100% - 22px - 22px - 12px);
+  /* As high as the buttons beside it: the console gives every select a taller
+   * minimum, and a higher bar would move the toggle when the frame collapses. */
   height: 22px;
+  min-height: 22px;
   margin-right: auto;
   margin-left: 5px;
   padding: 0 18px 0 6px;
