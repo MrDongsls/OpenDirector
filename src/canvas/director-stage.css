@@ -2222,6 +2222,28 @@
 .cw-stage-pip-toggle[aria-expanded="false"] span {
   transform: translateY(-1px) rotate(225deg);
 }
+/* The preview-source selector sits in the open frame's control bar, beside the handle
+ * and before the toggle. It is sized by its options but gives way before it could reach
+ * either button, and a long camera name is cut instead of widening the frame. Like the
+ * buttons it takes the pointer itself; the frame around it does not. */
+.cw-stage-console .cw-stage-pip-controls select {
+  min-width: 0;
+  max-width: calc(100% - 22px - 22px - 12px);
+  height: 22px;
+  margin-right: auto;
+  margin-left: 5px;
+  padding: 0 18px 0 6px;
+  border: 1px solid var(--stage-border);
+  border-radius: 5px;
+  background-color: var(--stage-feedback-surface);
+  color: var(--stage-text);
+  font-size: var(--stage-type-control);
+  text-overflow: ellipsis;
+  pointer-events: auto;
+}
+.cw-stage-console .cw-stage-pip-controls select:focus {
+  border-color: var(--stage-border-strong);
+}
 .cw-stage-console .cw-stage-viewinfo {
   right: calc(var(--stage-right-width) + 12px);
   bottom: 12px;
