@@ -438,7 +438,7 @@ export const editors = {
   "editors.stage.ui.moveCameraPreview": "移动机位预览",
   "editors.stage.ui.directorView": "导演视角",
   "editors.stage.ui.aspectMask": "画幅遮罩",
-  "editors.stage.ui.cameraHint": "选择机位后，在右侧调整取景。",
+  "editors.stage.ui.cameraHint": "先点一个预设，再点击画面中的角色或物体，放置新的机位。",
   "editors.stage.ui.cameraPresetPlacementHint": "点击画面中的角色或物体，按此预设放置新的机位 · Esc 取消。",
   "editors.stage.ui.cameraPresetNeedsSubject": "舞台上还没有角色或物体，添加后才能按预设置放机位。",
   "editors.stage.ui.viewpoint": "视点",
