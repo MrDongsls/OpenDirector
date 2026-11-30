@@ -4988,6 +4988,14 @@ try {
       buffer: makePng(8, 8, [0, 128, 255]),
     });
   await blueHeld;
+  // The held request can be the Background tab's own preview of the new asset,
+  // asked for as soon as the asset is in the project and before the stage names
+  // it as its background. Until the stage has, every block still shows the
+  // picture it made for the orange texture, ready, and a wait for settled
+  // pictures returns on those at once. The import's notice comes with the edit.
+  await page
+    .getByText(text(L.backgroundImported, { name: BLUE }), { exact: true })
+    .waitFor();
   await picturesSettled();
   const beforeRefusal = await pictureSources();
   await page.evaluate(() => {
