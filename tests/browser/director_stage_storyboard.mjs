@@ -4688,7 +4688,7 @@ try {
   const shares = (list) => [...new Set(list.map((share) => share.toFixed(2)))];
   assert.ok(
     samples.every((sample) => sample.magenta < 0.02),
-    "the viewport never shows the other camera's marker",
+    "the camera preview never shows the other camera's marker",
   );
   assert.ok(
     samples.every((sample) => sample.cornerMarker < 4),
@@ -4696,7 +4696,7 @@ try {
   );
   assert.ok(
     green.slice(0, 3).every((share) => share > 0.5),
-    `the viewport opens on the marker in view: ${shares(green.slice(0, 6))}`,
+    `the camera preview opens on the marker in view: ${shares(green.slice(0, 6))}`,
   );
   assert.ok(
     green.slice(-3).every((share) => share > 0.5),
@@ -5458,7 +5458,7 @@ try {
         "a picture is made again after its camera's pose, an edited keyframe of it, or scene content at the block's start changes; other cameras' blocks keep their image; undo restores the same image",
         "a picture made while an object is selected is the identical image: the viewport's marks are not in it",
         "narrow blocks give up the name first and the picture after, at their measured widths; each keeps a selectable body and names its camera in full in `title`",
-        "while the playhead runs and pictures are made again, the viewport shows the marker where the playhead has it, never where a picture does, and every click is answered",
+        "while the playhead runs and pictures are made again, the camera preview shows the marker where the playhead has it, never where a picture does, no picture reaches the viewport's corner, and every click is answered",
         "a picture made of an imported model's placeholder settles ready without the model, and is made again when the model's load lands: it then shows the loaded model, read from the picture itself",
         "a picture made before a background image's texture arrives settles ready on the plain colour, and is made again when the texture arrives and shows it",
         "a background that cannot be loaded and a model whose load fails each make every picture again; each settles ready, nothing stays pending, and the failure writes nothing",
