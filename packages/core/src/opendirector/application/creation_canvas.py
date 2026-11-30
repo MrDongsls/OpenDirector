@@ -546,19 +546,21 @@ class CreationCanvas:
         from opendirector.domain.creation.editors import timeline_duration
         item = self._editable(data, payload.itemId)
         if item['kind'] != 'timeline' or item['binding']['objectRef']['id'] != str(payload.editorId):
-            raise ContractError('reference_invalid', '合成来源不是当前时间线。', payload.itemId)
+            raise ContractError('reference_invalid', 'The composite source is not the current timeline. 合成来源不是当前时间线。', payload.itemId)
         snapshot = ProjectSnapshot.model_validate(data)
         doc = next(d for d in snapshot.editorDocuments if d.id == payload.editorId)
         self._validate_timeline(doc, snapshot)
         output = self.assets._reference(snapshot, payload.asset)
-        if output.kind != 'video' or output.provenance.source != 'upload' or any(r.assetId == output.id for r in asset_references(snapshot)):
-            raise ContractError('role_restricted', '合成输出必须是尚未发布的视频素材。', output.id)
+        # Browser sessions upload renders; agents register them through
+        # artifact.publish. Either way the render must be fresh and unused.
+        if output.kind != 'video' or output.provenance.source not in {'upload', 'agent_written'} or any(r.assetId == output.id for r in asset_references(snapshot)):
+            raise ContractError('role_restricted', 'The composite output must be a video asset that has not been published yet. 合成输出必须是尚未发布的视频素材。', output.id)
         if any(r.assetId == output.id for record in self.projects.history(snapshot.project.id) for r in asset_references(record.snapshot)):
-            raise ContractError('role_restricted', '合成输出已有历史用途，不能改写来源。', output.id)
+            raise ContractError('role_restricted', 'The composite output already has historical uses, so its provenance cannot be rewritten. 合成输出已有历史用途，不能改写来源。', output.id)
         duration = timeline_duration(doc.data)
         meta = output.metadata
         if (meta.width, meta.height) != (doc.data.width, doc.data.height) or meta.durationSeconds is None or abs(meta.durationSeconds - duration) > max(.15, 2 / doc.data.fps):
-            raise ContractError('invalid_input', '合成视频的实际尺寸或时长与时间线不一致。', output.id)
+            raise ContractError('invalid_input', "The composite video's actual size or duration does not match the timeline. 合成视频的实际尺寸或时长与时间线不一致。", output.id)
         sources = timeline_source_refs(doc.data)
         for ref in (*sources, payload.asset):
             self._available(self.assets._reference(snapshot, ref))
@@ -566,21 +568,24 @@ class CreationCanvas:
         existing = next((i for i in snapshot.canvasItems if i.id == payload.outputId), None)
         if existing is not None:
             if payload.expectedOutputRevision is None:
-                raise ContractError('revision_conflict', '输出节点已存在，请提供其当前版本。', payload.outputId)
+                raise ContractError('revision_conflict', 'The output item already exists; provide its current revision. 输出节点已存在，请提供其当前版本。', payload.outputId)
             target = self._editable(data, payload.outputId)
             previous = current_asset(snapshot, existing)
             if (existing.kind != 'video' or existing.binding.role != 'material' or previous is None
                     or previous.provenance.source != 'rendered' or previous.provenance.editorDocumentId != doc.id
                     or previous.provenance.sourceItemId not in {None, payload.itemId}):
-                raise ContractError('role_restricted', '输出节点不属于当前时间线。', payload.outputId)
+                raise ContractError('role_restricted', 'The output item does not belong to the current timeline. 输出节点不属于当前时间线。', payload.outputId)
             target['binding'] = dict(role='material', objectRef=payload.asset.model_dump(mode='json'))
         else:
             result = VideoCanvasItem(id=payload.outputId, projectId=snapshot.project.id, kind='video', title=payload.title,
                 position=payload.position, binding=dict(role='material', objectRef=payload.asset))
             data['canvasItems'].append(result.model_dump(mode='json'))
+        # The asset changes origin, not history: what the agent run recorded stays with it.
+        origin = asset['provenance']
         asset['provenance'] = dict(source='rendered', sourceItemId=str(payload.itemId),
                                   editorDocumentId=str(doc.id), editorRevision=doc.revision,
-                                  sources=[ref.model_dump(mode='json') for ref in sources])
+                                  sources=[ref.model_dump(mode='json') for ref in sources],
+                                  **{key: origin[key] for key in ('agentRunId', 'agentRuntime', 'modelSnapshot') if origin.get(key) is not None})
 
     def _mutate(self, data, kind, payload):
         value = payload.model_dump(mode='json', exclude_unset=True)
