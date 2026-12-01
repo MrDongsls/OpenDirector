@@ -11,6 +11,7 @@ from fastapi import Request
 
 from opendirector.domain.language import wants_english_language
 from opendirector.domain.storyboard_errors import storyboard_error_message
+from opendirector.domain.camera_move_errors import camera_move_error_message
 from opendirector.domain.timeline_errors import timeline_error_message
 
 from opendirector.domain.creation.commands import CommandReceipt
@@ -176,7 +177,7 @@ def localized_error_for_language(
     code: str = "operation_rejected",
     required_capability: Capability | None = None,
 ) -> str:
-    specific = timeline_error_message(code, language)
+    specific = camera_move_error_message(code, language) or timeline_error_message(code, language)
     if specific is None:
         specific = storyboard_error_message(code, language)
     if specific is not None:

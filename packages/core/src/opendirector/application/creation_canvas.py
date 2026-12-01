@@ -415,6 +415,8 @@ class CreationCanvas:
         # stored bounds when clamping a legacy document.
         raw_end = max((shot['start'] + shot['duration'] for shot in stage['shots']), default=0)
         applied = max(payload.duration, storyboard_end(stage['shots']), raw_end)
+        from opendirector.domain.creation.camera_moves import validate_camera_moves
+        validate_camera_moves({**stage, 'duration': applied}, document['id'])
         stage['duration'] = applied
         return dict(documentId=payload.documentId, requestedDuration=payload.duration, appliedDuration=applied,
                     clampReason='storyboard_end' if applied > payload.duration else None)
@@ -531,6 +533,9 @@ class CreationCanvas:
         and unrelated commands never pass through, so older stored values stay as they are.
         """
         stage = document['data']
+        from opendirector.domain.creation.camera_moves import normalize_camera_moves, validate_camera_moves
+        normalize_camera_moves(stage)
+        validate_camera_moves(stage, document['id'])
         stage['shots'] = [
             {**shot, 'start': normalize_storyboard_time(shot['start']),
              'duration': normalize_storyboard_time(shot['duration'])}
@@ -648,6 +653,27 @@ class CreationCanvas:
             if obj['kind'] == 'director':
                 self._write_director(obj)
             old.update(obj)
+        elif kind in {'director.cameraMove.put', 'director.cameraMove.delete'}:
+            document = self._get(data, 'editor_document', payload.documentId)
+            if document['kind'] != 'director':
+                raise ContractError('role_restricted', '请选择导演台文档。', payload.documentId)
+            self._editable_document(data, payload.documentId)
+            camera = next((camera for camera in document['data']['cameras'] if camera['id'] == payload.cameraId), None)
+            if camera is None:
+                raise storyboard_rejection('director_camera_unknown', payload.documentId)
+            clips = camera.get('moveClips', [])
+            if kind == 'director.cameraMove.put':
+                clip = payload.clip.model_dump(mode='json')
+                camera['moveClips'] = [clip if item['id'] == clip['id'] else item for item in clips]
+                if not any(item['id'] == clip['id'] for item in clips):
+                    camera['moveClips'].append(clip)
+            else:
+                if not any(item['id'] == payload.clipId for item in clips):
+                    raise ContractError('missing_object', '运镜不存在。', payload.documentId)
+                camera['moveClips'] = [item for item in clips if item['id'] != payload.clipId]
+            if not camera['moveClips']:
+                camera.pop('moveClips', None)
+            self._write_director(document)
         elif kind in {'director.storyboard.append', 'director.storyboard.reorder', 'director.storyboard.resize', 'director.storyboard.delete', 'director.camera.delete'}:
             document = self._get(data, 'editor_document', payload.documentId)
             if document['kind'] != 'director':
@@ -1197,6 +1223,30 @@ class CreationCanvas:
         if query.type == 'asset.usage':
             assets = [a for a in snapshot.assets if query.objectId is None or a.id == query.objectId]
             return [history.usage(snapshot, a.id) for a in assets[query.offset:query.offset+query.limit]]
+        if query.type == 'director.cameraMove.presets':
+            from opendirector.domain.creation.camera_moves import CAMERA_MOVE_PRESETS
+            return CAMERA_MOVE_PRESETS
+        if query.type == 'director.cameraMove.preview':
+            from opendirector.domain.creation.camera_moves import camera_move_issue, normalize_camera_moves
+            document = next((doc for doc in snapshot.editorDocuments if doc.id == query.objectId), None)
+            if document is None or document.kind != 'director':
+                raise ContractError('missing_object', '导演台文档不存在。', query.objectId)
+            stage = document.data.model_dump(mode='json')
+            camera = next((camera for camera in stage['cameras'] if camera['id'] == query.cameraId), None)
+            if camera is None:
+                raise storyboard_rejection('director_camera_unknown', query.objectId)
+            camera['moveClips'] = [clip for clip in camera.get('moveClips', []) if clip['id'] != query.clip.id]
+            camera['moveClips'].append(query.clip.model_dump(mode='json'))
+            issue = camera_move_issue(normalize_camera_moves(stage))
+            return dict(documentId=str(document.id), version=document.revision, canApply=issue is None,
+                        reason=None if issue is None else issue[0], affectedClipId=query.clip.id,
+                        controlledChannels=['position','target'], affectedRange=dict(start=query.clip.start, end=stage['duration']))
+        if query.type == 'director.cameraMove.get':
+            document = next((doc for doc in snapshot.editorDocuments if doc.id == query.objectId), None)
+            if document is None or document.kind != 'director':
+                raise ContractError('missing_object', '导演台文档不存在。', query.objectId)
+            return dict(documentId=str(document.id), version=document.revision,
+                        cameras=[dict(cameraId=camera.id, clips=[clip.model_dump(mode='json') for clip in camera.moveClips]) for camera in document.data.cameras])
         if query.type == 'director.storyboard.get':
             document = next((doc for doc in snapshot.editorDocuments if doc.id == query.objectId), None)
             if document is None:

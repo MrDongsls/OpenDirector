@@ -16,7 +16,7 @@ EDITABLE = {'canvasItems', 'generationSpecs', 'references', 'editorDocuments'}
 ABSENT = object()
 UNDOABLE = {'canvas.createGeneration', 'creation.batch', 'canvas.show', 'canvas.hide', 'canvas.move', 'canvas.update', 'canvas.layoutRuns', 'canvas.layoutPipelines', 'canvas.configure',
     'canvas.materialize', 'canvas.applyEdit', 'timeline.publishRender', 'canvas.publishMedia', 'canvas.applyVersion', 'canvas.attachEditor', 'canvas.detachEditor', 'generationSpec.update', 'generationSpec.restore',
-    'reference.add', 'reference.update', 'reference.restore', 'reference.remove', 'result.select', 'editor.save', 'director.apply', 'director.storyboard.append', 'director.storyboard.reorder', 'director.storyboard.resize', 'director.storyboard.delete', 'director.camera.delete', 'director.duration.set', 'generationSpec.setPrompt'}
+    'reference.add', 'reference.update', 'reference.restore', 'reference.remove', 'result.select', 'editor.save', 'director.apply', 'director.cameraMove.put', 'director.cameraMove.delete', 'director.storyboard.append', 'director.storyboard.reorder', 'director.storyboard.resize', 'director.storyboard.delete', 'director.camera.delete', 'director.duration.set', 'generationSpec.setPrompt'}
 
 
 class Preview(Contract):
