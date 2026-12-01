@@ -1,4 +1,19 @@
 export const cameraMoves = {
+  "cameraMove.lateral": "Lateral",
+  "cameraMove.rise": "Rise",
+  "cameraMove.descend": "Descend",
+  "cameraMove.viewingPolicy": "Viewing policy",
+  "cameraMove.fixed-target": "Fixed world target",
+  "cameraMove.parallel-sightline": "Parallel sightline",
+  "cameraMove.direction": "Lateral direction",
+  "cameraMove.left": "Left",
+  "cameraMove.right": "Right",
+  "cameraMove.translationHint":
+    "Lateral movement follows the opening horizontal sightline’s right or left; rise and descend follow world Y. Fixed target holds the captured world point. Parallel sightline translates camera and target equally. Both own position and target; lens and up remain independent.",
+  "cameraMove.distanceRange":
+    "Allowed distance: 0.001–10000 m. Duration sets speed; easing sets progress.",
+  "cameraMove.amplitude": "Travel distance shortcuts",
+
   "cameraMove.push-in": "Push in",
   "cameraMove.pull-out": "Pull out",
   "cameraMove.title": "Camera movement",
@@ -38,7 +53,7 @@ export const cameraMoves = {
   "cameraMove.name": "Movement name",
   "cameraMove.placement": "Camera placement",
   "cameraMove.position": "Starting position",
-  "cameraMove.lookAt": "Fixed target",
+  "cameraMove.lookAt": "Starting target",
   "cameraMove.fov": "Starting field of view (deg)",
   "cameraMove.next": "Next",
   "cameraMove.back": "Back",

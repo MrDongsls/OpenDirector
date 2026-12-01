@@ -1354,7 +1354,7 @@ def test_camera_move_commands_preview_replay_delete_and_history(project):
         return service.query_snapshot(TypeAdapter(Query).validate_python(dict(queryId=uuid4(),projectId=pid,type=kind,**values)))
     before = store.snapshot(pid)
     catalog = query('director.cameraMove.presets')
-    assert [(p['id'],p['algorithmVersion'],p['parameters']['distance']['unit']) for p in catalog] == [('push-in',1,'m'),('pull-out',1,'m')]
+    assert [(p['id'],p['algorithmVersion'],p['parameters']['distance']['unit']) for p in catalog] == [('push-in',1,'m'),('pull-out',1,'m'),('lateral',1,'m'),('rise',1,'m'),('descend',1,'m')]
     preview = query('director.cameraMove.preview',objectId=document_id,cameraId='camera-1',clip=camera_move())
     assert preview['canApply'] and preview['controlledChannels'] == ['position','target'] and preview['affectedRange'] == dict(start=1,end=6)
     assert store.snapshot(pid) == before
@@ -1417,11 +1417,14 @@ def test_camera_move_preserves_static_keys_and_independent_lens_but_rejects_span
     assert (clip.start,clip.duration)==(1,2)
 
 
-def test_camera_move_ui_and_agent_share_discovery_preflight_receipts_and_persisted_recipes(tmp_path):
+@pytest.mark.parametrize("preset,policy", [("push-in",None),("lateral","fixed-target"),("lateral","parallel-sightline"),("rise","fixed-target"),("descend","parallel-sightline")])
+def test_camera_move_ui_and_agent_share_discovery_preflight_receipts_and_persisted_recipes(tmp_path,preset,policy):
     from fastapi.testclient import TestClient
     from opendirector.agent.tools import AgentTools
     from opendirector_api.main import create_app
     local=LocalProjects(tmp_path)
+    def recipe(*args,**kwargs):
+        return camera_move(*args,presetId=preset,parameters=dict(distance=1,**(dict(viewingPolicy=policy,**(dict(direction='right') if preset=='lateral' else {})) if policy else {})),**kwargs)
     async def journey(source):
         store=CreationProjects(local);pid=uuid4();document_id=uuid4();session=str(uuid4())
         send(store,pid,'project.create',name=source);store.open(pid,session)
@@ -1444,10 +1447,10 @@ def test_camera_move_ui_and_agent_share_discovery_preflight_receipts_and_persist
         catalog=await read('director.cameraMove.presets')
         assert catalog[0]['parameters']['distance']['min']==.001 and catalog[0]['names']['en-US']=='Push in'
         before=store.snapshot(pid)
-        preview=await read('director.cameraMove.preview',objectId=str(document_id),cameraId='camera-1',clip=camera_move())
+        preview=await read('director.cameraMove.preview',objectId=str(document_id),cameraId='camera-1',clip=recipe())
         assert preview['canApply'] and store.snapshot(pid)==before
-        applied=await write(camera_move());rejected=await write(camera_move('overlap',start=2))
-        adjusted=camera_move(startingPose=dict(position=dict(x=0,y=2,z=12),target=dict(x=0,y=2,z=0),fov=60))
+        applied=await write(recipe());rejected=await write(recipe('overlap',start=2))
+        adjusted=recipe(startingPose=dict(position=dict(x=0,y=2,z=12),target=dict(x=0,y=2,z=0),fov=60))
         checked=await read('director.cameraMove.preview',objectId=str(document_id),cameraId='camera-1',clip=adjusted,applyStartingComposition=True)
         assert checked['canApply'] and checked['affectedRange']['start']==0
         assert (await write(adjusted,applyStartingComposition=True))['status']=='applied'
@@ -1719,3 +1722,80 @@ def test_agent_camera_move_retime_uses_receipts_identity_versions_and_noop(proje
         assert noop['status'] == 'noop', noop
         assert stored_stage(store, pid, identity) == updated
     asyncio.run(journey())
+
+@pytest.mark.parametrize('preset,policy', [('lateral','fixed-target'),('lateral','parallel-sightline'),('rise','fixed-target'),('descend','parallel-sightline')])
+def test_translation_moves_share_discovery_preview_and_durable_commands(project,preset,policy):
+    from opendirector.application.creation_canvas import CreationCanvas
+    from opendirector.domain.creation.commands import Query
+    from pydantic import TypeAdapter
+    store,pid,session = project
+    identity = uuid4()
+    assert send(store,pid,'editor.create',session=session,document=director_document(pid,identity)).status == 'applied'
+    service=CreationCanvas(store)
+    def query(kind,**values):
+        return service.query_snapshot(TypeAdapter(Query).validate_python(dict(queryId=uuid4(),projectId=pid,type=kind,**values)))
+    catalog=query('director.cameraMove.presets')
+    preset_contract=next(p for p in catalog if p['id']==preset)
+    assert preset_contract['parameters']['viewingPolicy']['enum'] == ['fixed-target','parallel-sightline']
+    assert preset_contract['parameters']['distance']['unit'] == 'm'
+    clip=camera_move(presetId=preset,parameters=dict(distance=2,direction='left',viewingPolicy=policy))
+    preview=query('director.cameraMove.preview',objectId=identity,cameraId='camera-1',clip=clip)
+    assert preview['canApply'] and preview['controlledChannels'] == ['position','target']
+    current=stored_stage(store,pid,identity)
+    receipt=send(store,pid,'director.cameraMove.put',session=session,versions=[ver('editor_document',current)],documentId=identity,cameraId='camera-1',clip=clip)
+    assert receipt.status=='applied'
+    saved=query('director.cameraMove.get',objectId=identity)['cameras'][0]['clips'][0]
+    assert saved['parameters']==clip['parameters'] and saved['presetId']==preset
+    # Re-open authoritative project state; independent lens/up edits remain valid.
+    raw=stored_stage(store,pid,identity).model_dump(mode='json')
+    raw['data']['cameras'][0]['channels']['focalLength']=[dict(id='wide',time=0,value=45),dict(id='tight',time=6,value=30)]
+    raw['data']['cameras'][0]['channels']['up']=[dict(id='up',time=0,value=dict(x=0,y=1,z=0)),dict(id='bank',time=6,value=dict(x=.2,y=1,z=0))]
+    current=stored_stage(store,pid,identity)
+    assert send(store,pid,'editor.save',session=session,versions=[ver('editor_document',current)],document=raw).status=='applied'
+    assert query('director.cameraMove.get',objectId=identity)['cameras'][0]['clips'][0]==saved
+
+def test_translation_policy_joins_holds_and_rejections_are_atomic(project):
+    from opendirector.application.creation_canvas import CreationCanvas
+    from opendirector.domain.creation.commands import Query
+    from pydantic import TypeAdapter
+    store,pid,session=project
+    identity=uuid4();raw=director_document(pid,identity)
+    pose=dict(position=dict(x=0,y=2,z=10),target=dict(x=0,y=2,z=0),fov=45)
+    raw['data']['cameras'][0]['pose']=pose
+    assert send(store,pid,'editor.create',session=session,document=raw).status=='applied'
+    first=camera_move('truck',presetId='lateral',start=1,duration=1,startingPose=pose,parameters=dict(distance=4,direction='right',viewingPolicy='parallel-sightline'))
+    current=stored_stage(store,pid,identity)
+    assert send(store,pid,'director.cameraMove.put',session=session,versions=[ver('editor_document',current)],documentId=identity,cameraId='camera-1',clip=first).status=='applied'
+    joined=dict(position=dict(x=4,y=2,z=10),target=dict(x=4,y=2,z=0),fov=45)
+    second=camera_move('rise',presetId='rise',start=3,duration=1,startingPose=joined,parameters=dict(distance=2,viewingPolicy='fixed-target'))
+    current=stored_stage(store,pid,identity)
+    assert send(store,pid,'director.cameraMove.put',session=session,versions=[ver('editor_document',current)],documentId=identity,cameraId='camera-1',clip=second).status=='applied'
+    before=store.snapshot(pid)
+    for change,code in [({'start':1.5},'camera_move_overlap'),({'startingPose':pose},'camera_move_seam'),({'parameters':dict(distance=2)},'camera_move_geometry')]:
+        current=stored_stage(store,pid,identity)
+        rejected=send(store,pid,'director.cameraMove.put',session=session,versions=[ver('editor_document',current)],documentId=identity,cameraId='camera-1',clip={**second,**change})
+        assert rejected.status=='rejected' and rejected.issues[0].code==code
+        assert store.snapshot(pid)==before
+    changed=stored_stage(store,pid,identity).model_dump(mode='json')
+    changed['data']['cameras'][0]['channels']['target']=[dict(id='before',time=0,value=pose['target']),dict(id='after',time=6,value=dict(x=1,y=2,z=0))]
+    current=stored_stage(store,pid,identity)
+    rejected=send(store,pid,'editor.save',session=session,versions=[ver('editor_document',current)],document=changed)
+    assert rejected.status=='rejected' and rejected.issues[0].code=='camera_move_animation'
+    assert store.snapshot(pid)==before
+    # A target crossing is rejected even when the start and end are both separated.
+    vertical=dict(position=dict(x=0,y=0,z=0),target=dict(x=0,y=1,z=0),fov=45)
+    crossing=camera_move('truck',presetId='rise',startingPose=vertical,parameters=dict(distance=2,viewingPolicy='fixed-target'))
+    preview=CreationCanvas(store).query_snapshot(TypeAdapter(Query).validate_python(dict(queryId=uuid4(),projectId=pid,type='director.cameraMove.preview',objectId=identity,cameraId='camera-1',clip=crossing)))
+    assert not preview['canApply'] and preview['reason']=='camera_move_geometry'
+    assert store.snapshot(pid)==before
+
+def test_camera_move_rejects_unrepresentable_displacement_without_partial_writes(project):
+    store,pid,session=project;identity=uuid4();raw=director_document(pid,identity)
+    pose=dict(position=dict(x=1e18,y=2,z=0),target=dict(x=0,y=2,z=0),fov=45)
+    raw['data']['cameras'][0]['pose']=pose
+    assert send(store,pid,'editor.create',session=session,document=raw).status=='applied'
+    before=store.snapshot(pid);current=stored_stage(store,pid,identity)
+    clip=camera_move(startingPose=pose,parameters=dict(distance=.001))
+    result=send(store,pid,'director.cameraMove.put',session=session,versions=[ver('editor_document',current)],documentId=identity,cameraId='camera-1',clip=clip)
+    assert result.status=='rejected' and result.issues[0].code=='camera_move_geometry'
+    assert store.snapshot(pid)==before

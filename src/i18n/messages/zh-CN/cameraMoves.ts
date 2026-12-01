@@ -1,4 +1,19 @@
 export const cameraMoves = {
+  "cameraMove.lateral": "横移",
+  "cameraMove.rise": "上升",
+  "cameraMove.descend": "下降",
+  "cameraMove.viewingPolicy": "视线策略",
+  "cameraMove.fixed-target": "固定世界目标",
+  "cameraMove.parallel-sightline": "平行视线",
+  "cameraMove.direction": "横移方向",
+  "cameraMove.left": "左",
+  "cameraMove.right": "右",
+  "cameraMove.translationHint":
+    "横移沿起始水平视线的左或右方向；升降沿世界 Y 轴。固定目标保持捕获的世界点，平行视线等量平移相机与目标。两种策略均控制位置和目标；镜头与上方向保持独立。",
+  "cameraMove.distanceRange":
+    "允许距离：0.001–10000 米。时长决定速度，缓动决定进度。",
+  "cameraMove.amplitude": "移动距离快捷项",
+
   "cameraMove.push-in": "推近",
   "cameraMove.pull-out": "拉远",
   "cameraMove.title": "相机运镜",
@@ -35,7 +50,7 @@ export const cameraMoves = {
   "cameraMove.name": "运镜名称",
   "cameraMove.placement": "机位放置",
   "cameraMove.position": "起始位置",
-  "cameraMove.lookAt": "固定目标",
+  "cameraMove.lookAt": "起始目标",
   "cameraMove.fov": "起始视野（度）",
   "cameraMove.next": "下一步",
   "cameraMove.back": "上一步",
