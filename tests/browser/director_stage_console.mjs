@@ -287,8 +287,8 @@ try {
   );
   assert.equal(
     await positionInput.evaluate((element) => getComputedStyle(element).textAlign),
-    "right",
-    "numeric values stay right aligned",
+    "left",
+    "a three-across row starts its number after the axis letter, as a column",
   );
   const sliderBox = await positionSlider.boundingBox();
   assert.ok(sliderBox, "position drag row is visible");
@@ -325,12 +325,19 @@ try {
   const initialPositionX = Number(await positionInput.inputValue());
   const inputBox = await positionInput.boundingBox();
   assert.ok(inputBox, "position exact input is visible");
+  const [letterBox, unitBox] = await Promise.all([
+    positionSlider.locator(".cw-stage-drag-value-label").boundingBox(),
+    positionSlider.locator(".cw-stage-unit").boundingBox(),
+  ]);
+  assert.ok(letterBox && unitBox, "the axis letter and the unit are on screen");
   assert.ok(
-    Math.abs(sliderBox.width - inputBox.width) <= 2 &&
-      Math.abs(sliderBox.height - inputBox.height) <= 2 &&
-      Math.abs(sliderBox.x - inputBox.x) <= 1 &&
-      Math.abs(sliderBox.y - inputBox.y) <= 1,
-    `the exact input covers the drag row instead of producing a second-sized box: ${JSON.stringify({ inputBox, sliderBox })}`,
+    Math.abs(sliderBox.height - inputBox.height) <= 2 &&
+      Math.abs(sliderBox.y - inputBox.y) <= 1 &&
+      inputBox.x >= letterBox.x + letterBox.width - 1 &&
+      inputBox.x + inputBox.width <= unitBox.x + 1 &&
+      inputBox.x >= sliderBox.x - 1 &&
+      inputBox.x + inputBox.width <= sliderBox.x + sliderBox.width + 1,
+    `the exact input is the row's own height over the room between the axis letter and the unit, instead of producing a second-sized box: ${JSON.stringify({ inputBox, sliderBox, letterBox, unitBox })}`,
   );
   assert.equal(
     await positionInput.evaluate((element) => getComputedStyle(element).outlineStyle),

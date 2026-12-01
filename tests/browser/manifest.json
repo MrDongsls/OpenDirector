@@ -389,6 +389,13 @@
       "note": "GLB and animated-GLB fixture builders for the Director Stage browser checks."
     },
     {
+      "file": "director_stage_units.mjs",
+      "lanes": [
+        "extended"
+      ],
+      "note": "Director Stage units acceptance: every value with a physical unit carries it after its number, ratios carry none, values stay whole in the default rail width and a narrower rail cuts the end. DIRECTOR_STAGE_LOCALE reruns the flow in another UI language."
+    },
+    {
       "file": "director_stage_gizmo.mjs",
       "lanes": [
         "gate"
