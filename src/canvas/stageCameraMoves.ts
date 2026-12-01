@@ -14,7 +14,8 @@ export interface CameraMoveClip {
     | "rise"
     | "descend"
     | "orbit"
-    | "half-arc";
+    | "half-arc"
+    | "spiral-rise";
   algorithmVersion: 1;
   start: number;
   duration: number;
@@ -24,6 +25,7 @@ export interface CameraMoveClip {
     center?: { x: number; y: number; z: number };
     orbitDirection?: "clockwise" | "counterclockwise";
     sweep?: number;
+    height?: number;
     direction?: "left" | "right";
     viewingPolicy?: "fixed-target" | "parallel-sightline";
   };
@@ -38,6 +40,7 @@ export const CAMERA_MOVE_PRESETS = (
     "descend",
     "orbit",
     "half-arc",
+    "spiral-rise",
   ] as const
 ).map((id) => ({
   id,
@@ -65,6 +68,18 @@ export const CAMERA_MOVE_PRESETS = (
             max: id === "half-arc" ? 180 : 360,
             default: id === "half-arc" ? 180 : 90,
             unit: "deg",
+          },
+        }
+      : {}),
+    ...(id === "spiral-rise"
+      ? {
+          height: {
+            type: "number",
+            required: true,
+            min: 0.001,
+            max: 10000,
+            default: 1,
+            unit: "m",
           },
         }
       : {}),
@@ -118,7 +133,11 @@ export function isTranslationMove(presetId: CameraMoveClip["presetId"]) {
 }
 
 export function isOrbitMove(presetId: CameraMoveClip["presetId"]) {
-  return presetId === "orbit" || presetId === "half-arc";
+  return (
+    presetId === "orbit" ||
+    presetId === "half-arc" ||
+    presetId === "spiral-rise"
+  );
 }
 
 /** Metres in world space. Lateral right is the horizontal right of the opening sightline; elevation follows world Y. */
@@ -144,7 +163,11 @@ export function sampleCameraMove(
         center.x +
         (point.x - center.x) * Math.cos(angle) +
         (point.z - center.z) * Math.sin(angle),
-      y: point.y,
+      y:
+        point.y +
+        (clip.presetId === "spiral-rise"
+          ? clip.parameters.height! * Math.max(0, Math.min(1, progress))
+          : 0),
       z:
         center.z -
         (point.x - center.x) * Math.sin(angle) +
@@ -217,6 +240,11 @@ function validMoveGeometry(clip: CameraMoveClip) {
         1,
         Math.abs(center.x) + radius,
         Math.abs(center.z) + radius,
+        Math.abs(point.y),
+        Math.abs(
+          point.y +
+            (clip.presetId === "spiral-rise" ? clip.parameters.height! : 0),
+        ),
       );
       return (
         separation > 1e-6 + 64 * Number.EPSILON * scale &&
@@ -226,6 +254,8 @@ function validMoveGeometry(clip: CameraMoveClip) {
           center.x - radius,
           center.z + radius,
           center.z - radius,
+          point.y +
+            (clip.presetId === "spiral-rise" ? clip.parameters.height! : 0),
         ].every(Number.isFinite)
       );
     });
@@ -267,6 +297,61 @@ function validMoveGeometry(clip: CameraMoveClip) {
       toward.z - delta.z * nearest,
     ) > 1e-6
   );
+}
+
+/** Conservative full-yaw proof. Up interpolation stays in the key-value hull;
+ * common vertical sign and this strict cone separation exclude zero/collinear
+ * vectors for every angle, easing value, and held endpoint, without sampling. */
+function safeSpiralOrientation(camera: StageCameraRig, clip: CameraMoveClip) {
+  const p = clip.startingPose;
+  const horizontal = Math.hypot(
+    p.target.x - p.position.x,
+    p.target.z - p.position.z,
+  );
+  const vertical = Math.abs(p.target.y - p.position.y);
+  const up = camera.channels?.up?.length
+    ? camera.channels.up.map((key) => key.value)
+    : [{ x: 0, y: 1, z: 0 }];
+  if (
+    up.every(
+      (value) =>
+        value.x === up[0]!.x && value.y === up[0]!.y && value.z === up[0]!.z,
+    )
+  ) {
+    const gazeLength = Math.hypot(horizontal, vertical),
+      u = up[0]!;
+    const upLength = Math.hypot(u.x, u.y, u.z);
+    if (!Number.isFinite(upLength) || upLength <= 1e-6) return false;
+    const fx = (p.target.x - p.position.x) / gazeLength,
+      fy = (p.target.y - p.position.y) / gazeLength,
+      fz = (p.target.z - p.position.z) / gazeLength;
+    const ux = u.x / upLength,
+      uy = u.y / upLength,
+      uz = u.z / upLength;
+    const a = fx * ux + fz * uz,
+      b = fz * ux - fx * uz,
+      c = fy * uy;
+    const sweep =
+      ((clip.parameters.sweep! * Math.PI) / 180) *
+      (clip.parameters.orbitDirection === "clockwise" ? 1 : -1);
+    const angles = [0, sweep],
+      critical = Math.atan2(b, a);
+    for (let k = -3; k <= 3; k++) {
+      const angle = critical + k * Math.PI;
+      if (angle >= Math.min(0, sweep) && angle <= Math.max(0, sweep))
+        angles.push(angle);
+    }
+    return angles.every(
+      (angle) =>
+        Math.abs(a * Math.cos(angle) + b * Math.sin(angle) + c) < 1 - 1e-12,
+    );
+  }
+  const sign = Math.sign(up[0]!.y);
+  const minY = Math.min(...up.map((value) => value.y * sign));
+  const maxHorizontal = Math.max(
+    ...up.map((value) => Math.hypot(value.x, value.z)),
+  );
+  return minY > 1e-6 && horizontal * minY > vertical * maxHorizontal + 1e-6;
 }
 
 export function cameraMoveIssue(
@@ -324,6 +409,10 @@ export function cameraMoveIssue(
           clip.parameters.sweep! < 0.1 ||
           clip.parameters.sweep! > 360 ||
           (clip.presetId === "half-arc" && clip.parameters.sweep !== 180))) ||
+      (clip.presetId === "spiral-rise" &&
+        (!Number.isFinite(clip.parameters.height) ||
+          clip.parameters.height! < 0.001 ||
+          clip.parameters.height! > 10000)) ||
       distance < 0.001 ||
       distance > 10000 ||
       (isTranslationMove(clip.presetId) &&
@@ -350,7 +439,8 @@ export function cameraMoveIssue(
     if (
       !Number.isFinite(separation) ||
       separation <= 1e-6 ||
-      !validMoveGeometry(clip)
+      !validMoveGeometry(clip) ||
+      (clip.presetId === "spiral-rise" && !safeSpiralOrientation(camera, clip))
     )
       return "cameraMove.geometry";
     if (

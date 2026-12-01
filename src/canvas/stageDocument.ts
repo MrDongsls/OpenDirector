@@ -424,7 +424,7 @@ function parseCameraMoves(raw: unknown, t: Translate): CameraMoveClip[] | undefi
     if (typeof name !== "string" || name.length > 255 || !Number.isInteger(algorithmVersion))
       throw new Error(t("cameraMove.unsupported"));
     const parameters = value.parameters === undefined ? {} : value.parameters;
-    if (!record(parameters) || Object.keys(parameters).some(key => !["distance", "direction", "viewingPolicy", "center", "orbitDirection", "sweep"].includes(key)))
+    if (!record(parameters) || Object.keys(parameters).some(key => !["distance", "direction", "viewingPolicy", "center", "orbitDirection", "sweep", "height"].includes(key)))
       throw new Error(t("cameraMove.geometry"));
     if (parameters.center !== undefined && (!record(parameters.center) || Object.keys(parameters.center).some(key => !["x","y","z"].includes(key)))) throw new Error(t("cameraMove.geometry"));
     const easing = value.easing === undefined ? { kind: "linear" } : value.easing;
@@ -446,6 +446,7 @@ function parseCameraMoves(raw: unknown, t: Translate): CameraMoveClip[] | undefi
         ...(parameters.center === undefined ? {} : {center: parameters.center as {x:number;y:number;z:number}}),
         ...(parameters.orbitDirection === undefined ? {} : {orbitDirection: parameters.orbitDirection as "clockwise" | "counterclockwise"}),
         ...(parameters.sweep === undefined ? {} : {sweep: parameters.sweep as number}),
+        ...(parameters.height === undefined ? {} : {height: parameters.height as number}),
         distance: (parameters.distance === undefined ? 1 : parameters.distance) as number,
         ...(parameters.direction === undefined ? {} : {direction: parameters.direction as "left" | "right"}),
         ...(parameters.viewingPolicy === undefined ? {} : {viewingPolicy: parameters.viewingPolicy as "fixed-target" | "parallel-sightline"})},
@@ -1084,6 +1085,7 @@ function sameCameraMoves(a: readonly CameraMoveClip[], b: readonly CameraMoveCli
       clip.presetId === other.presetId && clip.algorithmVersion === other.algorithmVersion &&
       clip.start === other.start && clip.duration === other.duration &&
       (clip.parameters.center === undefined ? other.parameters.center === undefined : other.parameters.center !== undefined && sameVector(clip.parameters.center, other.parameters.center)) &&
+      clip.parameters.height === other.parameters.height &&
       clip.parameters.orbitDirection === other.parameters.orbitDirection &&
       clip.parameters.sweep === other.parameters.sweep &&
       clip.parameters.distance === other.parameters.distance &&

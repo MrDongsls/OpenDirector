@@ -1,4 +1,13 @@
 export const cameraMoves = {
+  "cameraMove.orientationHint":
+    "Static up vectors are checked over the full sweep. Animated up is admitted conservatively: keep a common vertical sign and enough vertical component relative to the viewing elevation. Zero, collinear or unproven orientation paths reject; adjust the up channel or starting target.",
+  "cameraMove.spiral-rise": "Spiral rise",
+  "cameraMove.height": "Height change (m)",
+  "cameraMove.heightRange":
+    "Allowed height: 0.001–10000 m. Sweep and height are independent; duration and easing apply to both.",
+  "cameraMove.spiralHint":
+    "Spiral rise rotates and raises both camera and captured target equally along world Y. The world center stays fixed. No subject tracking.",
+
   "cameraMove.orbitDirection": "Orbit direction",
   "cameraMove.orbit": "Orbit",
   "cameraMove.half-arc": "Half arc",
@@ -6,8 +15,9 @@ export const cameraMoves = {
   "cameraMove.clockwise": "Clockwise",
   "cameraMove.counterclockwise": "Counterclockwise",
   "cameraMove.sweep": "Sweep (°)",
-  "cameraMove.sweepRange": "Orbit: 0.1–360°. Half arc: fixed 180°.",
-  "cameraMove.orbitHint": "Rotate camera and starting target together around world Y. The center is captured once; changing the target does not change it. Clockwise moves +Z toward +X viewed from +Y. An offset target keeps its opening composition; lens and up remain independent.",
+  "cameraMove.sweepRange": "Orbit/spiral rise: 0.1–360°. Half arc: fixed 180°.",
+  "cameraMove.orbitHint":
+    "Rotate camera and starting target together around world Y. The center is captured once; changing the target does not change it. Clockwise moves +Z toward +X viewed from +Y. An offset target keeps its opening composition; lens and up remain independent.",
 
   "cameraMove.lateral": "Lateral",
   "cameraMove.rise": "Rise",
@@ -54,7 +64,7 @@ export const cameraMoves = {
     "Use finite nonnegative seconds, at least one frame, within the main timeline.",
   "cameraMove.overlap": "Camera moves on the same camera cannot overlap.",
   "cameraMove.geometry":
-    "Use valid movement parameters and keep camera and target separated. Orbit needs a fixed center, nonzero horizontal radius, direction and valid sweep.",
+    "Use valid movement parameters and keep camera and target separated. Orbit needs a fixed center, nonzero horizontal radius, direction and valid sweep. Spiral rise also needs positive height and a provably safe up-vector path; adjust the up channel or starting target.",
   "cameraMove.animation":
     "Position and target belong to the move and cannot share existing animation, including spanning interpolation and endpoint hold. Edit the move; other channels remain editable.",
   "cameraMove.seam":

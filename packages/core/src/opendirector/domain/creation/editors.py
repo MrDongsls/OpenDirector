@@ -490,6 +490,7 @@ class CameraChannels(Contract):
 
 
 class CameraMoveParameters(Contract):
+    height: Annotated[float, Field(strict=True, ge=.001, le=10000)] | None = Field(default=None, exclude_if=lambda value: value is None, description="Required spiral-rise height in metres. Camera and captured target rise equally along world Y; fixed center does not rise. No subject tracking.")
     center: Vector3 | None = Field(default=None, exclude_if=lambda value: value is None, description="Required fixed world-space orbit center in metres; capture starting target by default.")
     orbitDirection: Literal["clockwise", "counterclockwise"] | None = Field(default=None, exclude_if=lambda value: value is None, description="World Y rotation: clockwise moves +Z toward +X, viewed from +Y.")
     sweep: Annotated[float, Field(strict=True, ge=.1, le=360)] | None = Field(default=None, exclude_if=lambda value: value is None, description="Required orbit sweep in degrees; half-arc requires exactly 180. Position and target rotate together, preserving opening composition.")
@@ -505,7 +506,7 @@ class CameraMoveLinear(Contract):
 class CameraMoveClip(Contract):
     id: Identifier = Field(description='Stable movement identity, retained through edits and history.')
     name: str = Field(default='', max_length=255, description='Optional user name; otherwise use localized preset name.')
-    presetId: str = Field(description='Versioned preset ID: push-in, pull-out, lateral, rise, descend, orbit, half-arc. Unknown IDs reject on write.')
+    presetId: str = Field(description='Versioned preset ID: push-in, pull-out, lateral, rise, descend, orbit, half-arc, spiral-rise. Unknown IDs reject on write.')
     algorithmVersion: Annotated[int, Field(strict=True, ge=1)] = Field(default=1, description='Sampling algorithm version; currently 1.')
     start: Number = Field(description='Absolute start in seconds, normalized at the application boundary.')
     duration: Number = Field(description='Complete path duration in seconds; at least one stage frame.')

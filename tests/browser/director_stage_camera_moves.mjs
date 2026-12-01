@@ -335,12 +335,12 @@ async function translationJourney() {
   }
   writeFileSync(`${out}/translation-evidence.json`,JSON.stringify(translations,null,2));
 }
-async function orbitJourney() {
+async function orbitJourney(spiralOnly=false) {
   const evidence=[];
   const centerLabel=locale === "zh-CN" ? "固定世界中心（米）" : "Fixed world center (m)";
   const sweepLabel=locale === "zh-CN" ? "扫角（°）" : "Sweep (°)";
   const directionLabel=locale === "zh-CN" ? "环绕方向" : "Orbit direction";
-  for (const [presetId,title] of [["orbit",locale === "zh-CN" ? "环绕" : "Orbit"],["half-arc",locale === "zh-CN" ? "半弧" : "Half arc"]]) {
+  for (const [presetId,title] of (spiralOnly ? [["spiral-rise", locale === "zh-CN" ? "螺旋上升" : "Spiral rise"]] : [["orbit",locale === "zh-CN" ? "环绕" : "Orbit"],["half-arc",locale === "zh-CN" ? "半弧" : "Half arc"]])) {
     await page.getByLabel(L.target,{exact:true}).selectOption("camera-1");
     await page.getByRole("button",{name:title,exact:true}).click();
     await dialog.getByRole("button",{name:L.next,exact:true}).click();
@@ -349,7 +349,8 @@ async function orbitJourney() {
     assert.equal(await dialog.getByLabel(`${centerLabel} Z`,{exact:true}).inputValue(),"0");
     // Off-target center makes rigid sightline rotation distinguishable from forced center aiming.
     await dialog.getByLabel(`${centerLabel} X`,{exact:true}).fill("1");
-    if (presetId === "orbit") await dialog.getByLabel(sweepLabel,{exact:true}).fill("180");
+    if (presetId === "spiral-rise") await dialog.getByLabel(locale === "zh-CN" ? "高度变化（米）" : "Height change (m)",{exact:true}).fill("4");
+    if (presetId !== "half-arc") await dialog.getByLabel(sweepLabel,{exact:true}).fill("180");
     else assert.ok(await dialog.getByLabel(sweepLabel,{exact:true}).isDisabled());
     await page.screenshot({path:`${out}/${presetId}-controls.png`});
     await dialog.getByRole("button",{name:L.next,exact:true}).click();
@@ -377,6 +378,11 @@ async function orbitJourney() {
       assert.ok(Math.abs(poses[at].position.x-x)<1e-8 && Math.abs(poses[at].position.z-z)<1e-8,JSON.stringify(poses));
       assert.ok(Math.abs(poses[at].target.x-tx)<1e-8 && Math.abs(poses[at].target.z-tz)<1e-8);
     }
+    if (spiralOnly) {
+      assert.equal(recipe.parameters.height,4);
+      assert.deepEqual(poses.slice(0,3).map(p=>p.position.y),[3.5,5.5,7.5]);
+      assert.deepEqual(poses.slice(0,3).map(p=>p.target.y),[1,3,5]);
+    }
     assert.deepEqual(poses[3],poses[2]);
     await page.reload();await open();
     await page.getByRole("button",{name:L.dynamic,exact:true}).click();
@@ -384,6 +390,10 @@ async function orbitJourney() {
     await dialog.getByRole("button",{name:L.next,exact:true}).click();
     assert.equal(await dialog.getByLabel(`${centerLabel} X`,{exact:true}).inputValue(),"1");
     assert.equal(await dialog.getByLabel(sweepLabel,{exact:true}).inputValue(),"180");
+    if (spiralOnly) {
+      const height=dialog.getByLabel(locale === "zh-CN" ? "高度变化（米）" : "Height change (m)",{exact:true});
+      assert.equal(await height.inputValue(),"4");await height.fill("6");
+    }
     await dialog.getByLabel(directionLabel,{exact:true}).selectOption("counterclockwise");
     await dialog.getByRole("button",{name:L.next,exact:true}).click();
     await dialog.getByRole("button",{name:L.apply,exact:true}).click();
@@ -393,6 +403,7 @@ async function orbitJourney() {
     assert.equal(editRecipe.id,recipe.id);assert.deepEqual(editRecipe.startingPose,recipe.startingPose);
     const reversed=await sample(edited,2);
     assert.ok(Math.abs(reversed.position.x+6)<1e-8 && Math.abs(reversed.position.z-4)<1e-8);
+    if (spiralOnly) {assert.equal(editRecipe.parameters.height,6);assert.equal(reversed.position.y,6.5);assert.equal(reversed.target.y,4);}
     const result={recipe,poses,edited:editRecipe,reversed};
     evidence.push(result);
     await page.locator(`[data-camera-move-id="${recipe.id}"]`).click();
@@ -423,8 +434,8 @@ async function orbitJourney() {
 try {
   await page.goto(`${base}/ai-tool/ai-canvas/${pid}?creation=unified`);
   await open();
-  if (process.env.DIRECTOR_STAGE_ORBITS_ONLY === "1") {
-    await orbitJourney();
+  if (process.env.DIRECTOR_STAGE_ORBITS_ONLY === "1" || process.env.DIRECTOR_STAGE_SPIRAL_ONLY === "1") {
+    await orbitJourney(process.env.DIRECTOR_STAGE_SPIRAL_ONLY === "1");
     assert.deepEqual(errors, []);
     writeFileSync(`${out}/evidence.json`,JSON.stringify({locale,projectId:pid,errors,status:"passed",scope:"orbits"},null,2));
     console.log(JSON.stringify({locale,projectId:pid,output:out,status:"passed",scope:"orbits"}));
@@ -924,6 +935,7 @@ try {
   await until((s) => !doc(s).data.cameras[0].moveClips?.length);
   await translationJourney();
   await orbitJourney();
+  await orbitJourney(true);
   assert.deepEqual(errors, []);
   writeFileSync(
     `${out}/evidence.json`,
