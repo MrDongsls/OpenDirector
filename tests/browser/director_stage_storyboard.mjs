@@ -32,6 +32,7 @@ const L = {
     addStage: "Add Director Stage",
     apply: "Apply edits",
     closeEditor: "Close editor",
+    collapseAssistant: "Collapse AI chat",
     discardClose: "Discard and close",
     timeline: "Director Stage timeline tracks",
     previewMode: "Preview mode",
@@ -120,6 +121,7 @@ const L = {
     addStage: "添加导演台",
     apply: "应用编辑",
     closeEditor: "关闭编辑器",
+    collapseAssistant: "收起 AI 对话",
     discardClose: "直接关闭",
     timeline: "导演舞台时间线轨道",
     previewMode: "预演模式",
@@ -470,9 +472,14 @@ try {
   await page.goto(`${base}/ai-tool/ai-canvas/${projectId}?creation=unified`);
   await page.getByText(L.saved, { exact: true }).waitFor();
 
-  const addStage = page.getByRole("button", { name: L.addStage, exact: true });
+  const addStage = page.getByRole("button", {
+    name: locale === "zh-CN" ? "添加节点" : "Add node", exact: true,
+  });
   await addStage.waitFor();
   await addStage.click();
+  await page.getByRole("menuitem", {
+    name: locale === "zh-CN" ? "导演台" : "Director Stage", exact: true,
+  }).click();
   const apply = page.getByRole("button", { name: L.apply, exact: true });
   await apply.waitFor();
   const created = director(
@@ -2937,6 +2944,11 @@ try {
     return document;
   };
   const openPreview = async () => {
+    const collapse = page.getByRole("button", {
+      name: L.collapseAssistant,
+      exact: true,
+    });
+    if (await collapse.isVisible()) await collapse.click();
     await previewNode.click();
     await page.getByRole("button", { name: L.openStage, exact: true }).click();
     await apply.waitFor();

@@ -125,34 +125,49 @@ try {
     }
     const before = await state();
     let blocked = true;
-  const route = async (r) => {
-    const body = r.request().postDataJSON();
-    // Text-like editors save through editor.save; the stage board reaches
-    // its saved form through a single director.apply operation.
-    if (
-      blocked &&
-      body.payload?.operations?.some((op) =>
-        ["editor.save", "editor.create", "director.apply"].includes(op.type),
+    const commands = [];
+    const route = async (r) => {
+      const body = r.request().postDataJSON();
+      commands.push(body);
+      // Text-like editors save through editor.save; the stage board reaches
+      // its saved form through a single director.apply operation.
+      if (
+        blocked &&
+        body.payload?.operations?.some((op) =>
+          ["editor.save", "editor.create", "director.apply"].includes(op.type),
+        )
       )
-    )
-      return r.fulfill({
-        status: 422,
-        contentType: "application/json",
-        body: JSON.stringify({ detail: "fixture: structured save rejected" }),
-      });
-    return r.continue();
-  };
+        return r.fulfill({
+          status: 422,
+          contentType: "application/json",
+          body: JSON.stringify({ detail: "fixture: structured save rejected" }),
+        });
+      return r.continue();
+    };
     await page.route("**/commands", route);
     await page.getByRole("button", { name: "Apply edits", exact: true }).click();
-    await page
+    const refusal = page
       .getByRole("alert")
-      .filter({ hasText: "fixture: structured save rejected" })
-      .waitFor();
+      .filter({ hasText: "fixture: structured save rejected" });
+    await refusal.waitFor();
     assert.deepEqual((await state()).editorDocuments, before.editorDocuments);
     assert.equal(
       await page.getByRole("button", { name: "Apply edits", exact: true }).count(),
       1,
     );
+    if (kind === "tool") {
+      const dialog = page.locator(".cw-domain-dialog");
+      const commandCount = commands.length;
+      const message = await refusal.innerText();
+      for (const mode of ["agent", "canvas"]) {
+        await dialog.getByTestId(`workspace-mode-${mode}`).click();
+        await page.locator(`.cw-workspace[data-workspace-mode="${mode}"]`).waitFor();
+        assert.equal(await dialog.locator(".cw-tool-field textarea").inputValue(), "50mm\n85mm");
+        assert.equal(await refusal.innerText(), message);
+        assert.equal(commands.length, commandCount, "switching must not retry or save the rejected edit");
+      }
+      assert.deepEqual((await state()).editorDocuments, before.editorDocuments);
+    }
     blocked = false;
     await page.getByRole("button", { name: "Apply edits", exact: true }).click();
     await page.locator(".cw-domain-dialog").waitFor({ state: "hidden" });
@@ -160,6 +175,16 @@ try {
     await page.unroute("**/commands", route);
     const committed = await state();
     assert.notDeepEqual(committed.editorDocuments, before.editorDocuments);
+    if (kind === "tool") {
+      const saves = commands.filter((c) => c.payload.operations?.some((op) => op.type === "editor.save"));
+      assert.equal(saves.length, 2);
+      const editorId = before.canvasItems.find((item) => item.id === f.tool).binding.objectRef.id;
+      const original = before.editorDocuments.find((doc) => doc.id === editorId);
+      assert.deepEqual(saves[0].expectedVersions.find((version) => version.id === editorId),
+        { objectType: "editor_document", id: editorId, revision: original.revision });
+      assert.deepEqual(saves[1].expectedVersions, saves[0].expectedVersions,
+        "the explicit retry must use the original editor revision");
+    }
     await page.reload();
     await saved();
     await open(f[kind]);

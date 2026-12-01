@@ -132,7 +132,12 @@ import {
   type StageInfiniteGrid,
 } from "./stageInfiniteGrid.ts";
 import { downloadFile, downloadFilename } from "./assets";
-import { assetReference } from "../backend/creationClient.ts";
+import {
+  assetReference,
+  fetchMediaSource,
+  resolveMediaSource,
+} from "../backend/creationClient.ts";
+import { AssetMedia, useAssetMedia } from "./useAssetMedia.tsx";
 import { withMediaDuration } from "./editorMedia";
 import { mediaBlobDataUrl } from "./localMediaRuntime";
 import type { LinkedMediaResult } from "./linkedResults";
@@ -572,15 +577,17 @@ function StageObjectPreview({
   >;
 }) {
   const thumbnail = portrait ?? object.thumbnailCapture ?? object.thumbnailSource;
+  const media = useAssetMedia(thumbnail);
+  const ready = Boolean(thumbnail && media.state === "ready" && media.src);
   return (
     <span
       className="cw-stage-object-preview"
       data-stage-object-kind={object.kind}
-      data-thumbnail-state={thumbnail ? "ready" : "empty"}
+      data-thumbnail-state={ready ? "ready" : "empty"}
       aria-hidden="true"
     >
-      {thumbnail ? (
-        <img src={thumbnail} alt="" />
+      {ready ? (
+        <img src={media.src} alt="" />
       ) : (
         <span className="cw-stage-object-preview-empty" />
       )}
@@ -868,7 +875,9 @@ function cloneImportedAsset(
   return group;
 }
 async function loadStageAsset(source: string): Promise<LoadedStageAsset> {
-  const loaded = await new GLTFLoader().loadAsync(source);
+  const resolved = await resolveMediaSource(source);
+  if (!resolved) throw new Error("Stage asset source is missing.");
+  const loaded = await new GLTFLoader().loadAsync(resolved);
   return { scene: loaded.scene, animations: loaded.animations };
 }
 function createImportedRuntime(
@@ -1243,11 +1252,12 @@ function StageBackgroundPreview({
   resolveAssetUrl?: (asset: AssetRef) => Promise<string>;
 }) {
   const [source, setSource] = useState("");
+  const { id, revision, fingerprint, kind } = asset;
   useEffect(() => {
     let active = true;
     setSource("");
     if (resolveAssetUrl)
-      void resolveAssetUrl(assetReference(asset))
+      void resolveAssetUrl({ assetId: id, revision, fingerprint, kind })
         .then((url) => {
           if (active) setSource(url);
         })
@@ -1257,7 +1267,7 @@ function StageBackgroundPreview({
     return () => {
       active = false;
     };
-  }, [asset, resolveAssetUrl]);
+  }, [id, revision, fingerprint, kind, resolveAssetUrl]);
   return (
     <span className="cw-stage-background-card-preview">
       {source ? (
@@ -4656,7 +4666,7 @@ export function DirectorStage({
         if (item.capture) download(item.capture, name, "image/png");
         // Pinned items resolve their bytes from the view-only media URL.
         else if (item.src)
-          downloadFile(await (await fetch(item.src)).blob(), name);
+          downloadFile(await (await fetchMediaSource(item.src)).blob(), name);
       } catch {
         setError(t("editors.stage.ui.stillDownloadFailed"));
       }
@@ -4681,12 +4691,13 @@ export function DirectorStage({
       committedStage.current = stageRef.current;
       for (const item of selectedStillItems) {
         try {
+          const abort = AbortSignal.timeout(30_000);
           const src = item.capture
             ? item.capture
             : item.src
               ? await mediaBlobDataUrl(
-                  await (await fetch(item.src)).blob(),
-                  AbortSignal.timeout(30_000),
+                  await (await fetchMediaSource(item.src, { signal: abort })).blob(),
+                  abort,
                 )
               : undefined;
           if (!src) continue;
@@ -5943,7 +5954,7 @@ export function DirectorStage({
                       })}
                     >
                       {src ? (
-                        <img src={src} alt="" />
+                        <AssetMedia as="img" src={src} alt="" />
                       ) : (
                         <span className="cw-stage-drawer-missing">
                           {t("editors.stage.ui.stillMissing")}
@@ -7655,7 +7666,8 @@ export function DirectorStage({
             }
           >
             <figure>
-              <img
+              <AssetMedia
+                as="img"
                 src={previewStill.capture ?? previewStill.src}
                 alt={stillName(stills.indexOf(previewStill))}
               />

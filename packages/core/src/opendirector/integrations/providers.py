@@ -18,13 +18,14 @@ from opendirector.integrations.volcengine import VolcengineGeneration, bounded, 
 from opendirector.integrations.generation_errors import checked, protocol_failure, provider_failure, transport_failure
 from opendirector.integrations.minimax_video import MinimaxVideoGeneration
 from opendirector.integrations.kling_video import KlingVideoGeneration
+from opendirector.integrations.higgsfield_open import HiggsfieldOpenGeneration
 from opendirector.integrations.bigmodel_video import BigModelVideoGeneration
-from opendirector.integrations.vllm_omni import FPS, VllmOmniGeneration, _upload, video_frame_parameters
+from opendirector.integrations.vllm_omni import VllmOmniGeneration, _upload
+from opendirector.integrations.fasth3 import generation_fields as fasth3_generation_fields
 from opendirector.integrations.vllm_omni_image import VllmOmniImageGeneration
-from opendirector.integrations.model_adapters import BigModelImages, MinimaxH3Images, MinimaxSpeech, MossImages, MossSpeech, OpenAISpeech, VllmOmniMusic, VllmOmniScore, ZhipuSpeech
+from opendirector.integrations.model_adapters import (BigModelImages, MinimaxH3Images, MinimaxSpeech, MossImages, MossSpeech, OpenAISpeech,
+                                                    VllmOmniMusic, VllmOmniScore, ZhipuSpeech, image_parts)
 from opendirector.domain.capabilities import ImageRequest, MusicRequest, ScoreRequest, SpeechRequest
-from opendirector.integrations.model_adapters import OpenAISpeech, VllmOmniMusic, VllmOmniScore, image_parts
-from opendirector.domain.capabilities import MusicRequest, ScoreRequest, SpeechRequest
 from opendirector.media.probe import require_ffprobe
 
 
@@ -36,6 +37,7 @@ class GenerationProviders(VolcengineGeneration):
         self.minimax_video = MinimaxVideoGeneration(store, transport, poll_interval)
         self.bigmodel_video = BigModelVideoGeneration(store, transport, poll_interval, retry_delays)
         self.kling_video = KlingVideoGeneration(store, transport, poll_interval, retry_delays)
+        self.higgsfield_open = HiggsfieldOpenGeneration(store, transport, poll_interval, retry_delays)
         self.vllm_omni = VllmOmniGeneration(store, transport, poll_interval)
         self.vllm_omni_image = VllmOmniImageGeneration(store, transport, poll_interval)
         self.minimax_image = MinimaxH3Images(transport, poll_interval)
@@ -46,6 +48,8 @@ class GenerationProviders(VolcengineGeneration):
         self.zhipu_speech = ZhipuSpeech(transport, poll_interval)
 
     def _profile_adapter(self, config):
+        if config and config.get('protocol') == 'higgsfield_open':
+            return self.higgsfield_open
         if config and config.get('protocol') == 'bigmodel_video':
             return self.bigmodel_video
         if config and config.get('protocol') == 'kling_video':
@@ -126,7 +130,9 @@ class GenerationProviders(VolcengineGeneration):
         except (httpx.InvalidURL, ValueError, TypeError, KeyError, AttributeError):
             raise protocol_failure('download') from None
 
-    async def generate(self, config, task, submitted, *, result_ready=None):
+    async def generate(self, config, task, submitted, *, result_ready=None, recovery_cache=None):
+        if config.get('protocol') == 'higgsfield_open':
+            return await self.higgsfield_open.generate(config, task, submitted, result_ready=result_ready, recovery_cache=recovery_cache)
         if input_rules(config)['profile'] == 'bigmodel-glm-image':
             prepared = await asyncio.to_thread(generation_references, self.store, task, config)
             width, height = map(int, task['parameters']['size'].split('x'))
@@ -181,34 +187,23 @@ class GenerationProviders(VolcengineGeneration):
                                      for index, image in zip(frame_indices, prepared['images'], strict=True)]
                         else:
                             for data, meta, source_kind in references(self.store, task['projectId'], task['referenceIds']):
-                                if source_kind in {'image', 'video', 'audio'}:
+                                if fast and str(meta['id']) == str(prepared.get('control')):
+                                    # FastH3 + ControlNet: the structure video conditions every frame, not as a reference clip.
+                                    files.append(('control_reference', (meta['name'], data, meta['type'])))
+                                elif source_kind in {'image', 'video', 'audio'}:
                                     files.append(('input_references' if fast else 'input_reference', (meta['name'], data, image_type(data) if source_kind == 'image' else meta['type'])))
                         parameters = task['parameters']
                         form = {'model': config['modelId'], 'prompt': prepared['prompt']}
-                        if fast:
-                            if 'duration' in parameters or 'seconds' in parameters or 'num_frames' in parameters:
-                                frames = video_frame_parameters(float(parameters.get('duration', parameters.get('seconds', 5))),
-                                                                parameters.get('fps', FPS), parameters.get('num_frames'))
-                                form.update({key: str(value) for key, value in frames.items()})
-                        elif 'duration' in parameters:
+                        if not fast and 'duration' in parameters:
                             seconds = parameters['duration']
                             if config['protocol'] == 'vllm_omni':
                                 validate_video_duration(config, seconds)
                             form['seconds'] = str(int(seconds)) if float(seconds).is_integer() else str(seconds)
                         if 'size' in parameters: form['size'] = parameters['size']
                         if fast:
-                            extra = {'task': 'ref2va', 'audio_flow_shift': 3}
-                            steps = 8
-                            if frame_indices is not None:
-                                # Validation requires both anchors, so this is
-                                # always a first/last-frame submission.
-                                extra.update(task='fl2va', sampler='res_multistep', frame_indices=frame_indices)
-                                steps = parameters.get('num_inference_steps', 20)
-                            form.update({
-                                'size': parameters.get('size', '832x480'),
-                                'num_inference_steps': str(steps), 'guidance_scale': '1', 'fps': '24',
-                                'seed': str(parameters.get('seed', 1234)),
-                                'extra_params': json.dumps(extra)})
+                            values, extra = fasth3_generation_fields(parameters, frame_indices=frame_indices)
+                            form.update({key: str(value) for key, value in values.items()})
+                            form['extra_params'] = json.dumps(extra)
                         # Force multipart even for an empty reference list.
                         value = await self._json(client, 'POST', url, config, data=form, files=files or {'_multipart': (None, '1')})
                         external_id = value['id']
@@ -293,7 +288,9 @@ class GenerationProviders(VolcengineGeneration):
         return await VllmOmniScore(self.transport).score(config, ScoreRequest(
             data, meta['name'], melody_only=params['score_mode'] == 'melody'))
 
-    async def cancel(self, config, external_id):
+    async def cancel(self, config, external_id, *, recovery_cache=None):
+        if config.get('protocol') == 'higgsfield_open':
+            return await self.higgsfield_open.cancel(config, external_id, recovery_cache=recovery_cache)
         adapter = self._profile_adapter(config)
         if adapter:
             return await adapter.cancel(config, external_id)

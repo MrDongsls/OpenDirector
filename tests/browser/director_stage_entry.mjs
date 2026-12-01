@@ -251,12 +251,16 @@ try {
   await page.getByText(L.saved, { exact: true }).waitFor();
 
   const addStage = page.getByRole("button", {
-    name: L.addStage,
+    name: locale === "zh-CN" ? "添加节点" : "Add node",
     exact: true,
   });
   await addStage.waitFor();
   assert.equal(await addStage.isEnabled(), true);
   await addStage.click();
+  await page.getByRole("menuitem", {
+    name: locale === "zh-CN" ? "导演台" : "Director Stage",
+    exact: true,
+  }).click();
 
   await page
     .getByRole("button", { name: L.apply, exact: true })
