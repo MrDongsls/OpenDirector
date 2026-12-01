@@ -2,15 +2,20 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useI18n } from "../i18n/I18nProvider.tsx";
 import {
   cameraMoveIssue,
-  sampleCameraMove,
+  stageWithCameraMove,
   type CameraMoveClip,
 } from "./stageCameraMoves.ts";
-import { sampleStage, type LocalStageDocument } from "./stageDocument.ts";
+import {
+  sampleStage,
+  sampleStageCamera,
+  type LocalStageDocument,
+} from "./stageDocument.ts";
 
 export function StageCameraMoveEditor({
   stage,
   cameraId,
   clip,
+  mainTime,
   onApply,
   onClose,
   capture,
@@ -19,77 +24,103 @@ export function StageCameraMoveEditor({
   stage: LocalStageDocument;
   cameraId: string;
   clip: CameraMoveClip;
-  onApply: (clip: CameraMoveClip) => Promise<void>;
+  mainTime: number;
+  onApply: (
+    clip: CameraMoveClip,
+    applyStartingComposition: boolean,
+  ) => Promise<void>;
   onClose: () => void;
   onDelete?: () => Promise<void>;
   capture: (
     stage: LocalStageDocument,
     cameraId: string,
     time: number,
+    view?: "scene" | "camera",
   ) => string;
 }) {
   const { t } = useI18n();
   const [draft, setDraft] = useState(() => structuredClone(clip));
+  const [step, setStep] = useState(0);
   const [at, setAt] = useState(clip.start);
+  const [playing, setPlaying] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
-  const [picture, setPicture] = useState("");
+  const [pictures, setPictures] = useState({ scene: "", camera: "" });
+  const [resampling, setResampling] = useState(false);
   const root = useRef<HTMLDivElement>(null);
+  const busy = useRef(false);
   useEffect(() => {
     const previous = document.activeElement;
-    root.current?.focus();
+    const dialog = root.current;
+    dialog?.focus();
+    let focusInDialog = true;
+    const focused = (event: FocusEvent) => {
+      // body is the normal blur target while a dialog is being removed.
+      if (event.target !== document.body)
+        focusInDialog = !!dialog?.contains(event.target as Node);
+    };
+    document.addEventListener("focusin", focused);
     return () => {
-      if (previous instanceof HTMLElement && document.contains(previous))
+      document.removeEventListener("focusin", focused);
+      if (
+        focusInDialog &&
+        previous instanceof HTMLElement &&
+        document.contains(previous)
+      )
         previous.focus();
     };
   }, []);
+  useEffect(() => {
+    if (!playing) return;
+    let frame = 0;
+    let previous = performance.now();
+    const tick = (now: number) => {
+      const elapsed = Math.min(0.1, (now - previous) / 1000);
+      previous = now;
+      setAt((time) => {
+        const next = time + elapsed;
+        if (next >= draft.start + draft.duration) {
+          setPlaying(false);
+          return draft.start + draft.duration;
+        }
+        return next;
+      });
+      frame = requestAnimationFrame(tick);
+    };
+    frame = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(frame);
+  }, [playing, draft.start, draft.duration]);
+  const compositionChanged =
+    JSON.stringify(draft.startingPose) !== JSON.stringify(clip.startingPose);
   const candidate = useMemo(
-    () => ({
-      ...stage,
-      cameras: stage.cameras.map((camera) =>
-        camera.id !== cameraId
-          ? camera
-          : {
-              ...camera,
-              moveClips: [
-                ...(camera.moveClips ?? []).filter(
-                  (value) => value.id !== draft.id,
-                ),
-                draft,
-              ],
-            },
-      ),
-    }),
-    [stage, cameraId, draft],
+    () => stageWithCameraMove(stage, cameraId, draft, compositionChanged),
+    [stage, cameraId, draft, compositionChanged],
   );
-  const camera = candidate.cameras.find((c) => c.id === cameraId)!;
+  const camera = candidate.cameras.find((camera) => camera.id === cameraId)!;
+  const lensKeys = camera.channels?.focalLength ?? [];
+  const animatedLens = lensKeys.some(
+    (key) => Math.abs(key.value - lensKeys[0]!.value) > 1e-6,
+  );
   const issue = cameraMoveIssue(camera, stage.duration, stage.fps);
   useEffect(() => {
-    if (issue) return;
+    if (issue) {
+      setPictures({ scene: "", camera: "" });
+      return;
+    }
     try {
-      setPicture(capture(candidate, cameraId, at));
+      setPictures({
+        scene: capture(candidate, cameraId, at, "scene"),
+        camera: capture(candidate, cameraId, at, "camera"),
+      });
       setError("");
     } catch {
       setError(t("editors.stage.ui.rendererNotReady"));
     }
   }, [candidate, cameraId, at, capture, issue, t]);
-  const end = sampleCameraMove(draft, 1);
-  const sample = !issue
-    ? sampleStage(
-        { ...candidate, activeCameraId: cameraId, cameraSource: "camera" },
-        at,
-      )
-    : null;
-  const points = [
-    draft.startingPose.position,
-    end.position,
-    draft.startingPose.target,
-    ...(sample?.objects.map((o) => o.position) ?? []),
-  ];
-  const bound =
-    Math.max(1, ...points.flatMap((p) => [Math.abs(p.x), Math.abs(p.z)])) * 1.2;
-  const point = (p: { x: number; z: number }) =>
-    `${100 + (p.x / bound) * 90},${100 + (p.z / bound) * 90}`;
+  const sampled = sampleStage(stage, at);
+  const fresh = sampleStageCamera(stage, cameraId, draft.start);
+  const summary = (pose: CameraMoveClip["startingPose"]) =>
+    `${t("cameraMove.position")}: ${[pose.position.x, pose.position.y, pose.position.z].map((value) => value.toFixed(2)).join(", ")}; ${t("cameraMove.lookAt")}: ${[pose.target.x, pose.target.y, pose.target.z].map((value) => value.toFixed(2)).join(", ")}; ${t("cameraMove.fov")}: ${pose.fov.toFixed(2)}`;
   const numeric = (key: "start" | "duration", label: string) => (
     <label>
       {label}
@@ -98,13 +129,57 @@ export function StageCameraMoveEditor({
         step={1 / stage.fps}
         value={draft[key]}
         onChange={(event) => {
-          const value = Number(event.target.value);
-          setDraft((d) => ({ ...d, [key]: Math.round(value * 1e9) / 1e9 }));
-          if (key === "start") setAt(value);
+          const value = Math.round(Number(event.target.value) * 1e9) / 1e9;
+          setDraft((draft) => ({ ...draft, [key]: value }));
+          setPlaying(false);
+          setAt(key === "start" ? value : draft.start);
+          setResampling(false);
         }}
       />
     </label>
   );
+  const vector = (field: "position" | "target", label: string) => (
+    <fieldset>
+      <legend>{label}</legend>
+      {(["x", "y", "z"] as const).map((axis) => (
+        <label key={axis}>
+          {axis.toUpperCase()}
+          <input
+            aria-label={`${label} ${axis.toUpperCase()}`}
+            type="number"
+            step="0.1"
+            value={draft.startingPose[field][axis]}
+            onChange={(event) =>
+              setDraft((draft) => ({
+                ...draft,
+                startingPose: {
+                  ...draft.startingPose,
+                  [field]: {
+                    ...draft.startingPose[field],
+                    [axis]: Number(event.target.value),
+                  },
+                },
+              }))
+            }
+          />
+        </label>
+      ))}
+    </fieldset>
+  );
+  const perform = async (action: () => Promise<void>) => {
+    if (busy.current) return;
+    busy.current = true;
+    setSaving(true);
+    setPlaying(false);
+    try {
+      await action();
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason));
+    } finally {
+      busy.current = false;
+      setSaving(false);
+    }
+  };
   return (
     <div
       className="cw-stage-move-backdrop"
@@ -123,171 +198,289 @@ export function StageCameraMoveEditor({
             event.preventDefault();
             onClose();
           }
+          if (event.key === "Tab") {
+            const controls = [
+              ...(root.current?.querySelectorAll<HTMLElement>(
+                'button:not(:disabled), input:not(:disabled), select:not(:disabled), [tabindex="0"]',
+              ) ?? []),
+            ].filter((node) => node.getClientRects().length);
+            const first = controls[0],
+              last = controls.at(-1);
+            if (
+              event.shiftKey &&
+              (document.activeElement === first ||
+                document.activeElement === root.current)
+            ) {
+              event.preventDefault();
+              last?.focus();
+            } else if (!event.shiftKey && document.activeElement === last) {
+              event.preventDefault();
+              first?.focus();
+            }
+          }
         }}
       >
-        <h3>
-          {t("cameraMove.title")} · {camera.name}
-        </h3>
-        <>
-          <label>
-            {t("cameraMove.name")}
-            <input
-              value={draft.name}
-              onChange={(e) =>
-                setDraft((d) => ({ ...d, name: e.target.value }))
-              }
-            />
-          </label>
-          <label>
-            {t("cameraMove.path")}
-            <select
-              value={draft.presetId}
-              onChange={(e) =>
-                setDraft((d) => ({
-                  ...d,
-                  presetId: e.target.value as CameraMoveClip["presetId"],
-                }))
-              }
-            >
-              <option value="push-in">{t("cameraMove.push-in")}</option>
-              <option value="pull-out">{t("cameraMove.pull-out")}</option>
-            </select>
-          </label>
-          <label>
-            {t("cameraMove.distance")}
-            <input
-              type="number"
-              min="0.001"
-              max="10000"
-              step="0.1"
-              value={draft.parameters.distance}
-              onChange={(e) =>
-                setDraft((d) => ({
-                  ...d,
-                  parameters: { distance: Number(e.target.value) },
-                }))
-              }
-            />
-          </label>
-        </>
-        <>
-          {numeric("start", t("cameraMove.start"))}
-          {numeric("duration", t("cameraMove.duration"))}
-          <label>
-            {t("cameraMove.easing")}
-            <select
-              value={draft.easing.kind}
-              onChange={(e) =>
-                setDraft((d) => ({
-                  ...d,
-                  easing:
-                    e.target.value === "linear"
-                      ? { kind: "linear" }
-                      : { kind: "bezier", controlPoints: [0.42, 0, 0.58, 1] },
-                }))
-              }
-            >
-              <option value="linear">{t("cameraMove.linear")}</option>
-              <option value="bezier">{t("cameraMove.ease")}</option>
-            </select>
-          </label>
-          <div className="cw-stage-move-previews">
-            <figure>
-              <figcaption>{t("cameraMove.scene")}</figcaption>
-              <svg viewBox="0 0 200 200" aria-label={t("cameraMove.scene")}>
-                <line
-                  x1={100 + (draft.startingPose.position.x / bound) * 90}
-                  y1={100 + (draft.startingPose.position.z / bound) * 90}
-                  x2={100 + (end.position.x / bound) * 90}
-                  y2={100 + (end.position.z / bound) * 90}
-                  stroke="#bda0ff"
-                  strokeWidth="3"
-                />
-                {points.map((p, index) => (
-                  <circle
-                    key={index}
-                    cx={point(p).split(",")[0]}
-                    cy={point(p).split(",")[1]}
-                    r="4"
-                    fill={index < 2 ? "#bda0ff" : "#e5c583"}
-                  />
+        <header>
+          <h3>
+            {t("cameraMove.title")} · {camera.name}
+          </h3>
+          <button
+            aria-label={t("cameraMove.close")}
+            disabled={saving}
+            onClick={onClose}
+          >
+            ×
+          </button>
+        </header>
+        <nav aria-label={t("cameraMove.steps")}>
+          {(["composition", "path", "timingStep"] as const).map(
+            (key, index) => (
+              <button
+                key={key}
+                aria-label={t(`cameraMove.${key}`)}
+                aria-current={step === index ? "step" : undefined}
+                onClick={() => setStep(index)}
+              >
+                {index + 1}. {t(`cameraMove.${key}`)}
+              </button>
+            ),
+          )}
+        </nav>
+        {step === 0 && (
+          <section>
+            {vector("position", t("cameraMove.position"))}
+            {vector("target", t("cameraMove.lookAt"))}
+            <label>
+              {t("cameraMove.fov")}
+              <input
+                type="number"
+                min="1"
+                max="179"
+                disabled={animatedLens}
+                value={draft.startingPose.fov}
+                onChange={(event) =>
+                  setDraft((draft) => ({
+                    ...draft,
+                    startingPose: {
+                      ...draft.startingPose,
+                      fov: Number(event.target.value),
+                    },
+                  }))
+                }
+              />
+            </label>
+            {animatedLens && <p>{t("cameraMove.lensIndependent")}</p>}
+            <label>
+              {t("cameraMove.pickTarget")}
+              <select
+                aria-label={t("cameraMove.pickTarget")}
+                value=""
+                onChange={(event) => {
+                  const object = sampled.objects.find(
+                    (object) => object.id === event.target.value,
+                  );
+                  if (object)
+                    setDraft((draft) => ({
+                      ...draft,
+                      startingPose: {
+                        ...draft.startingPose,
+                        target: { ...object.position },
+                      },
+                    }));
+                }}
+              >
+                <option value="">{t("cameraMove.pickChoose")}</option>
+                {sampled.objects.map((object) => (
+                  <option key={object.id} value={object.id}>
+                    {object.name}
+                  </option>
                 ))}
-                {sample && (
-                  <circle
-                    cx={100 + (sample.camera.position.x / bound) * 90}
-                    cy={100 + (sample.camera.position.z / bound) * 90}
-                    r="6"
-                    fill="white"
-                  />
-                )}
-              </svg>
-            </figure>
-            <figure>
-              <figcaption>{t("cameraMove.camera")}</figcaption>
-              {picture && (
+              </select>
+            </label>
+            <p>{t("cameraMove.captureHint", { time: at.toFixed(2) })}</p>
+          </section>
+        )}
+        {step === 1 && (
+          <section>
+            <label>
+              {t("cameraMove.name")}
+              <input
+                value={draft.name}
+                onChange={(event) =>
+                  setDraft((draft) => ({ ...draft, name: event.target.value }))
+                }
+              />
+            </label>
+            <label>
+              {t("cameraMove.path")}
+              <select
+                value={draft.presetId}
+                onChange={(event) =>
+                  setDraft((draft) => ({
+                    ...draft,
+                    presetId: event.target.value as CameraMoveClip["presetId"],
+                  }))
+                }
+              >
+                <option value="push-in">{t("cameraMove.push-in")}</option>
+                <option value="pull-out">{t("cameraMove.pull-out")}</option>
+              </select>
+            </label>
+            <label>
+              {t("cameraMove.distance")}
+              <input
+                type="number"
+                min="0.001"
+                max="10000"
+                step="0.1"
+                value={draft.parameters.distance}
+                onChange={(event) =>
+                  setDraft((draft) => ({
+                    ...draft,
+                    parameters: { distance: Number(event.target.value) },
+                  }))
+                }
+              />
+            </label>
+          </section>
+        )}
+        {step === 2 && (
+          <section>
+            {numeric("start", t("cameraMove.start"))}
+            {numeric("duration", t("cameraMove.duration"))}
+            <button
+              onClick={() => {
+                setDraft((draft) => ({ ...draft, start: mainTime }));
+                setAt(mainTime);
+              }}
+            >
+              {t("cameraMove.useCurrent")}
+            </button>
+            <label>
+              {t("cameraMove.easing")}
+              <select
+                value={draft.easing.kind}
+                onChange={(event) =>
+                  setDraft((draft) => ({
+                    ...draft,
+                    easing:
+                      event.target.value === "linear"
+                        ? { kind: "linear" }
+                        : { kind: "bezier", controlPoints: [0.42, 0, 0.58, 1] },
+                  }))
+                }
+              >
+                <option value="linear">{t("cameraMove.linear")}</option>
+                <option value="bezier">{t("cameraMove.ease")}</option>
+              </select>
+            </label>
+            <p>{t("cameraMove.resampleHint")}</p>
+            <button onClick={() => setResampling(true)}>
+              {t("cameraMove.resample")}
+            </button>
+            {resampling && (
+              <div role="region" aria-label={t("cameraMove.resampleReview")}>
+                <p>
+                  {t("cameraMove.resampleBefore")} {summary(draft.startingPose)}
+                </p>
+                <p>
+                  {t("cameraMove.resampleAfter")} {summary(fresh)}
+                </p>
+                <button
+                  onClick={() => {
+                    setDraft((draft) => ({
+                      ...draft,
+                      startingPose: structuredClone(fresh),
+                    }));
+                    setResampling(false);
+                  }}
+                >
+                  {t("cameraMove.confirmResample")}
+                </button>
+                <button onClick={() => setResampling(false)}>
+                  {t("cameraMove.keepComposition")}
+                </button>
+              </div>
+            )}
+          </section>
+        )}
+        {compositionChanged && (
+          <p role="status">{t("cameraMove.baselineDisclosure")}</p>
+        )}
+        <div className="cw-stage-move-previews">
+          {(["scene", "camera"] as const).map((view) => (
+            <figure key={view}>
+              <figcaption>
+                {t(`cameraMove.${view}`)} · {at.toFixed(2)} s
+              </figcaption>
+              {pictures[view] && (
                 <img
-                  src={picture}
+                  data-move-view={view}
+                  src={pictures[view]}
                   draggable={false}
-                  alt={t("cameraMove.preview")}
+                  alt={t(`cameraMove.${view}`)}
                 />
               )}
             </figure>
-          </div>
-          <label>
-            {t("cameraMove.time")}
-            <input
-              aria-label={t("cameraMove.time")}
-              type="range"
-              min={draft.start}
-              max={draft.start + draft.duration}
-              step={1 / stage.fps}
-              value={at}
-              onChange={(e) => setAt(Number(e.target.value))}
-            />
-            <output>{at.toFixed(2)}</output>
-          </label>
-        </>
+          ))}
+        </div>
+        <label>
+          {t("cameraMove.time")}
+          <input
+            aria-label={t("cameraMove.time")}
+            type="range"
+            min={0}
+            max={stage.duration}
+            step={1 / stage.fps}
+            value={at}
+            onChange={(event) => {
+              setPlaying(false);
+              setAt(Number(event.target.value));
+            }}
+          />
+          <output>{at.toFixed(2)}</output>
+        </label>
+        <button
+          disabled={!!issue}
+          onClick={() => {
+            if (!playing && at >= draft.start + draft.duration)
+              setAt(draft.start);
+            setPlaying(!playing);
+          }}
+        >
+          {t(playing ? "cameraMove.pause" : "cameraMove.play")}
+        </button>
         {(issue || error) && (
           <p role="alert">{issue ? t(issue as never) : error}</p>
         )}
         <footer>
           {onDelete && (
-            <button
-              disabled={saving}
-              onClick={async () => {
-                setSaving(true);
-                try {
-                  await onDelete();
-                } catch (reason) {
-                  setError(String(reason));
-                } finally {
-                  setSaving(false);
-                }
-              }}
-            >
+            <button disabled={saving} onClick={() => void perform(onDelete)}>
               {t("cameraMove.delete")}
             </button>
           )}
           <button disabled={saving} onClick={onClose}>
             {t("cameraMove.cancel")}
           </button>
-          <button
-            disabled={!!issue || saving}
-            onClick={async () => {
-              setSaving(true);
-              try {
-                await onApply(draft);
-              } catch (reason) {
-                setError(
-                  reason instanceof Error ? reason.message : String(reason),
-                );
-              } finally {
-                setSaving(false);
+          {step > 0 && (
+            <button onClick={() => setStep(step - 1)}>
+              {t("cameraMove.back")}
+            </button>
+          )}
+          {step < 2 ? (
+            <button onClick={() => setStep(step + 1)}>
+              {t("cameraMove.next")}
+            </button>
+          ) : (
+            <button
+              disabled={!!issue || saving}
+              onClick={() =>
+                void perform(() => onApply(draft, compositionChanged))
               }
-            }}
-          >
-            {t("cameraMove.apply")}
-          </button>
+            >
+              {t("cameraMove.apply")}
+            </button>
+          )}
         </footer>
       </div>
     </div>

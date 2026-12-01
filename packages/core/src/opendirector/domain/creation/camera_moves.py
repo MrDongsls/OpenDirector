@@ -65,3 +65,60 @@ def validate_camera_moves(stage, document_id):
     if issue:
         code, identity = issue
         raise ContractError(code, CAMERA_MOVE_MESSAGES[code][0], UUID(str(document_id)), field=f'data.cameras.moveClips.{identity}')
+
+
+def sample_lens(camera, time):
+    """FOV degrees at absolute stage time; matches the public stage sampler."""
+    keys = camera['channels']['focalLength']
+    if not keys:
+        return camera['pose']['fov']
+    left = next((key for key in reversed(keys) if key['time'] <= time), keys[0])
+    right = next((key for key in keys if key['time'] >= time), keys[-1])
+    progress = 0 if left['time'] == right['time'] else (time-left['time'])/(right['time']-left['time'])
+    transition = left.get('transition')
+    if transition and transition['kind'] == 'bezier':
+        x1, y1, x2, y2 = transition['controlPoints']
+        def cubic(a, b, t):
+            return 3*(1-t)*(1-t)*t*a + 3*(1-t)*t*t*b + t*t*t
+        low, high = 0, 1
+        for _ in range(20):
+            midpoint = (low+high)/2
+            if cubic(x1, x2, midpoint) < progress:
+                low = midpoint
+            else:
+                high = midpoint
+        progress = cubic(y1, y2, (low+high)/2)
+    return left['value']+(right['value']-left['value'])*progress
+
+
+def apply_starting_composition(camera, clip):
+    """Explicit static composition edit; never erase animated/manual evidence."""
+    if any(other['id'] != clip['id'] and other['start'] <= clip['start']
+           for other in camera.get('moveClips', ())):
+        return 'camera_move_seam', clip['id']
+    changes = {}
+    old = next((old for old in camera.get('moveClips', ()) if old['id'] == clip['id']), None)
+    for channel, field in (('position', 'position'), ('target', 'target'), ('focalLength', 'fov')):
+        keys = camera['channels'][channel]
+        value = clip['startingPose'][field]
+        baseline = keys[0]['value'] if keys else camera['pose'][field]
+        equal = (lambda a, b: all(abs(a[axis]-b[axis]) <= 1e-6 for axis in ('x','y','z'))) if channel != 'focalLength' else (lambda a, b: abs(a-b) <= 1e-6)
+        if channel == 'focalLength' and old and equal(value, old['startingPose']['fov']):
+            continue
+        # Lens keys are an independent channel: composing a positional recipe
+        # never changes them. The wizard disables lens edits in this case.
+        if channel == 'focalLength' and keys and any(not equal(key['value'], baseline) for key in keys):
+            if not equal(value, sample_lens(camera, clip['start'])):
+                return 'camera_move_lens_animation', clip['id']
+            continue
+        if any(not equal(key['value'], baseline) for key in keys):
+            return 'camera_move_animation', clip['id']
+        if not equal(value, baseline):
+            changes[channel] = (field, value)
+    for channel, (field, value) in changes.items():
+        camera['pose'][field] = value
+        for key in camera['channels'][channel]:
+            key['value'] = value
+        for key in camera.get('keyframes', ()):
+            key['value'][field] = value
+    return None

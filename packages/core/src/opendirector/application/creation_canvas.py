@@ -672,6 +672,12 @@ class CreationCanvas:
             clips = camera.get('moveClips', [])
             if kind == 'director.cameraMove.put':
                 clip = payload.clip.model_dump(mode='json')
+                if payload.applyStartingComposition:
+                    from opendirector.domain.creation.camera_moves import apply_starting_composition
+                    from opendirector.domain.camera_move_errors import CAMERA_MOVE_MESSAGES
+                    issue = apply_starting_composition(camera, clip)
+                    if issue:
+                        raise ContractError(issue[0], CAMERA_MOVE_MESSAGES[issue[0]][0], payload.documentId)
                 camera['moveClips'] = [clip if item['id'] == clip['id'] else item for item in clips]
                 if not any(item['id'] == clip['id'] for item in clips):
                     camera['moveClips'].append(clip)
@@ -1253,12 +1259,21 @@ class CreationCanvas:
             camera = next((camera for camera in stage['cameras'] if camera['id'] == query.cameraId), None)
             if camera is None:
                 raise storyboard_rejection('director_camera_unknown', query.objectId)
+            from copy import deepcopy
+            from opendirector.domain.creation.camera_moves import apply_starting_composition
+            previous_camera = deepcopy(camera)
+            previous_pose = deepcopy(camera['pose'])
+            composition_issue = apply_starting_composition(camera, query.clip.model_dump(mode='json')) if query.applyStartingComposition else None
+            composition_changed = previous_camera != camera
             camera['moveClips'] = [clip for clip in camera.get('moveClips', []) if clip['id'] != query.clip.id]
             camera['moveClips'].append(query.clip.model_dump(mode='json'))
-            issue = camera_move_issue(normalize_camera_moves(stage))
+            issue = composition_issue or camera_move_issue(normalize_camera_moves(stage))
             return dict(documentId=str(document.id), version=document.revision, canApply=issue is None,
                         reason=None if issue is None else issue[0], affectedClipId=query.clip.id,
-                        controlledChannels=['position','target'], affectedRange=dict(start=query.clip.start, end=stage['duration']))
+                        controlledChannels=['position','target'],
+                        startingComposition=dict(before=previous_pose, after=camera['pose']) if query.applyStartingComposition else None,
+                        preservedChannels=['up'] + (['focalLength'] if previous_pose['fov'] == camera['pose']['fov'] and previous_camera['channels']['focalLength'] == camera['channels']['focalLength'] else []),
+                        affectedRange=dict(start=0 if composition_changed else query.clip.start, end=stage['duration']))
         if query.type == 'director.cameraMove.get':
             document = next((doc for doc in snapshot.editorDocuments if doc.id == query.objectId), None)
             if document is None or document.kind != 'director':

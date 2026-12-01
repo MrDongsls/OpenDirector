@@ -1434,9 +1434,9 @@ def test_camera_move_ui_and_agent_share_discovery_preflight_receipts_and_persist
             response=http.post(f'/api/creation/projects/{pid}/queries',json=dict(queryId=str(uuid4()),projectId=str(pid),**query))
             assert response.status_code==200,response.text
             return response.json()
-        async def write(clip):
+        async def write(clip, **options):
             current=stored_stage(store,pid,document_id)
-            command=dict(type='director.cameraMove.put',expectedVersions=[dict(objectType='editor_document',id=str(document_id),revision=current.revision)],payload=dict(documentId=str(document_id),cameraId='camera-1',clip=clip))
+            command=dict(type='director.cameraMove.put',expectedVersions=[dict(objectType='editor_document',id=str(document_id),revision=current.revision)],payload=dict(documentId=str(document_id),cameraId='camera-1',clip=clip,**options))
             if source=='agent':return await tools.execute(pid,uuid4(),session,'write','execute_command',command,[],None)
             response=http.post(f'/api/creation/projects/{pid}/commands',json=dict(commandId=str(uuid4()),projectId=str(pid),**command))
             assert response.status_code==200,response.text
@@ -1447,6 +1447,10 @@ def test_camera_move_ui_and_agent_share_discovery_preflight_receipts_and_persist
         preview=await read('director.cameraMove.preview',objectId=str(document_id),cameraId='camera-1',clip=camera_move())
         assert preview['canApply'] and store.snapshot(pid)==before
         applied=await write(camera_move());rejected=await write(camera_move('overlap',start=2))
+        adjusted=camera_move(startingPose=dict(position=dict(x=0,y=2,z=12),target=dict(x=0,y=2,z=0),fov=60))
+        checked=await read('director.cameraMove.preview',objectId=str(document_id),cameraId='camera-1',clip=adjusted,applyStartingComposition=True)
+        assert checked['canApply'] and checked['affectedRange']['start']==0
+        assert (await write(adjusted,applyStartingComposition=True))['status']=='applied'
         clips=await read('director.cameraMove.get',objectId=str(document_id))
         reopened=CreationProjects(LocalProjects(local.repository)).snapshot(pid)
         assert reopened.editorDocuments[0].data.cameras[0].moveClips[0].id=='push-1'
@@ -1523,3 +1527,120 @@ def test_camera_move_rejections_are_localized_at_http_boundary(project,language,
     assert response.status_code==200 and response.json()['status']=='rejected'
     assert fragment in response.json()['issues'][0]['message']
     assert stored_stage(store,pid,document_id)==current
+
+
+def test_camera_move_explicit_starting_composition_is_atomic_and_preserves_animated_channels(project):
+    store, pid, session = project
+    raw = director_document(pid, uuid4())
+    identity = raw['id']
+    assert send(store, pid, 'editor.create', session=session, document=raw).status == 'applied'
+    before = stored_stage(store, pid, identity)
+    pose = dict(position=dict(x=0, y=2, z=12), target=dict(x=0, y=2, z=0), fov=60)
+    recipe = camera_move(startingPose=pose)
+    from pydantic import TypeAdapter
+    from opendirector.domain.creation.commands import Query
+    from opendirector.application.creation_canvas import CreationCanvas
+    preview = CreationCanvas(store).query_snapshot(TypeAdapter(Query).validate_python(dict(
+        queryId=uuid4(), projectId=pid, type='director.cameraMove.preview', objectId=identity,
+        cameraId='camera-1', clip=recipe, applyStartingComposition=True)))
+    assert preview['canApply'] is True
+    assert preview['affectedRange']['start'] == 0
+    assert preview['startingComposition']['after']['fov'] == 60
+    assert stored_stage(store, pid, identity) == before
+    applied = send(store, pid, 'director.cameraMove.put', session=session,
+                   versions=[ver('editor_document', before)], documentId=identity, cameraId='camera-1',
+                   clip=recipe, applyStartingComposition=True)
+    assert applied.status == 'applied', applied
+    saved = stored_stage(store, pid, identity)
+    assert saved.data.cameras[0].pose.model_dump(mode='json') == {**pose, 'roll': 0}
+    assert saved.data.cameras[0].moveClips[0].startingPose.model_dump(mode='json') == {**pose, 'roll': 0}
+
+
+def test_camera_move_composition_update_preserves_independently_edited_lens(project):
+    store, pid, session = project
+    raw = director_document(pid, uuid4())
+    identity = raw['id']
+    raw['data']['cameras'][0]['moveClips'] = [camera_move()]
+    assert send(store, pid, 'editor.create', session=session, document=raw).status == 'applied'
+    before = stored_stage(store, pid, identity)
+    edited = before.model_dump(mode='json')
+    edited['data']['cameras'][0]['pose']['fov'] = 70
+    assert send(store, pid, 'editor.save', session=session,
+                versions=[ver('editor_document', before)], document=edited).status == 'applied'
+    before = stored_stage(store, pid, identity)
+    recipe = camera_move()
+    recipe['startingPose']['position']['z'] += 1
+    applied = send(store, pid, 'director.cameraMove.put', session=session,
+                   versions=[ver('editor_document', before)], documentId=identity,
+                   cameraId='camera-1', clip=recipe, applyStartingComposition=True)
+    assert applied.status == 'applied', applied
+    assert stored_stage(store, pid, identity).data.cameras[0].pose.fov == 70
+
+
+def test_agent_camera_move_cannot_overwrite_animated_lens_with_starting_composition(project):
+    from opendirector.agent.tools import AgentTools
+    store, pid, session = project
+    raw = director_document(pid, uuid4())
+    camera = raw['data']['cameras'][0]
+    camera['channels'] = dict(position=[], target=[], up=[], focalLength=[
+        dict(id='wide', time=0, value=40), dict(id='tight', time=4, value=60)])
+    identity = raw['id']
+    assert send(store, pid, 'editor.create', session=session, document=raw).status == 'applied'
+    before = stored_stage(store, pid, identity)
+    recipe = camera_move(startingPose=dict(position=dict(x=0,y=2,z=12),target=dict(x=0,y=2,z=0),fov=70))
+    tools = AgentTools(store, None, None)
+    def write(clip):
+        return asyncio.run(tools.execute(pid, uuid4(), session, 'compose', 'execute_command', dict(
+            type='director.cameraMove.put', expectedVersions=[dict(objectType='editor_document',id=str(identity),revision=before.revision)],
+            payload=dict(documentId=str(identity),cameraId='camera-1',clip=clip,applyStartingComposition=True)), [], None))
+    rejected = write(recipe)
+    assert rejected['status'] == 'rejected'
+    assert rejected['issues'][0]['code'] == 'camera_move_lens_animation'
+    assert stored_stage(store, pid, identity) == before
+    recipe['startingPose']['fov'] = 45  # sampled at start=1, without changing the animated lens
+    assert write(recipe)['status'] == 'applied'
+    saved = stored_stage(store, pid, identity)
+    assert saved.data.cameras[0].channels.focalLength == before.data.cameras[0].channels.focalLength
+
+
+@pytest.mark.parametrize('language,fragment', [('en-US', 'field-of-view'), ('zh-CN', '视场角')])
+def test_camera_move_composition_lens_rejection_is_readable_through_http(project, language, fragment):
+    from fastapi.testclient import TestClient
+    from opendirector_api.main import create_app
+    store, pid, session = project
+    raw = director_document(pid, uuid4())
+    raw['data']['cameras'][0]['channels'] = dict(position=[],target=[],up=[],focalLength=[
+        dict(id='wide',time=0,value=40),dict(id='tight',time=4,value=60)])
+    assert send(store,pid,'editor.create',session=session,document=raw).status == 'applied'
+    before = stored_stage(store,pid,raw['id'])
+    recipe = camera_move(startingPose={**CAMERA,'fov':70})
+    command = parse_command(dict(commandId=uuid4(),projectId=pid,type='director.cameraMove.put',
+        expectedVersions=[ver('editor_document',before)],payload=dict(documentId=raw['id'],cameraId='camera-1',clip=recipe,applyStartingComposition=True)))
+    http = TestClient(create_app(store.local),headers={'X-OpenDirector-Request':'1','X-OpenDirector-Session':session,'Accept-Language':language})
+    response = http.post(f'/api/creation/projects/{pid}/commands',json=command.model_dump(mode='json'))
+    assert response.status_code == 200
+    result = response.json()
+    assert result['status'] == 'rejected' and result['issues'][0]['code'] == 'camera_move_lens_animation'
+    assert fragment in result['issues'][0]['message']
+    assert stored_stage(store,pid,raw['id']) == before
+
+
+@pytest.mark.parametrize('animated', [True, False])
+def test_camera_move_composition_cannot_overwrite_animation_or_break_later_join(project, animated):
+    store, pid, session = project
+    raw = director_document(pid, uuid4())
+    camera = raw['data']['cameras'][0]
+    if animated:
+        camera['channels'] = dict(position=[dict(id='a',time=0,value=CAMERA['position']),
+            dict(id='b',time=4,value=dict(x=8,y=3.5,z=7))],target=[],up=[],focalLength=[])
+    else:
+        camera['moveClips'] = [camera_move()]
+    assert send(store,pid,'editor.create',session=session,document=raw).status == 'applied'
+    before = stored_stage(store,pid,raw['id'])
+    proposed = camera_move('later' if not animated else 'new',start=4, duration=1,
+        startingPose=dict(position=dict(x=0,y=2,z=12),target=dict(x=0,y=2,z=0),fov=50))
+    result = send(store,pid,'director.cameraMove.put',session=session,
+        versions=[ver('editor_document',before)],documentId=raw['id'],cameraId='camera-1',clip=proposed,applyStartingComposition=True)
+    assert result.status == 'rejected'
+    assert result.issues[0].code == ('camera_move_animation' if animated else 'camera_move_seam')
+    assert stored_stage(store,pid,raw['id']) == before

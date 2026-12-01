@@ -162,3 +162,60 @@ export function cameraMoveIssue(
   }
   return null;
 }
+
+/** Explicit first-composition edit, shared by temporary previews and the UI save
+ * adapter. Admission still checks animated channels and subsequent joins. */
+export function stageWithCameraMove(
+  stage: import("./stageDocument.ts").LocalStageDocument,
+  cameraId: string,
+  clip: CameraMoveClip,
+  applyStartingComposition = false,
+): import("./stageDocument.ts").LocalStageDocument {
+  const next = structuredClone(stage);
+  const camera = next.cameras.find((camera) => camera.id === cameraId)!;
+  if (
+    applyStartingComposition &&
+    !(camera.moveClips ?? []).some(
+      (other) => other.id !== clip.id && other.start <= clip.start,
+    )
+  ) {
+    for (const [channel, field] of [
+      ["position", "position"],
+      ["target", "target"],
+      ["focalLength", "fov"],
+    ] as const) {
+      const keys = camera.channels?.[channel] ?? [];
+      const baseline = keys[0]?.value ?? camera.pose[field];
+      const old = camera.moveClips?.find((old) => old.id === clip.id);
+      if (
+        field === "fov" &&
+        old &&
+        Math.abs(old.startingPose.fov - clip.startingPose.fov) <= 1e-6
+      )
+        continue;
+      const same = (a: unknown, b: unknown) => {
+        if (typeof a === "number" && typeof b === "number")
+          return Math.abs(a - b) <= 1e-6;
+        const left = a as { x: number; y: number; z: number };
+        const right = b as typeof left;
+        return (["x", "y", "z"] as const).every(
+          (axis) => Math.abs(left[axis] - right[axis]) <= 1e-6,
+        );
+      };
+      if (keys.some((key) => !same(key.value, baseline))) continue;
+      const value = structuredClone(clip.startingPose[field]);
+      // Channels have distinct value types, paired explicitly above.
+      (camera.pose as unknown as Record<string, unknown>)[field] = value;
+      for (const key of keys)
+        (key as { value: unknown }).value = structuredClone(value);
+      for (const key of camera.keyframes)
+        (key.value as unknown as Record<string, unknown>)[field] =
+          structuredClone(value);
+    }
+  }
+  camera.moveClips = [
+    ...(camera.moveClips ?? []).filter((old) => old.id !== clip.id),
+    structuredClone(clip),
+  ];
+  return next;
+}
