@@ -1,4 +1,14 @@
 export const cameraMoves = {
+  "cameraMove.orbitDirection": "环绕方向",
+  "cameraMove.orbit": "环绕",
+  "cameraMove.half-arc": "半弧",
+  "cameraMove.center": "固定世界中心（米）",
+  "cameraMove.clockwise": "顺时针",
+  "cameraMove.counterclockwise": "逆时针",
+  "cameraMove.sweep": "扫角（°）",
+  "cameraMove.sweepRange": "环绕：0.1–360°。半弧：固定 180°。",
+  "cameraMove.orbitHint": "相机与起始目标一起绕世界 Y 轴旋转。中心只捕获一次，修改目标不会改变中心。从 +Y 方向看，顺时针从 +Z 转向 +X。偏移目标保持起始构图关系，镜头与上方向通道独立。",
+
   "cameraMove.lateral": "横移",
   "cameraMove.rise": "上升",
   "cameraMove.descend": "下降",
@@ -42,7 +52,7 @@ export const cameraMoves = {
     "运镜标识、预设或算法版本不受支持，原工程保持不变。",
   "cameraMove.timing": "运镜需要有效的非负秒数，至少一帧，且在主时间线以内。",
   "cameraMove.overlap": "同一相机的运镜不能重叠。",
-  "cameraMove.geometry": "移动距离必须使相机与目标全程保持正距离。",
+  "cameraMove.geometry": "请使用有效运镜参数，保持相机与目标全程分离；环绕需要固定中心、非零水平半径、方向及有效扫角。",
   "cameraMove.animation":
     "位置或目标通道由运镜控制，不能与现有动画共用，包括跨区间插值和终点保持。请编辑运镜；其他通道仍可编辑。",
   "cameraMove.seam": "起始构图必须接续前一段终点或静态基线；请重新采样。",
