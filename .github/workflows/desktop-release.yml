@@ -1,0 +1,56 @@
+name: Desktop release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing release tag (for example, v0.1.4)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+env:
+  RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+
+jobs:
+  installers:
+    uses: ./.github/workflows/desktop-installers.yml
+    with:
+      release-tag: ${{ inputs.tag || github.ref_name }}
+
+  attach-installers:
+    needs: installers
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: desktop-dmg
+          path: release-assets
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: desktop-windows
+          path: release-assets
+      - name: Attach both verified installers to the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          draft=$(gh api --paginate "repos/$GH_REPO/releases" |
+            jq -r --arg tag "$RELEASE_TAG" '.[] | select(.tag_name == $tag) | .draft')
+          case "$draft" in
+            true) ;;
+            '') gh release create "$RELEASE_TAG" --verify-tag --draft --generate-notes ;;
+            *) echo "::error::Release $RELEASE_TAG is already published"; exit 1 ;;
+          esac
+          gh release upload "$RELEASE_TAG" release-assets/* --clobber

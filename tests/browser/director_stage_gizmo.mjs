@@ -324,9 +324,14 @@ try {
   await page.goto(`${base}/ai-tool/ai-canvas/${projectId}?creation=unified`);
   await page.getByText(L.saved, { exact: true }).waitFor();
 
-  const addStage = page.getByRole("button", { name: L.addStage, exact: true });
+  const addStage = page.getByRole("button", {
+    name: locale === "zh-CN" ? "添加节点" : "Add node", exact: true,
+  });
   await addStage.waitFor();
   await addStage.click();
+  await page.getByRole("menuitem", {
+    name: locale === "zh-CN" ? "导演台" : "Director Stage", exact: true,
+  }).click();
   await page
     .getByRole("button", { name: L.apply, exact: true })
     .waitFor();

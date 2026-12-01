@@ -14,6 +14,7 @@ import {
   stageUploadTitle,
 } from "../src/backend/creationProjection.ts";
 import { CreationClient } from "../src/backend/creationClient.ts";
+import { assetSource } from "../src/backend/assetSource.ts";
 import { createDocument, createNode } from "../src/canvas/model.ts";
 import type { ProjectSnapshot } from "../src/contracts/generated.ts";
 import type { AssetRef } from "../src/contracts/generated.ts";
@@ -368,7 +369,7 @@ test("director stage reads keep pinned identity when media bytes are unavailable
   assert.ok(stage, "director stage node missing from projection");
   const imported = stage.objects.find((object) => object.kind === "gltf")!;
   assert.equal(imported.asset?.assetId, unavailable);
-  assert.equal(imported.source, undefined);
+  assert.equal(imported.source, assetSource(source.project.id, unavailable));
   // The document stays valid without the preview URL; the editor shows the
   // unavailable-asset notice instead of failing to reopen.
   assert.deepEqual(

@@ -303,7 +303,8 @@ def test_publication_keeps_the_model_the_agent_wrote_with(chain):
 
 def test_publish_commands_are_agent_catalog_entries():
     assert {'canvas.publishMedia', 'timeline.publishRender'} <= set(COMMANDS)
-    enum = tools()[3]['function']['parameters']['properties']['type']['enum']
+    command_schema_tool = next(t for t in tools() if t['function']['name'] == 'command_schema')
+    enum = command_schema_tool['function']['parameters']['properties']['type']['enum']
     assert {'canvas.publishMedia', 'timeline.publishRender'} <= set(enum)
     batchable = COMMANDS['creation.batch'].model_json_schema()['$defs']['BatchPayload']
     kinds = set(batchable['properties']['operations']['items']['discriminator']['mapping'])

@@ -3,6 +3,7 @@ import type { Translate } from "../i18n/I18nProvider.tsx";
 import { getActiveLocale } from "../i18n/messages.ts";
 import type { MessageKey } from "../i18n/types.ts";
 import { defaultTranslate } from "./assistantTranslate.ts";
+import { capabilityErrorText } from "./capabilityErrorText.ts";
 
 const CJK = /[\u3400-\u9fff]/;
 
@@ -22,11 +23,22 @@ const BY_MESSAGE: Record<string, MessageKey> = {
   "批量命令包含未开放的 Agent 操作。": "assistant.reply.toolForbidden",
 };
 
+const BY_CODE: Record<string, MessageKey> = {
+  capability_paused: "errors.capability.paused",
+  command_conflict: "assistant.reply.toolIdConflict",
+  missing_receipt: "assistant.reply.missingReceipt",
+};
+
 /** Keep English tool errors and codes; replace Chinese detail in English UI. */
 export function assistantToolText(
   text: string,
   t: Translate = defaultTranslate,
+  code?: string,
 ): string {
   if (getActiveLocale() !== "en-US" || !CJK.test(text)) return text;
+  const capability = capabilityErrorText(text, t);
+  if (capability) return capability;
+  // Codes describe the category; known detail above always takes priority.
+  if (code && BY_CODE[code]) return t(BY_CODE[code]);
   return t(BY_MESSAGE[text] ?? "assistant.reply.toolError");
 }

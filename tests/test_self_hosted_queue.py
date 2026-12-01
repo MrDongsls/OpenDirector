@@ -16,6 +16,9 @@ from opendirector.integrations.providers import GenerationProviders
 import httpx
 
 
+pytestmark = pytest.mark.cpu
+
+
 @pytest.fixture
 def context(tmp_path):
     store, pid, session = new_project(tmp_path, '自部署排队')
@@ -125,8 +128,10 @@ def test_failed_video_download_keeps_remote_task_for_recovery_without_resubmissi
 
 
 @pytest.mark.parametrize('fail_first', [False, True])
-def test_video_download_preserves_original_bytes_and_recovers_without_resubmission(context, fail_first):
-    store, session, project, configs, _ = context
+@pytest.mark.parametrize('model', ['FastH3-Omni', 'MiniMaxAI/MiniMax-H3'])
+def test_video_download_preserves_original_bytes_and_recovers_without_resubmission(context, fail_first, model):
+    store, session, project, configs, saved = context
+    config = configs.save('video', saved['url'], model, '', saved['id'], connection_type='self_hosted', protocol='vllm_omni')
     requests = []
     original = mp4(seconds=107 / 24)
 
@@ -144,10 +149,11 @@ def test_video_download_preserves_original_bytes_and_recovers_without_resubmissi
         manager = CreationGeneration(store, configs)
         manager.provider = GenerationProviders(manager.store, httpx.MockTransport(respond), .001)
         try:
-            manager._launch(*prepared(manager, (store, project['id'], session), context[4],
+            manager._launch(*prepared(manager, (store, project['id'], session), config,
                 parameters={'videoMode': 'reference', 'durationSeconds': 4.33}))
             await asyncio.gather(*(job.future for job in list(manager.jobs.values())))
             initial = tasks(manager, project['id'])[0]
+            frozen = store.snapshot(project['id']).jobs[0].inputSnapshot
             if fail_first:
                 assert initial['status'] == 'failed' and initial['recovery'] == 'remote' and initial['resumeAllowed'] is True
                 await manager.recover(project['id'], initial['id'])
@@ -155,6 +161,8 @@ def test_video_download_preserves_original_bytes_and_recovers_without_resubmissi
             task = tasks(manager, project['id'])[0]
             assert task['status'] == 'succeeded' and task['id'] == initial['id']
             assert task['externalTaskId'] == 'paid-remote-job' and task['assetId']
+            assert task['parameters'] == initial['parameters']
+            assert store.snapshot(project['id']).jobs[0].inputSnapshot == frozen
             stream, asset = manager.assets.open_media(project['id'], task['assetId'])
             with stream:
                 assert stream.read() == original
@@ -314,6 +322,8 @@ def test_cancel_interrupted_task_rejects_changed_service(context):
 
 @pytest.mark.parametrize('status, object_type, returned_id, terminal', [
     (200, 'video', 'original-remote', True),
+    (400, 'video', 'original-remote', True),
+    (400, 'video', 'another-job', False),
     (500, 'video', 'original-remote', True),
     (500, 'video', 'another-job', False),
     (500, 'error', 'original-remote', False),
@@ -381,3 +391,82 @@ def test_both_video_adapters_recognize_terminal_status_without_new_submission(mo
         assert caught.value.details.providerStatus == state
     asyncio.run(run())
     assert calls == ['GET']
+
+
+@pytest.mark.parametrize('model', ['FastH3-Omni', 'MiniMaxAI/MiniMax-H3'])
+def test_vllm_poll_retries_transient_500_without_resubmitting_and_keeps_terminal_500_immediate(model):
+    calls, submitted = [], []
+    def transient_then_done(request):
+        calls.append((request.method, request.url.path))
+        if request.method == 'POST':
+            return httpx.Response(200, json={'id': 'remote-449', 'status': 'queued'})
+        if request.url.path.endswith('/content'):
+            return httpx.Response(200, content=b'video-bytes')
+        polls = [p for m, p in calls if m == 'GET' and p == '/v1/videos/remote-449']
+        if len(polls) == 1:
+            return httpx.Response(500, json={'error': {'message': 'temporary gateway hiccup'}})
+        if len(polls) == 2:
+            return httpx.Response(429, json={'error': {'message': 'busy'}})
+        return httpx.Response(200, json={'id': 'remote-449', 'object': 'video', 'status': 'completed'})
+
+    provider = GenerationProviders(None, httpx.MockTransport(transient_then_done), poll_interval=0, retry_delays=(0, 0))
+    config = {'kind': 'video', 'protocol': 'vllm_omni', 'connectionType': 'self_hosted',
+        'modelId': model, 'url': 'http://model.test/v1', 'authMode': 'none'}
+    async def on_submitted(external_id):
+        submitted.append(external_id)
+    mode = 'reference' if model == 'FastH3-Omni' else 'first_frame'
+    result = asyncio.run(provider.generate(config, {'projectId': 'p', 'kind': 'video', 'videoMode': mode, 'prompt': 'test', 'referenceIds': [], 'parameters': {}}, on_submitted))
+    assert result == ('mp4', b'video-bytes')
+    assert submitted == ['remote-449']
+    assert sum(method == 'POST' for method, _ in calls) == 1
+    assert sum(method == 'GET' and path == '/v1/videos/remote-449' for method, path in calls) == 3
+
+    terminal_calls = []
+    def confirmed_terminal(request):
+        terminal_calls.append(request.method)
+        return httpx.Response(500, json={'id': 'remote-449', 'object': 'video', 'status': 'failed',
+            'error': {'code': 500, 'message': 'model crashed'}})
+    terminal_provider = GenerationProviders(None, httpx.MockTransport(confirmed_terminal), poll_interval=0, retry_delays=(0, 0))
+    async def run_terminal():
+        with pytest.raises(GenerationError) as caught:
+            await terminal_provider.generate(config, {'kind': 'video', 'externalTaskId': 'remote-449'}, None)
+        assert caught.value.details.providerStatus == 'failed'
+        assert caught.value.details.category == 'provider'
+    asyncio.run(run_terminal())
+    assert terminal_calls == ['GET']
+
+
+def test_exhausted_vllm_poll_500_preserves_remote_id_for_recovery_without_resubmitting(context):
+    store, session, project, configs, _ = context
+    calls, healthy = [], False
+    def handle(request):
+        calls.append((request.method, request.url.path))
+        if request.url.path.endswith('/content'):
+            return httpx.Response(200, content=mp4())
+        if not healthy:
+            return httpx.Response(500, json={'error': {'message': 'backend restart'}})
+        return httpx.Response(200, json={'id': 'original-remote', 'object': 'video', 'status': 'completed'})
+    provider = GenerationProviders(store, httpx.MockTransport(handle), poll_interval=0, retry_delays=(0,))
+    async def run():
+        nonlocal healthy
+        manager = CreationGeneration(store, configs, provider)
+        task, pinned, config = prepare(manager, context)
+        task.update(phase='poll', externalTaskId='original-remote')
+        manager.checkpoint(project['id'], task, pinned)
+        try:
+            manager._launch(task, pinned, config, 'remote')
+            await asyncio.gather(*(job.future for job in list(manager.jobs.values())))
+            failed = tasks(manager, project['id'])[0]
+            assert failed['status'] == 'failed' and failed['resumeAllowed']
+            assert failed['externalTaskId'] == 'original-remote'
+            assert failed['errorDetails']['category'] == 'temporary'
+            assert len(calls) == 2 and all(method == 'GET' for method, _ in calls)
+            healthy = True
+            await manager.recover(project['id'], task['id'])
+            await asyncio.gather(*(job.future for job in list(manager.jobs.values())))
+            recovered = tasks(manager, project['id'])[0]
+            assert recovered['status'] == 'succeeded' and recovered['externalTaskId'] == 'original-remote'
+            assert not any(method == 'POST' for method, _ in calls)
+        finally:
+            await manager.close()
+    asyncio.run(run())

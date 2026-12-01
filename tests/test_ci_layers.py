@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 
-pytestmark = pytest.mark.ready
+pytestmark = [pytest.mark.cpu, pytest.mark.ready]
 spec = importlib.util.spec_from_file_location('layer_audit',
     Path(__file__).resolve().parents[1] / 'scripts/ci/check_test_layers.py')
 audit_module = importlib.util.module_from_spec(spec)
@@ -105,3 +105,101 @@ def test_skipped_representative_is_not_execution_evidence(evidence):
     assert audit_module.audit(*evidence)['representative_outcomes'] == {'skipped': 1}
     with pytest.raises(ValueError, match='execution'):
         audit_module.audit(*evidence, require_executed=True)
+
+
+def test_cpu_inventory_requires_matching_hardware_evidence(evidence):
+    profile = evidence[0]
+    profile['metadata']['selection'] = 'cpu'
+    for case in profile['tests']:
+        case['hardware'] = ['cpu']
+    assert audit_module.audit(*evidence)['tests'] == 2
+    profile['tests'][1]['hardware'] = ['cuda']
+    with pytest.raises(ValueError, match='non-CPU hardware'):
+        audit_module.audit(*evidence)
+
+
+def test_cpu_filter_cannot_hide_accelerator_cases_from_full_audit(evidence):
+    evidence[0]['metadata']['selection'] = 'cpu'
+    evidence[0]['deselected_count'] = 1
+    with pytest.raises(ValueError, match='unfiltered'):
+        audit_module.audit(*evidence)
+
+
+def _shard_fixture(evidence):
+    inventory, contract, manifest = copy.deepcopy(evidence)
+    inventory['complete'] = False
+    inventory['exit_status'] = 0
+    for case in inventory['tests']:
+        case['outcome'] = 'not_run'
+    shards_manifest = {
+        'schema_version': 1,
+        'shards': {
+            'core': ['tests/test_core.py'],
+            'media': ['tests/test_media.py'],
+        },
+    }
+    shard_core = {
+        'schema_version': 1, 'collection_complete': True, 'collected_count': 1,
+        'deselected_count': 0,
+        'metadata': {'paths': ['tests/test_core.py'], 'selection': '', 'keyword': ''},
+        'complete': True, 'exit_status': 0,
+        'tests': [{**evidence[0]['tests'][0], 'outcome': 'passed'}],
+    }
+    shard_media = {
+        'schema_version': 1, 'collection_complete': True, 'collected_count': 1,
+        'deselected_count': 0,
+        'metadata': {'paths': ['tests/test_media.py'], 'selection': '', 'keyword': ''},
+        'complete': True, 'exit_status': 0,
+        'tests': [{**evidence[0]['tests'][1], 'outcome': 'passed'}],
+    }
+    return inventory, [shard_core, shard_media], shards_manifest, contract, manifest
+
+
+def test_audit_shards_verifies_complete_partition_and_execution(evidence):
+    inventory, shard_profiles, shards_manifest, contract, manifest = _shard_fixture(evidence)
+    result = audit_module.audit_shards(
+        inventory, shard_profiles, shards_manifest, contract, manifest, require_executed=True,
+    )
+    assert result['tests'] == 2
+    assert result['shards'] == {'core': 1, 'media': 1}
+    assert result['representative_outcomes'] == {'passed': 1}
+
+
+def test_audit_shards_rejects_missing_or_duplicate_case_across_shards(evidence):
+    inventory, shard_profiles, shards_manifest, contract, manifest = _shard_fixture(evidence)
+    shard_profiles[1]['tests'] = []
+    shard_profiles[1]['collected_count'] = 0
+    with pytest.raises(ValueError, match='does not match full inventory'):
+        audit_module.audit_shards(inventory, shard_profiles, shards_manifest, contract, manifest)
+
+    inventory, shard_profiles, shards_manifest, contract, manifest = _shard_fixture(evidence)
+    shard_profiles[1]['tests'].append(copy.deepcopy(shard_profiles[0]['tests'][0]))
+    shard_profiles[1]['collected_count'] = 2
+    with pytest.raises(ValueError, match='Duplicate test identity across shards'):
+        audit_module.audit_shards(inventory, shard_profiles, shards_manifest, contract, manifest)
+
+
+def test_audit_shards_rejects_incomplete_shard_or_skipped_representative(evidence):
+    inventory, shard_profiles, shards_manifest, contract, manifest = _shard_fixture(evidence)
+    shard_profiles[0]['complete'] = False
+    with pytest.raises(ValueError, match='did not complete cleanly'):
+        audit_module.audit_shards(
+            inventory, shard_profiles, shards_manifest, contract, manifest, require_executed=True,
+        )
+
+    inventory, shard_profiles, shards_manifest, contract, manifest = _shard_fixture(evidence)
+    shard_profiles[0]['tests'][0]['outcome'] = 'skipped'
+    with pytest.raises(ValueError, match='execution'):
+        audit_module.audit_shards(
+            inventory, shard_profiles, shards_manifest, contract, manifest, require_executed=True,
+        )
+
+
+def test_repo_python_shards_manifest_covers_every_test_module_once():
+    import json
+    root = Path(__file__).resolve().parents[1]
+    manifest = json.loads((root / 'scripts/ci/python_shards.json').read_text(encoding='utf-8'))
+    shards = audit_module.load_shards_manifest(manifest)
+    listed = {path for files in shards.values() for path in files}
+    on_disk = {f'tests/{path.name}' for path in (root / 'tests').glob('test_*.py')}
+    assert listed == on_disk

@@ -19,6 +19,9 @@ from test_creation_canvas_service import project, send, ver
 from test_multimodal_references import media, task
 
 
+pytestmark = pytest.mark.cpu
+
+
 @pytest.fixture
 def anyio_backend():
     return 'asyncio'
@@ -119,6 +122,31 @@ async def test_submit_timeout_does_not_retry_and_terminal_status_is_retained():
     assert failure.value.details.providerStatus == 'cancelled'
     with pytest.raises(ProjectError, match='可能继续'):
         await adapter.cancel(config(), 'remote-1')
+
+
+@pytest.mark.anyio
+async def test_poll_retries_transient_500_and_429_without_resubmitting():
+    requests, accepted = [], []
+    async def submitted(identity):
+        accepted.append(identity)
+    def handle(request):
+        requests.append(request)
+        if request.method == 'POST':
+            return httpx.Response(200, json={'task_id': 'remote-449'})
+        if request.url.host == 'cdn.example.test':
+            return httpx.Response(200, content=b'video-bytes')
+        polls = [r for r in requests if r.method == 'GET' and r.url.host == 'api.minimax.cn']
+        if len(polls) == 1:
+            return httpx.Response(500, json={'base_resp': {'status_code': 500, 'status_msg': 'transient'}})
+        if len(polls) == 2:
+            return httpx.Response(429, json={'base_resp': {'status_code': 1002, 'status_msg': 'rate limited'}})
+        return httpx.Response(200, json={'task': {'id': 'remote-449', 'status': 'succeeded',
+            'content': {'url': 'https://cdn.example.test/output.mp4'}}})
+    adapter = MinimaxVideoGeneration(None, httpx.MockTransport(handle), poll_interval=0, retry_delays=(0, 0))
+    assert await adapter.generate(config(), task('project', prompt='test'), submitted) == ('mp4', b'video-bytes')
+    assert accepted == ['remote-449']
+    assert sum(r.method == 'POST' for r in requests) == 1
+    assert sum(r.method == 'GET' and r.url.host == 'api.minimax.cn' for r in requests) == 3
 
 
 @pytest.mark.anyio
