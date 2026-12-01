@@ -7,55 +7,156 @@ import type {
 export interface CameraMoveClip {
   id: string;
   name: string;
-  presetId: "push-in" | "pull-out";
+  presetId: "push-in" | "pull-out" | "lateral" | "rise" | "descend";
   algorithmVersion: 1;
   start: number;
   duration: number;
   startingPose: StageCamera;
-  parameters: { distance: number };
+  parameters: {
+    distance: number;
+    direction?: "left" | "right";
+    viewingPolicy?: "fixed-target" | "parallel-sightline";
+  };
   easing: StageTransition;
 }
-export const CAMERA_MOVE_PRESETS = [
-  {
-    id: "push-in",
-    algorithmVersion: 1,
-    controlledChannels: ["position", "target"],
-    distance: { default: 1, min: 0.001, max: 10000, unit: "m" },
+export const CAMERA_MOVE_PRESETS = (
+  ["push-in", "pull-out", "lateral", "rise", "descend"] as const
+).map((id) => ({
+  id,
+  algorithmVersion: 1 as const,
+  controlledChannels: ["position", "target"] as const,
+  parameters: {
+    distance: {
+      type: "number",
+      default: 1,
+      min: 0.001,
+      max: 10000,
+      unit: "m",
+      shortcuts: [0.5, 1, 2],
+    },
+    ...(isTranslationMove(id)
+      ? {
+          viewingPolicy: {
+            type: "string",
+            enum: ["fixed-target", "parallel-sightline"],
+            default: "fixed-target",
+            required: true,
+          },
+        }
+      : {}),
+    ...(id === "lateral"
+      ? {
+          direction: {
+            type: "string",
+            enum: ["left", "right"],
+            default: "right",
+            required: true,
+          },
+        }
+      : {}),
   },
-  {
-    id: "pull-out",
-    algorithmVersion: 1,
-    controlledChannels: ["position", "target"],
-    distance: { default: 1, min: 0.001, max: 10000, unit: "m" },
-  },
-] as const;
+}));
+export function cameraMoveControlledChannels(
+  clip: CameraMoveClip,
+): readonly ("position" | "target")[] {
+  return (
+    CAMERA_MOVE_PRESETS.find(
+      (preset) =>
+        preset.id === clip.presetId &&
+        preset.algorithmVersion === clip.algorithmVersion,
+    )?.controlledChannels ?? []
+  );
+}
+export function isTranslationMove(presetId: CameraMoveClip["presetId"]) {
+  return ["lateral", "rise", "descend"].includes(presetId);
+}
 
-/** Positive separation is validated on admission; normalized progress never overshoots. */
+/** Metres in world space. Lateral right is the horizontal right of the opening sightline; elevation follows world Y. */
 export function sampleCameraMove(
   clip: CameraMoveClip,
   progress: number,
 ): StageCamera {
   const pose = clip.startingPose;
-  const delta = {
+  const forward = {
     x: pose.target.x - pose.position.x,
     y: pose.target.y - pose.position.y,
     z: pose.target.z - pose.position.z,
   };
-  const length = Math.hypot(delta.x, delta.y, delta.z);
-  const amount =
-    (Math.max(0, Math.min(1, progress)) *
-      clip.parameters.distance *
-      (clip.presetId === "push-in" ? 1 : -1)) /
-    length;
+  let direction: typeof forward;
+  if (clip.presetId === "lateral") {
+    const horizontal = Math.hypot(forward.x, forward.z);
+    const length = horizontal > 1e-6 ? horizontal : NaN;
+    const sign = clip.parameters.direction === "left" ? -1 : 1;
+    direction = {
+      x: (-forward.z / length) * sign,
+      y: 0,
+      z: (forward.x / length) * sign,
+    };
+  } else if (clip.presetId === "rise" || clip.presetId === "descend") {
+    direction = { x: 0, y: clip.presetId === "rise" ? 1 : -1, z: 0 };
+  } else {
+    const length = Math.hypot(forward.x, forward.y, forward.z);
+    const sign = clip.presetId === "push-in" ? 1 : -1;
+    direction = {
+      x: (forward.x / length) * sign,
+      y: (forward.y / length) * sign,
+      z: (forward.z / length) * sign,
+    };
+  }
+  const distance =
+    Math.max(0, Math.min(1, progress)) * clip.parameters.distance;
+  const translated = (point: typeof forward) => ({
+    x: point.x + direction.x * distance,
+    y: point.y + direction.y * distance,
+    z: point.z + direction.z * distance,
+  });
   return {
     ...pose,
-    position: {
-      x: pose.position.x + delta.x * amount,
-      y: pose.position.y + delta.y * amount,
-      z: pose.position.z + delta.z * amount,
-    },
-    target: { ...pose.target },
+    position: translated(pose.position),
+    target:
+      isTranslationMove(clip.presetId) &&
+      clip.parameters.viewingPolicy === "parallel-sightline"
+        ? translated(pose.target)
+        : { ...pose.target },
   };
+}
+
+/** Minimum segment separation catches a target crossing even when both endpoints are valid. */
+function validMoveGeometry(clip: CameraMoveClip) {
+  const pose = clip.startingPose;
+  const end = sampleCameraMove(clip, 1);
+  if (![end.position.x, end.position.y, end.position.z].every(Number.isFinite))
+    return false;
+  if (
+    isTranslationMove(clip.presetId) &&
+    clip.parameters.viewingPolicy === "parallel-sightline"
+  )
+    return true;
+  const delta = {
+    x: end.position.x - pose.position.x,
+    y: end.position.y - pose.position.y,
+    z: end.position.z - pose.position.z,
+  };
+  const toward = {
+    x: pose.target.x - pose.position.x,
+    y: pose.target.y - pose.position.y,
+    z: pose.target.z - pose.position.z,
+  };
+  const nearest = Math.max(
+    0,
+    Math.min(
+      1,
+      (toward.x * delta.x + toward.y * delta.y + toward.z * delta.z) /
+        (delta.x ** 2 + delta.y ** 2 + delta.z ** 2),
+    ),
+  );
+  return (
+    Math.hypot(
+      toward.x - delta.x * nearest,
+      toward.y - delta.y * nearest,
+      toward.z - delta.z * nearest,
+    ) > 1e-6
+  );
 }
 
 export function cameraMoveIssue(
@@ -71,7 +172,7 @@ export function cameraMoveIssue(
       !clip ||
       !clip.id?.trim() ||
       ids.has(clip.id) ||
-      !["push-in", "pull-out"].includes(clip.presetId) ||
+      !CAMERA_MOVE_PRESETS.some((preset) => preset.id === clip.presetId) ||
       clip.algorithmVersion !== 1
     )
       return "cameraMove.unsupported";
@@ -101,6 +202,18 @@ export function cameraMoveIssue(
       ].every(Number.isFinite) ||
       distance < 0.001 ||
       distance > 10000 ||
+      (isTranslationMove(clip.presetId) &&
+        !["fixed-target", "parallel-sightline"].includes(
+          clip.parameters.viewingPolicy ?? "",
+        )) ||
+      (clip.presetId === "lateral" &&
+        !["left", "right"].includes(clip.parameters.direction ?? "")) ||
+      (clip.parameters.direction !== undefined &&
+        !["left", "right"].includes(clip.parameters.direction)) ||
+      (clip.parameters.viewingPolicy !== undefined &&
+        !["fixed-target", "parallel-sightline"].includes(
+          clip.parameters.viewingPolicy,
+        )) ||
       p.fov <= 0 ||
       p.fov >= 180
     )
@@ -113,7 +226,7 @@ export function cameraMoveIssue(
     if (
       !Number.isFinite(separation) ||
       separation <= 1e-6 ||
-      (clip.presetId === "push-in" && separation - distance <= 1e-6)
+      !validMoveGeometry(clip)
     )
       return "cameraMove.geometry";
     if (
@@ -129,7 +242,7 @@ export function cameraMoveIssue(
     // Conservative ownership includes interpolation crossing the interval and the held endpoint.
     const channels = camera.channels;
     const baseline = structuredClone(camera.pose);
-    for (const name of ["position", "target"] as const) {
+    for (const name of cameraMoveControlledChannels(clip)) {
       const keys =
         channels?.[name] ??
         camera.keyframes.map((k) => ({ ...k, value: k.value[name] }));
@@ -147,7 +260,7 @@ export function cameraMoveIssue(
     }
     const expected = previous ? sampleCameraMove(previous, 1) : baseline;
     if (
-      ["position", "target"].some((name) =>
+      cameraMoveControlledChannels(clip).some((name) =>
         ["x", "y", "z"].some(
           (axis) =>
             Math.abs(

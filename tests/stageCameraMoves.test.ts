@@ -221,3 +221,68 @@ test("retiming snaps only the edited endpoint and remaps the complete path", asy
   assert.deepEqual(sampleCameraMove(left, 0), sampleCameraMove(clip, 0));
   assert.equal(clip.duration, 2);
 });
+
+test("lateral translation preserves a captured fixed target and parallel sightlines translate both endpoints", () => {
+  for (const viewingPolicy of ["fixed-target", "parallel-sightline"] as const) {
+    const stage = createLocalStage();
+    const camera = stage.cameras[0]!;
+    camera.pose = { position: {x: 0,y: 2,z: 10}, target: {x: 0,y: 2,z: 0}, fov: 45 };
+    camera.moveClips = [{id: "truck",name: "",presetId: "lateral",algorithmVersion: 1,start: 1,duration: 2,
+      startingPose: structuredClone(camera.pose),parameters: {distance: 4,direction: "right",viewingPolicy},easing: {kind: "linear"}}];
+    const reopened = parseLocalStageValue(stage);
+    for (const [time,x] of [[1,0],[2,2],[3,4],[6,4]]) {
+      const pose = sampleStageCamera(reopened,camera.id,time!);
+      assert.deepEqual(pose.position, {x,y: 2,z: 10});
+      assert.deepEqual(pose.target, {x: viewingPolicy === "fixed-target" ? 0 : x,y: 2,z: 0});
+    }
+  }
+});
+
+test("elevation reaches measured endpoints, duration scales speed, easing changes progress, and unowned channels remain editable", async () => {
+  const {editStageCameraAt, sampleStageCameraUp} = await import("../src/canvas/stageDocument.ts");
+  for (const presetId of ["rise", "descend"] as const) {
+    for (const viewingPolicy of ["fixed-target","parallel-sightline"] as const) {
+      const stage=createLocalStage(), camera=stage.cameras[0]!;
+      camera.pose={position:{x:0,y:2,z:10},target:{x:0,y:2,z:0},fov:45};
+      camera.channels!.up=[{id:"up",time:0,value:{x:0,y:1,z:0}},{id:"bank",time:6,value:{x:.6,y:1,z:0}}];
+      camera.moveClips=[{id:"elevate",name:"",presetId,algorithmVersion:1,start:1,duration:4,startingPose:structuredClone(camera.pose),parameters:{distance:4,viewingPolicy},easing:{kind:"linear"}}];
+      const parsed=parseLocalStageValue(stage), sign=presetId === "rise" ? 1 : -1;
+      assert.deepEqual(sampleStageCamera(parsed,camera.id,1).position,{x:0,y:2,z:10});
+      assert.deepEqual(sampleStageCamera(parsed,camera.id,3).position,{x:0,y:2+sign*2,z:10});
+      assert.deepEqual(sampleStageCamera(parsed,camera.id,5).position,{x:0,y:2+sign*4,z:10});
+      assert.equal(sampleStageCamera(parsed,camera.id,3).target.y,viewingPolicy === "fixed-target" ? 2 : 2+sign*2);
+      assert.deepEqual(sampleStageCameraUp(parsed,camera.id,3),{x:.3,y:1,z:0});
+      const lens=editStageCameraAt(parsed,camera.id,3,{fov:35});
+      assert.equal(sampleStageCamera(lens,camera.id,3).fov,35);
+      const faster=structuredClone(parsed); faster.cameras[0]!.moveClips![0]!.duration=2;
+      assert.equal(sampleStageCamera(faster,camera.id,2).position.y,2+sign*2);
+      assert.equal(sampleStageCamera(faster,camera.id,3).position.y,2+sign*4);
+      const eased=structuredClone(parsed); eased.cameras[0]!.moveClips![0]!.easing={kind:"bezier",controlPoints:[0.42,0,0.58,1]};
+      const quarter=Math.abs(sampleStageCamera(eased,camera.id,2).position.y-2);
+      assert.ok(quarter>.51 && quarter<.53,"independent cubic ease-in/out quarter sample is approximately 0.129162 × 4 m");
+    }
+  }
+});
+
+test("translation admission rejects ambiguous lateral axes, missing policies and target crossings inside the path", () => {
+  const stage=createLocalStage(),camera=stage.cameras[0]!;
+  camera.pose={position:{x:0,y:0,z:0},target:{x:0,y:1,z:0},fov:45};
+  camera.moveClips=[{id:"cross",name:"",presetId:"rise",algorithmVersion:1,start:1,duration:2,startingPose:camera.pose,parameters:{distance:2,viewingPolicy:"fixed-target"},easing:{kind:"linear"}}];
+  assert.throws(()=>parseLocalStageValue(stage));
+  camera.moveClips[0]!.parameters.viewingPolicy="parallel-sightline";
+  assert.equal(sampleStageCamera(parseLocalStageValue(stage),camera.id,3).target.y,3);
+  camera.moveClips[0]!.presetId="lateral";camera.moveClips[0]!.parameters.direction="right";
+  assert.throws(()=>parseLocalStageValue(stage));
+  camera.moveClips[0]!.presetId="rise";delete camera.moveClips[0]!.parameters.viewingPolicy;
+  assert.throws(()=>parseLocalStageValue(stage));
+});
+
+test("lateral direction uses the opening horizontal sightline, including diagonal and elevated compositions", () => {
+  const stage=createLocalStage(),camera=stage.cameras[0]!;
+  camera.pose={position:{x:3,y:7,z:4},target:{x:0,y:2,z:0},fov:45};
+  camera.moveClips=[{id:"diagonal",name:"",presetId:"lateral",algorithmVersion:1,start:1,duration:2,startingPose:camera.pose,parameters:{distance:5,direction:"left",viewingPolicy:"parallel-sightline"},easing:{kind:"linear"}}];
+  const parsed=parseLocalStageValue(stage);
+  assert.deepEqual(sampleStageCamera(parsed,camera.id,2).position,{x:1,y:7,z:5.5});
+  assert.deepEqual(sampleStageCamera(parsed,camera.id,3).position,{x:-1,y:7,z:7});
+  assert.deepEqual(sampleStageCamera(parsed,camera.id,3).target,{x:-4,y:2,z:3});
+});

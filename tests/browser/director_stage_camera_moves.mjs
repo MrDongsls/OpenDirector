@@ -16,7 +16,7 @@ const L =
         dialog: "相机运镜",
         start: "开始（秒）",
         position: "起始位置",
-        lookAt: "固定目标",
+        lookAt: "起始目标",
         fov: "起始视野（度）",
         pick: "捕获对象位置",
         resample: "重新采样起始构图",
@@ -49,7 +49,7 @@ const L =
         dialog: "Camera movement",
         start: "Start (s)",
         position: "Starting position",
-        lookAt: "Fixed target",
+        lookAt: "Starting target",
         fov: "Starting field of view (deg)",
         pick: "Capture object position",
         resample: "Resample starting composition",
@@ -253,9 +253,95 @@ async function open() {
   await page.getByRole("button", { name: L.open, exact: true }).click();
   await page.getByRole("tab", { name: L.cameras, exact: true }).click();
 }
+const dialog = page.getByRole("dialog", {name:L.dialog,exact:true});
+  const sample = async (document, at) =>
+    page.evaluate(
+      async ({ stage, at }) => {
+        const { sampleStageCamera } =
+          await import("/src/canvas/stageDocument.ts");
+        return sampleStageCamera(stage, "camera-1", at);
+      },
+      { stage: document.data, at },
+    );
+async function translationJourney() {
+  const translations = [];
+  const policyLabel = locale === "zh-CN" ? "视线策略" : "Viewing policy";
+  const directionLabel = locale === "zh-CN" ? "横移方向" : "Lateral direction";
+  const pathLabel = locale === "zh-CN" ? "运动路径" : "Movement path";
+  for (const [presetId, title] of [["lateral", locale === "zh-CN" ? "横移" : "Lateral"], ["rise", locale === "zh-CN" ? "上升" : "Rise"], ["descend", locale === "zh-CN" ? "下降" : "Descend"]]) {
+    for (const policy of ["fixed-target", "parallel-sightline"]) {
+      await page.getByLabel(L.target, {exact:true}).selectOption("camera-1");
+      await page.getByRole("button", {name:title,exact:true}).click();
+      await dialog.getByRole("button", {name:L.next,exact:true}).click();
+      assert.equal(await dialog.getByRole("combobox",{name:pathLabel,exact:true}).inputValue(),presetId);
+      await dialog.getByLabel(policyLabel,{exact:true}).selectOption(policy);
+      if (presetId === "lateral") await dialog.getByLabel(directionLabel,{exact:true}).selectOption("left");
+      await dialog.getByRole("button", {name:"2 m",exact:true}).click();
+      assert.equal(await dialog.getByLabel(L.distance,{exact:true}).inputValue(),"2");
+      await page.screenshot({path:`${out}/${presetId}-${policy}-controls.png`});
+      await dialog.getByRole("button", {name:L.next,exact:true}).click();
+      await dialog.getByLabel(L.start,{exact:true}).fill("1");
+      const originalState = await state();
+      const previewFrames=[];
+      for (const at of [1,2,3]) {
+        await dialog.getByLabel(L.time,{exact:true}).fill(String(at));
+        await page.waitForTimeout(120);
+        const images = await dialog.locator('img[data-move-view]').evaluateAll(imgs => imgs.map(img => ({view:img.dataset.moveView,src:img.src})));
+        assert.equal(images.length,2);
+        previewFrames.push(images);
+      }
+      assert.notEqual(previewFrames[0][1].src,previewFrames[2][1].src,"camera preview renders actual translation");
+      assert.deepEqual(await state(),originalState,"translation preview is temporary");
+      await page.screenshot({path:`${out}/${presetId}-${policy}-preview.png`});
+      await dialog.getByRole("button",{name:L.apply,exact:true}).click();
+      await dialog.waitFor({state:"detached"});
+      const persisted=doc(await until(s=>doc(s).data.cameras[0].moveClips?.[0]?.presetId===presetId));
+      const recipe=persisted.data.cameras[0].moveClips[0];
+      assert.deepEqual(recipe.parameters,{distance:2,viewingPolicy:policy,...(presetId === "lateral" ? {direction:"left"} : {})});
+      const poses=await Promise.all([1,2,3,6].map(at=>sample(persisted,at)));
+      assert.deepEqual(poses[0].position,recipe.startingPose.position);
+      const delta={x:poses[2].position.x-poses[0].position.x,y:poses[2].position.y-poses[0].position.y,z:poses[2].position.z-poses[0].position.z};
+      assert.ok(Math.abs(Math.hypot(delta.x,delta.y,delta.z)-2)<1e-8);
+      for (const axis of ["x","y","z"]) {
+        assert.ok(Math.abs(poses[1].position[axis]-poses[0].position[axis]-delta[axis]/2)<1e-8);
+        assert.ok(Math.abs(poses[2].target[axis]-poses[0].target[axis]-(policy === "fixed-target" ? 0 : delta[axis]))<1e-8);
+      }
+      if (presetId === "rise") assert.equal(delta.y,2);
+      if (presetId === "descend") assert.equal(delta.y,-2);
+      if (presetId === "lateral") {assert.equal(delta.y,0);assert.ok(delta.x<0);}
+      assert.deepEqual(poses[3],poses[2],"endpoint hold uses the same translation");
+      await page.reload();await open();
+      await page.getByRole("button",{name:L.dynamic,exact:true}).click();
+      await page.locator(`[data-camera-move-id="${recipe.id}"]`).click();
+      await dialog.getByRole("button",{name:L.next,exact:true}).click();
+      assert.equal(await dialog.getByLabel(policyLabel,{exact:true}).inputValue(),policy);
+      assert.equal(await dialog.getByLabel(L.distance,{exact:true}).inputValue(),"2");
+      // Editing one parameter preserves the policy, direction, identity and captured pose.
+      await dialog.getByLabel(L.distance,{exact:true}).fill("1");
+      await dialog.getByRole("button",{name:L.next,exact:true}).click();
+      await dialog.getByRole("button",{name:L.apply,exact:true}).click();
+      await dialog.waitFor({state:"detached"});
+      const edited=doc(await until(s=>doc(s).data.cameras[0].moveClips?.[0]?.parameters.distance===1)).data.cameras[0].moveClips[0];
+      assert.equal(edited.id,recipe.id);assert.equal(edited.parameters.viewingPolicy,policy);
+      assert.deepEqual(edited.startingPose,recipe.startingPose);
+      translations.push({recipe,poses,edited});
+      await page.locator(`[data-camera-move-id="${recipe.id}"]`).click();
+      await dialog.getByRole("button",{name:L.delete,exact:true}).click();
+      await dialog.waitFor({state:"detached"});
+      await until(s=>!doc(s).data.cameras[0].moveClips?.length);
+    }
+  }
+  writeFileSync(`${out}/translation-evidence.json`,JSON.stringify(translations,null,2));
+}
 try {
   await page.goto(`${base}/ai-tool/ai-canvas/${pid}?creation=unified`);
   await open();
+  if (process.env.DIRECTOR_STAGE_TRANSLATIONS_ONLY === "1") {
+    await translationJourney();
+    assert.deepEqual(errors, []);
+    writeFileSync(`${out}/evidence.json`,JSON.stringify({locale,projectId:pid,errors,status:"passed",scope:"translations"},null,2));
+    console.log(JSON.stringify({locale,projectId:pid,output:out,status:"passed",scope:"translations"}));
+  } else {
   await page.getByRole("button", { name: L.push, exact: true }).waitFor();
   assert.ok(
     await page.getByRole("button", { name: L.push, exact: true }).isDisabled(),
@@ -297,7 +383,6 @@ try {
   };
   const before = await state();
   await page.getByRole("button", { name: L.push, exact: true }).click();
-  const dialog = page.getByRole("dialog", { name: L.dialog, exact: true });
   await dialog.waitFor();
   await dialog.focus();
   await page.keyboard.press("ArrowRight");
@@ -604,15 +689,6 @@ try {
   const laneBox = await lane.boundingBox();
   const timingEvidence = [];
   const getClip = (s) => doc(s).data.cameras[0].moveClips?.[0];
-  const sample = async (document, at) =>
-    page.evaluate(
-      async ({ stage, at }) => {
-        const { sampleStageCamera } =
-          await import("/src/canvas/stageDocument.ts");
-        return sampleStageCamera(stage, "camera-1", at);
-      },
-      { stage: document.data, at },
-    );
   const endpointBefore = await sample(
     timingBase,
     baselineClip.start + baselineClip.duration,
@@ -754,6 +830,7 @@ try {
   await dialog.getByRole("button", { name: L.delete, exact: true }).click();
   await dialog.waitFor({ state: "detached" });
   await until((s) => !doc(s).data.cameras[0].moveClips?.length);
+  await translationJourney();
   assert.deepEqual(errors, []);
   writeFileSync(
     `${out}/evidence.json`,
@@ -778,10 +855,11 @@ try {
       status: "passed",
     }),
   );
+  }
 } catch (error) {
-  await page.screenshot({ path: `${out}/failure.png` });
-  writeFileSync(`${out}/failure.txt`, await page.locator("body").innerText());
+  writeFileSync(`${out}/failure.txt`, `${error.stack ?? error}\n${await page.locator("body").innerText().catch(() => "Page unavailable")}`);
+  await page.screenshot({ path: `${out}/failure.png` }).catch(() => {});
   throw error;
 } finally {
-  await browser.close();
+  await browser.close().catch(() => {});
 }

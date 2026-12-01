@@ -1895,7 +1895,7 @@
             "type": "string"
           },
           "presetId": {
-            "description": "Versioned preset ID: push-in or pull-out. Unknown IDs reject on write.",
+            "description": "Versioned preset ID: push-in, pull-out, lateral, rise, descend. Unknown IDs reject on write.",
             "title": "Presetid",
             "type": "string"
           },
@@ -1966,11 +1966,45 @@
         "properties": {
           "distance": {
             "default": 1,
-            "description": "Travel distance in metres, toward or away from the fixed target.",
+            "description": "Resolved travel distance in metres.",
             "maximum": 10000,
             "minimum": 0.001,
             "title": "Distance",
             "type": "number"
+          },
+          "direction": {
+            "anyOf": [
+              {
+                "enum": [
+                  "left",
+                  "right"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Lateral direction relative to the horizontal opening sightline; required for lateral moves.",
+            "title": "Direction"
+          },
+          "viewingPolicy": {
+            "anyOf": [
+              {
+                "enum": [
+                  "fixed-target",
+                  "parallel-sightline"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Required for translations: hold the captured world target or translate both camera and target.",
+            "title": "Viewingpolicy"
           }
         },
         "title": "CameraMoveParameters",
@@ -24659,7 +24693,7 @@
             "type": "string"
           },
           "presetId": {
-            "description": "Versioned preset ID: push-in or pull-out. Unknown IDs reject on write.",
+            "description": "Versioned preset ID: push-in, pull-out, lateral, rise, descend. Unknown IDs reject on write.",
             "title": "Presetid",
             "type": "string"
           },
@@ -24737,11 +24771,45 @@
         "properties": {
           "distance": {
             "default": 1,
-            "description": "Travel distance in metres, toward or away from the fixed target.",
+            "description": "Resolved travel distance in metres.",
             "maximum": 10000,
             "minimum": 0.001,
             "title": "Distance",
             "type": "number"
+          },
+          "direction": {
+            "anyOf": [
+              {
+                "enum": [
+                  "left",
+                  "right"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Lateral direction relative to the horizontal opening sightline; required for lateral moves.",
+            "title": "Direction"
+          },
+          "viewingPolicy": {
+            "anyOf": [
+              {
+                "enum": [
+                  "fixed-target",
+                  "parallel-sightline"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Required for translations: hold the captured world target or translate both camera and target.",
+            "title": "Viewingpolicy"
           }
         },
         "required": [

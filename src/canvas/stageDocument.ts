@@ -1,6 +1,7 @@
 import {
   cameraMoveIssue,
   sampleCameraMove,
+  cameraMoveControlledChannels,
   type CameraMoveClip,
 } from "./stageCameraMoves.ts";
 import {
@@ -423,7 +424,7 @@ function parseCameraMoves(raw: unknown, t: Translate): CameraMoveClip[] | undefi
     if (typeof name !== "string" || name.length > 255 || !Number.isInteger(algorithmVersion))
       throw new Error(t("cameraMove.unsupported"));
     const parameters = value.parameters === undefined ? {} : value.parameters;
-    if (!record(parameters) || Object.keys(parameters).some(key => key !== "distance"))
+    if (!record(parameters) || Object.keys(parameters).some(key => !["distance", "direction", "viewingPolicy"].includes(key)))
       throw new Error(t("cameraMove.geometry"));
     const easing = value.easing === undefined ? { kind: "linear" } : value.easing;
     if (!record(easing) || Object.keys(easing).some(key => !["kind", "controlPoints"].includes(key)))
@@ -440,7 +441,9 @@ function parseCameraMoves(raw: unknown, t: Translate): CameraMoveClip[] | undefi
       algorithmVersion: algorithmVersion as 1,
       start: value.start as number, duration: value.duration as number,
       startingPose: parseCamera(value.startingPose, t),
-      parameters: {distance: (parameters.distance === undefined ? 1 : parameters.distance) as number},
+      parameters: {distance: (parameters.distance === undefined ? 1 : parameters.distance) as number,
+        ...(parameters.direction === undefined ? {} : {direction: parameters.direction as "left" | "right"}),
+        ...(parameters.viewingPolicy === undefined ? {} : {viewingPolicy: parameters.viewingPolicy as "fixed-target" | "parallel-sightline"})},
       easing: curve,
     };
   });
@@ -1076,6 +1079,8 @@ function sameCameraMoves(a: readonly CameraMoveClip[], b: readonly CameraMoveCli
       clip.presetId === other.presetId && clip.algorithmVersion === other.algorithmVersion &&
       clip.start === other.start && clip.duration === other.duration &&
       clip.parameters.distance === other.parameters.distance &&
+      clip.parameters.direction === other.parameters.direction &&
+      clip.parameters.viewingPolicy === other.parameters.viewingPolicy &&
       sameCamera(clip.startingPose, other.startingPose) &&
       clip.easing.kind === other.easing.kind &&
       (clip.easing.kind === "linear" || (other.easing.kind === "bezier" &&
@@ -1239,10 +1244,10 @@ export function sampleStageCamera(
     : undefined;
   return {
     position:
-      move?.position ??
+      (clip && cameraMoveControlledChannels(clip).includes("position") ? move?.position : undefined) ??
       channelAt(c.pose.position, channels.position, time, mixVector),
     target:
-      move?.target ??
+      (clip && cameraMoveControlledChannels(clip).includes("target") ? move?.target : undefined) ??
       channelAt(c.pose.target, channels.target, time, mixVector),
     fov: channelAt(c.pose.fov, channels.focalLength, time, lerp),
     ...(c.pose.roll ? { roll: c.pose.roll } : {}),
@@ -1606,9 +1611,7 @@ export function editStageCameraAt(
   if (sameCamera(current, pose)) return stage;
   const rig = stage.cameras.find((camera) => camera.id === id)!;
   if (
-    rig.moveClips?.length &&
-    (!sameVector(current.position, pose.position) ||
-      !sameVector(current.target, pose.target))
+    rig.moveClips?.some(clip => cameraMoveControlledChannels(clip).some(channel => !sameVector(current[channel], pose[channel])))
   )
     throw new Error(t("cameraMove.animation"));
   return parseLocalStageValue(
@@ -1619,9 +1622,7 @@ export function editStageCameraAt(
           ? c
           : {
               ...c,
-              pose: c.moveClips?.length
-                ? { ...pose, position: c.pose.position, target: c.pose.target }
-                : pose,
+              pose: { ...pose, ...Object.fromEntries((c.moveClips ?? []).flatMap(clip => cameraMoveControlledChannels(clip).map(channel => [channel, c.pose[channel]]))) },
               channels: {
                 position: sameVector(current.position, pose.position)
                   ? cameraChannelsOf(c).position
