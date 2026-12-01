@@ -2213,14 +2213,14 @@
   background: radial-gradient(circle, currentColor 0.75px, transparent 1px) 0 0 / 4px 4px;
 }
 .cw-stage-pip-toggle span {
-  width: 6px;
-  height: 6px;
-  border-top: 1px solid currentColor;
-  border-left: 1px solid currentColor;
-  transform: translateY(1px) rotate(45deg);
+  width: 5px;
+  height: 5px;
+  border-top: 1.5px solid currentColor;
+  border-left: 1.5px solid currentColor;
+  transform: translateY(0.5px) rotate(45deg);
 }
 .cw-stage-pip-toggle[aria-expanded="false"] span {
-  transform: translateY(-1px) rotate(225deg);
+  transform: translateY(-0.5px) rotate(225deg);
 }
 /* The preview-source selector sits in the open frame's control bar, beside the handle
  * and before the toggle. It is sized by its options but gives way before it could reach
@@ -2394,10 +2394,12 @@
   flex: none;
   color: #a8a8a8;
 }
+/* The tree's and the timeline's chevrons share one geometry: a corner turned
+ * to point at what follows, as the inspector's sections do. */
 .cw-stage-tree-chevron::before,
 .cw-stage-track-group-chevron::before {
-  width: 6px;
-  height: 6px;
+  width: 4.5px;
+  height: 4.5px;
   border-right: 1.5px solid currentColor;
   border-bottom: 1.5px solid currentColor;
   content: "";
@@ -2517,7 +2519,9 @@
   min-height: 26px;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  /* No gap between the label and the number's room: a long number starts at
+   * the label's edge, as it did when the input lay over the whole row. */
+  gap: 0;
   box-sizing: border-box;
   padding: 0 5px;
   border: 1px solid #303030;
@@ -2547,14 +2551,16 @@
   pointer-events: none;
   white-space: nowrap;
 }
+/* The number owns the room between the label and the unit. It starts
+ * after the label and never runs under it; a value wider than the room is
+ * cut at its end, so it keeps its sign and leading digits. */
 .cw-stage-drag-value-number {
-  position: absolute;
-  inset: 0;
+  position: relative;
   z-index: 2;
   display: block;
-  width: auto;
+  flex: 1 1 0;
   min-width: 0;
-  min-height: 0;
+  align-self: stretch;
   pointer-events: none;
 }
 .cw-stage-console .cw-stage-drag-value input[type="number"] {
@@ -2567,7 +2573,7 @@
   height: 100%;
   box-sizing: border-box;
   margin: 0;
-  padding: 0 5px !important;
+  padding: 0 5px 0 0 !important;
   border: 0 !important;
   outline: none !important;
   outline-offset: 0;
@@ -2579,6 +2585,35 @@
   text-align: right;
   cursor: ew-resize;
   pointer-events: auto;
+}
+/* A unit stands a little closer to its number than the row's edge does, and
+   the row gives up some of its own padding so the number keeps its room. */
+.cw-stage-console .cw-stage-drag-value[data-has-unit] {
+  gap: 2px;
+  padding: 0 3px;
+}
+.cw-stage-console .cw-stage-drag-value[data-has-unit][data-value-align="end"] input[type="number"] {
+  padding: 0 2px 0 0 !important;
+}
+/* The three-across rows start the number after the axis letter, as a column. */
+.cw-stage-console .cw-stage-drag-value[data-value-align="start"] input[type="number"] {
+  padding: 0 0 0 3px !important;
+  text-align: left;
+}
+/* A unit after its number: plain text, dimmer and a size smaller than the
+ * value, so the number stays what the eye reads first. */
+.cw-stage-unit {
+  position: relative;
+  z-index: 3;
+  flex: 0 0 auto;
+  padding-left: 3px;
+  color: #8c8c8c;
+  font-size: 9px;
+  font-weight: 400;
+  line-height: 1;
+  white-space: nowrap;
+  pointer-events: none;
+  user-select: none;
 }
 .cw-stage-console .cw-stage-drag-value input[type="number"]:focus,
 .cw-stage-console .cw-stage-drag-value input[type="number"]:focus-visible {

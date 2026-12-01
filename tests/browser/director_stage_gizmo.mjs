@@ -23,6 +23,9 @@ const L = {
     targetX: "Target X",
     object: "Subject",
     rotationX: "Rotation X",
+    scaleX: "Scale X",
+    unitMetres: "m",
+    unitDegrees: "°",
     undo: "Undo",
     redo: "Redo",
     previewMode: "Preview mode",
@@ -51,6 +54,9 @@ const L = {
     targetX: "目标 X",
     object: "Subject",
     rotationX: "旋转 X",
+    scaleX: "缩放 X",
+    unitMetres: "m",
+    unitDegrees: "°",
     undo: "撤销",
     redo: "重做",
     previewMode: "预演模式",
@@ -476,6 +482,35 @@ try {
   assert.equal(
     await elevationValue.getAttribute("aria-label"),
     L.elevationAria.replace("{height}", seated.toFixed(2)),
+  );
+
+  // A value with a physical unit carries it after the number, and its slider
+  // reads the two together; a ratio carries none.
+  const numberRow = (label) =>
+    page.locator(`[data-stage-drag-value="${label}"]`);
+  assert.equal(
+    await numberRow(L.positionX).locator(".cw-stage-unit").textContent(),
+    L.unitMetres,
+    "a position carries metres",
+  );
+  assert.equal(
+    await numberRow(L.positionX).getAttribute("aria-valuetext"),
+    `${await numberRow(L.positionX).locator("input").inputValue()} ${L.unitMetres}`,
+    "the position's slider reads its unit",
+  );
+  assert.equal(
+    await numberRow(L.rotationX).locator(".cw-stage-unit").textContent(),
+    L.unitDegrees,
+    "a rotation carries degrees",
+  );
+  assert.equal(
+    await numberRow(L.rotationX).getAttribute("aria-valuetext"),
+    `0${L.unitDegrees}`,
+  );
+  assert.equal(
+    await numberRow(L.scaleX).locator(".cw-stage-unit").count(),
+    0,
+    "a scale is a ratio and carries no unit",
   );
 
   const stageBox = await page.locator(".cw-stage-scene").boundingBox();

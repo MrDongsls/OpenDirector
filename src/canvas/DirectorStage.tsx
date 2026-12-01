@@ -95,6 +95,7 @@ import {
   stageElevationRingRadius,
   stageElevationScreenPoint,
 } from "./stageElevation.ts";
+import { stageValueWithUnit } from "./stageUnits.ts";
 import type {
   DirectorStageLeftTab,
   DirectorStageInteractionMode,
@@ -1434,6 +1435,8 @@ function StageEnvironmentControls({
                   max={stagePositionMax}
                   step={stageNumberStep}
                   formatValue={formatStageNumber}
+                  unit={t("editors.stage.ui.unit.metres")}
+                  valueAlign="start"
                   onDragStart={onValueDragStart}
                   onDragCancel={onValueDragCancel}
                   onPreview={(value) => updateLightPosition(axis, value, true)}
@@ -1466,6 +1469,8 @@ function StageDragNumber({
   min,
   max,
   formatValue = (next) => String(next),
+  unit,
+  valueAlign = "end",
   onDragStart,
   onDragCancel,
   onPreview,
@@ -1478,12 +1483,20 @@ function StageDragNumber({
   min?: number;
   max?: number;
   formatValue?: (value: number) => string;
+  /** The value's unit, already translated. It is shown after the number and
+   * read with it. */
+  unit?: string;
+  /** Where the number sits in its box. The three-across rows start it after
+   * the axis letter, so values line up as a column and one too long to show
+   * keeps its sign and leading digits. */
+  valueAlign?: "start" | "end";
   onDragStart?: () => void;
   onDragCancel?: () => void;
   onPreview?: (value: number) => void;
   onCommit: (value: number) => void;
 }) {
   const { t } = useI18n();
+  const inputRef = useRef<HTMLInputElement>(null);
   const [draft, setDraft] = useState(value);
   const draftRef = useRef(value);
   const dragRef = useRef<{
@@ -1543,8 +1556,11 @@ function StageDragNumber({
     };
     event.currentTarget.setPointerCapture(event.pointerId);
     onDragStart?.();
-    if (event.target instanceof HTMLInputElement)
-      event.target.focus({ preventScroll: true });
+    // A press anywhere on the row puts the caret in the number, on the axis
+    // letter and the unit as much as on the number itself, so typing
+    // follows a click wherever it landed.
+    const input = inputRef.current;
+    if (input) input.focus({ preventScroll: true });
     else event.currentTarget.focus({ preventScroll: true });
   };
   const handlePointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
@@ -1589,6 +1605,8 @@ function StageDragNumber({
     <div
       className="cw-stage-drag-value"
       data-stage-drag-value={ariaLabel}
+      data-value-align={valueAlign}
+      {...(unit ? { "data-has-unit": "" } : {})}
       draggable={false}
       role="slider"
       tabIndex={0}
@@ -1596,7 +1614,7 @@ function StageDragNumber({
       aria-valuenow={draft}
       aria-valuemin={min}
       aria-valuemax={max}
-      aria-valuetext={formatValue(draft)}
+      aria-valuetext={stageValueWithUnit(formatValue(draft), unit)}
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
       onPointerUp={(event) => finishDrag(event, true)}
@@ -1608,6 +1626,7 @@ function StageDragNumber({
       </span>
       <span className="cw-stage-drag-value-number">
         <input
+          ref={inputRef}
           aria-label={ariaLabel}
           type="number"
           inputMode="decimal"
@@ -1620,6 +1639,12 @@ function StageDragNumber({
           onDragStart={(event) => event.preventDefault()}
         />
       </span>
+      {unit ? (
+        // The row's slider text reads the unit; this text is for the eye only.
+        <span className="cw-stage-unit" aria-hidden="true">
+          {unit}
+        </span>
+      ) : null}
     </div>
   );
 }
@@ -1633,6 +1658,7 @@ function VectorFields({
   onDragCancel,
   rotation = false,
   min,
+  unit,
 }: {
   label: string;
   value: Vector3Value;
@@ -1642,6 +1668,8 @@ function VectorFields({
   onDragCancel?: () => void;
   rotation?: boolean;
   min?: number;
+  /** The unit of each axis, already translated; none for a ratio such as scale. */
+  unit?: string;
 }) {
   const rangeMin = rotation ? stageRotationMin : min ?? stagePositionMin;
   const rangeMax = rotation
@@ -1678,6 +1706,8 @@ function VectorFields({
               formatValue={formatStageNumber}
               min={rangeMin}
               max={rangeMax}
+              unit={unit}
+              valueAlign="start"
               onDragStart={onDragStart}
               onDragCancel={onDragCancel}
               onPreview={(next) => update(next, true)}
@@ -6681,6 +6711,7 @@ export function DirectorStage({
                   <VectorFields
                     label={t("editors.stage.ui.position")}
                     value={object.position}
+                    unit={t("editors.stage.ui.unit.metres")}
                     onChange={(position) => editObject({ position })}
                     onPreviewChange={(position) => previewObject({ position })}
                     onDragStart={beginValueDrag}
@@ -6690,6 +6721,7 @@ export function DirectorStage({
                     label={t("editors.stage.ui.rotation")}
                     value={object.rotation}
                     rotation
+                    unit={t("editors.stage.ui.unit.degrees")}
                     onChange={(rotation) => editObject({ rotation })}
                     onPreviewChange={(rotation) => previewObject({ rotation })}
                     onDragStart={beginValueDrag}
@@ -6798,6 +6830,7 @@ export function DirectorStage({
               <VectorFields
                 label={t("editors.stage.ui.cameraShort")}
                 value={cameraValue.position}
+                unit={t("editors.stage.ui.unit.metres")}
                 onChange={(position) => editCamera({ position })}
                 onPreviewChange={(position) => previewCamera({ position })}
                 onDragStart={beginValueDrag}
@@ -6806,20 +6839,24 @@ export function DirectorStage({
               <VectorFields
                 label={t("editors.stage.ui.target")}
                 value={cameraValue.target}
+                unit={t("editors.stage.ui.unit.metres")}
                 onChange={(target) => editCamera({ target })}
                 onPreviewChange={(target) => previewCamera({ target })}
                 onDragStart={beginValueDrag}
                 onDragCancel={cancelValueDrag}
               />
+              {/* The title keeps the note on the convention; the row names the
+                  value, which a unit of its own follows. */}
               <InspectorSection title={t("editors.stage.ui.focal")}>
                 <StageDragNumber
-                  label={t("editors.stage.ui.focal")}
-                  ariaLabel={t("editors.stage.ui.focal")}
+                  label={t("editors.stage.ui.focalLabel")}
+                  ariaLabel={t("editors.stage.ui.focalLabel")}
                   value={Number(focalLength(cameraValue.fov).toFixed(2))}
                   step={stageNumberStep}
                   min={stageFocalMin}
                   max={stageFocalMax}
                   formatValue={formatStageNumber}
+                  unit={t("editors.stage.ui.unit.millimetres")}
                   onDragStart={beginValueDrag}
                   onDragCancel={cancelValueDrag}
                   onPreview={(focal) =>
@@ -6830,23 +6867,22 @@ export function DirectorStage({
                   }
                 />
               </InspectorSection>
+              {/* The title carries the live angle for while the section is
+                  folded; the field carries it once, beside its unit. */}
               <InspectorSection
                 title={t("editors.stage.ui.verticalFov", {
                   value: formatStageNumber(cameraValue.fov),
                 })}
               >
                 <StageDragNumber
-                  label={t("editors.stage.ui.verticalFov", {
-                    value: formatStageNumber(cameraValue.fov),
-                  })}
-                  ariaLabel={t("editors.stage.ui.verticalFov", {
-                    value: formatStageNumber(cameraValue.fov),
-                  })}
+                  label={t("editors.stage.ui.verticalFovLabel")}
+                  ariaLabel={t("editors.stage.ui.verticalFovLabel")}
                   value={cameraValue.fov}
                   min={stageFovMin}
                   max={stageFovMax}
                   step={stageNumberStep}
                   formatValue={formatStageNumber}
+                  unit={t("editors.stage.ui.unit.degrees")}
                   onDragStart={beginValueDrag}
                   onDragCancel={cancelValueDrag}
                   onPreview={(fov) => previewCamera({ fov })}
@@ -6944,6 +6980,7 @@ export function DirectorStage({
             <span className="cw-stage-transport-spacer" />
             <span className="cw-stage-transport-meta">
               {t("timeline.player.fps")} <b>{stage.fps}</b>
+              <span className="cw-stage-unit">{t("editors.stage.ui.unit.fps")}</span>
             </span>
             <label className="cw-stage-duration-control">
               {t("editors.stage.ui.totalDuration")}
@@ -6967,6 +7004,7 @@ export function DirectorStage({
                   if (event.key === "Enter") event.currentTarget.blur();
                 }}
               />
+              <span className="cw-stage-unit">{t("editors.stage.ui.unit.seconds")}</span>
             </label>
             {durationNotice && <output role="status">{durationNotice}</output>}
             <button

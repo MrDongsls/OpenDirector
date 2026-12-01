@@ -22,17 +22,20 @@
 .cw-inspector-section .cw-inspector-section-toggle:focus-visible {
   background: var(--inspector-hover, #252525);
 }
+/* A corner turned into a chevron. Five pixels with a 1.5-pixel stroke keeps
+ * it about as tall as the capitals of the title beside it, and legible; the
+ * nudge centres the drawn lines, which sit left of the box they are in. */
 .cw-inspector-section-chevron {
-  width: 7px;
-  height: 7px;
+  width: 5px;
+  height: 5px;
   flex: none;
-  border-right: 1px solid var(--inspector-muted, #a9a9a9);
-  border-bottom: 1px solid var(--inspector-muted, #a9a9a9);
-  transform: rotate(-45deg) translate(-1px, 1px);
+  border-right: 1.5px solid var(--inspector-muted, #a9a9a9);
+  border-bottom: 1.5px solid var(--inspector-muted, #a9a9a9);
+  transform: rotate(-45deg) translate(-0.5px, 0.5px);
   transition: transform 120ms ease;
 }
 .cw-inspector-section-chevron[data-expanded="true"] {
-  transform: rotate(45deg) translate(-1px, -1px);
+  transform: rotate(45deg) translate(-0.5px, -0.5px);
 }
 .cw-inspector-section-content {
   min-width: 0;
