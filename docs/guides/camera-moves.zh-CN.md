@@ -23,3 +23,7 @@ Agent 可查询 `director.cameraMove.presets`、`director.cameraMove.get` 和 `d
 「横移」「上升」「下降」需要明确的视线策略。「固定世界目标」始终保持捕获的世界目标点；「平行视线」将相机和目标等量平移，保留起始视线方向。两者均控制位置和目标，镜头与上方向动画仍可独立编辑。横移的左右方向由起始水平视线的右轴决定（前方向与世界 Y 轴叉乘），不会随运镜中的视角变化。起始视线接近垂直时没有稳定的水平横移轴，会被拒绝。上升和下降分别沿世界 Y 轴正向和负向移动。距离使用舞台米，允许范围为 0.001–10000 米；「0.5 m」「1 m」「2 m」快捷项写入这些明确距离。时长单独决定整体速度，缓动改变归一化进度，不叠加其他速度系数。起点、中点、终点和结束保持均由预览及正常渲染共用的采样器计算。固定目标路径若在途中到达或穿过目标，即使两个端点间距均为正也会拒绝。
 
 Agent 可通过 `director.cameraMove.presets` 发现 `lateral`、`rise`、`descend`。提交以米计的 `parameters.distance` 和明确的 `parameters.viewingPolicy`（`fixed-target` 或 `parallel-sightline`）；横移还需提供 `parameters.direction`（`left` 或 `right`）。使用 `director.cameraMove.put` 重新编辑相同标识的配方，或用 `director.cameraMove.retime` 调整时间；视线策略与方向在保存、重开和参数编辑后保持不变。
+
+**环绕**与**半弧**让相机和起始目标一起绕固定世界中心的 Y 轴旋转，保留起始姿态。中心默认捕获起始目标，之后修改目标不会自动改变中心。中心与目标重合时，相机始终朝向该点；中心偏移时，捕获的视线也随之旋转，并非实时跟踪对象。相机和目标高度保持不变，镜头与上方向通道仍可独立编辑。从 +Y 看，顺时针从 +Z 转向 +X，逆时针相反。相机必须具有非零水平半径。环绕接受 0.1–360°，半弧固定为 180°，复用同一曲线采样器。整圆虽回到起点，仍经过圆周和对侧中点。时长和缓动决定沿曲线的进度，预览、辅助相机、场景路径、缩略图及浏览器渲染使用同一采样语义。
+
+Agent 提交 `presetId: "orbit"` 或 `"half-arc"`、`algorithmVersion: 1`，以及 `parameters.center`（米制 `x`、`y`、`z`）、`parameters.orbitDirection`（`clockwise` 或 `counterclockwise`）、`parameters.sweep`（度，半弧必须为 `180`）。这些确定参数持久化后可继续编辑，使用其他运镜相同的命令、版本检查、所有权、接缝验证、历史和时间操作。

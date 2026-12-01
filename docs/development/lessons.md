@@ -211,3 +211,9 @@ When work exposes a consequential risk or a recurring problem, add a lesson or u
 - **Check:** Extend semantic document equality when adding authored fields, and verify recipe-only apply, parameter edits, timing edits and undo/redo. A lens-only edit must also preserve the camera's authored position/target baseline rather than storing the pose sampled midway through a movement.
 
 - **Composition follow-up:** The guided-movement public command regression in `tests/test_creation_director.py::test_camera_move_composition_update_preserves_independently_edited_lens` reproduced an old recipe FOV snapshot overwriting a later independent static lens edit while applying a changed position. Compare intended changes with the existing recipe as well as the camera baseline, preserve untouched lens values, and exercise direct Agent requests against animated lens keys rather than relying on disabled UI controls.
+
+## Finite coordinates can produce an invalid movement path
+
+- **Trigger:** Rotating a camera around a faraway world-space center.
+- **Evidence:** The public orbit command and sampler regressions in `tests/test_creation_director.py` and `tests/stageCameraMoves.test.ts` use finite center coordinates of `-1e308`. Radius and rotated coordinates can overflow, although each submitted coordinate passes finite-number validation.
+- **Check:** Validate derived geometry as well as inputs. Bound both position and target circles, including extrema between samples, reject non-finite bounds atomically, and preserve the original project. Endpoint-only checks miss paths that overflow during traversal. A second public case with center `1e18` collapses a 10 m viewing vector at the midpoint even though its endpoint remains separated; require separation to exceed the conservative coordinate roundoff bound as well.

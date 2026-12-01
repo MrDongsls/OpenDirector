@@ -1354,7 +1354,7 @@ def test_camera_move_commands_preview_replay_delete_and_history(project):
         return service.query_snapshot(TypeAdapter(Query).validate_python(dict(queryId=uuid4(),projectId=pid,type=kind,**values)))
     before = store.snapshot(pid)
     catalog = query('director.cameraMove.presets')
-    assert [(p['id'],p['algorithmVersion'],p['parameters']['distance']['unit']) for p in catalog] == [('push-in',1,'m'),('pull-out',1,'m'),('lateral',1,'m'),('rise',1,'m'),('descend',1,'m')]
+    assert [(p['id'],p['algorithmVersion'],p['parameters'].get('distance',p['parameters'].get('sweep'))['unit']) for p in catalog] == [('push-in',1,'m'),('pull-out',1,'m'),('lateral',1,'m'),('rise',1,'m'),('descend',1,'m'),('orbit',1,'deg'),('half-arc',1,'deg')]
     preview = query('director.cameraMove.preview',objectId=document_id,cameraId='camera-1',clip=camera_move())
     assert preview['canApply'] and preview['controlledChannels'] == ['position','target'] and preview['affectedRange'] == dict(start=1,end=6)
     assert store.snapshot(pid) == before
@@ -1798,4 +1798,66 @@ def test_camera_move_rejects_unrepresentable_displacement_without_partial_writes
     clip=camera_move(startingPose=pose,parameters=dict(distance=.001))
     result=send(store,pid,'director.cameraMove.put',session=session,versions=[ver('editor_document',current)],documentId=identity,cameraId='camera-1',clip=clip)
     assert result.status=='rejected' and result.issues[0].code=='camera_move_geometry'
+    assert store.snapshot(pid)==before
+
+@pytest.mark.parametrize('preset,sweep', [('orbit',90),('half-arc',180)])
+def test_orbit_moves_share_typed_discovery_preview_and_durable_edit(project,preset,sweep):
+    from opendirector.application.creation_canvas import CreationCanvas
+    from opendirector.domain.creation.commands import Query
+    from pydantic import TypeAdapter
+    store,pid,session=project; identity=uuid4()
+    assert send(store,pid,'editor.create',session=session,document=director_document(pid,identity)).status=='applied'
+    def query(kind,**values):
+        return CreationCanvas(store).query_snapshot(TypeAdapter(Query).validate_python(dict(queryId=uuid4(),projectId=pid,type=kind,**values)))
+    contract=next(p for p in query('director.cameraMove.presets') if p['id']==preset)
+    assert contract['parameters']['sweep']['unit']=='deg'
+    assert contract['parameters']['orbitDirection']['enum']==['clockwise','counterclockwise']
+    pose=stored_stage(store,pid,identity).data.cameras[0].pose.model_dump(mode='json')
+    clip=camera_move(presetId=preset,parameters=dict(distance=1,center=pose['target'],orbitDirection='clockwise',sweep=sweep))
+    assert query('director.cameraMove.preview',objectId=identity,cameraId='camera-1',clip=clip)['canApply']
+    for direction in ['clockwise','counterclockwise']:
+        clip['parameters']['orbitDirection']=direction
+        current=stored_stage(store,pid,identity)
+        receipt=send(store,pid,'director.cameraMove.put',session=session,versions=[ver('editor_document',current)],documentId=identity,cameraId='camera-1',clip=clip)
+        assert receipt.status=='applied',receipt
+        assert query('director.cameraMove.get',objectId=identity)['cameras'][0]['clips'][0]['parameters']==clip['parameters']
+
+def test_orbit_rejects_derived_overflow_and_zero_radius_atomically(project):
+    store,pid,session=project;identity=uuid4();document=director_document(pid,identity)
+    assert send(store,pid,'editor.create',session=session,document=document).status=='applied'
+    current=stored_stage(store,pid,identity);before=store.snapshot(pid)
+    for center in [dict(x=-1e308,y=0,z=-1e308),document['data']['cameras'][0]['pose']['position']]:
+        clip=camera_move(presetId='orbit',parameters=dict(center=center,orbitDirection='clockwise',sweep=360))
+        receipt=send(store,pid,'director.cameraMove.put',session=session,versions=[ver('editor_document',current)],documentId=identity,cameraId='camera-1',clip=clip)
+        assert receipt.status=='rejected' and receipt.issues[0].code=='camera_move_geometry',receipt
+        assert store.snapshot(pid)==before
+
+def test_orbit_endpoint_joins_share_seam_overlap_and_hold_ownership(project):
+    store,pid,session=project;identity=uuid4();document=director_document(pid,identity)
+    pose=dict(position=dict(x=0,y=2,z=10),target=dict(x=0,y=1,z=0),fov=45)
+    document['data']['cameras'][0]['pose']=pose
+    assert send(store,pid,'editor.create',session=session,document=document).status=='applied'
+    first=camera_move('arc',presetId='half-arc',start=1,duration=1,startingPose=pose,parameters=dict(center=dict(x=0,y=1,z=0),orbitDirection='clockwise',sweep=180))
+    current=stored_stage(store,pid,identity)
+    assert send(store,pid,'director.cameraMove.put',session=session,versions=[ver('editor_document',current)],documentId=identity,cameraId='camera-1',clip=first).status=='applied'
+    joined=dict(position=dict(x=0,y=2,z=-10),target=dict(x=0,y=1,z=0),fov=45)
+    second=camera_move('return',presetId='orbit',start=3,duration=1,startingPose=joined,parameters=dict(center=dict(x=0,y=1,z=0),orbitDirection='counterclockwise',sweep=90))
+    current=stored_stage(store,pid,identity)
+    assert send(store,pid,'director.cameraMove.put',session=session,versions=[ver('editor_document',current)],documentId=identity,cameraId='camera-1',clip=second).status=='applied'
+    before=store.snapshot(pid)
+    for change,code in [({'start':1.5},'camera_move_overlap'),({'startingPose':pose},'camera_move_seam'),({'parameters':dict(center=joined['position'],orbitDirection='clockwise',sweep=90)},'camera_move_geometry')]:
+        current=stored_stage(store,pid,identity)
+        receipt=send(store,pid,'director.cameraMove.put',session=session,versions=[ver('editor_document',current)],documentId=identity,cameraId='camera-1',clip={**second,**change})
+        assert receipt.status=='rejected' and receipt.issues[0].code==code,receipt
+        assert store.snapshot(pid)==before
+
+def test_orbit_rejects_finite_midpath_viewing_vector_collapse(project):
+    store,pid,session=project;identity=uuid4();document=director_document(pid,identity)
+    pose=dict(position=dict(x=0,y=0,z=10),target=dict(x=0,y=0,z=0),fov=45)
+    document['data']['cameras'][0]['pose']=pose
+    assert send(store,pid,'editor.create',session=session,document=document).status=='applied'
+    current=stored_stage(store,pid,identity);before=store.snapshot(pid)
+    clip=camera_move(presetId='orbit',startingPose=pose,parameters=dict(center=dict(x=1e18,y=0,z=0),orbitDirection='clockwise',sweep=180))
+    receipt=send(store,pid,'director.cameraMove.put',session=session,versions=[ver('editor_document',current)],documentId=identity,cameraId='camera-1',clip=clip)
+    assert receipt.status=='rejected' and receipt.issues[0].code=='camera_move_geometry'
     assert store.snapshot(pid)==before
