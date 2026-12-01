@@ -200,6 +200,9 @@ export interface CameraMoveLinearInput extends ContractInput {
 }
 
 export interface CameraMoveParametersInput extends ContractInput {
+  readonly center?: Vector3Input | null;
+  readonly orbitDirection?: "clockwise" | "counterclockwise" | null;
+  readonly sweep?: number | null;
   readonly distance?: number;
   readonly direction?: "left" | "right" | null;
   readonly viewingPolicy?: "fixed-target" | "parallel-sightline" | null;
@@ -2576,6 +2579,9 @@ export interface CameraMoveLinear extends Contract {
 }
 
 export interface CameraMoveParameters extends Contract {
+  readonly center?: Vector3 | null;
+  readonly orbitDirection?: "clockwise" | "counterclockwise" | null;
+  readonly sweep?: number | null;
   readonly distance: number;
   readonly direction?: "left" | "right" | null;
   readonly viewingPolicy?: "fixed-target" | "parallel-sightline" | null;

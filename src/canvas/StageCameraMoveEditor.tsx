@@ -4,6 +4,7 @@ import {
   cameraMoveIssue,
   CAMERA_MOVE_PRESETS,
   isTranslationMove,
+  isOrbitMove,
   retimeCameraMove,
   stageWithCameraMove,
   type CameraMoveClip,
@@ -104,9 +105,7 @@ export function StageCameraMoveEditor({
   const animatedLens = lensKeys.some(
     (key) => Math.abs(key.value - lensKeys[0]!.value) > 1e-6,
   );
-  const distanceContract = CAMERA_MOVE_PRESETS.find(
-    (preset) => preset.id === draft.presetId,
-  )!.parameters.distance;
+  const distanceContract = CAMERA_MOVE_PRESETS[0]!.parameters.distance!;
   const issue = cameraMoveIssue(camera, stage.duration, stage.fps);
   useEffect(() => {
     if (issue) {
@@ -337,6 +336,22 @@ export function StageCameraMoveEditor({
                     presetId: event.target.value as CameraMoveClip["presetId"],
                     parameters: {
                       distance: draft.parameters.distance,
+                      ...(isOrbitMove(
+                        event.target.value as CameraMoveClip["presetId"],
+                      )
+                        ? {
+                            center: structuredClone(
+                              draft.parameters.center ??
+                                draft.startingPose.target,
+                            ),
+                            orbitDirection:
+                              draft.parameters.orbitDirection ?? "clockwise",
+                            sweep:
+                              event.target.value === "half-arc"
+                                ? 180
+                                : (draft.parameters.sweep ?? 90),
+                          }
+                        : {}),
                       ...(isTranslationMove(
                         event.target.value as CameraMoveClip["presetId"],
                       )
@@ -413,41 +428,122 @@ export function StageCameraMoveEditor({
             {isTranslationMove(draft.presetId) && (
               <p>{t("cameraMove.translationHint")}</p>
             )}
-            <label>
-              {t("cameraMove.distance")}
-              <input
-                type="number"
-                min={distanceContract.min}
-                max={distanceContract.max}
-                step="0.1"
-                value={draft.parameters.distance}
-                onChange={(event) =>
-                  setDraft((draft) => ({
-                    ...draft,
-                    parameters: {
-                      ...draft.parameters,
-                      distance: Number(event.target.value),
-                    },
-                  }))
-                }
-              />
-            </label>
-            <p>{t("cameraMove.distanceRange")}</p>
-            <div role="group" aria-label={t("cameraMove.amplitude")}>
-              {distanceContract.shortcuts.map((distance) => (
-                <button
-                  key={distance}
-                  onClick={() =>
-                    setDraft((draft) => ({
-                      ...draft,
-                      parameters: { ...draft.parameters, distance },
-                    }))
-                  }
-                >
-                  {distance} m
-                </button>
-              ))}
-            </div>
+            {isOrbitMove(draft.presetId) ? (
+              <>
+                <fieldset>
+                  <legend>{t("cameraMove.center")}</legend>
+                  {(["x", "y", "z"] as const).map((axis) => (
+                    <label key={axis}>
+                      {axis.toUpperCase()}
+                      <input
+                        aria-label={`${t("cameraMove.center")} ${axis.toUpperCase()}`}
+                        type="number"
+                        step=".1"
+                        value={draft.parameters.center?.[axis] ?? 0}
+                        onChange={(event) =>
+                          setDraft((draft) => ({
+                            ...draft,
+                            parameters: {
+                              ...draft.parameters,
+                              center: {
+                                ...draft.parameters.center!,
+                                [axis]: Number(event.target.value),
+                              },
+                            },
+                          }))
+                        }
+                      />
+                    </label>
+                  ))}
+                </fieldset>
+                <label>
+                  {t("cameraMove.orbitDirection")}
+                  <select
+                    aria-label={t("cameraMove.orbitDirection")}
+                    value={draft.parameters.orbitDirection}
+                    onChange={(event) =>
+                      setDraft((draft) => ({
+                        ...draft,
+                        parameters: {
+                          ...draft.parameters,
+                          orbitDirection: event.target.value as
+                            | "clockwise"
+                            | "counterclockwise",
+                        },
+                      }))
+                    }
+                  >
+                    <option value="clockwise">
+                      {t("cameraMove.clockwise")}
+                    </option>
+                    <option value="counterclockwise">
+                      {t("cameraMove.counterclockwise")}
+                    </option>
+                  </select>
+                </label>
+                <label>
+                  {t("cameraMove.sweep")}
+                  <input
+                    type="number"
+                    min={draft.presetId === "half-arc" ? 180 : 0.1}
+                    max={draft.presetId === "half-arc" ? 180 : 360}
+                    step=".1"
+                    disabled={draft.presetId === "half-arc"}
+                    value={draft.parameters.sweep}
+                    onChange={(event) =>
+                      setDraft((draft) => ({
+                        ...draft,
+                        parameters: {
+                          ...draft.parameters,
+                          sweep: Number(event.target.value),
+                        },
+                      }))
+                    }
+                  />
+                </label>
+                <p>{t("cameraMove.orbitHint")}</p>
+                <p>{t("cameraMove.sweepRange")}</p>
+              </>
+            ) : (
+              <>
+                {" "}
+                <label>
+                  {t("cameraMove.distance")}
+                  <input
+                    type="number"
+                    min={distanceContract.min}
+                    max={distanceContract.max}
+                    step="0.1"
+                    value={draft.parameters.distance}
+                    onChange={(event) =>
+                      setDraft((draft) => ({
+                        ...draft,
+                        parameters: {
+                          ...draft.parameters,
+                          distance: Number(event.target.value),
+                        },
+                      }))
+                    }
+                  />
+                </label>
+                <p>{t("cameraMove.distanceRange")}</p>
+                <div role="group" aria-label={t("cameraMove.amplitude")}>
+                  {distanceContract.shortcuts.map((distance) => (
+                    <button
+                      key={distance}
+                      onClick={() =>
+                        setDraft((draft) => ({
+                          ...draft,
+                          parameters: { ...draft.parameters, distance },
+                        }))
+                      }
+                    >
+                      {distance} m
+                    </button>
+                  ))}
+                </div>
+              </>
+            )}
           </section>
         )}
         {step === 2 && (
