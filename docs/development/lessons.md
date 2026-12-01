@@ -239,3 +239,10 @@ When work exposes a consequential risk or a recurring problem, add a lesson or u
 - **Trigger:** Launching the packaged desktop app from macOS Finder/Dock or a desktop launcher and probing an external CLI harness whose entry point uses `#!/usr/bin/env <interpreter>`.
 - **Lesson:** Finder launches OpenDirector with `launchd`'s minimal `PATH` (`/usr/bin:/bin:/usr/sbin:/sbin`). Even when fallback discovery finds `~/.pi/agent/bin/pi`, the npm entry script invokes `/usr/bin/env node` while `node` lives in `/opt/homebrew/bin`, causing `pi --version` to exit 127. Terminal-launched smoke tests inherited the CI shell's full `PATH` and missed the failure, and discarding probe `stderr` hid the exit-127 root cause.
 - **Check:** Resolve the user's login shell `PATH` once when starting the desktop Host (keeping bundled `runtime/bin` first and falling back cleanly on timeout/failure), log non-zero probe `stderr`, and run POSIX packaged desktop smoke under a stripped `/usr/bin:/bin:/usr/sbin:/sbin` `PATH` with a split-directory `#!/usr/bin/env` harness fixture.
+
+
+## Parameter recipes must participate in editor equality
+
+- **Trigger:** Adding derived animation recipes beside existing camera channels.
+- **Evidence:** The camera-move browser journey persisted an applied recipe but displayed no interval: `sameLocalStage` compared only camera poses and keys, so local history discarded the recipe-only edit. The public history regression in `tests/stageCameraMoves.test.ts` reproduces that loss.
+- **Check:** Extend semantic document equality when adding authored fields, and verify recipe-only apply, parameter edits, timing edits and undo/redo. A lens-only edit must also preserve the camera's authored position/target baseline rather than storing the pose sampled midway through a movement.

@@ -1,0 +1,48 @@
+export const cameraMoves = {
+  "cameraMove.push-in": "Push in",
+  "cameraMove.pull-out": "Pull out",
+  "cameraMove.title": "Camera movement",
+  "cameraMove.choose": "Choose destination camera",
+  "cameraMove.target": "Destination camera",
+  "cameraMove.distance": "Travel distance (m)",
+  "cameraMove.start": "Start (s)",
+  "cameraMove.duration": "Duration (s)",
+  "cameraMove.preview": "Temporary preview",
+  "cameraMove.apply": "Apply movement",
+  "cameraMove.cancel": "Cancel",
+  "cameraMove.edit": "Edit movement",
+  "cameraMove.delete": "Delete movement",
+  "cameraMove.easing": "Easing",
+  "cameraMove.linear": "Linear",
+  "cameraMove.ease": "Ease in/out",
+  "cameraMove.resample": "Resample starting composition",
+  "cameraMove.resampleHint":
+    "Changing start time retains the starting composition; resampling replaces composition adjustments.",
+  "cameraMove.scene": "Scene path (top view)",
+  "cameraMove.camera": "Destination camera view",
+  "cameraMove.play": "Play preview",
+  "cameraMove.pause": "Pause preview",
+  "cameraMove.time": "Preview time (s)",
+  "cameraMove.unsupported":
+    "Unsupported movement identity, preset or algorithm version; the original project is preserved.",
+  "cameraMove.timing":
+    "Use finite nonnegative seconds, at least one frame, within the main timeline.",
+  "cameraMove.overlap": "Camera moves on the same camera cannot overlap.",
+  "cameraMove.geometry":
+    "Travel distance must keep the camera and target separated throughout the move.",
+  "cameraMove.animation":
+    "Position and target belong to the move and cannot share existing animation, including spanning interpolation and endpoint hold. Edit the move; other channels remain editable.",
+  "cameraMove.seam":
+    "The starting composition must join the preceding endpoint or static baseline; resample it.",
+  "cameraMove.saved": "Movement applied",
+  "cameraMove.name": "Movement name",
+  "cameraMove.placement": "Camera placement",
+  "cameraMove.position": "Starting position",
+  "cameraMove.lookAt": "Fixed target",
+  "cameraMove.fov": "Starting field of view (deg)",
+  "cameraMove.next": "Next",
+  "cameraMove.back": "Back",
+  "cameraMove.composition": "Starting composition",
+  "cameraMove.path": "Movement path",
+  "cameraMove.timingStep": "Timing and preview",
+} as const;

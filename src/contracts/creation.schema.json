@@ -1675,6 +1675,8 @@
                   "canvas.update": "#/$defs/CanvasUpdateCommandOperation",
                   "director.apply": "#/$defs/DirectorApplyCommandOperation",
                   "director.camera.delete": "#/$defs/DirectorCameraDeleteCommandOperation",
+                  "director.cameraMove.delete": "#/$defs/DirectorCameraMoveDeleteCommandOperation",
+                  "director.cameraMove.put": "#/$defs/DirectorCameraMovePutCommandOperation",
                   "director.duration.set": "#/$defs/DirectorSetDurationCommandOperation",
                   "director.storyboard.delete": "#/$defs/DirectorStoryboardDeleteCommandOperation",
                   "director.storyboard.reorder": "#/$defs/DirectorStoryboardReorderCommandOperation",
@@ -1758,6 +1760,12 @@
                 },
                 {
                   "$ref": "#/$defs/EditorSaveCommandOperation"
+                },
+                {
+                  "$ref": "#/$defs/DirectorCameraMovePutCommandOperation"
+                },
+                {
+                  "$ref": "#/$defs/DirectorCameraMoveDeleteCommandOperation"
                 },
                 {
                   "$ref": "#/$defs/DirectorApplyCommandOperation"
@@ -1864,6 +1872,106 @@
         "title": "CameraFrame",
         "type": "object"
       },
+      "CameraMoveClip": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "description": "Stable movement identity, retained through edits and history.",
+            "maxLength": 100,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "default": "",
+            "description": "Optional user name; otherwise use localized preset name.",
+            "maxLength": 255,
+            "title": "Name",
+            "type": "string"
+          },
+          "presetId": {
+            "description": "Versioned preset ID: push-in or pull-out. Unknown IDs reject on write.",
+            "title": "Presetid",
+            "type": "string"
+          },
+          "algorithmVersion": {
+            "default": 1,
+            "description": "Sampling algorithm version; currently 1.",
+            "minimum": 1,
+            "title": "Algorithmversion",
+            "type": "integer"
+          },
+          "start": {
+            "description": "Absolute start in seconds, normalized at the application boundary.",
+            "title": "Start",
+            "type": "number"
+          },
+          "duration": {
+            "description": "Complete path duration in seconds; at least one stage frame.",
+            "title": "Duration",
+            "type": "number"
+          },
+          "startingPose": {
+            "$ref": "#/$defs/StageCamera",
+            "description": "Explicit starting composition; timing edits do not resample it."
+          },
+          "parameters": {
+            "$ref": "#/$defs/CameraMoveParameters",
+            "description": "Resolved path parameters."
+          },
+          "easing": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/CameraMoveLinear"
+              },
+              {
+                "$ref": "#/$defs/StageBezierTransition"
+              }
+            ],
+            "description": "Normalized path progress curve.",
+            "title": "Easing"
+          }
+        },
+        "required": [
+          "id",
+          "presetId",
+          "start",
+          "duration",
+          "startingPose"
+        ],
+        "title": "CameraMoveClip",
+        "type": "object"
+      },
+      "CameraMoveLinear": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "const": "linear",
+            "default": "linear",
+            "description": "Constant progress.",
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "title": "CameraMoveLinear",
+        "type": "object"
+      },
+      "CameraMoveParameters": {
+        "additionalProperties": false,
+        "properties": {
+          "distance": {
+            "default": 1,
+            "description": "Travel distance in metres, toward or away from the fixed target.",
+            "maximum": 10000,
+            "minimum": 0.001,
+            "title": "Distance",
+            "type": "number"
+          }
+        },
+        "title": "CameraMoveParameters",
+        "type": "object"
+      },
       "CameraNumberFrame": {
         "additionalProperties": false,
         "properties": {
@@ -1955,6 +2063,15 @@
           "channels": {
             "$ref": "#/$defs/CameraChannels",
             "description": "Independent authoritative camera channels."
+          },
+          "moveClips": {
+            "default": [],
+            "description": "Parameterized camera moves; position and target ownership is derived from the preset version.",
+            "items": {
+              "$ref": "#/$defs/CameraMoveClip"
+            },
+            "title": "Moveclips",
+            "type": "array"
           }
         },
         "required": [
@@ -4687,6 +4804,12 @@
           "code": {
             "description": "Stable error or issue code.",
             "enum": [
+              "camera_move_unsupported",
+              "camera_move_timing",
+              "camera_move_overlap",
+              "camera_move_geometry",
+              "camera_move_animation",
+              "camera_move_seam",
               "timeline_package_invalid",
               "timeline_package_too_large",
               "timeline_revision_missing",
@@ -5058,6 +5181,8 @@
                 "creation.batch": "#/$defs/BatchCommand",
                 "director.apply": "#/$defs/DirectorApplyCommand",
                 "director.camera.delete": "#/$defs/DirectorCameraDeleteCommand",
+                "director.cameraMove.delete": "#/$defs/DirectorCameraMoveDeleteCommand",
+                "director.cameraMove.put": "#/$defs/DirectorCameraMovePutCommand",
                 "director.duration.set": "#/$defs/DirectorSetDurationCommand",
                 "director.storyboard.append": "#/$defs/DirectorStoryboardAppendCommand",
                 "director.storyboard.delete": "#/$defs/DirectorStoryboardDeleteCommand",
@@ -5246,6 +5371,12 @@
                 "$ref": "#/$defs/EditorSaveCommand"
               },
               {
+                "$ref": "#/$defs/DirectorCameraMovePutCommand"
+              },
+              {
+                "$ref": "#/$defs/DirectorCameraMoveDeleteCommand"
+              },
+              {
                 "$ref": "#/$defs/DirectorApplyCommand"
               },
               {
@@ -5291,6 +5422,9 @@
                 "asset.usage": "#/$defs/AssetUsageQuery",
                 "canvas.status": "#/$defs/CanvasStatusQuery",
                 "canvas.versions": "#/$defs/VersionsQuery",
+                "director.cameraMove.get": "#/$defs/DirectorCameraMovesQuery",
+                "director.cameraMove.presets": "#/$defs/DirectorCameraMovePresetsQuery",
+                "director.cameraMove.preview": "#/$defs/DirectorCameraMovePreviewQuery",
                 "director.storyboard.get": "#/$defs/DirectorStoryboardQuery",
                 "generationSpec.versions": "#/$defs/VersionsQuery",
                 "job.get": "#/$defs/ObjectQuery",
@@ -5328,6 +5462,15 @@
               },
               {
                 "$ref": "#/$defs/AssetPreviewQuery"
+              },
+              {
+                "$ref": "#/$defs/DirectorCameraMovePresetsQuery"
+              },
+              {
+                "$ref": "#/$defs/DirectorCameraMovesQuery"
+              },
+              {
+                "$ref": "#/$defs/DirectorCameraMovePreviewQuery"
               },
               {
                 "$ref": "#/$defs/DirectorStoryboardQuery"
@@ -5668,6 +5811,350 @@
           "payload"
         ],
         "title": "DirectorCameraDeleteCommandOperation",
+        "type": "object"
+      },
+      "DirectorCameraMoveDelete": {
+        "additionalProperties": false,
+        "properties": {
+          "documentId": {
+            "description": "Director Stage document to edit.",
+            "format": "uuid",
+            "title": "Documentid",
+            "type": "string"
+          },
+          "cameraId": {
+            "description": "Owning camera.",
+            "maxLength": 100,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Cameraid",
+            "type": "string"
+          },
+          "clipId": {
+            "description": "Existing movement to remove atomically.",
+            "maxLength": 100,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Clipid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "documentId",
+          "cameraId",
+          "clipId"
+        ],
+        "title": "DirectorCameraMoveDelete",
+        "type": "object"
+      },
+      "DirectorCameraMoveDeleteCommand": {
+        "additionalProperties": false,
+        "description": "Delete one movement and its derived influence; undo restores the recipe.",
+        "properties": {
+          "commandId": {
+            "description": "Stable command ID for idempotent replay.",
+            "format": "uuid",
+            "title": "Commandid",
+            "type": "string"
+          },
+          "projectId": {
+            "description": "Owning project ID.",
+            "format": "uuid",
+            "title": "Projectid",
+            "type": "string"
+          },
+          "type": {
+            "const": "director.cameraMove.delete",
+            "description": "Command discriminator.",
+            "title": "Type",
+            "type": "string"
+          },
+          "expectedVersions": {
+            "default": [],
+            "description": "Current versions of mutated existing objects; payload revision fields do not replace these.",
+            "items": {
+              "$ref": "#/$defs/ObjectVersion"
+            },
+            "title": "Expectedversions",
+            "type": "array"
+          },
+          "expectedPreview": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Fingerprint of the confirmed impact preview.",
+            "title": "Expectedpreview"
+          },
+          "payload": {
+            "$ref": "#/$defs/DirectorCameraMoveDelete",
+            "description": "Delete one movement and its derived influence; undo restores the recipe."
+          }
+        },
+        "required": [
+          "commandId",
+          "projectId",
+          "type",
+          "payload"
+        ],
+        "title": "DirectorCameraMoveDeleteCommand",
+        "type": "object"
+      },
+      "DirectorCameraMoveDeleteCommandOperation": {
+        "additionalProperties": false,
+        "description": "Delete one movement and its derived influence; undo restores the recipe.",
+        "properties": {
+          "type": {
+            "const": "director.cameraMove.delete",
+            "description": "Operation discriminator.",
+            "title": "Type",
+            "type": "string"
+          },
+          "payload": {
+            "$ref": "#/$defs/DirectorCameraMoveDelete",
+            "description": "Delete one movement and its derived influence; undo restores the recipe."
+          }
+        },
+        "required": [
+          "type",
+          "payload"
+        ],
+        "title": "DirectorCameraMoveDeleteCommandOperation",
+        "type": "object"
+      },
+      "DirectorCameraMovePresetsQuery": {
+        "additionalProperties": false,
+        "properties": {
+          "queryId": {
+            "description": "Caller-supplied query ID.",
+            "format": "uuid",
+            "title": "Queryid",
+            "type": "string"
+          },
+          "projectId": {
+            "description": "Owning project ID.",
+            "format": "uuid",
+            "title": "Projectid",
+            "type": "string"
+          },
+          "type": {
+            "const": "director.cameraMove.presets",
+            "description": "Discover versioned camera-move presets, parameters, units and channel ownership without editing the project.",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "queryId",
+          "projectId",
+          "type"
+        ],
+        "title": "DirectorCameraMovePresetsQuery",
+        "type": "object"
+      },
+      "DirectorCameraMovePreviewQuery": {
+        "additionalProperties": false,
+        "properties": {
+          "queryId": {
+            "description": "Caller-supplied query ID.",
+            "format": "uuid",
+            "title": "Queryid",
+            "type": "string"
+          },
+          "projectId": {
+            "description": "Owning project ID.",
+            "format": "uuid",
+            "title": "Projectid",
+            "type": "string"
+          },
+          "type": {
+            "const": "director.cameraMove.preview",
+            "description": "Validate a proposed complete recipe without a write, lease acquisition, history entry or project switch.",
+            "title": "Type",
+            "type": "string"
+          },
+          "objectId": {
+            "description": "Director Stage document ID.",
+            "format": "uuid",
+            "title": "Objectid",
+            "type": "string"
+          },
+          "cameraId": {
+            "description": "Explicit destination camera.",
+            "maxLength": 100,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Cameraid",
+            "type": "string"
+          },
+          "clip": {
+            "$ref": "#/$defs/CameraMoveClip",
+            "description": "Proposed new recipe or replacement of the same clip ID."
+          }
+        },
+        "required": [
+          "queryId",
+          "projectId",
+          "type",
+          "objectId",
+          "cameraId",
+          "clip"
+        ],
+        "title": "DirectorCameraMovePreviewQuery",
+        "type": "object"
+      },
+      "DirectorCameraMovePut": {
+        "additionalProperties": false,
+        "properties": {
+          "documentId": {
+            "description": "Director Stage document to edit.",
+            "format": "uuid",
+            "title": "Documentid",
+            "type": "string"
+          },
+          "cameraId": {
+            "description": "Explicit existing destination camera; preview selection does not choose it.",
+            "maxLength": 100,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Cameraid",
+            "type": "string"
+          },
+          "clip": {
+            "$ref": "#/$defs/CameraMoveClip",
+            "description": "Complete recipe, inserted or updated by stable ID on this camera."
+          }
+        },
+        "required": [
+          "documentId",
+          "cameraId",
+          "clip"
+        ],
+        "title": "DirectorCameraMovePut",
+        "type": "object"
+      },
+      "DirectorCameraMovePutCommand": {
+        "additionalProperties": false,
+        "description": "Create or update an editable camera movement by stable ID on an explicitly named camera.",
+        "properties": {
+          "commandId": {
+            "description": "Stable command ID for idempotent replay.",
+            "format": "uuid",
+            "title": "Commandid",
+            "type": "string"
+          },
+          "projectId": {
+            "description": "Owning project ID.",
+            "format": "uuid",
+            "title": "Projectid",
+            "type": "string"
+          },
+          "type": {
+            "const": "director.cameraMove.put",
+            "description": "Command discriminator.",
+            "title": "Type",
+            "type": "string"
+          },
+          "expectedVersions": {
+            "default": [],
+            "description": "Current versions of mutated existing objects; payload revision fields do not replace these.",
+            "items": {
+              "$ref": "#/$defs/ObjectVersion"
+            },
+            "title": "Expectedversions",
+            "type": "array"
+          },
+          "expectedPreview": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Fingerprint of the confirmed impact preview.",
+            "title": "Expectedpreview"
+          },
+          "payload": {
+            "$ref": "#/$defs/DirectorCameraMovePut",
+            "description": "Create or update an editable camera movement by stable ID on an explicitly named camera."
+          }
+        },
+        "required": [
+          "commandId",
+          "projectId",
+          "type",
+          "payload"
+        ],
+        "title": "DirectorCameraMovePutCommand",
+        "type": "object"
+      },
+      "DirectorCameraMovePutCommandOperation": {
+        "additionalProperties": false,
+        "description": "Create or update an editable camera movement by stable ID on an explicitly named camera.",
+        "properties": {
+          "type": {
+            "const": "director.cameraMove.put",
+            "description": "Operation discriminator.",
+            "title": "Type",
+            "type": "string"
+          },
+          "payload": {
+            "$ref": "#/$defs/DirectorCameraMovePut",
+            "description": "Create or update an editable camera movement by stable ID on an explicitly named camera."
+          }
+        },
+        "required": [
+          "type",
+          "payload"
+        ],
+        "title": "DirectorCameraMovePutCommandOperation",
+        "type": "object"
+      },
+      "DirectorCameraMovesQuery": {
+        "additionalProperties": false,
+        "properties": {
+          "queryId": {
+            "description": "Caller-supplied query ID.",
+            "format": "uuid",
+            "title": "Queryid",
+            "type": "string"
+          },
+          "projectId": {
+            "description": "Owning project ID.",
+            "format": "uuid",
+            "title": "Projectid",
+            "type": "string"
+          },
+          "type": {
+            "const": "director.cameraMove.get",
+            "description": "Read persisted camera movement recipes and their explicit owning cameras.",
+            "title": "Type",
+            "type": "string"
+          },
+          "objectId": {
+            "description": "Director Stage document ID.",
+            "format": "uuid",
+            "title": "Objectid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "queryId",
+          "projectId",
+          "type",
+          "objectId"
+        ],
+        "title": "DirectorCameraMovesQuery",
         "type": "object"
       },
       "DirectorCanvasItem": {
@@ -21618,6 +22105,8 @@
             "creation.batch": "#/$defs/BatchCommand",
             "director.apply": "#/$defs/DirectorApplyCommand",
             "director.camera.delete": "#/$defs/DirectorCameraDeleteCommand",
+            "director.cameraMove.delete": "#/$defs/DirectorCameraMoveDeleteCommand",
+            "director.cameraMove.put": "#/$defs/DirectorCameraMovePutCommand",
             "director.duration.set": "#/$defs/DirectorSetDurationCommand",
             "director.storyboard.append": "#/$defs/DirectorStoryboardAppendCommand",
             "director.storyboard.delete": "#/$defs/DirectorStoryboardDeleteCommand",
@@ -21806,6 +22295,12 @@
             "$ref": "#/$defs/EditorSaveCommand"
           },
           {
+            "$ref": "#/$defs/DirectorCameraMovePutCommand"
+          },
+          {
+            "$ref": "#/$defs/DirectorCameraMoveDeleteCommand"
+          },
+          {
             "$ref": "#/$defs/DirectorApplyCommand"
           },
           {
@@ -21851,6 +22346,9 @@
             "asset.usage": "#/$defs/AssetUsageQuery",
             "canvas.status": "#/$defs/CanvasStatusQuery",
             "canvas.versions": "#/$defs/VersionsQuery",
+            "director.cameraMove.get": "#/$defs/DirectorCameraMovesQuery",
+            "director.cameraMove.presets": "#/$defs/DirectorCameraMovePresetsQuery",
+            "director.cameraMove.preview": "#/$defs/DirectorCameraMovePreviewQuery",
             "director.storyboard.get": "#/$defs/DirectorStoryboardQuery",
             "generationSpec.versions": "#/$defs/VersionsQuery",
             "job.get": "#/$defs/ObjectQuery",
@@ -21888,6 +22386,15 @@
           },
           {
             "$ref": "#/$defs/AssetPreviewQuery"
+          },
+          {
+            "$ref": "#/$defs/DirectorCameraMovePresetsQuery"
+          },
+          {
+            "$ref": "#/$defs/DirectorCameraMovesQuery"
+          },
+          {
+            "$ref": "#/$defs/DirectorCameraMovePreviewQuery"
           },
           {
             "$ref": "#/$defs/DirectorStoryboardQuery"
@@ -23763,6 +24270,8 @@
                   "canvas.update": "#/$defs/CanvasUpdateCommandOperation",
                   "director.apply": "#/$defs/DirectorApplyCommandOperation",
                   "director.camera.delete": "#/$defs/DirectorCameraDeleteCommandOperation",
+                  "director.cameraMove.delete": "#/$defs/DirectorCameraMoveDeleteCommandOperation",
+                  "director.cameraMove.put": "#/$defs/DirectorCameraMovePutCommandOperation",
                   "director.duration.set": "#/$defs/DirectorSetDurationCommandOperation",
                   "director.storyboard.delete": "#/$defs/DirectorStoryboardDeleteCommandOperation",
                   "director.storyboard.reorder": "#/$defs/DirectorStoryboardReorderCommandOperation",
@@ -23846,6 +24355,12 @@
                 },
                 {
                   "$ref": "#/$defs/EditorSaveCommandOperation"
+                },
+                {
+                  "$ref": "#/$defs/DirectorCameraMovePutCommandOperation"
+                },
+                {
+                  "$ref": "#/$defs/DirectorCameraMoveDeleteCommandOperation"
                 },
                 {
                   "$ref": "#/$defs/DirectorApplyCommandOperation"
@@ -23958,6 +24473,116 @@
         "title": "CameraFrame",
         "type": "object"
       },
+      "CameraMoveClip": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "description": "Stable movement identity, retained through edits and history.",
+            "maxLength": 100,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "default": "",
+            "description": "Optional user name; otherwise use localized preset name.",
+            "maxLength": 255,
+            "title": "Name",
+            "type": "string"
+          },
+          "presetId": {
+            "description": "Versioned preset ID: push-in or pull-out. Unknown IDs reject on write.",
+            "title": "Presetid",
+            "type": "string"
+          },
+          "algorithmVersion": {
+            "default": 1,
+            "description": "Sampling algorithm version; currently 1.",
+            "minimum": 1,
+            "title": "Algorithmversion",
+            "type": "integer"
+          },
+          "start": {
+            "description": "Absolute start in seconds, normalized at the application boundary.",
+            "title": "Start",
+            "type": "number"
+          },
+          "duration": {
+            "description": "Complete path duration in seconds; at least one stage frame.",
+            "title": "Duration",
+            "type": "number"
+          },
+          "startingPose": {
+            "$ref": "#/$defs/StageCamera",
+            "description": "Explicit starting composition; timing edits do not resample it."
+          },
+          "parameters": {
+            "$ref": "#/$defs/CameraMoveParameters",
+            "description": "Resolved path parameters."
+          },
+          "easing": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/CameraMoveLinear"
+              },
+              {
+                "$ref": "#/$defs/StageBezierTransition"
+              }
+            ],
+            "description": "Normalized path progress curve.",
+            "title": "Easing"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "presetId",
+          "algorithmVersion",
+          "start",
+          "duration",
+          "startingPose",
+          "parameters",
+          "easing"
+        ],
+        "title": "CameraMoveClip",
+        "type": "object"
+      },
+      "CameraMoveLinear": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "const": "linear",
+            "default": "linear",
+            "description": "Constant progress.",
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "title": "CameraMoveLinear",
+        "type": "object"
+      },
+      "CameraMoveParameters": {
+        "additionalProperties": false,
+        "properties": {
+          "distance": {
+            "default": 1,
+            "description": "Travel distance in metres, toward or away from the fixed target.",
+            "maximum": 10000,
+            "minimum": 0.001,
+            "title": "Distance",
+            "type": "number"
+          }
+        },
+        "required": [
+          "distance"
+        ],
+        "title": "CameraMoveParameters",
+        "type": "object"
+      },
       "CameraNumberFrame": {
         "additionalProperties": false,
         "properties": {
@@ -24050,6 +24675,15 @@
           "channels": {
             "$ref": "#/$defs/CameraChannels",
             "description": "Independent authoritative camera channels."
+          },
+          "moveClips": {
+            "default": [],
+            "description": "Parameterized camera moves; position and target ownership is derived from the preset version.",
+            "items": {
+              "$ref": "#/$defs/CameraMoveClip"
+            },
+            "title": "Moveclips",
+            "type": "array"
           }
         },
         "required": [
@@ -26855,6 +27489,12 @@
           "code": {
             "description": "Stable error or issue code.",
             "enum": [
+              "camera_move_unsupported",
+              "camera_move_timing",
+              "camera_move_overlap",
+              "camera_move_geometry",
+              "camera_move_animation",
+              "camera_move_seam",
               "timeline_package_invalid",
               "timeline_package_too_large",
               "timeline_revision_missing",
@@ -27228,6 +27868,8 @@
                 "creation.batch": "#/$defs/BatchCommand",
                 "director.apply": "#/$defs/DirectorApplyCommand",
                 "director.camera.delete": "#/$defs/DirectorCameraDeleteCommand",
+                "director.cameraMove.delete": "#/$defs/DirectorCameraMoveDeleteCommand",
+                "director.cameraMove.put": "#/$defs/DirectorCameraMovePutCommand",
                 "director.duration.set": "#/$defs/DirectorSetDurationCommand",
                 "director.storyboard.append": "#/$defs/DirectorStoryboardAppendCommand",
                 "director.storyboard.delete": "#/$defs/DirectorStoryboardDeleteCommand",
@@ -27416,6 +28058,12 @@
                 "$ref": "#/$defs/EditorSaveCommand"
               },
               {
+                "$ref": "#/$defs/DirectorCameraMovePutCommand"
+              },
+              {
+                "$ref": "#/$defs/DirectorCameraMoveDeleteCommand"
+              },
+              {
                 "$ref": "#/$defs/DirectorApplyCommand"
               },
               {
@@ -27461,6 +28109,9 @@
                 "asset.usage": "#/$defs/AssetUsageQuery",
                 "canvas.status": "#/$defs/CanvasStatusQuery",
                 "canvas.versions": "#/$defs/VersionsQuery",
+                "director.cameraMove.get": "#/$defs/DirectorCameraMovesQuery",
+                "director.cameraMove.presets": "#/$defs/DirectorCameraMovePresetsQuery",
+                "director.cameraMove.preview": "#/$defs/DirectorCameraMovePreviewQuery",
                 "director.storyboard.get": "#/$defs/DirectorStoryboardQuery",
                 "generationSpec.versions": "#/$defs/VersionsQuery",
                 "job.get": "#/$defs/ObjectQuery",
@@ -27498,6 +28149,15 @@
               },
               {
                 "$ref": "#/$defs/AssetPreviewQuery"
+              },
+              {
+                "$ref": "#/$defs/DirectorCameraMovePresetsQuery"
+              },
+              {
+                "$ref": "#/$defs/DirectorCameraMovesQuery"
+              },
+              {
+                "$ref": "#/$defs/DirectorCameraMovePreviewQuery"
               },
               {
                 "$ref": "#/$defs/DirectorStoryboardQuery"
@@ -27842,6 +28502,354 @@
           "payload"
         ],
         "title": "DirectorCameraDeleteCommandOperation",
+        "type": "object"
+      },
+      "DirectorCameraMoveDelete": {
+        "additionalProperties": false,
+        "properties": {
+          "documentId": {
+            "description": "Director Stage document to edit.",
+            "format": "uuid",
+            "title": "Documentid",
+            "type": "string"
+          },
+          "cameraId": {
+            "description": "Owning camera.",
+            "maxLength": 100,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Cameraid",
+            "type": "string"
+          },
+          "clipId": {
+            "description": "Existing movement to remove atomically.",
+            "maxLength": 100,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Clipid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "documentId",
+          "cameraId",
+          "clipId"
+        ],
+        "title": "DirectorCameraMoveDelete",
+        "type": "object"
+      },
+      "DirectorCameraMoveDeleteCommand": {
+        "additionalProperties": false,
+        "description": "Delete one movement and its derived influence; undo restores the recipe.",
+        "properties": {
+          "commandId": {
+            "description": "Stable command ID for idempotent replay.",
+            "format": "uuid",
+            "title": "Commandid",
+            "type": "string"
+          },
+          "projectId": {
+            "description": "Owning project ID.",
+            "format": "uuid",
+            "title": "Projectid",
+            "type": "string"
+          },
+          "type": {
+            "const": "director.cameraMove.delete",
+            "description": "Command discriminator.",
+            "title": "Type",
+            "type": "string"
+          },
+          "expectedVersions": {
+            "default": [],
+            "description": "Current versions of mutated existing objects; payload revision fields do not replace these.",
+            "items": {
+              "$ref": "#/$defs/ObjectVersion"
+            },
+            "title": "Expectedversions",
+            "type": "array"
+          },
+          "expectedPreview": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Fingerprint of the confirmed impact preview.",
+            "title": "Expectedpreview"
+          },
+          "payload": {
+            "$ref": "#/$defs/DirectorCameraMoveDelete",
+            "description": "Delete one movement and its derived influence; undo restores the recipe."
+          }
+        },
+        "required": [
+          "commandId",
+          "projectId",
+          "type",
+          "expectedVersions",
+          "expectedPreview",
+          "payload"
+        ],
+        "title": "DirectorCameraMoveDeleteCommand",
+        "type": "object"
+      },
+      "DirectorCameraMoveDeleteCommandOperation": {
+        "additionalProperties": false,
+        "description": "Delete one movement and its derived influence; undo restores the recipe.",
+        "properties": {
+          "type": {
+            "const": "director.cameraMove.delete",
+            "description": "Operation discriminator.",
+            "title": "Type",
+            "type": "string"
+          },
+          "payload": {
+            "$ref": "#/$defs/DirectorCameraMoveDelete",
+            "description": "Delete one movement and its derived influence; undo restores the recipe."
+          }
+        },
+        "required": [
+          "type",
+          "payload"
+        ],
+        "title": "DirectorCameraMoveDeleteCommandOperation",
+        "type": "object"
+      },
+      "DirectorCameraMovePresetsQuery": {
+        "additionalProperties": false,
+        "properties": {
+          "queryId": {
+            "description": "Caller-supplied query ID.",
+            "format": "uuid",
+            "title": "Queryid",
+            "type": "string"
+          },
+          "projectId": {
+            "description": "Owning project ID.",
+            "format": "uuid",
+            "title": "Projectid",
+            "type": "string"
+          },
+          "type": {
+            "const": "director.cameraMove.presets",
+            "description": "Discover versioned camera-move presets, parameters, units and channel ownership without editing the project.",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "queryId",
+          "projectId",
+          "type"
+        ],
+        "title": "DirectorCameraMovePresetsQuery",
+        "type": "object"
+      },
+      "DirectorCameraMovePreviewQuery": {
+        "additionalProperties": false,
+        "properties": {
+          "queryId": {
+            "description": "Caller-supplied query ID.",
+            "format": "uuid",
+            "title": "Queryid",
+            "type": "string"
+          },
+          "projectId": {
+            "description": "Owning project ID.",
+            "format": "uuid",
+            "title": "Projectid",
+            "type": "string"
+          },
+          "type": {
+            "const": "director.cameraMove.preview",
+            "description": "Validate a proposed complete recipe without a write, lease acquisition, history entry or project switch.",
+            "title": "Type",
+            "type": "string"
+          },
+          "objectId": {
+            "description": "Director Stage document ID.",
+            "format": "uuid",
+            "title": "Objectid",
+            "type": "string"
+          },
+          "cameraId": {
+            "description": "Explicit destination camera.",
+            "maxLength": 100,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Cameraid",
+            "type": "string"
+          },
+          "clip": {
+            "$ref": "#/$defs/CameraMoveClip",
+            "description": "Proposed new recipe or replacement of the same clip ID."
+          }
+        },
+        "required": [
+          "queryId",
+          "projectId",
+          "type",
+          "objectId",
+          "cameraId",
+          "clip"
+        ],
+        "title": "DirectorCameraMovePreviewQuery",
+        "type": "object"
+      },
+      "DirectorCameraMovePut": {
+        "additionalProperties": false,
+        "properties": {
+          "documentId": {
+            "description": "Director Stage document to edit.",
+            "format": "uuid",
+            "title": "Documentid",
+            "type": "string"
+          },
+          "cameraId": {
+            "description": "Explicit existing destination camera; preview selection does not choose it.",
+            "maxLength": 100,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Cameraid",
+            "type": "string"
+          },
+          "clip": {
+            "$ref": "#/$defs/CameraMoveClip",
+            "description": "Complete recipe, inserted or updated by stable ID on this camera."
+          }
+        },
+        "required": [
+          "documentId",
+          "cameraId",
+          "clip"
+        ],
+        "title": "DirectorCameraMovePut",
+        "type": "object"
+      },
+      "DirectorCameraMovePutCommand": {
+        "additionalProperties": false,
+        "description": "Create or update an editable camera movement by stable ID on an explicitly named camera.",
+        "properties": {
+          "commandId": {
+            "description": "Stable command ID for idempotent replay.",
+            "format": "uuid",
+            "title": "Commandid",
+            "type": "string"
+          },
+          "projectId": {
+            "description": "Owning project ID.",
+            "format": "uuid",
+            "title": "Projectid",
+            "type": "string"
+          },
+          "type": {
+            "const": "director.cameraMove.put",
+            "description": "Command discriminator.",
+            "title": "Type",
+            "type": "string"
+          },
+          "expectedVersions": {
+            "default": [],
+            "description": "Current versions of mutated existing objects; payload revision fields do not replace these.",
+            "items": {
+              "$ref": "#/$defs/ObjectVersion"
+            },
+            "title": "Expectedversions",
+            "type": "array"
+          },
+          "expectedPreview": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Fingerprint of the confirmed impact preview.",
+            "title": "Expectedpreview"
+          },
+          "payload": {
+            "$ref": "#/$defs/DirectorCameraMovePut",
+            "description": "Create or update an editable camera movement by stable ID on an explicitly named camera."
+          }
+        },
+        "required": [
+          "commandId",
+          "projectId",
+          "type",
+          "expectedVersions",
+          "expectedPreview",
+          "payload"
+        ],
+        "title": "DirectorCameraMovePutCommand",
+        "type": "object"
+      },
+      "DirectorCameraMovePutCommandOperation": {
+        "additionalProperties": false,
+        "description": "Create or update an editable camera movement by stable ID on an explicitly named camera.",
+        "properties": {
+          "type": {
+            "const": "director.cameraMove.put",
+            "description": "Operation discriminator.",
+            "title": "Type",
+            "type": "string"
+          },
+          "payload": {
+            "$ref": "#/$defs/DirectorCameraMovePut",
+            "description": "Create or update an editable camera movement by stable ID on an explicitly named camera."
+          }
+        },
+        "required": [
+          "type",
+          "payload"
+        ],
+        "title": "DirectorCameraMovePutCommandOperation",
+        "type": "object"
+      },
+      "DirectorCameraMovesQuery": {
+        "additionalProperties": false,
+        "properties": {
+          "queryId": {
+            "description": "Caller-supplied query ID.",
+            "format": "uuid",
+            "title": "Queryid",
+            "type": "string"
+          },
+          "projectId": {
+            "description": "Owning project ID.",
+            "format": "uuid",
+            "title": "Projectid",
+            "type": "string"
+          },
+          "type": {
+            "const": "director.cameraMove.get",
+            "description": "Read persisted camera movement recipes and their explicit owning cameras.",
+            "title": "Type",
+            "type": "string"
+          },
+          "objectId": {
+            "description": "Director Stage document ID.",
+            "format": "uuid",
+            "title": "Objectid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "queryId",
+          "projectId",
+          "type",
+          "objectId"
+        ],
+        "title": "DirectorCameraMovesQuery",
         "type": "object"
       },
       "DirectorCanvasItem": {
@@ -44380,6 +45388,8 @@
             "creation.batch": "#/$defs/BatchCommand",
             "director.apply": "#/$defs/DirectorApplyCommand",
             "director.camera.delete": "#/$defs/DirectorCameraDeleteCommand",
+            "director.cameraMove.delete": "#/$defs/DirectorCameraMoveDeleteCommand",
+            "director.cameraMove.put": "#/$defs/DirectorCameraMovePutCommand",
             "director.duration.set": "#/$defs/DirectorSetDurationCommand",
             "director.storyboard.append": "#/$defs/DirectorStoryboardAppendCommand",
             "director.storyboard.delete": "#/$defs/DirectorStoryboardDeleteCommand",
@@ -44568,6 +45578,12 @@
             "$ref": "#/$defs/EditorSaveCommand"
           },
           {
+            "$ref": "#/$defs/DirectorCameraMovePutCommand"
+          },
+          {
+            "$ref": "#/$defs/DirectorCameraMoveDeleteCommand"
+          },
+          {
             "$ref": "#/$defs/DirectorApplyCommand"
           },
           {
@@ -44613,6 +45629,9 @@
             "asset.usage": "#/$defs/AssetUsageQuery",
             "canvas.status": "#/$defs/CanvasStatusQuery",
             "canvas.versions": "#/$defs/VersionsQuery",
+            "director.cameraMove.get": "#/$defs/DirectorCameraMovesQuery",
+            "director.cameraMove.presets": "#/$defs/DirectorCameraMovePresetsQuery",
+            "director.cameraMove.preview": "#/$defs/DirectorCameraMovePreviewQuery",
             "director.storyboard.get": "#/$defs/DirectorStoryboardQuery",
             "generationSpec.versions": "#/$defs/VersionsQuery",
             "job.get": "#/$defs/ObjectQuery",
@@ -44650,6 +45669,15 @@
           },
           {
             "$ref": "#/$defs/AssetPreviewQuery"
+          },
+          {
+            "$ref": "#/$defs/DirectorCameraMovePresetsQuery"
+          },
+          {
+            "$ref": "#/$defs/DirectorCameraMovesQuery"
+          },
+          {
+            "$ref": "#/$defs/DirectorCameraMovePreviewQuery"
           },
           {
             "$ref": "#/$defs/DirectorStoryboardQuery"
