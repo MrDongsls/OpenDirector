@@ -4044,3 +4044,10 @@
   .cw-stage-move-editor fieldset { flex-wrap: wrap; }
   .cw-stage-move-previews { grid-template-columns: 1fr; }
 }
+.cw-stage-move-lane { touch-action: none; user-select: none; }
+.cw-stage-move-lane button { cursor: grab; padding: 0 9px; }
+.cw-stage-move-handle { position: absolute; top: 0; bottom: 0; width: 8px; background: #c4a5ff66; cursor: ew-resize; }
+.cw-stage-move-handle.is-left { left: 0; }
+.cw-stage-move-handle.is-right { right: 0; }
+.cw-stage-move-lane[data-invalid="true"] button { border-color: #ff8888; }
+.cw-stage-move-issue { position: absolute; bottom: 100%; background: #28202d; color: #ffbbbb; padding: 4px; z-index: 3; }

@@ -1,3 +1,4 @@
+import { StageCameraMoveTrack } from "./StageCameraMoveTrack.tsx";
 import { sampleCameraMove, stageWithCameraMove } from "./stageCameraMoves.ts";
 import { StageCameraMoveEditor } from "./StageCameraMoveEditor.tsx";
 import { type CameraMoveClip } from "./stageCameraMoves.ts";
@@ -4826,6 +4827,10 @@ export function DirectorStage({
       },
       t,
     );
+    if (sameLocalStage(stageRef.current, next)) {
+      setMovementDraft(null);
+      return;
+    }
     if ((await onApply(next, stills)) === false)
       throw new Error(t("editors.commit.notSaved"));
     committedStage.current = next;
@@ -7394,37 +7399,18 @@ export function DirectorStage({
                     <div className="cw-stage-track-label">
                       {t("cameraMove.title")}
                     </div>
-                    <div className="cw-stage-track-lane cw-stage-move-lane">
-                      {(
-                        stage.cameras.find(
-                          (camera) => camera.id === group.sourceId,
-                        )?.moveClips ?? []
-                      ).map((clip) => (
-                        <button
-                          key={clip.id}
-                          data-camera-move-id={clip.id}
-                          style={{
-                            position: "absolute",
-                            left: `${(clip.start / timelineDuration) * 100}%`,
-                            width: `${(clip.duration / timelineDuration) * 100}%`,
-                          }}
-                          onClick={(event) => {
-                            event.stopPropagation();
-                            openMovement(
-                              group.sourceId,
-                              clip.presetId,
-                              clip,
-                            );
-                          }}
-                          title={t("cameraMove.edit")}
-                        >
-                          {clip.name ||
-                            t(`cameraMove.${clip.presetId}`)}{" "}
-                          · {clip.start.toFixed(2)}–
-                          {(clip.start + clip.duration).toFixed(2)}
-                        </button>
-                      ))}
-                    </div>
+                    <StageCameraMoveTrack
+                      camera={stage.cameras.find((camera) => camera.id === group.sourceId)!}
+                      duration={timelineDuration}
+                      fps={stage.fps}
+                      editable={renderProgress === null && !storyboardAppending && !storyboardEditPending}
+                      onEdit={(clip) => openMovement(group.sourceId, clip.presetId, clip)}
+                      onError={setError}
+                      onCommit={async (clip) => {
+                        const camera = stageRef.current.cameras.find((camera) => camera.id === group.sourceId)!;
+                        await persistMovement(camera.id, (camera.moveClips ?? []).map((old) => old.id === clip.id ? clip : old));
+                      }}
+                    />
                   </div>
                 )}
                 {expanded && group.tracks.map((track) => {
