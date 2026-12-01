@@ -194,3 +194,30 @@ test("frontend recipe defaults match the shared write contract", () => {
   assert.equal(clip.parameters.distance, 1);
   assert.deepEqual(clip.easing, { kind: "linear" });
 });
+
+test("retiming snaps only the edited endpoint and remaps the complete path", async () => {
+  const { retimeCameraMove, sampleCameraMove } =
+    await import("../src/canvas/stageCameraMoves.ts");
+  const stage = createLocalStage();
+  const clip = {
+    id: "timing",
+    name: "",
+    presetId: "push-in" as const,
+    algorithmVersion: 1 as const,
+    start: 1.1,
+    duration: 2,
+    startingPose: stage.cameras[0]!.pose,
+    parameters: { distance: 1 },
+    easing: { kind: "linear" as const },
+  };
+  const moved = retimeCameraMove(clip, "move", 2.22, 30);
+  assert.equal(moved.start, 2.233333333);
+  assert.equal(moved.duration, 2);
+  const left = retimeCameraMove(clip, "left", 0.75, 30, false);
+  assert.deepEqual([left.start, left.duration], [0.75, 2.35]);
+  const right = retimeCameraMove(clip, "right", 4.22, 30);
+  assert.deepEqual([right.start, right.duration], [1.1, 3.133333333]);
+  assert.deepEqual(sampleCameraMove(right, 1), sampleCameraMove(clip, 1));
+  assert.deepEqual(sampleCameraMove(left, 0), sampleCameraMove(clip, 0));
+  assert.equal(clip.duration, 2);
+});

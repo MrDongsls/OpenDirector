@@ -61,4 +61,11 @@ export const cameraMoves = {
   "cameraMove.keepComposition": "Keep composition",
   "cameraMove.baselineDisclosure":
     "Applying an edited first composition also changes this camera’s static framing before the movement. Existing animation is preserved; later movement joins must still match.",
+  "cameraMove.interval":
+    "{name}, {start}–{end} s. Drag to move; open for precise timing.",
+  "cameraMove.leftTime": "Stretch start, keep end (s)",
+  "cameraMove.rightTime": "Stretch end, keep start (s)",
+  "cameraMove.snap": "Snap timing to current FPS",
+  "cameraMove.stretchHint":
+    "Moving preserves duration. Stretching either end maps the complete path to the new interval; other content stays in place.",
 } as const;
