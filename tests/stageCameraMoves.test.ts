@@ -352,3 +352,82 @@ test("orbit rejects a finite center that collapses camera and target together at
   assert.deepEqual(midpoint.position,midpoint.target);
   assert.throws(()=>parseLocalStageValue(stage));
 });
+
+test("spiral rise rotates and elevates the captured camera and target with independent measured height", () => {
+  const stage=createLocalStage(),camera=stage.cameras[0]!;
+  camera.pose={position:{x:2,y:3,z:12},target:{x:3,y:1,z:2},fov:45};
+  camera.moveClips=[{id:"spiral",name:"",presetId:"spiral-rise",algorithmVersion:1,start:1,duration:2,startingPose:structuredClone(camera.pose),parameters:{distance:1,center:{x:2,y:0,z:2},orbitDirection:"clockwise",sweep:180,height:4},easing:{kind:"linear"}}];
+  const parsed=parseLocalStageValue(stage);
+  assert.deepEqual(sampleStageCamera(parsed,camera.id,1),camera.pose);
+  const mid=sampleStageCamera(parsed,camera.id,2),end=sampleStageCamera(parsed,camera.id,3);
+  assert.ok(Math.abs(mid.position.x-12)<1e-10 && Math.abs(mid.position.z-2)<1e-10);
+  assert.ok(Math.abs(mid.target.x-2)<1e-10 && Math.abs(mid.target.z-1)<1e-10);
+  assert.equal(mid.position.y,5);assert.equal(mid.target.y,3);
+  assert.equal(end.position.y,7);assert.equal(end.target.y,5);
+  assert.deepEqual(sampleStageCamera(parsed,camera.id,6),end);
+});
+
+test("spiral height edits invalidate history and thumbnails; easing and either stretch retain the complete path", async () => {
+  const {sameLocalStage}=await import("../src/canvas/stageDocument.ts");
+  const {retimeCameraMove}=await import("../src/canvas/stageCameraMoves.ts");
+  const {prepareStageStoryboardThumbnailKeys}=await import("../src/canvas/stageStoryboardThumbnail.ts");
+  const {createStageHistory,commitStageHistory,navigateStageHistory}=await import("../src/canvas/stageHistory.ts");
+  const stage=createLocalStage(),camera=stage.cameras[0]!;
+  camera.pose={position:{x:0,y:3,z:10},target:{x:0,y:1,z:0},fov:45};
+  camera.channels!.focalLength=[{id:"a",time:0,value:45},{id:"b",time:6,value:30}];
+  camera.channels!.up=[{id:"u",time:0,value:{x:0,y:1,z:0}},{id:"v",time:6,value:{x:.6,y:1,z:0}}];
+  camera.moveClips=[{id:"s",name:"",presetId:"spiral-rise",algorithmVersion:1,start:1,duration:2,startingPose:camera.pose,parameters:{distance:1,center:{x:0,y:0,z:0},orbitDirection:"counterclockwise",sweep:180,height:4},easing:{kind:"bezier",controlPoints:[1/3,0,2/3,0]}}];
+  const parsed=parseLocalStageValue(stage),mid=sampleStageCamera(parsed,camera.id,2);
+  // x(t)=t, y(t)=t^3: halfway in time is 1/8 path progress (22.5 degrees and .5m).
+  assert.ok(Math.abs(mid.position.x+3.82683432365)<1e-4);assert.ok(Math.abs(mid.position.y-3.5)<1e-4);
+  assert.equal(mid.fov,40);
+  for(const [edge,time] of [["left",0],["right",5]] as const){
+    const stretched=structuredClone(parsed);stretched.cameras[0]!.moveClips![0]=retimeCameraMove(camera.moveClips[0]!,edge,time,24,false);
+    const clip=stretched.cameras[0]!.moveClips![0]!;
+    const sample=sampleStageCamera(parseLocalStageValue(stretched),camera.id,clip.start+clip.duration/2);
+    assert.deepEqual(sample.position,mid.position);assert.deepEqual(sample.target,mid.target);
+    assert.ok(Math.abs(sampleStageCamera(stretched,camera.id,clip.start+clip.duration).position.y-7)<1e-4);
+  }
+  const edited=structuredClone(parsed);edited.cameras[0]!.moveClips![0]!.parameters.height=6;
+  assert.equal(sameLocalStage(parsed,edited),false);
+  const shot={id:"shot",cameraId:camera.id,start:2,duration:1};
+  assert.notEqual(prepareStageStoryboardThumbnailKeys(parsed,0)(shot),prepareStageStoryboardThumbnailKeys(edited,0)(shot));
+  const history=commitStageHistory(createStageHistory(parsed),edited);
+  assert.ok(sameLocalStage(navigateStageHistory(history,"undo").present,parsed));
+  assert.ok(sameLocalStage(navigateStageHistory(navigateStageHistory(history,"undo"),"redo").present,edited));
+  for(const height of [undefined,0,-1,10001,NaN,Infinity]){
+    const invalid=structuredClone(parsed);invalid.cameras[0]!.moveClips![0]!.parameters.height=height;
+    assert.throws(()=>parseLocalStageValue(invalid));
+  }
+  for(const y of [-1e308,1e308]){
+    const invalid=structuredClone(parsed);invalid.cameras[0]!.pose.position.y=y;invalid.cameras[0]!.pose.target.y=y;invalid.cameras[0]!.moveClips![0]!.startingPose=structuredClone(invalid.cameras[0]!.pose);
+    assert.throws(()=>parseLocalStageValue(invalid));
+  }
+});
+
+
+test("spiral admission proves orientation over the entire yaw and independent up animation", () => {
+  const stage=createLocalStage(),camera=stage.cameras[0]!;
+  camera.pose={position:{x:0,y:2,z:10},target:{x:0,y:1,z:0},fov:45};
+  camera.moveClips=[{id:"s",name:"",presetId:"spiral-rise",algorithmVersion:1,start:1,duration:2,startingPose:camera.pose,parameters:{distance:1,center:{x:0,y:0,z:0},orbitDirection:"clockwise",sweep:360,height:4},easing:{kind:"linear"}}];
+  camera.channels!.up=[{id:"u",time:0,value:{x:0,y:1,z:0}},{id:"v",time:6,value:{x:.6,y:1,z:0}}];
+  assert.doesNotThrow(()=>parseLocalStageValue(stage));
+  for(const up of [{x:0,y:0,z:0},{x:0,y:.1,z:1}]){
+    const invalid=structuredClone(stage);invalid.cameras[0]!.channels!.up=[{id:"bad",time:0,value:up}];
+    assert.throws(()=>parseLocalStageValue(invalid));
+  }
+  camera.channels!.up[1]!.value={x:0,y:-1,z:0};
+  assert.throws(()=>parseLocalStageValue(stage));
+});
+
+
+test("spiral accepts safe horizontal static up and rejects an interior collinearity with valid endpoints", () => {
+  const stage=createLocalStage(),camera=stage.cameras[0]!;
+  camera.pose={position:{x:0,y:2,z:10},target:{x:0,y:1,z:0},fov:45};
+  camera.channels!.up=[{id:"horizontal",time:0,value:{x:1,y:0,z:0}}];
+  camera.moveClips=[{id:"s",name:"",presetId:"spiral-rise",algorithmVersion:1,start:1,duration:2,startingPose:camera.pose,parameters:{distance:1,center:{x:0,y:0,z:0},orbitDirection:"clockwise",sweep:180,height:4},easing:{kind:"linear"}}];
+  assert.doesNotThrow(()=>parseLocalStageValue(stage));
+  // A horizontal sightline meets horizontal X up at90 degrees, while endpoints face +/-Z.
+  camera.pose.target.y=2;camera.moveClips[0]!.startingPose=structuredClone(camera.pose);
+  assert.throws(()=>parseLocalStageValue(stage));
+});

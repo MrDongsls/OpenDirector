@@ -336,6 +336,9 @@ export function StageCameraMoveEditor({
                     presetId: event.target.value as CameraMoveClip["presetId"],
                     parameters: {
                       distance: draft.parameters.distance,
+                      ...(event.target.value === "spiral-rise"
+                        ? { height: draft.parameters.height ?? 1 }
+                        : {}),
                       ...(isOrbitMove(
                         event.target.value as CameraMoveClip["presetId"],
                       )
@@ -501,6 +504,33 @@ export function StageCameraMoveEditor({
                     }
                   />
                 </label>
+                {draft.presetId === "spiral-rise" && (
+                  <>
+                    <label>
+                      {t("cameraMove.height")}
+                      <input
+                        aria-label={t("cameraMove.height")}
+                        type="number"
+                        min="0.001"
+                        max="10000"
+                        step=".1"
+                        value={draft.parameters.height}
+                        onChange={(event) =>
+                          setDraft((draft) => ({
+                            ...draft,
+                            parameters: {
+                              ...draft.parameters,
+                              height: Number(event.target.value),
+                            },
+                          }))
+                        }
+                      />
+                    </label>
+                    <p>{t("cameraMove.spiralHint")}</p>
+                    <p>{t("cameraMove.heightRange")}</p>
+                    <p>{t("cameraMove.orientationHint")}</p>
+                  </>
+                )}
                 <p>{t("cameraMove.orbitHint")}</p>
                 <p>{t("cameraMove.sweepRange")}</p>
               </>

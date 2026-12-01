@@ -1,4 +1,13 @@
 export const cameraMoves = {
+  "cameraMove.orientationHint":
+    "静态上方向检查整个扫角。动态上方向采用保守验证：保持共同竖直方向，竖直分量需足以匹配视线仰角。零向量、共线或无法证明安全的姿态路径会被拒绝；请调整上方向通道或起始目标。",
+  "cameraMove.spiral-rise": "螺旋上升",
+  "cameraMove.height": "高度变化（米）",
+  "cameraMove.heightRange":
+    "允许高度：0.001–10000 米。扫角与高度独立，时长和缓动同时作用于两者。",
+  "cameraMove.spiralHint":
+    "螺旋上升让相机与捕获的目标一起旋转，并沿世界 Y 轴等量升高；世界中心保持固定，不会跟踪主体。",
+
   "cameraMove.orbitDirection": "环绕方向",
   "cameraMove.orbit": "环绕",
   "cameraMove.half-arc": "半弧",
@@ -6,8 +15,9 @@ export const cameraMoves = {
   "cameraMove.clockwise": "顺时针",
   "cameraMove.counterclockwise": "逆时针",
   "cameraMove.sweep": "扫角（°）",
-  "cameraMove.sweepRange": "环绕：0.1–360°。半弧：固定 180°。",
-  "cameraMove.orbitHint": "相机与起始目标一起绕世界 Y 轴旋转。中心只捕获一次，修改目标不会改变中心。从 +Y 方向看，顺时针从 +Z 转向 +X。偏移目标保持起始构图关系，镜头与上方向通道独立。",
+  "cameraMove.sweepRange": "环绕／螺旋上升：0.1–360°。半弧：固定 180°。",
+  "cameraMove.orbitHint":
+    "相机与起始目标一起绕世界 Y 轴旋转。中心只捕获一次，修改目标不会改变中心。从 +Y 方向看，顺时针从 +Z 转向 +X。偏移目标保持起始构图关系，镜头与上方向通道独立。",
 
   "cameraMove.lateral": "横移",
   "cameraMove.rise": "上升",
@@ -52,7 +62,8 @@ export const cameraMoves = {
     "运镜标识、预设或算法版本不受支持，原工程保持不变。",
   "cameraMove.timing": "运镜需要有效的非负秒数，至少一帧，且在主时间线以内。",
   "cameraMove.overlap": "同一相机的运镜不能重叠。",
-  "cameraMove.geometry": "请使用有效运镜参数，保持相机与目标全程分离；环绕需要固定中心、非零水平半径、方向及有效扫角。",
+  "cameraMove.geometry":
+    "请使用有效运镜参数，保持相机与目标全程分离；环绕需要固定中心、非零水平半径、方向及有效扫角。螺旋上升还需正高度及全程安全的上方向；请调整上方向通道或起始目标。",
   "cameraMove.animation":
     "位置或目标通道由运镜控制，不能与现有动画共用，包括跨区间插值和终点保持。请编辑运镜；其他通道仍可编辑。",
   "cameraMove.seam": "起始构图必须接续前一段终点或静态基线；请重新采样。",

@@ -4,18 +4,24 @@ Ownership includes the endpoint hold. Until explicit replacement lands, animated
 position/target channels are rejected, including curves spanning the entire clip.
 Static baseline keys are harmless. Other channels are independent.
 """
-from math import floor, hypot, isfinite, sin, cos, pi
+from math import floor, hypot, isfinite, sin, cos, pi, atan2
 from uuid import UUID
 from opendirector.domain.camera_move_errors import CAMERA_MOVE_MESSAGES
 from opendirector.domain.creation.validation import ContractError
 
-PRESET_NAMES = {'push-in': ('推近', 'Push in'), 'pull-out': ('拉远', 'Pull out'), 'lateral': ('横移', 'Lateral'), 'rise': ('上升', 'Rise'), 'descend': ('下降', 'Descend'), 'orbit': ('环绕', 'Orbit'), 'half-arc': ('半弧', 'Half arc')}
-ORBITS = {'orbit', 'half-arc'}
+PRESET_NAMES = {'push-in': ('推近', 'Push in'), 'pull-out': ('拉远', 'Pull out'), 'lateral': ('横移', 'Lateral'), 'rise': ('上升', 'Rise'), 'descend': ('下降', 'Descend'), 'orbit': ('环绕', 'Orbit'), 'half-arc': ('半弧', 'Half arc'), 'spiral-rise': ('螺旋上升', 'Spiral rise')}
+ORBITS = {'orbit', 'half-arc', 'spiral-rise'}
 TRANSLATIONS = {'lateral', 'rise', 'descend'}
 CAMERA_MOVE_PRESETS = tuple(dict(id=preset, algorithmVersion=1,
     nameKey=f'cameraMove.{preset}', names=dict(zip(('zh-CN','en-US'), names)),
     controlledChannels=['position', 'target'],
-    parameters=dict(**(dict(center=dict(type='vector3', required=True, unit='m', default='starting-target'), orbitDirection=dict(type='string', required=True, enum=['clockwise','counterclockwise'], default='clockwise'), sweep=dict(type='number', required=True, min=180 if preset=='half-arc' else .1, max=180 if preset=='half-arc' else 360, default=180 if preset=='half-arc' else 90, unit='deg')) if preset in ORBITS else {}), **(dict(distance=dict(type='number', default=1, min=.001, max=10000, unit='m', shortcuts=[.5,1,2])) if preset not in ORBITS else {}),
+    parameters=dict(
+        **(dict(height=dict(type='number', required=True, min=.001, max=10000,
+            default=1, unit='m', nameKey='cameraMove.height', descriptions={
+                'en-US': 'Camera and captured target rise equally along world Y; center stays fixed. No subject tracking.',
+                'zh-CN': '相机与捕获的目标沿世界 Y 轴等量升高，世界中心固定，不跟踪主体。',
+            })) if preset == 'spiral-rise' else {}),
+        **(dict(center=dict(type='vector3', required=True, unit='m', default='starting-target'), orbitDirection=dict(type='string', required=True, enum=['clockwise','counterclockwise'], default='clockwise'), sweep=dict(type='number', required=True, min=180 if preset=='half-arc' else .1, max=180 if preset=='half-arc' else 360, default=180 if preset=='half-arc' else 90, unit='deg')) if preset in ORBITS else {}), **(dict(distance=dict(type='number', default=1, min=.001, max=10000, unit='m', shortcuts=[.5,1,2])) if preset not in ORBITS else {}),
         **(dict(viewingPolicy=dict(type='string', enum=['fixed-target','parallel-sightline'], default='fixed-target', required=True)) if preset in TRANSLATIONS else {}),
         **(dict(direction=dict(type='string', enum=['left','right'], default='right', required=True)) if preset == 'lateral' else {})))
     for preset, names in PRESET_NAMES.items())
@@ -35,7 +41,7 @@ def endpoint(clip):
         angle=parameters['sweep']*pi/180*(1 if parameters.get('orbitDirection')=='clockwise' else -1)
         def rotate(point):
             x,z=point['x']-center['x'],point['z']-center['z']
-            return dict(x=center['x']+x*cos(angle)+z*sin(angle),y=point['y'],z=center['z']-x*sin(angle)+z*cos(angle))
+            return dict(x=center['x']+x*cos(angle)+z*sin(angle),y=point['y']+(parameters.get('height') or 0) if clip['presetId']=='spiral-rise' else point['y'],z=center['z']-x*sin(angle)+z*cos(angle))
         return {**pose,'position':rotate(pose['position']),'target':rotate(pose['target'])}
     delta = {axis: pose['target'][axis]-pose['position'][axis] for axis in ('x','y','z')}
     if clip['presetId'] == 'lateral':
@@ -63,6 +69,8 @@ def valid_geometry(clip):
     if end is None:
         return False
     if clip['presetId'] in ORBITS:
+        if clip['presetId']=='spiral-rise' and (clip['parameters'].get('height') is None or not .001 <= clip['parameters']['height'] <= 10000):
+            return False
         center=clip['parameters'].get('center')
         if not center:
             return False
@@ -70,10 +78,11 @@ def valid_geometry(clip):
         # Bound the complete circle and leave enough precision to represent its sightline.
         for point in (clip['startingPose']['position'], clip['startingPose']['target']):
             radius=hypot(point['x']-center['x'],point['z']-center['z'])
-            scale=max(1,abs(center['x'])+radius,abs(center['z'])+radius)
+            end_y=point['y']+(clip['parameters'].get('height') or 0) if clip['presetId']=='spiral-rise' else point['y']
+            scale=max(1,abs(center['x'])+radius,abs(center['z'])+radius,abs(point['y']),abs(end_y))
             if separation <= 1e-6 + 64 * 2.220446049250313e-16 * scale:
                 return False
-            if not all(isfinite(value) for value in (radius, center['x']+radius, center['x']-radius, center['z']+radius, center['z']-radius)):
+            if not all(isfinite(value) for value in (end_y, radius, center['x']+radius, center['x']-radius, center['z']+radius, center['z']-radius)):
                 return False
         return bool(clip['parameters'].get('orbitDirection') in {'clockwise','counterclockwise'} and
             clip['parameters'].get('sweep') is not None and (clip['presetId']!='half-arc' or clip['parameters']['sweep']==180) and
@@ -88,6 +97,32 @@ def valid_geometry(clip):
         return False
     nearest = max(0,min(1,sum(a*b for a,b in zip(toward,delta))/squared_distance))
     return hypot(*(a-b*nearest for a,b in zip(toward,delta))) > 1e-6
+
+def safe_spiral_orientation(camera, clip):
+    # The complete up interpolation is in its key-value hull. A common vertical
+    # sign and separated cones prove non-collinearity at every yaw angle.
+    pose = clip['startingPose']
+    horizontal = hypot(pose['target']['x']-pose['position']['x'], pose['target']['z']-pose['position']['z'])
+    vertical = abs(pose['target']['y']-pose['position']['y'])
+    up = [key['value'] for key in camera['channels']['up']] or [dict(x=0,y=1,z=0)]
+    # For static up, extrema of dot(gaze(theta), up) find interior singularities.
+    if all(value == up[0] for value in up):
+        gaze_length = hypot(horizontal, vertical)
+        up_length = hypot(up[0]['x'],up[0]['y'],up[0]['z'])
+        if not isfinite(up_length) or up_length <= 1e-6:
+            return False
+        fx,fy,fz = ((pose['target'][axis]-pose['position'][axis])/gaze_length for axis in ('x','y','z'))
+        ux,uy,uz = (up[0][axis]/up_length for axis in ('x','y','z'))
+        a,b,c = fx*ux+fz*uz,fz*ux-fx*uz,fy*uy
+        sweep = clip['parameters']['sweep']*pi/180*(1 if clip['parameters']['orbitDirection']=='clockwise' else -1)
+        angles = [0,sweep]
+        critical = atan2(b,a)
+        angles.extend(critical+k*pi for k in range(-3,4) if min(0,sweep) <= critical+k*pi <= max(0,sweep))
+        return all(abs(a*cos(angle)+b*sin(angle)+c) < 1-1e-12 for angle in angles)
+    sign = 1 if up[0]['y'] > 0 else -1 if up[0]['y'] < 0 else 0
+    minimum = min(value['y']*sign for value in up)
+    maximum = max(hypot(value['x'], value['z']) for value in up)
+    return minimum > 1e-6 and horizontal*minimum > vertical*maximum + 1e-6
 
 def camera_move_issue(stage):
     identities = set()
@@ -106,7 +141,8 @@ def camera_move_issue(stage):
             length = hypot(*(pose['target'][axis]-pose['position'][axis] for axis in ('x','y','z')))
             if (not isfinite(length) or length <= 1e-6 or
                 (clip['presetId'] in TRANSLATIONS and clip['parameters'].get('viewingPolicy') not in {'fixed-target','parallel-sightline'}) or
-                (clip['presetId']=='lateral' and clip['parameters'].get('direction') not in {'left','right'}) or not valid_geometry(clip)):
+                (clip['presetId']=='lateral' and clip['parameters'].get('direction') not in {'left','right'}) or not valid_geometry(clip) or
+                (clip['presetId']=='spiral-rise' and not safe_spiral_orientation(camera,clip))):
                 return 'camera_move_geometry', clip['id']
             baseline = dict(camera['pose'])
             for channel in controlled_channels(clip):
