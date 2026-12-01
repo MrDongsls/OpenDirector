@@ -1,3 +1,4 @@
+import { sampleCameraMove, stageWithCameraMove } from "./stageCameraMoves.ts";
 import { StageCameraMoveEditor } from "./StageCameraMoveEditor.tsx";
 import { type CameraMoveClip } from "./stageCameraMoves.ts";
 import { StagePanelHeading, StagePanelSearch } from "./DirectorStageChrome";
@@ -1755,6 +1756,7 @@ export function DirectorStage({
   const [movementDraft, setMovementDraft] = useState<{
     cameraId: string;
     clip: CameraMoveClip;
+    mainTime: number;
   } | null>(null);
 
   const [viewState, dispatchView] = useReducer(
@@ -2824,6 +2826,7 @@ export function DirectorStage({
       if (
         !(target instanceof HTMLElement) ||
         !target.closest(".cw-stage-console") ||
+        target.closest(".cw-stage-move-editor") ||
         target.matches(
           "input:not([type=range]),textarea,select,[contenteditable=true]",
         )
@@ -3459,6 +3462,7 @@ export function DirectorStage({
       if (
         !(target instanceof HTMLElement) ||
         !target.closest(".cw-stage-console") ||
+        target.closest(".cw-stage-move-editor") ||
         target.closest(
           "button,input,textarea,select,[contenteditable=true],[role=slider]",
         )
@@ -4673,6 +4677,7 @@ export function DirectorStage({
     );
     setMovementDraft({
       cameraId,
+      mainTime: timeRef.current,
       clip: existing ?? {
         id: crypto.randomUUID(),
         name: "",
@@ -4690,6 +4695,7 @@ export function DirectorStage({
     draft: LocalStageDocument,
     cameraId: string,
     time: number,
+    view: "scene" | "camera" = "camera",
   ) => {
     const current = runtime.current;
     if (!current) throw new Error(t("editors.stage.ui.rendererNotReady"));
@@ -4700,30 +4706,121 @@ export function DirectorStage({
       time,
       t,
     );
-    const thumbnailSize = stageStoryboardThumbnailSize(camera.aspectRatio ?? draft.aspectRatio);
-    const scale = Math.min(5, current.renderer.domElement.width / thumbnailSize.width,
-      current.renderer.domElement.height / thumbnailSize.height);
-    return captureStageStoryboardThumbnail(
-      {
-        renderer: current.renderer,
-        scene: current.scene,
-        hideViewport: () => hideDirectorOnlyLayers(current),
-        pose: (frame) => displayObjects(current, frame),
-        show: () => {
-          displayObjects(current, editingSampleRef.current);
-          current.renderer.render(current.scene, current.camera);
+    const overlays = new THREE.Group();
+    const clip = movementDraft?.clip;
+    const moves = camera.moveClips ?? [];
+    const selected =
+      moves.find((value) => value.id === clip?.id) ?? moves.at(-1);
+    if (view === "scene" && selected) {
+      const points = Array.from({ length: 33 }, (_, index) => {
+        const position = sampleCameraMove(selected, index / 32).position;
+        return new THREE.Vector3(position.x, position.y, position.z);
+      });
+      overlays.add(
+        new THREE.Line(
+          new THREE.BufferGeometry().setFromPoints(points),
+          new THREE.LineBasicMaterial({ color: 0xbda0ff, depthTest: false }),
+        ),
+      );
+      for (const position of [points[0]!, points.at(-1)!]) {
+        const marker = new THREE.Mesh(
+          new THREE.SphereGeometry(0.12, 12, 8),
+          new THREE.MeshBasicMaterial({ color: 0xbda0ff, depthTest: false }),
+        );
+        marker.position.copy(position);
+        overlays.add(marker);
+      }
+      const bounds = new THREE.Box3().setFromPoints([
+        ...points,
+        ...draft.objects
+          .flatMap((object) => [
+            object.position,
+            ...object.keyframes.map((frame) => frame.value.position),
+          ])
+          .map(
+            (position) => new THREE.Vector3(position.x, position.y, position.z),
+          ),
+        new THREE.Vector3(
+          selected.startingPose.target.x,
+          selected.startingPose.target.y,
+          selected.startingPose.target.z,
+        ),
+      ]);
+      const center = bounds.getCenter(new THREE.Vector3());
+      const radius = Math.max(
+        3,
+        bounds.getSize(new THREE.Vector3()).length() * 0.9,
+      );
+      sample.camera = {
+        position: {
+          x: center.x + radius,
+          y: center.y + radius * 0.8,
+          z: center.z + radius,
         },
-      },
-      sample,
-      sampleStageCameraUp(draft, cameraId, time),
-      {width: Math.floor(thumbnailSize.width * scale), height: Math.floor(thumbnailSize.height * scale)},
+        target: { x: center.x, y: center.y, z: center.z },
+        fov: 45,
+      };
+    }
+    const thumbnailSize = stageStoryboardThumbnailSize(
+      view === "scene" ? "16:9" : (camera.aspectRatio ?? draft.aspectRatio),
     );
+    const scale = Math.min(
+      3,
+      current.renderer.domElement.width / thumbnailSize.width,
+      current.renderer.domElement.height / thumbnailSize.height,
+    );
+    try {
+      return captureStageStoryboardThumbnail(
+        {
+          renderer: current.renderer,
+          scene: current.scene,
+          hideViewport: () => {
+            const restore = hideDirectorOnlyLayers(current);
+            if (view === "scene") current.scene.add(overlays);
+            return () => {
+              overlays.removeFromParent();
+              restore();
+            };
+          },
+          pose: (frame) => displayObjects(current, frame),
+          show: () => {
+            displayObjects(current, editingSampleRef.current);
+            current.renderer.render(current.scene, current.camera);
+          },
+        },
+        sample,
+        view === "scene"
+          ? { x: 0, y: 1, z: 0 }
+          : sampleStageCameraUp(draft, cameraId, time),
+        {
+          width: Math.floor(thumbnailSize.width * scale),
+          height: Math.floor(thumbnailSize.height * scale),
+        },
+      );
+    } finally {
+      overlays.traverse((object) => {
+        if (object instanceof THREE.Mesh || object instanceof THREE.Line) {
+          object.geometry.dispose();
+          const materials = Array.isArray(object.material)
+            ? object.material
+            : [object.material];
+          materials.forEach((material) => material.dispose());
+        }
+      });
+    }
   };
-  const persistMovement = async (cameraId: string, clips: CameraMoveClip[]) => {
+  const persistMovement = async (
+    cameraId: string,
+    clips: CameraMoveClip[],
+    composition?: CameraMoveClip,
+  ) => {
+    const basis = composition
+      ? stageWithCameraMove(stageRef.current, cameraId, composition, true)
+      : stageRef.current;
     const next = parseLocalStageValue(
       {
-        ...stageRef.current,
-        cameras: stageRef.current.cameras.map((camera) =>
+        ...basis,
+        cameras: basis.cameras.map((camera) =>
           camera.id === cameraId ? { ...camera, moveClips: clips } : camera,
         ),
       },
@@ -7893,9 +7990,10 @@ export function DirectorStage({
             stage={stage}
             cameraId={movementDraft.cameraId}
             clip={movementDraft.clip}
+            mainTime={movementDraft.mainTime}
             capture={captureMovement}
             onClose={() => setMovementDraft(null)}
-            onApply={async (clip) => {
+            onApply={async (clip, applyStartingComposition) => {
               const camera = stageRef.current.cameras.find(
                 (camera) => camera.id === movementDraft.cameraId,
               )!;
@@ -7904,7 +8002,7 @@ export function DirectorStage({
                   (value) => value.id !== clip.id,
                 ),
                 clip,
-              ]);
+              ], applyStartingComposition ? clip : undefined);
             }}
             onDelete={
               stage.cameras.some((camera) =>

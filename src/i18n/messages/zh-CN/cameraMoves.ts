@@ -18,7 +18,7 @@ export const cameraMoves = {
   "cameraMove.resample": "重新采样起始构图",
   "cameraMove.resampleHint":
     "更改开始时间保留原起始构图；重新采样会替换构图调整。",
-  "cameraMove.scene": "场景路径（俯视）",
+  "cameraMove.scene": "场景与运动路径",
   "cameraMove.camera": "目标相机画面",
   "cameraMove.play": "播放预览",
   "cameraMove.pause": "暂停预览",
@@ -42,4 +42,20 @@ export const cameraMoves = {
   "cameraMove.composition": "起始构图",
   "cameraMove.path": "运动路径",
   "cameraMove.timingStep": "时间与预览",
+  "cameraMove.close": "关闭运镜预览",
+  "cameraMove.steps": "运镜设置步骤",
+  "cameraMove.lensIndependent":
+    "现有镜头动画保持独立，请在相机视场角通道中编辑。",
+  "cameraMove.pickTarget": "捕获对象位置",
+  "cameraMove.pickChoose": "选择对象",
+  "cameraMove.captureHint":
+    "捕获 {time} 秒时的世界坐标。这是固定目标点，不会持续跟踪对象。",
+  "cameraMove.useCurrent": "使用主播放头时间",
+  "cameraMove.resampleReview": "检查构图替换",
+  "cameraMove.resampleBefore": "将替换以下草稿值：",
+  "cameraMove.resampleAfter": "替换为采样相机值：",
+  "cameraMove.confirmResample": "替换构图",
+  "cameraMove.keepComposition": "保留构图",
+  "cameraMove.baselineDisclosure":
+    "应用编辑后的首段起始构图也会改变运镜前的相机静态构图。现有动画保持不变，后续运镜仍需满足接缝规则。",
 } as const;
