@@ -489,6 +489,26 @@ class CameraChannels(Contract):
     focalLength: tuple[CameraNumberFrame, ...] = Field(default=(), description='Independent camera focal-length channel.')
 
 
+class CameraMoveParameters(Contract):
+    distance: Annotated[float, Field(strict=True, ge=0.001, le=10000)] = Field(default=1, description='Travel distance in metres, toward or away from the fixed target.')
+
+
+class CameraMoveLinear(Contract):
+    kind: Literal['linear'] = Field(default='linear', description='Constant progress.')
+
+
+class CameraMoveClip(Contract):
+    id: Identifier = Field(description='Stable movement identity, retained through edits and history.')
+    name: str = Field(default='', max_length=255, description='Optional user name; otherwise use localized preset name.')
+    presetId: str = Field(description='Versioned preset ID: push-in or pull-out. Unknown IDs reject on write.')
+    algorithmVersion: Annotated[int, Field(strict=True, ge=1)] = Field(default=1, description='Sampling algorithm version; currently 1.')
+    start: Number = Field(description='Absolute start in seconds, normalized at the application boundary.')
+    duration: Number = Field(description='Complete path duration in seconds; at least one stage frame.')
+    startingPose: StageCamera = Field(description='Explicit starting composition; timing edits do not resample it.')
+    parameters: CameraMoveParameters = Field(default_factory=CameraMoveParameters, description='Resolved path parameters.')
+    easing: CameraMoveLinear | StageBezierTransition = Field(default_factory=CameraMoveLinear, description='Normalized path progress curve.')
+
+
 class CameraRig(Contract):
     id: Identifier = Field(description='Stable object ID.')
     name: str = Field(max_length=255, description='User-visible name.')
@@ -496,6 +516,7 @@ class CameraRig(Contract):
     pose: StageCamera = Field(description='Camera position and look-at target.')
     keyframes: tuple[CameraFrame, ...] = Field(default=(), description='Ordered animation keyframes.')
     channels: CameraChannels = Field(default_factory=CameraChannels, description='Independent authoritative camera channels.')
+    moveClips: tuple[CameraMoveClip, ...] = Field(default=(), exclude_if=lambda value: not value, description='Parameterized camera moves; position and target ownership is derived from the preset version.')
 
     @model_validator(mode='before')
     @classmethod
