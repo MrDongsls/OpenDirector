@@ -1,3 +1,5 @@
+import { StageCameraMoveEditor } from "./StageCameraMoveEditor.tsx";
+import { type CameraMoveClip } from "./stageCameraMoves.ts";
 import { StagePanelHeading, StagePanelSearch } from "./DirectorStageChrome";
 import { useEditorCommit, type EditorApplyResult } from "./useEditorCommit";
 import {
@@ -1749,6 +1751,12 @@ export function DirectorStage({
   const commit = useEditorCommit(onClose);
   const stage = historyState.present;
   const history = useRef(historyState);
+  const [movementDestination, setMovementDestination] = useState("");
+  const [movementDraft, setMovementDraft] = useState<{
+    cameraId: string;
+    clip: CameraMoveClip;
+  } | null>(null);
+
   const [viewState, dispatchView] = useReducer(
     directorStageViewReducer,
     // What the preview opens on is read from the stored document this one time.
@@ -1763,6 +1771,9 @@ export function DirectorStage({
     selection?.kind === "camera" ? selection.cameraId : null;
   const selectedCameraRef = useRef(selectedCameraId);
   selectedCameraRef.current = selectedCameraId;
+  useEffect(() => {
+    if (selectedCameraId) setMovementDestination(selectedCameraId);
+  }, [selectedCameraId]);
   /** Which end of the selected camera the gizmo edits. Read while a camera is selected. */
   const cameraEndpoint = viewState.cameraEndpoint;
   const cameraPreview = viewState.cameraPreview;
@@ -2274,7 +2285,7 @@ export function DirectorStage({
           height +
           STAGE_TIMELINE_GROUP_ROW_HEIGHT +
           ((expandedTimelineGroups[group.id] ?? true)
-            ? group.tracks.reduce(
+            ? (group.kind === "camera" ? STAGE_TIMELINE_TRACK_ROW_HEIGHT : 0) + group.tracks.reduce(
                 (height, track) =>
                   height +
                   (track.kind === "shots"
@@ -4648,6 +4659,84 @@ export function DirectorStage({
       current.renderer.render(current.scene, current.camera);
     }
   };
+  const openMovement = (
+    cameraId: string,
+    presetId: CameraMoveClip["presetId"],
+    existing?: CameraMoveClip,
+  ) => {
+    const current = stageRef.current;
+    if (!current.cameras.some((camera) => camera.id === cameraId)) return;
+    setPlaying(false);
+    const start = Math.min(
+      timeRef.current,
+      Math.max(0, current.duration - 1 / current.fps),
+    );
+    setMovementDraft({
+      cameraId,
+      clip: existing ?? {
+        id: crypto.randomUUID(),
+        name: "",
+        presetId,
+        algorithmVersion: 1,
+        start,
+        duration: Math.min(2, current.duration - start),
+        startingPose: sampleStageCamera(current, cameraId, start),
+        parameters: { distance: 1 },
+        easing: { kind: "linear" },
+      },
+    });
+  };
+  const captureMovement = (
+    draft: LocalStageDocument,
+    cameraId: string,
+    time: number,
+  ) => {
+    const current = runtime.current;
+    if (!current) throw new Error(t("editors.stage.ui.rendererNotReady"));
+    const camera = draft.cameras.find((camera) => camera.id === cameraId)!;
+    const sample = sampleStagePreview(
+      draft,
+      { kind: "camera", cameraId },
+      time,
+      t,
+    );
+    const thumbnailSize = stageStoryboardThumbnailSize(camera.aspectRatio ?? draft.aspectRatio);
+    const scale = Math.min(5, current.renderer.domElement.width / thumbnailSize.width,
+      current.renderer.domElement.height / thumbnailSize.height);
+    return captureStageStoryboardThumbnail(
+      {
+        renderer: current.renderer,
+        scene: current.scene,
+        hideViewport: () => hideDirectorOnlyLayers(current),
+        pose: (frame) => displayObjects(current, frame),
+        show: () => {
+          displayObjects(current, editingSampleRef.current);
+          current.renderer.render(current.scene, current.camera);
+        },
+      },
+      sample,
+      sampleStageCameraUp(draft, cameraId, time),
+      {width: Math.floor(thumbnailSize.width * scale), height: Math.floor(thumbnailSize.height * scale)},
+    );
+  };
+  const persistMovement = async (cameraId: string, clips: CameraMoveClip[]) => {
+    const next = parseLocalStageValue(
+      {
+        ...stageRef.current,
+        cameras: stageRef.current.cameras.map((camera) =>
+          camera.id === cameraId ? { ...camera, moveClips: clips } : camera,
+        ),
+      },
+      t,
+    );
+    if ((await onApply(next, stills)) === false)
+      throw new Error(t("editors.commit.notSaved"));
+    committedStage.current = next;
+    committedStills.current = stills;
+    installHistory(commitStageHistory(history.current, next));
+    setMovementDraft(null);
+    setAssetNotice(t("cameraMove.saved"));
+  };
   /** Captures at the encoder resolution through the shared sampler. The
    * saving state stays visible for the whole render-and-read pass so the
    * shoot button can honestly report in-flight work. */
@@ -6374,7 +6463,7 @@ export function DirectorStage({
           )}
           {leftTab === "cameras" && (
             <>
-              <h4>{t("editors.stage.ui.cameraPresets")}</h4>
+              <h4>{t("cameraMove.placement")}</h4>
               {!hasSubjects && (
                 <p className="cw-domain-note" role="status">
                   {t("editors.stage.ui.cameraPresetNeedsSubject")}
@@ -6395,6 +6484,39 @@ export function DirectorStage({
                 )}
               </div>
               <h4>{t("editors.stage.ui.cameraMoves")}</h4>
+              <label>
+                {t("cameraMove.target")}
+                <select
+                  aria-label={t("cameraMove.target")}
+                  value={movementDestination || selectedCameraId || ""}
+                  onChange={(event) =>
+                    setMovementDestination(event.target.value)
+                  }
+                >
+                  <option value="">{t("cameraMove.choose")}</option>
+                  {stage.cameras.map((camera) => (
+                    <option value={camera.id} key={camera.id}>
+                      {camera.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <div className="cw-stage-preset-grid">
+                {(["push-in", "pull-out"] as const).map((preset) => (
+                  <button
+                    key={preset}
+                    disabled={!(movementDestination || selectedCameraId)}
+                    onClick={() =>
+                      openMovement(
+                        movementDestination || selectedCameraId || "",
+                        preset,
+                      )
+                    }
+                  >
+                    {t(`cameraMove.${preset}`)}
+                  </button>
+                ))}
+              </div>
               <p className="cw-domain-note" role="status">
                 {pendingCameraPreset
                   ? t("editors.stage.ui.cameraPresetPlacementHint")
@@ -7166,6 +7288,48 @@ export function DirectorStage({
                   </button>
                   <div className="cw-stage-track-group-lane" aria-hidden="true" />
                 </div>
+                {expanded && group.kind === "camera" && (
+                  <div
+                    className="cw-stage-track-row"
+                    data-track-kind="camera-moves"
+                    data-source-id={group.sourceId}
+                  >
+                    <div className="cw-stage-track-label">
+                      {t("cameraMove.title")}
+                    </div>
+                    <div className="cw-stage-track-lane cw-stage-move-lane">
+                      {(
+                        stage.cameras.find(
+                          (camera) => camera.id === group.sourceId,
+                        )?.moveClips ?? []
+                      ).map((clip) => (
+                        <button
+                          key={clip.id}
+                          data-camera-move-id={clip.id}
+                          style={{
+                            position: "absolute",
+                            left: `${(clip.start / timelineDuration) * 100}%`,
+                            width: `${(clip.duration / timelineDuration) * 100}%`,
+                          }}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            openMovement(
+                              group.sourceId,
+                              clip.presetId,
+                              clip,
+                            );
+                          }}
+                          title={t("cameraMove.edit")}
+                        >
+                          {clip.name ||
+                            t(`cameraMove.${clip.presetId}`)}{" "}
+                          · {clip.start.toFixed(2)}–
+                          {(clip.start + clip.duration).toFixed(2)}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
                 {expanded && group.tracks.map((track) => {
                   const intervals = stageTimelineIntervals(track);
                   const hasKeyframeAtPlayhead = track.points.some(
@@ -7723,6 +7887,45 @@ export function DirectorStage({
               </figcaption>
             </figure>
           </div>
+        )}
+        {movementDraft && (
+          <StageCameraMoveEditor
+            stage={stage}
+            cameraId={movementDraft.cameraId}
+            clip={movementDraft.clip}
+            capture={captureMovement}
+            onClose={() => setMovementDraft(null)}
+            onApply={async (clip) => {
+              const camera = stageRef.current.cameras.find(
+                (camera) => camera.id === movementDraft.cameraId,
+              )!;
+              await persistMovement(camera.id, [
+                ...(camera.moveClips ?? []).filter(
+                  (value) => value.id !== clip.id,
+                ),
+                clip,
+              ]);
+            }}
+            onDelete={
+              stage.cameras.some((camera) =>
+                camera.moveClips?.some(
+                  (clip) => clip.id === movementDraft.clip.id,
+                ),
+              )
+                ? async () => {
+                    const camera = stageRef.current.cameras.find(
+                      (camera) => camera.id === movementDraft.cameraId,
+                    )!;
+                    await persistMovement(
+                      camera.id,
+                      (camera.moveClips ?? []).filter(
+                        (clip) => clip.id !== movementDraft.clip.id,
+                      ),
+                    );
+                  }
+                : undefined
+            }
+          />
         )}
         {confirmingClose && (
           <div

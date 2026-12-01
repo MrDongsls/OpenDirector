@@ -1,0 +1,15 @@
+"""Stable camera-move diagnostics and localized presentation."""
+from typing import Literal
+from opendirector.domain.language import wants_english_language
+CameraMoveIssueCode = Literal['camera_move_unsupported', 'camera_move_timing', 'camera_move_overlap', 'camera_move_geometry', 'camera_move_animation', 'camera_move_seam']
+CAMERA_MOVE_MESSAGES = {
+    'camera_move_unsupported': ('运镜标识或算法版本不受支持，原工程保持不变。', 'Unsupported movement identity, preset or algorithm version; the original project is preserved.'),
+    'camera_move_timing': ('运镜时间必须为有限的非负秒数，至少一帧，且不得超过主时间线。', 'Use finite nonnegative seconds, at least one frame, and keep the move inside the main timeline.'),
+    'camera_move_overlap': ('同一相机的运镜不能重叠。', 'Camera moves on the same camera cannot overlap.'),
+    'camera_move_geometry': ('运镜距离必须保持相机与目标之间的正距离。', 'Use a valid travel distance that keeps the camera and target separated throughout the move.'),
+    'camera_move_animation': ('位置或目标通道已有动画，包括跨区间插值和终点保持。请先调整动画，或编辑运镜；其他通道仍可编辑。', 'Position or target animation conflicts, including interpolation across the interval and endpoint hold. Adjust that animation or edit the move; other channels remain editable.'),
+    'camera_move_seam': ('起始构图与前一段终点或静态基线不连续。请重新采样起始构图。', 'The starting composition does not join the preceding endpoint or static baseline. Resample the starting composition.'),
+}
+def camera_move_error_message(code, language):
+    messages = CAMERA_MOVE_MESSAGES.get(code)
+    return None if messages is None else messages[1 if wants_english_language(language) else 0]

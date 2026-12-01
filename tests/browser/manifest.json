@@ -1,6 +1,11 @@
 {
   "scripts": [
     {
+      "file": "director_stage_camera_moves.mjs",
+      "lanes": ["manual"],
+      "note": "Bilingual push/pull: explicit destination, transient scrub preview, shared renderer, atomic apply, interval editing/deletion and reopen against isolated creation_server.py/Vite."
+    },
+    {
       "file": "canvas_creation.mjs",
       "helper": true
     },

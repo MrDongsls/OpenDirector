@@ -202,3 +202,10 @@ When work exposes a consequential risk or a recurring problem, add a lesson or u
 - **Trigger:** Adding a nested input model to an Agent query.
 - **Lesson:** [PR #565](https://github.com/ThinkFlowLab/OpenDirector/pull/565) added Pipeline scopes to the query schema. Removing host-provided IDs from every definition raised `KeyError: 'queryId'` on a scope definition and prevented Agent turns from starting.
 - **Check:** Project host-owned fields out of the root query branches. Verify that the exposed tool schema preserves nested discriminators and required fields, and that an Agent turn can initialize its tool gateway.
+
+
+## Parameter recipes must participate in editor equality
+
+- **Trigger:** Adding derived animation recipes beside existing camera channels.
+- **Evidence:** The camera-move browser journey persisted an applied recipe but displayed no interval: `sameLocalStage` compared only camera poses and keys, so local history discarded the recipe-only edit. The public history regression in `tests/stageCameraMoves.test.ts` reproduces that loss.
+- **Check:** Extend semantic document equality when adding authored fields, and verify recipe-only apply, parameter edits, timing edits and undo/redo. A lens-only edit must also preserve the camera's authored position/target baseline rather than storing the pose sampled midway through a movement.
