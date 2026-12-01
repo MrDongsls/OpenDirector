@@ -1,4 +1,4 @@
-"""Pure conservative admission for version-one push/pull recipes.
+"""Pure conservative admission for version-one camera movement recipes.
 
 Ownership includes the endpoint hold. Until explicit replacement lands, animated
 position/target channels are rejected, including curves spanning the entire clip.
@@ -9,23 +9,66 @@ from uuid import UUID
 from opendirector.domain.camera_move_errors import CAMERA_MOVE_MESSAGES
 from opendirector.domain.creation.validation import ContractError
 
+PRESET_NAMES = {'push-in': ('推近', 'Push in'), 'pull-out': ('拉远', 'Pull out'), 'lateral': ('横移', 'Lateral'), 'rise': ('上升', 'Rise'), 'descend': ('下降', 'Descend')}
+TRANSLATIONS = {'lateral', 'rise', 'descend'}
 CAMERA_MOVE_PRESETS = tuple(dict(id=preset, algorithmVersion=1,
-    nameKey=f'cameraMove.{preset}', names={'zh-CN': '推近' if preset == 'push-in' else '拉远', 'en-US': 'Push in' if preset == 'push-in' else 'Pull out'}, controlledChannels=['position', 'target'], parameters=dict(distance=dict(type='number', default=1, min=.001, max=10000, unit='m')))
-    for preset in ('push-in', 'pull-out'))
+    nameKey=f'cameraMove.{preset}', names=dict(zip(('zh-CN','en-US'), names)),
+    controlledChannels=['position', 'target'],
+    parameters=dict(distance=dict(type='number', default=1, min=.001, max=10000, unit='m', shortcuts=[.5,1,2]),
+        **(dict(viewingPolicy=dict(type='string', enum=['fixed-target','parallel-sightline'], default='fixed-target', required=True)) if preset in TRANSLATIONS else {}),
+        **(dict(direction=dict(type='string', enum=['left','right'], default='right', required=True)) if preset == 'lateral' else {})))
+    for preset, names in PRESET_NAMES.items())
+
+
+def controlled_channels(clip):
+    return next((preset['controlledChannels'] for preset in CAMERA_MOVE_PRESETS
+                 if preset['id'] == clip['presetId'] and preset['algorithmVersion'] == clip['algorithmVersion']), [])
+
 
 def endpoint(clip):
-    pose = clip['startingPose']
+    pose, parameters = clip['startingPose'], clip['parameters']
     delta = {axis: pose['target'][axis]-pose['position'][axis] for axis in ('x','y','z')}
-    length = hypot(*delta.values())
-    amount = clip['parameters']['distance'] * (1 if clip['presetId'] == 'push-in' else -1) / length
-    return {**pose, 'position': {axis: pose['position'][axis]+delta[axis]*amount for axis in delta}}
+    if clip['presetId'] == 'lateral':
+        length = hypot(delta['x'], delta['z'])
+        if length <= 1e-6:
+            return None
+        sign = -1 if parameters.get('direction') == 'left' else 1
+        direction = dict(x=-delta['z']/length*sign, y=0, z=delta['x']/length*sign)
+    elif clip['presetId'] in {'rise', 'descend'}:
+        direction = dict(x=0, y=1 if clip['presetId']=='rise' else -1, z=0)
+    else:
+        length = hypot(*delta.values())
+        if length <= 1e-6:
+            return None
+        sign = 1 if clip['presetId']=='push-in' else -1
+        direction = {axis: value/length*sign for axis,value in delta.items()}
+    def translated(point):
+        return {axis: point[axis]+direction[axis]*parameters['distance'] for axis in delta}
+    return {**pose, 'position': translated(pose['position']),
+            'target': translated(pose['target']) if clip['presetId'] in TRANSLATIONS and parameters.get('viewingPolicy') == 'parallel-sightline' else dict(pose['target'])}
+
+
+def valid_geometry(clip):
+    end = endpoint(clip)
+    if end is None:
+        return False
+    if clip['presetId'] in TRANSLATIONS and clip['parameters'].get('viewingPolicy') == 'parallel-sightline':
+        return True
+    pose = clip['startingPose']
+    delta = [end['position'][axis]-pose['position'][axis] for axis in ('x','y','z')]
+    toward = [pose['target'][axis]-pose['position'][axis] for axis in ('x','y','z')]
+    squared_distance = sum(v*v for v in delta)
+    if squared_distance == 0:
+        return False
+    nearest = max(0,min(1,sum(a*b for a,b in zip(toward,delta))/squared_distance))
+    return hypot(*(a-b*nearest for a,b in zip(toward,delta))) > 1e-6
 
 def camera_move_issue(stage):
     identities = set()
     for camera in stage['cameras']:
         previous = None
         for clip in sorted(camera.get('moveClips', ()), key=lambda clip: clip['start']):
-            if clip['id'] in identities or clip['presetId'] not in {'push-in','pull-out'} or clip['algorithmVersion'] != 1:
+            if clip['id'] in identities or clip['presetId'] not in PRESET_NAMES or clip['algorithmVersion'] != 1:
                 return 'camera_move_unsupported', clip['id']
             identities.add(clip['id'])
             start, duration = clip['start'], clip['duration']
@@ -35,17 +78,19 @@ def camera_move_issue(stage):
                 return 'camera_move_overlap', clip['id']
             pose = clip['startingPose']
             length = hypot(*(pose['target'][axis]-pose['position'][axis] for axis in ('x','y','z')))
-            if not isfinite(length) or length <= 1e-6 or (clip['presetId'] == 'push-in' and length-clip['parameters']['distance'] <= 1e-6):
+            if (not isfinite(length) or length <= 1e-6 or
+                (clip['presetId'] in TRANSLATIONS and clip['parameters'].get('viewingPolicy') not in {'fixed-target','parallel-sightline'}) or
+                (clip['presetId']=='lateral' and clip['parameters'].get('direction') not in {'left','right'}) or not valid_geometry(clip)):
                 return 'camera_move_geometry', clip['id']
             baseline = dict(camera['pose'])
-            for channel in ('position','target'):
+            for channel in controlled_channels(clip):
                 keys = camera['channels'][channel]
                 if any(any(abs(key['value'][axis]-keys[0]['value'][axis]) > 1e-6 for axis in ('x','y','z')) for key in keys):
                     return 'camera_move_animation', clip['id']
                 if keys:
                     baseline[channel] = keys[0]['value']
             expected = endpoint(previous) if previous else baseline
-            if any(abs(pose[channel][axis]-expected[channel][axis]) > 1e-6 for channel in ('position','target') for axis in ('x','y','z')):
+            if any(abs(pose[channel][axis]-expected[channel][axis]) > 1e-6 for channel in controlled_channels(clip) for axis in ('x','y','z')):
                 return 'camera_move_seam', clip['id']
             previous = clip
     return None
