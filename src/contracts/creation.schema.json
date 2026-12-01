@@ -1782,7 +1782,7 @@
             "type": "string"
           },
           "presetId": {
-            "description": "Versioned preset ID: push-in, pull-out, lateral, rise, descend, orbit, half-arc. Unknown IDs reject on write.",
+            "description": "Versioned preset ID: push-in, pull-out, lateral, rise, descend, orbit, half-arc, spiral-rise. Unknown IDs reject on write.",
             "title": "Presetid",
             "type": "string"
           },
@@ -1851,6 +1851,21 @@
       "CameraMoveParameters": {
         "additionalProperties": false,
         "properties": {
+          "height": {
+            "anyOf": [
+              {
+                "maximum": 10000,
+                "minimum": 0.001,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Required spiral-rise height in metres. Camera and captured target rise equally along world Y; fixed center does not rise. No subject tracking.",
+            "title": "Height"
+          },
           "center": {
             "anyOf": [
               {
@@ -22958,7 +22973,7 @@
             "type": "string"
           },
           "presetId": {
-            "description": "Versioned preset ID: push-in, pull-out, lateral, rise, descend, orbit, half-arc. Unknown IDs reject on write.",
+            "description": "Versioned preset ID: push-in, pull-out, lateral, rise, descend, orbit, half-arc, spiral-rise. Unknown IDs reject on write.",
             "title": "Presetid",
             "type": "string"
           },
@@ -23034,6 +23049,21 @@
       "CameraMoveParameters": {
         "additionalProperties": false,
         "properties": {
+          "height": {
+            "anyOf": [
+              {
+                "maximum": 10000,
+                "minimum": 0.001,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Required spiral-rise height in metres. Camera and captured target rise equally along world Y; fixed center does not rise. No subject tracking.",
+            "title": "Height"
+          },
           "center": {
             "anyOf": [
               {
