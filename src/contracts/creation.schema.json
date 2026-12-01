@@ -1895,7 +1895,7 @@
             "type": "string"
           },
           "presetId": {
-            "description": "Versioned preset ID: push-in, pull-out, lateral, rise, descend. Unknown IDs reject on write.",
+            "description": "Versioned preset ID: push-in, pull-out, lateral, rise, descend, orbit, half-arc. Unknown IDs reject on write.",
             "title": "Presetid",
             "type": "string"
           },
@@ -1964,6 +1964,50 @@
       "CameraMoveParameters": {
         "additionalProperties": false,
         "properties": {
+          "center": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Vector3"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Required fixed world-space orbit center in metres; capture starting target by default."
+          },
+          "orbitDirection": {
+            "anyOf": [
+              {
+                "enum": [
+                  "clockwise",
+                  "counterclockwise"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "World Y rotation: clockwise moves +Z toward +X, viewed from +Y.",
+            "title": "Orbitdirection"
+          },
+          "sweep": {
+            "anyOf": [
+              {
+                "maximum": 360,
+                "minimum": 0.1,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Required orbit sweep in degrees; half-arc requires exactly 180. Position and target rotate together, preserving opening composition.",
+            "title": "Sweep"
+          },
           "distance": {
             "default": 1,
             "description": "Resolved travel distance in metres.",
@@ -24693,7 +24737,7 @@
             "type": "string"
           },
           "presetId": {
-            "description": "Versioned preset ID: push-in, pull-out, lateral, rise, descend. Unknown IDs reject on write.",
+            "description": "Versioned preset ID: push-in, pull-out, lateral, rise, descend, orbit, half-arc. Unknown IDs reject on write.",
             "title": "Presetid",
             "type": "string"
           },
@@ -24769,6 +24813,50 @@
       "CameraMoveParameters": {
         "additionalProperties": false,
         "properties": {
+          "center": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Vector3"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Required fixed world-space orbit center in metres; capture starting target by default."
+          },
+          "orbitDirection": {
+            "anyOf": [
+              {
+                "enum": [
+                  "clockwise",
+                  "counterclockwise"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "World Y rotation: clockwise moves +Z toward +X, viewed from +Y.",
+            "title": "Orbitdirection"
+          },
+          "sweep": {
+            "anyOf": [
+              {
+                "maximum": 360,
+                "minimum": 0.1,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Required orbit sweep in degrees; half-arc requires exactly 180. Position and target rotate together, preserving opening composition.",
+            "title": "Sweep"
+          },
           "distance": {
             "default": 1,
             "description": "Resolved travel distance in metres.",

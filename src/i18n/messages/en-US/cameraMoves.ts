@@ -1,4 +1,14 @@
 export const cameraMoves = {
+  "cameraMove.orbitDirection": "Orbit direction",
+  "cameraMove.orbit": "Orbit",
+  "cameraMove.half-arc": "Half arc",
+  "cameraMove.center": "Fixed world center (m)",
+  "cameraMove.clockwise": "Clockwise",
+  "cameraMove.counterclockwise": "Counterclockwise",
+  "cameraMove.sweep": "Sweep (°)",
+  "cameraMove.sweepRange": "Orbit: 0.1–360°. Half arc: fixed 180°.",
+  "cameraMove.orbitHint": "Rotate camera and starting target together around world Y. The center is captured once; changing the target does not change it. Clockwise moves +Z toward +X viewed from +Y. An offset target keeps its opening composition; lens and up remain independent.",
+
   "cameraMove.lateral": "Lateral",
   "cameraMove.rise": "Rise",
   "cameraMove.descend": "Descend",
@@ -44,7 +54,7 @@ export const cameraMoves = {
     "Use finite nonnegative seconds, at least one frame, within the main timeline.",
   "cameraMove.overlap": "Camera moves on the same camera cannot overlap.",
   "cameraMove.geometry":
-    "Travel distance must keep the camera and target separated throughout the move.",
+    "Use valid movement parameters and keep camera and target separated. Orbit needs a fixed center, nonzero horizontal radius, direction and valid sweep.",
   "cameraMove.animation":
     "Position and target belong to the move and cannot share existing animation, including spanning interpolation and endpoint hold. Edit the move; other channels remain editable.",
   "cameraMove.seam":

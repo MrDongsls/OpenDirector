@@ -490,6 +490,9 @@ class CameraChannels(Contract):
 
 
 class CameraMoveParameters(Contract):
+    center: Vector3 | None = Field(default=None, exclude_if=lambda value: value is None, description="Required fixed world-space orbit center in metres; capture starting target by default.")
+    orbitDirection: Literal["clockwise", "counterclockwise"] | None = Field(default=None, exclude_if=lambda value: value is None, description="World Y rotation: clockwise moves +Z toward +X, viewed from +Y.")
+    sweep: Annotated[float, Field(strict=True, ge=.1, le=360)] | None = Field(default=None, exclude_if=lambda value: value is None, description="Required orbit sweep in degrees; half-arc requires exactly 180. Position and target rotate together, preserving opening composition.")
     distance: Annotated[float, Field(strict=True, ge=0.001, le=10000)] = Field(default=1, description='Resolved travel distance in metres.')
     direction: Literal['left', 'right'] | None = Field(default=None, exclude_if=lambda value: value is None, description='Lateral direction relative to the horizontal opening sightline; required for lateral moves.')
     viewingPolicy: Literal['fixed-target', 'parallel-sightline'] | None = Field(default=None, exclude_if=lambda value: value is None, description='Required for translations: hold the captured world target or translate both camera and target.')
@@ -502,7 +505,7 @@ class CameraMoveLinear(Contract):
 class CameraMoveClip(Contract):
     id: Identifier = Field(description='Stable movement identity, retained through edits and history.')
     name: str = Field(default='', max_length=255, description='Optional user name; otherwise use localized preset name.')
-    presetId: str = Field(description='Versioned preset ID: push-in, pull-out, lateral, rise, descend. Unknown IDs reject on write.')
+    presetId: str = Field(description='Versioned preset ID: push-in, pull-out, lateral, rise, descend, orbit, half-arc. Unknown IDs reject on write.')
     algorithmVersion: Annotated[int, Field(strict=True, ge=1)] = Field(default=1, description='Sampling algorithm version; currently 1.')
     start: Number = Field(description='Absolute start in seconds, normalized at the application boundary.')
     duration: Number = Field(description='Complete path duration in seconds; at least one stage frame.')

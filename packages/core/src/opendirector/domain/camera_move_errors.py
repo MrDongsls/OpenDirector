@@ -6,7 +6,7 @@ CAMERA_MOVE_MESSAGES = {
     'camera_move_unsupported': ('运镜标识或算法版本不受支持，原工程保持不变。', 'Unsupported movement identity, preset or algorithm version; the original project is preserved.'),
     'camera_move_timing': ('运镜时间必须为有限的非负秒数，至少一帧，且不得超过主时间线。', 'Use finite nonnegative seconds, at least one frame, and keep the move inside the main timeline.'),
     'camera_move_overlap': ('同一相机的运镜不能重叠。', 'Camera moves on the same camera cannot overlap.'),
-    'camera_move_geometry': ('运镜距离必须保持相机与目标之间的正距离。', 'Use a valid travel distance that keeps the camera and target separated throughout the move.'),
+    'camera_move_geometry': ('请使用有效的运镜参数，使相机与目标全程分离；环绕需要固定中心、非零水平半径、方向和有效扫角。', 'Use valid movement parameters and keep camera and target separated. Orbit requires a fixed center, nonzero horizontal radius, direction and valid sweep.'),
     'camera_move_animation': ('位置或目标通道已有动画，包括跨区间插值和终点保持。请先调整动画，或编辑运镜；其他通道仍可编辑。', 'Position or target animation conflicts, including interpolation across the interval and endpoint hold. Adjust that animation or edit the move; other channels remain editable.'),
     'camera_move_lens_animation': ('已有视场角动画保持独立。保留采样的起始视场角，或在镜头通道中编辑动画。', 'Existing field-of-view animation remains independent. Keep the sampled starting FOV, or edit animation in the lens channel.'),
     'camera_move_seam': ('起始构图与前一段终点或静态基线不连续。请重新采样起始构图。', 'The starting composition does not join the preceding endpoint or static baseline. Resample the starting composition.'),

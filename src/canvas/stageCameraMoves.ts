@@ -7,33 +7,79 @@ import type {
 export interface CameraMoveClip {
   id: string;
   name: string;
-  presetId: "push-in" | "pull-out" | "lateral" | "rise" | "descend";
+  presetId:
+    | "push-in"
+    | "pull-out"
+    | "lateral"
+    | "rise"
+    | "descend"
+    | "orbit"
+    | "half-arc";
   algorithmVersion: 1;
   start: number;
   duration: number;
   startingPose: StageCamera;
   parameters: {
     distance: number;
+    center?: { x: number; y: number; z: number };
+    orbitDirection?: "clockwise" | "counterclockwise";
+    sweep?: number;
     direction?: "left" | "right";
     viewingPolicy?: "fixed-target" | "parallel-sightline";
   };
   easing: StageTransition;
 }
 export const CAMERA_MOVE_PRESETS = (
-  ["push-in", "pull-out", "lateral", "rise", "descend"] as const
+  [
+    "push-in",
+    "pull-out",
+    "lateral",
+    "rise",
+    "descend",
+    "orbit",
+    "half-arc",
+  ] as const
 ).map((id) => ({
   id,
   algorithmVersion: 1 as const,
   controlledChannels: ["position", "target"] as const,
   parameters: {
-    distance: {
-      type: "number",
-      default: 1,
-      min: 0.001,
-      max: 10000,
-      unit: "m",
-      shortcuts: [0.5, 1, 2],
-    },
+    ...(isOrbitMove(id)
+      ? {
+          center: {
+            type: "vector3",
+            required: true,
+            unit: "m",
+            default: "starting-target",
+          },
+          orbitDirection: {
+            type: "string",
+            required: true,
+            enum: ["clockwise", "counterclockwise"],
+            default: "clockwise",
+          },
+          sweep: {
+            type: "number",
+            required: true,
+            min: id === "half-arc" ? 180 : 0.1,
+            max: id === "half-arc" ? 180 : 360,
+            default: id === "half-arc" ? 180 : 90,
+            unit: "deg",
+          },
+        }
+      : {}),
+    ...(!isOrbitMove(id)
+      ? {
+          distance: {
+            type: "number",
+            default: 1,
+            min: 0.001,
+            max: 10000,
+            unit: "m",
+            shortcuts: [0.5, 1, 2],
+          },
+        }
+      : {}),
     ...(isTranslationMove(id)
       ? {
           viewingPolicy: {
@@ -71,12 +117,45 @@ export function isTranslationMove(presetId: CameraMoveClip["presetId"]) {
   return ["lateral", "rise", "descend"].includes(presetId);
 }
 
+export function isOrbitMove(presetId: CameraMoveClip["presetId"]) {
+  return presetId === "orbit" || presetId === "half-arc";
+}
+
 /** Metres in world space. Lateral right is the horizontal right of the opening sightline; elevation follows world Y. */
 export function sampleCameraMove(
   clip: CameraMoveClip,
   progress: number,
 ): StageCamera {
   const pose = clip.startingPose;
+  if (isOrbitMove(clip.presetId)) {
+    if (progress <= 0)
+      return {
+        ...pose,
+        position: { ...pose.position },
+        target: { ...pose.target },
+      };
+    const center = clip.parameters.center!;
+    const angle =
+      ((Math.max(0, Math.min(1, progress)) * clip.parameters.sweep! * Math.PI) /
+        180) *
+      (clip.parameters.orbitDirection === "clockwise" ? 1 : -1);
+    const rotate = (point: typeof pose.position) => ({
+      x:
+        center.x +
+        (point.x - center.x) * Math.cos(angle) +
+        (point.z - center.z) * Math.sin(angle),
+      y: point.y,
+      z:
+        center.z -
+        (point.x - center.x) * Math.sin(angle) +
+        (point.z - center.z) * Math.cos(angle),
+    });
+    return {
+      ...pose,
+      position: rotate(pose.position),
+      target: rotate(pose.target),
+    };
+  }
   const forward = {
     x: pose.target.x - pose.position.x,
     y: pose.target.y - pose.position.y,
@@ -124,6 +203,37 @@ export function sampleCameraMove(
 /** Minimum segment separation catches a target crossing even when both endpoints are valid. */
 function validMoveGeometry(clip: CameraMoveClip) {
   const pose = clip.startingPose;
+  if (isOrbitMove(clip.presetId)) {
+    const center = clip.parameters.center;
+    if (!center) return false;
+    const separation = Math.hypot(
+      pose.target.x - pose.position.x,
+      pose.target.y - pose.position.y,
+      pose.target.z - pose.position.z,
+    );
+    const boundsFinite = [pose.position, pose.target].every((point) => {
+      const radius = Math.hypot(point.x - center.x, point.z - center.z);
+      const scale = Math.max(
+        1,
+        Math.abs(center.x) + radius,
+        Math.abs(center.z) + radius,
+      );
+      return (
+        separation > 1e-6 + 64 * Number.EPSILON * scale &&
+        Number.isFinite(radius) &&
+        [
+          center.x + radius,
+          center.x - radius,
+          center.z + radius,
+          center.z - radius,
+        ].every(Number.isFinite)
+      );
+    });
+    return (
+      boundsFinite &&
+      Math.hypot(pose.position.x - center.x, pose.position.z - center.z) > 1e-6
+    );
+  }
   const end = sampleCameraMove(clip, 1);
   if (![end.position.x, end.position.y, end.position.z].every(Number.isFinite))
     return false;
@@ -200,6 +310,20 @@ export function cameraMoveIssue(
         p.fov,
         distance,
       ].every(Number.isFinite) ||
+      (isOrbitMove(clip.presetId) &&
+        (!clip.parameters.center ||
+          ![
+            clip.parameters.center.x,
+            clip.parameters.center.y,
+            clip.parameters.center.z,
+            clip.parameters.sweep,
+          ].every(Number.isFinite) ||
+          !["clockwise", "counterclockwise"].includes(
+            clip.parameters.orbitDirection ?? "",
+          ) ||
+          clip.parameters.sweep! < 0.1 ||
+          clip.parameters.sweep! > 360 ||
+          (clip.presetId === "half-arc" && clip.parameters.sweep !== 180))) ||
       distance < 0.001 ||
       distance > 10000 ||
       (isTranslationMove(clip.presetId) &&

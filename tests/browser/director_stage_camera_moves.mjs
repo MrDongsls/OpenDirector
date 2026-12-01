@@ -235,6 +235,8 @@ await page.addInitScript((value) => {
   localStorage.setItem("opendirector.locale.v1", value);
   localStorage.setItem("opendirector.modelSetup.v1", "dismissed");
 }, locale);
+let browserSession;
+page.on("request", request => {browserSession=request.headers()["x-opendirector-session"] ?? browserSession;});
 const errors = [];
 page.on("pageerror", (e) => errors.push(e.message));
 const out =
@@ -333,10 +335,100 @@ async function translationJourney() {
   }
   writeFileSync(`${out}/translation-evidence.json`,JSON.stringify(translations,null,2));
 }
+async function orbitJourney() {
+  const evidence=[];
+  const centerLabel=locale === "zh-CN" ? "固定世界中心（米）" : "Fixed world center (m)";
+  const sweepLabel=locale === "zh-CN" ? "扫角（°）" : "Sweep (°)";
+  const directionLabel=locale === "zh-CN" ? "环绕方向" : "Orbit direction";
+  for (const [presetId,title] of [["orbit",locale === "zh-CN" ? "环绕" : "Orbit"],["half-arc",locale === "zh-CN" ? "半弧" : "Half arc"]]) {
+    await page.getByLabel(L.target,{exact:true}).selectOption("camera-1");
+    await page.getByRole("button",{name:title,exact:true}).click();
+    await dialog.getByRole("button",{name:L.next,exact:true}).click();
+    assert.equal(await dialog.getByLabel(`${centerLabel} X`,{exact:true}).inputValue(),"0");
+    assert.equal(await dialog.getByLabel(`${centerLabel} Y`,{exact:true}).inputValue(),"1");
+    assert.equal(await dialog.getByLabel(`${centerLabel} Z`,{exact:true}).inputValue(),"0");
+    // Off-target center makes rigid sightline rotation distinguishable from forced center aiming.
+    await dialog.getByLabel(`${centerLabel} X`,{exact:true}).fill("1");
+    if (presetId === "orbit") await dialog.getByLabel(sweepLabel,{exact:true}).fill("180");
+    else assert.ok(await dialog.getByLabel(sweepLabel,{exact:true}).isDisabled());
+    await page.screenshot({path:`${out}/${presetId}-controls.png`});
+    await dialog.getByRole("button",{name:L.next,exact:true}).click();
+    await dialog.getByLabel(L.start,{exact:true}).fill("1");
+    const before=await state(),frames=[];
+    for (const at of [1,2,3]) {
+      await dialog.getByLabel(L.time,{exact:true}).fill(String(at));
+      await page.waitForTimeout(160);
+      frames.push(await dialog.locator('img[data-move-view]').evaluateAll(imgs=>imgs.map(img=>({view:img.dataset.moveView,src:img.src}))));
+      await page.screenshot({path:`${out}/${presetId}-preview-${at}.png`});
+    }
+    assert.equal(frames[1].length,2);
+    assert.notEqual(frames[0][1].src,frames[1][1].src);
+    assert.notEqual(frames[1][1].src,frames[2][1].src);
+    assert.deepEqual(await state(),before);
+    await dialog.getByRole("button",{name:L.apply,exact:true}).click();
+    await dialog.waitFor({state:"detached"});
+    const persisted=doc(await until(s=>doc(s).data.cameras[0].moveClips?.[0]?.presetId===presetId));
+    const recipe=persisted.data.cameras[0].moveClips[0];
+    assert.deepEqual(recipe.parameters.center,{x:1,y:1,z:0});
+    assert.equal(recipe.parameters.sweep,180);
+    const poses=await Promise.all([1,2,3,6].map(at=>sample(persisted,at)));
+    // Worked world-Y quarter turn: start(5,3.5,7), center(1,1,0) -> (8,3.5,-4).
+    for (const [at,x,z,tx,tz] of [[0,5,7,0,0],[1,8,-4,1,1],[2,-3,-7,2,0]]) {
+      assert.ok(Math.abs(poses[at].position.x-x)<1e-8 && Math.abs(poses[at].position.z-z)<1e-8,JSON.stringify(poses));
+      assert.ok(Math.abs(poses[at].target.x-tx)<1e-8 && Math.abs(poses[at].target.z-tz)<1e-8);
+    }
+    assert.deepEqual(poses[3],poses[2]);
+    await page.reload();await open();
+    await page.getByRole("button",{name:L.dynamic,exact:true}).click();
+    await page.locator(`[data-camera-move-id="${recipe.id}"]`).click();
+    await dialog.getByRole("button",{name:L.next,exact:true}).click();
+    assert.equal(await dialog.getByLabel(`${centerLabel} X`,{exact:true}).inputValue(),"1");
+    assert.equal(await dialog.getByLabel(sweepLabel,{exact:true}).inputValue(),"180");
+    await dialog.getByLabel(directionLabel,{exact:true}).selectOption("counterclockwise");
+    await dialog.getByRole("button",{name:L.next,exact:true}).click();
+    await dialog.getByRole("button",{name:L.apply,exact:true}).click();
+    await dialog.waitFor({state:"detached"});
+    const edited=doc(await until(s=>doc(s).data.cameras[0].moveClips?.[0]?.parameters.orbitDirection==="counterclockwise"));
+    const editRecipe=edited.data.cameras[0].moveClips[0];
+    assert.equal(editRecipe.id,recipe.id);assert.deepEqual(editRecipe.startingPose,recipe.startingPose);
+    const reversed=await sample(edited,2);
+    assert.ok(Math.abs(reversed.position.x+6)<1e-8 && Math.abs(reversed.position.z-4)<1e-8);
+    const result={recipe,poses,edited:editRecipe,reversed};
+    evidence.push(result);
+    await page.locator(`[data-camera-move-id="${recipe.id}"]`).click();
+    await dialog.getByRole("button",{name:L.delete,exact:true}).click();
+    await dialog.waitFor({state:"detached"});
+    await until(s=>!doc(s).data.cameras[0].moveClips?.length);
+    // Identical business recipe through the real Agent tool, then reopen it in the UI.
+    const current=doc(await state());
+    const response=await fetch(`${api}/api/creation-test-agent-storyboard`,{method:"POST",headers:{...headers,"X-OpenDirector-Session":browserSession},body:JSON.stringify({projectId:pid,tool:"execute_command",input:{type:"director.cameraMove.put",payload:{documentId:did,cameraId:"camera-1",clip:recipe},expectedVersions:[{objectType:"editor_document",id:did,revision:current.revision}]}})});
+    assert.ok(response.ok,await response.clone().text());
+    const receipt=await response.json();assert.equal(receipt.status,"applied",JSON.stringify(receipt));
+    const agentDoc=doc(await until(s=>doc(s).data.cameras[0].moveClips?.[0]?.id===recipe.id));
+    const agentPoses=await Promise.all([1,2,3,6].map(at=>sample(agentDoc,at)));
+    assert.deepEqual(agentPoses,poses);
+    result.agent={recipe:agentDoc.data.cameras[0].moveClips[0],poses:agentPoses,receipt};
+    await page.reload();await open();await page.getByRole("button",{name:L.dynamic,exact:true}).click();
+    await page.locator(`[data-camera-move-id="${recipe.id}"]`).click();
+    await dialog.getByRole("button",{name:L.next,exact:true}).click();
+    assert.equal(await dialog.getByLabel(`${centerLabel} X`,{exact:true}).inputValue(),"1");
+    await dialog.getByLabel(L.time,{exact:true}).fill("2");
+    await page.waitForTimeout(160);
+    await page.screenshot({path:`${out}/${presetId}-agent-midpoint.png`});
+    await dialog.getByRole("button",{name:L.delete,exact:true}).click();
+    await dialog.waitFor({state:"detached"});await until(s=>!doc(s).data.cameras[0].moveClips?.length);
+  }
+  writeFileSync(`${out}/orbit-evidence.json`,JSON.stringify(evidence,null,2));
+}
 try {
   await page.goto(`${base}/ai-tool/ai-canvas/${pid}?creation=unified`);
   await open();
-  if (process.env.DIRECTOR_STAGE_TRANSLATIONS_ONLY === "1") {
+  if (process.env.DIRECTOR_STAGE_ORBITS_ONLY === "1") {
+    await orbitJourney();
+    assert.deepEqual(errors, []);
+    writeFileSync(`${out}/evidence.json`,JSON.stringify({locale,projectId:pid,errors,status:"passed",scope:"orbits"},null,2));
+    console.log(JSON.stringify({locale,projectId:pid,output:out,status:"passed",scope:"orbits"}));
+  } else if (process.env.DIRECTOR_STAGE_TRANSLATIONS_ONLY === "1") {
     await translationJourney();
     assert.deepEqual(errors, []);
     writeFileSync(`${out}/evidence.json`,JSON.stringify({locale,projectId:pid,errors,status:"passed",scope:"translations"},null,2));
@@ -831,6 +923,7 @@ try {
   await dialog.waitFor({ state: "detached" });
   await until((s) => !doc(s).data.cameras[0].moveClips?.length);
   await translationJourney();
+  await orbitJourney();
   assert.deepEqual(errors, []);
   writeFileSync(
     `${out}/evidence.json`,

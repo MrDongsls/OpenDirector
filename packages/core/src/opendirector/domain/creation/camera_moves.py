@@ -4,17 +4,18 @@ Ownership includes the endpoint hold. Until explicit replacement lands, animated
 position/target channels are rejected, including curves spanning the entire clip.
 Static baseline keys are harmless. Other channels are independent.
 """
-from math import floor, hypot, isfinite
+from math import floor, hypot, isfinite, sin, cos, pi
 from uuid import UUID
 from opendirector.domain.camera_move_errors import CAMERA_MOVE_MESSAGES
 from opendirector.domain.creation.validation import ContractError
 
-PRESET_NAMES = {'push-in': ('推近', 'Push in'), 'pull-out': ('拉远', 'Pull out'), 'lateral': ('横移', 'Lateral'), 'rise': ('上升', 'Rise'), 'descend': ('下降', 'Descend')}
+PRESET_NAMES = {'push-in': ('推近', 'Push in'), 'pull-out': ('拉远', 'Pull out'), 'lateral': ('横移', 'Lateral'), 'rise': ('上升', 'Rise'), 'descend': ('下降', 'Descend'), 'orbit': ('环绕', 'Orbit'), 'half-arc': ('半弧', 'Half arc')}
+ORBITS = {'orbit', 'half-arc'}
 TRANSLATIONS = {'lateral', 'rise', 'descend'}
 CAMERA_MOVE_PRESETS = tuple(dict(id=preset, algorithmVersion=1,
     nameKey=f'cameraMove.{preset}', names=dict(zip(('zh-CN','en-US'), names)),
     controlledChannels=['position', 'target'],
-    parameters=dict(distance=dict(type='number', default=1, min=.001, max=10000, unit='m', shortcuts=[.5,1,2]),
+    parameters=dict(**(dict(center=dict(type='vector3', required=True, unit='m', default='starting-target'), orbitDirection=dict(type='string', required=True, enum=['clockwise','counterclockwise'], default='clockwise'), sweep=dict(type='number', required=True, min=180 if preset=='half-arc' else .1, max=180 if preset=='half-arc' else 360, default=180 if preset=='half-arc' else 90, unit='deg')) if preset in ORBITS else {}), **(dict(distance=dict(type='number', default=1, min=.001, max=10000, unit='m', shortcuts=[.5,1,2])) if preset not in ORBITS else {}),
         **(dict(viewingPolicy=dict(type='string', enum=['fixed-target','parallel-sightline'], default='fixed-target', required=True)) if preset in TRANSLATIONS else {}),
         **(dict(direction=dict(type='string', enum=['left','right'], default='right', required=True)) if preset == 'lateral' else {})))
     for preset, names in PRESET_NAMES.items())
@@ -27,6 +28,15 @@ def controlled_channels(clip):
 
 def endpoint(clip):
     pose, parameters = clip['startingPose'], clip['parameters']
+    if clip['presetId'] in ORBITS:
+        center = parameters.get('center')
+        if center is None or parameters.get('sweep') is None:
+            return None
+        angle=parameters['sweep']*pi/180*(1 if parameters.get('orbitDirection')=='clockwise' else -1)
+        def rotate(point):
+            x,z=point['x']-center['x'],point['z']-center['z']
+            return dict(x=center['x']+x*cos(angle)+z*sin(angle),y=point['y'],z=center['z']-x*sin(angle)+z*cos(angle))
+        return {**pose,'position':rotate(pose['position']),'target':rotate(pose['target'])}
     delta = {axis: pose['target'][axis]-pose['position'][axis] for axis in ('x','y','z')}
     if clip['presetId'] == 'lateral':
         length = hypot(delta['x'], delta['z'])
@@ -52,6 +62,22 @@ def valid_geometry(clip):
     end = endpoint(clip)
     if end is None:
         return False
+    if clip['presetId'] in ORBITS:
+        center=clip['parameters'].get('center')
+        if not center:
+            return False
+        separation=hypot(*(clip["startingPose"]["target"][axis]-clip["startingPose"]["position"][axis] for axis in ("x","y","z")))
+        # Bound the complete circle and leave enough precision to represent its sightline.
+        for point in (clip['startingPose']['position'], clip['startingPose']['target']):
+            radius=hypot(point['x']-center['x'],point['z']-center['z'])
+            scale=max(1,abs(center['x'])+radius,abs(center['z'])+radius)
+            if separation <= 1e-6 + 64 * 2.220446049250313e-16 * scale:
+                return False
+            if not all(isfinite(value) for value in (radius, center['x']+radius, center['x']-radius, center['z']+radius, center['z']-radius)):
+                return False
+        return bool(clip['parameters'].get('orbitDirection') in {'clockwise','counterclockwise'} and
+            clip['parameters'].get('sweep') is not None and (clip['presetId']!='half-arc' or clip['parameters']['sweep']==180) and
+            hypot(clip['startingPose']['position']['x']-center['x'],clip['startingPose']['position']['z']-center['z'])>1e-6)
     if clip['presetId'] in TRANSLATIONS and clip['parameters'].get('viewingPolicy') == 'parallel-sightline':
         return True
     pose = clip['startingPose']
