@@ -1677,6 +1677,7 @@
                   "director.camera.delete": "#/$defs/DirectorCameraDeleteCommandOperation",
                   "director.cameraMove.delete": "#/$defs/DirectorCameraMoveDeleteCommandOperation",
                   "director.cameraMove.put": "#/$defs/DirectorCameraMovePutCommandOperation",
+                  "director.cameraMove.retime": "#/$defs/DirectorCameraMoveRetimeCommandOperation",
                   "director.duration.set": "#/$defs/DirectorSetDurationCommandOperation",
                   "director.storyboard.delete": "#/$defs/DirectorStoryboardDeleteCommandOperation",
                   "director.storyboard.reorder": "#/$defs/DirectorStoryboardReorderCommandOperation",
@@ -1763,6 +1764,9 @@
                 },
                 {
                   "$ref": "#/$defs/DirectorCameraMovePutCommandOperation"
+                },
+                {
+                  "$ref": "#/$defs/DirectorCameraMoveRetimeCommandOperation"
                 },
                 {
                   "$ref": "#/$defs/DirectorCameraMoveDeleteCommandOperation"
@@ -5184,6 +5188,7 @@
                 "director.camera.delete": "#/$defs/DirectorCameraDeleteCommand",
                 "director.cameraMove.delete": "#/$defs/DirectorCameraMoveDeleteCommand",
                 "director.cameraMove.put": "#/$defs/DirectorCameraMovePutCommand",
+                "director.cameraMove.retime": "#/$defs/DirectorCameraMoveRetimeCommand",
                 "director.duration.set": "#/$defs/DirectorSetDurationCommand",
                 "director.storyboard.append": "#/$defs/DirectorStoryboardAppendCommand",
                 "director.storyboard.delete": "#/$defs/DirectorStoryboardDeleteCommand",
@@ -5373,6 +5378,9 @@
               },
               {
                 "$ref": "#/$defs/DirectorCameraMovePutCommand"
+              },
+              {
+                "$ref": "#/$defs/DirectorCameraMoveRetimeCommand"
               },
               {
                 "$ref": "#/$defs/DirectorCameraMoveDeleteCommand"
@@ -6131,6 +6139,144 @@
           "payload"
         ],
         "title": "DirectorCameraMovePutCommandOperation",
+        "type": "object"
+      },
+      "DirectorCameraMoveRetime": {
+        "additionalProperties": false,
+        "properties": {
+          "documentId": {
+            "description": "Director Stage document to edit.",
+            "format": "uuid",
+            "title": "Documentid",
+            "type": "string"
+          },
+          "cameraId": {
+            "description": "Owning camera.",
+            "maxLength": 100,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Cameraid",
+            "type": "string"
+          },
+          "clipId": {
+            "description": "Existing movement; identity, geometry and normalized path are preserved.",
+            "maxLength": 100,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Clipid",
+            "type": "string"
+          },
+          "edge": {
+            "description": "Move start preserving duration, stretch left keeping end, or stretch right keeping start. Never trims or ripples.",
+            "enum": [
+              "move",
+              "left",
+              "right"
+            ],
+            "title": "Edge",
+            "type": "string"
+          },
+          "time": {
+            "description": "Requested absolute start (move/left) or end (right), in seconds. Out-of-bounds and overlap reject atomically.",
+            "title": "Time",
+            "type": "number"
+          },
+          "snapToFrame": {
+            "default": true,
+            "description": "Snap the edited endpoint to the current FPS grid. Changing FPS alone never retimes a movement.",
+            "title": "Snaptoframe",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "documentId",
+          "cameraId",
+          "clipId",
+          "edge",
+          "time"
+        ],
+        "title": "DirectorCameraMoveRetime",
+        "type": "object"
+      },
+      "DirectorCameraMoveRetimeCommand": {
+        "additionalProperties": false,
+        "description": "Move or stretch the complete normalized camera path without trimming or rippling other content.",
+        "properties": {
+          "commandId": {
+            "description": "Stable command ID for idempotent replay.",
+            "format": "uuid",
+            "title": "Commandid",
+            "type": "string"
+          },
+          "projectId": {
+            "description": "Owning project ID.",
+            "format": "uuid",
+            "title": "Projectid",
+            "type": "string"
+          },
+          "type": {
+            "const": "director.cameraMove.retime",
+            "description": "Command discriminator.",
+            "title": "Type",
+            "type": "string"
+          },
+          "expectedVersions": {
+            "default": [],
+            "description": "Current versions of mutated existing objects; payload revision fields do not replace these.",
+            "items": {
+              "$ref": "#/$defs/ObjectVersion"
+            },
+            "title": "Expectedversions",
+            "type": "array"
+          },
+          "expectedPreview": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Fingerprint of the confirmed impact preview.",
+            "title": "Expectedpreview"
+          },
+          "payload": {
+            "$ref": "#/$defs/DirectorCameraMoveRetime",
+            "description": "Move or stretch the complete normalized camera path without trimming or rippling other content."
+          }
+        },
+        "required": [
+          "commandId",
+          "projectId",
+          "type",
+          "payload"
+        ],
+        "title": "DirectorCameraMoveRetimeCommand",
+        "type": "object"
+      },
+      "DirectorCameraMoveRetimeCommandOperation": {
+        "additionalProperties": false,
+        "description": "Move or stretch the complete normalized camera path without trimming or rippling other content.",
+        "properties": {
+          "type": {
+            "const": "director.cameraMove.retime",
+            "description": "Operation discriminator.",
+            "title": "Type",
+            "type": "string"
+          },
+          "payload": {
+            "$ref": "#/$defs/DirectorCameraMoveRetime",
+            "description": "Move or stretch the complete normalized camera path without trimming or rippling other content."
+          }
+        },
+        "required": [
+          "type",
+          "payload"
+        ],
+        "title": "DirectorCameraMoveRetimeCommandOperation",
         "type": "object"
       },
       "DirectorCameraMovesQuery": {
@@ -22120,6 +22266,7 @@
             "director.camera.delete": "#/$defs/DirectorCameraDeleteCommand",
             "director.cameraMove.delete": "#/$defs/DirectorCameraMoveDeleteCommand",
             "director.cameraMove.put": "#/$defs/DirectorCameraMovePutCommand",
+            "director.cameraMove.retime": "#/$defs/DirectorCameraMoveRetimeCommand",
             "director.duration.set": "#/$defs/DirectorSetDurationCommand",
             "director.storyboard.append": "#/$defs/DirectorStoryboardAppendCommand",
             "director.storyboard.delete": "#/$defs/DirectorStoryboardDeleteCommand",
@@ -22309,6 +22456,9 @@
           },
           {
             "$ref": "#/$defs/DirectorCameraMovePutCommand"
+          },
+          {
+            "$ref": "#/$defs/DirectorCameraMoveRetimeCommand"
           },
           {
             "$ref": "#/$defs/DirectorCameraMoveDeleteCommand"
@@ -24285,6 +24435,7 @@
                   "director.camera.delete": "#/$defs/DirectorCameraDeleteCommandOperation",
                   "director.cameraMove.delete": "#/$defs/DirectorCameraMoveDeleteCommandOperation",
                   "director.cameraMove.put": "#/$defs/DirectorCameraMovePutCommandOperation",
+                  "director.cameraMove.retime": "#/$defs/DirectorCameraMoveRetimeCommandOperation",
                   "director.duration.set": "#/$defs/DirectorSetDurationCommandOperation",
                   "director.storyboard.delete": "#/$defs/DirectorStoryboardDeleteCommandOperation",
                   "director.storyboard.reorder": "#/$defs/DirectorStoryboardReorderCommandOperation",
@@ -24371,6 +24522,9 @@
                 },
                 {
                   "$ref": "#/$defs/DirectorCameraMovePutCommandOperation"
+                },
+                {
+                  "$ref": "#/$defs/DirectorCameraMoveRetimeCommandOperation"
                 },
                 {
                   "$ref": "#/$defs/DirectorCameraMoveDeleteCommandOperation"
@@ -27884,6 +28038,7 @@
                 "director.camera.delete": "#/$defs/DirectorCameraDeleteCommand",
                 "director.cameraMove.delete": "#/$defs/DirectorCameraMoveDeleteCommand",
                 "director.cameraMove.put": "#/$defs/DirectorCameraMovePutCommand",
+                "director.cameraMove.retime": "#/$defs/DirectorCameraMoveRetimeCommand",
                 "director.duration.set": "#/$defs/DirectorSetDurationCommand",
                 "director.storyboard.append": "#/$defs/DirectorStoryboardAppendCommand",
                 "director.storyboard.delete": "#/$defs/DirectorStoryboardDeleteCommand",
@@ -28073,6 +28228,9 @@
               },
               {
                 "$ref": "#/$defs/DirectorCameraMovePutCommand"
+              },
+              {
+                "$ref": "#/$defs/DirectorCameraMoveRetimeCommand"
               },
               {
                 "$ref": "#/$defs/DirectorCameraMoveDeleteCommand"
@@ -28841,6 +28999,147 @@
           "payload"
         ],
         "title": "DirectorCameraMovePutCommandOperation",
+        "type": "object"
+      },
+      "DirectorCameraMoveRetime": {
+        "additionalProperties": false,
+        "properties": {
+          "documentId": {
+            "description": "Director Stage document to edit.",
+            "format": "uuid",
+            "title": "Documentid",
+            "type": "string"
+          },
+          "cameraId": {
+            "description": "Owning camera.",
+            "maxLength": 100,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Cameraid",
+            "type": "string"
+          },
+          "clipId": {
+            "description": "Existing movement; identity, geometry and normalized path are preserved.",
+            "maxLength": 100,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Clipid",
+            "type": "string"
+          },
+          "edge": {
+            "description": "Move start preserving duration, stretch left keeping end, or stretch right keeping start. Never trims or ripples.",
+            "enum": [
+              "move",
+              "left",
+              "right"
+            ],
+            "title": "Edge",
+            "type": "string"
+          },
+          "time": {
+            "description": "Requested absolute start (move/left) or end (right), in seconds. Out-of-bounds and overlap reject atomically.",
+            "title": "Time",
+            "type": "number"
+          },
+          "snapToFrame": {
+            "default": true,
+            "description": "Snap the edited endpoint to the current FPS grid. Changing FPS alone never retimes a movement.",
+            "title": "Snaptoframe",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "documentId",
+          "cameraId",
+          "clipId",
+          "edge",
+          "time",
+          "snapToFrame"
+        ],
+        "title": "DirectorCameraMoveRetime",
+        "type": "object"
+      },
+      "DirectorCameraMoveRetimeCommand": {
+        "additionalProperties": false,
+        "description": "Move or stretch the complete normalized camera path without trimming or rippling other content.",
+        "properties": {
+          "commandId": {
+            "description": "Stable command ID for idempotent replay.",
+            "format": "uuid",
+            "title": "Commandid",
+            "type": "string"
+          },
+          "projectId": {
+            "description": "Owning project ID.",
+            "format": "uuid",
+            "title": "Projectid",
+            "type": "string"
+          },
+          "type": {
+            "const": "director.cameraMove.retime",
+            "description": "Command discriminator.",
+            "title": "Type",
+            "type": "string"
+          },
+          "expectedVersions": {
+            "default": [],
+            "description": "Current versions of mutated existing objects; payload revision fields do not replace these.",
+            "items": {
+              "$ref": "#/$defs/ObjectVersion"
+            },
+            "title": "Expectedversions",
+            "type": "array"
+          },
+          "expectedPreview": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Fingerprint of the confirmed impact preview.",
+            "title": "Expectedpreview"
+          },
+          "payload": {
+            "$ref": "#/$defs/DirectorCameraMoveRetime",
+            "description": "Move or stretch the complete normalized camera path without trimming or rippling other content."
+          }
+        },
+        "required": [
+          "commandId",
+          "projectId",
+          "type",
+          "expectedVersions",
+          "expectedPreview",
+          "payload"
+        ],
+        "title": "DirectorCameraMoveRetimeCommand",
+        "type": "object"
+      },
+      "DirectorCameraMoveRetimeCommandOperation": {
+        "additionalProperties": false,
+        "description": "Move or stretch the complete normalized camera path without trimming or rippling other content.",
+        "properties": {
+          "type": {
+            "const": "director.cameraMove.retime",
+            "description": "Operation discriminator.",
+            "title": "Type",
+            "type": "string"
+          },
+          "payload": {
+            "$ref": "#/$defs/DirectorCameraMoveRetime",
+            "description": "Move or stretch the complete normalized camera path without trimming or rippling other content."
+          }
+        },
+        "required": [
+          "type",
+          "payload"
+        ],
+        "title": "DirectorCameraMoveRetimeCommandOperation",
         "type": "object"
       },
       "DirectorCameraMovesQuery": {
@@ -45418,6 +45717,7 @@
             "director.camera.delete": "#/$defs/DirectorCameraDeleteCommand",
             "director.cameraMove.delete": "#/$defs/DirectorCameraMoveDeleteCommand",
             "director.cameraMove.put": "#/$defs/DirectorCameraMovePutCommand",
+            "director.cameraMove.retime": "#/$defs/DirectorCameraMoveRetimeCommand",
             "director.duration.set": "#/$defs/DirectorSetDurationCommand",
             "director.storyboard.append": "#/$defs/DirectorStoryboardAppendCommand",
             "director.storyboard.delete": "#/$defs/DirectorStoryboardDeleteCommand",
@@ -45607,6 +45907,9 @@
           },
           {
             "$ref": "#/$defs/DirectorCameraMovePutCommand"
+          },
+          {
+            "$ref": "#/$defs/DirectorCameraMoveRetimeCommand"
           },
           {
             "$ref": "#/$defs/DirectorCameraMoveDeleteCommand"

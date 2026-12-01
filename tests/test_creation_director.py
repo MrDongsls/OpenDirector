@@ -1644,3 +1644,78 @@ def test_camera_move_composition_cannot_overwrite_animation_or_break_later_join(
     assert result.status == 'rejected'
     assert result.issues[0].code == ('camera_move_animation' if animated else 'camera_move_seam')
     assert stored_stage(store,pid,raw['id']) == before
+
+
+def test_camera_move_retime_maps_the_full_path_and_preserves_other_content(project):
+    store, pid, session = project
+    identity = uuid4()
+    raw = director_document(pid, identity)
+    raw['data']['cameras'][0]['moveClips'] = [camera_move(start=1.1, duration=2)]
+    assert send(store, pid, 'editor.create', session=session, document=raw).status == 'applied'
+    before = stored_stage(store, pid, identity)
+    result = send(store, pid, 'director.cameraMove.retime', session=session,
+        versions=[ver('editor_document', before)], documentId=identity, cameraId='camera-1',
+        clipId='push-1', edge='move', time=2.22, snapToFrame=True)
+    assert result.status == 'applied', result
+    moved = stored_stage(store, pid, identity)
+    clip = moved.data.cameras[0].moveClips[0]
+    assert (clip.start, clip.duration) == (2.233333333, 2)
+    assert clip.startingPose == before.data.cameras[0].moveClips[0].startingPose
+    assert moved.data.shots == before.data.shots
+    result = send(store, pid, 'director.cameraMove.retime', session=session,
+        versions=[ver('editor_document', moved)], documentId=identity, cameraId='camera-1',
+        clipId='push-1', edge='left', time=1.25, snapToFrame=False)
+    assert result.status == 'applied', result
+    stretched = stored_stage(store, pid, identity).data.cameras[0].moveClips[0]
+    assert (stretched.start, stretched.duration) == (1.25, 2.983333333)
+    assert stretched.parameters == clip.parameters and stretched.easing == clip.easing
+
+
+@pytest.mark.parametrize('edge,time,code', [('move', -1, 'camera_move_timing'),
+    ('right', 9, 'camera_move_timing'), ('right', 1e308, 'camera_move_timing'), ('left', 2.99, 'camera_move_timing'),
+    ('right', 1.01, 'camera_move_timing'), ('move', 3.5, 'camera_move_overlap'),
+    ('move', 5, 'camera_move_seam')])
+def test_camera_move_retime_rejects_atomically_without_ripple(project, edge, time, code):
+    store, pid, session = project
+    identity = uuid4()
+    raw = director_document(pid, identity)
+    baseline = dict(position=dict(x=0, y=0, z=10), target=dict(x=0, y=0, z=0), fov=45)
+    raw['data']['duration'] = 8
+    raw['data']['cameras'][0]['pose'] = baseline
+    later_pose = {**baseline, 'position': dict(x=0, y=0, z=9)}
+    raw['data']['cameras'][0]['moveClips'] = [camera_move(startingPose=baseline), camera_move('later', start=4, duration=1, startingPose=later_pose)]
+    assert send(store, pid, 'editor.create', session=session, document=raw).status == 'applied'
+    before = store.snapshot(pid)
+    current = stored_stage(store, pid, identity)
+    result = send(store, pid, 'director.cameraMove.retime', session=session,
+        versions=[ver('editor_document', current)], documentId=identity, cameraId='camera-1',
+        clipId='push-1', edge=edge, time=time, snapToFrame=False)
+    assert (result.status, result.issues[0].code) == ('rejected', code)
+    assert store.snapshot(pid) == before
+
+
+def test_agent_camera_move_retime_uses_receipts_identity_versions_and_noop(project):
+    from opendirector.agent.tools import AgentTools
+    store, pid, session = project
+    identity = uuid4()
+    raw = director_document(pid, identity)
+    raw['data']['cameras'][0]['moveClips'] = [camera_move()]
+    assert send(store, pid, 'editor.create', session=session, document=raw).status == 'applied'
+    current = stored_stage(store, pid, identity)
+    tools = AgentTools(store, None, None)
+    cmd = dict(type='director.cameraMove.retime', expectedVersions=[dict(objectType='editor_document',id=str(identity),revision=current.revision)],
+        payload=dict(documentId=str(identity),cameraId='camera-1',clipId='push-1',edge='right',time=4, snapToFrame=True))
+    async def journey():
+        operation_id = uuid4()
+        applied = await tools.execute(pid, operation_id, session, 'retime', 'execute_command', cmd, [], None)
+        assert applied['status'] == 'applied', applied
+        assert (await tools.execute(pid, operation_id, session, 'retime', 'execute_command', cmd, [], None)) == applied
+        stale = await tools.execute(pid, uuid4(), session, 'stale', 'execute_command', cmd, [], None)
+        assert stale['status'] == 'rejected' and stale['issues'][0]['code'] == 'revision_conflict'
+        updated = stored_stage(store, pid, identity)
+        assert updated.data.cameras[0].moveClips[0].duration == 3
+        cmd['expectedVersions'][0]['revision'] = updated.revision
+        noop = await tools.execute(pid, uuid4(), session, 'noop', 'execute_command', cmd, [], None)
+        assert noop['status'] == 'noop', noop
+        assert stored_stage(store, pid, identity) == updated
+    asyncio.run(journey())
