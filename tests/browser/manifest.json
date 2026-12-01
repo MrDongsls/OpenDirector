@@ -3,7 +3,7 @@
     {
       "file": "director_stage_camera_moves.mjs",
       "lanes": ["manual"],
-      "note": "Bilingual guided camera moves: preserved three-step draft, explicit resampling, sampled target capture, independent dual rendered animated preview, cancellation/focus, atomic composition apply, frame-snapped body/endpoint timing, precise fractional endpoints, persisted undo/redo, no-op and Escape/pointercancel/blur releases inside/outside the lane, and reopen against isolated creation_server.py/Vite."
+      "note": "Bilingual guided camera moves: lateral/rise/descend with both target policies, measured shortcuts, shared start/mid/end sampling, durable parameter edits and reload; preserved three-step draft, explicit resampling, sampled target capture, independent dual rendered animated preview, cancellation/focus, atomic composition apply, frame-snapped body/endpoint timing, precise fractional endpoints, persisted undo/redo, no-op and Escape/pointercancel/blur releases inside/outside the lane, and reopen against isolated creation_server.py/Vite."
     },
     {
       "file": "canvas_creation.mjs",

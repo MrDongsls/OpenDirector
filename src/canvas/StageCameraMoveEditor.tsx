@@ -2,6 +2,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useI18n } from "../i18n/I18nProvider.tsx";
 import {
   cameraMoveIssue,
+  CAMERA_MOVE_PRESETS,
+  isTranslationMove,
   retimeCameraMove,
   stageWithCameraMove,
   type CameraMoveClip,
@@ -102,6 +104,9 @@ export function StageCameraMoveEditor({
   const animatedLens = lensKeys.some(
     (key) => Math.abs(key.value - lensKeys[0]!.value) > 1e-6,
   );
+  const distanceContract = CAMERA_MOVE_PRESETS.find(
+    (preset) => preset.id === draft.presetId,
+  )!.parameters.distance;
   const issue = cameraMoveIssue(camera, stage.duration, stage.fps);
   useEffect(() => {
     if (issue) {
@@ -324,34 +329,125 @@ export function StageCameraMoveEditor({
             <label>
               {t("cameraMove.path")}
               <select
+                aria-label={t("cameraMove.path")}
                 value={draft.presetId}
                 onChange={(event) =>
                   setDraft((draft) => ({
                     ...draft,
                     presetId: event.target.value as CameraMoveClip["presetId"],
+                    parameters: {
+                      distance: draft.parameters.distance,
+                      ...(isTranslationMove(
+                        event.target.value as CameraMoveClip["presetId"],
+                      )
+                        ? {
+                            viewingPolicy:
+                              draft.parameters.viewingPolicy ?? "fixed-target",
+                            ...(event.target.value === "lateral"
+                              ? {
+                                  direction:
+                                    draft.parameters.direction ?? "right",
+                                }
+                              : {}),
+                          }
+                        : {}),
+                    },
                   }))
                 }
               >
-                <option value="push-in">{t("cameraMove.push-in")}</option>
-                <option value="pull-out">{t("cameraMove.pull-out")}</option>
+                {CAMERA_MOVE_PRESETS.map((preset) => (
+                  <option key={preset.id} value={preset.id}>
+                    {t(`cameraMove.${preset.id}`)}
+                  </option>
+                ))}
               </select>
             </label>
+            {isTranslationMove(draft.presetId) && (
+              <label>
+                {t("cameraMove.viewingPolicy")}
+                <select
+                  aria-label={t("cameraMove.viewingPolicy")}
+                  value={draft.parameters.viewingPolicy}
+                  onChange={(event) =>
+                    setDraft((draft) => ({
+                      ...draft,
+                      parameters: {
+                        ...draft.parameters,
+                        viewingPolicy: event.target.value as
+                          | "fixed-target"
+                          | "parallel-sightline",
+                      },
+                    }))
+                  }
+                >
+                  <option value="fixed-target">
+                    {t("cameraMove.fixed-target")}
+                  </option>
+                  <option value="parallel-sightline">
+                    {t("cameraMove.parallel-sightline")}
+                  </option>
+                </select>
+              </label>
+            )}
+            {draft.presetId === "lateral" && (
+              <label>
+                {t("cameraMove.direction")}
+                <select
+                  aria-label={t("cameraMove.direction")}
+                  value={draft.parameters.direction}
+                  onChange={(event) =>
+                    setDraft((draft) => ({
+                      ...draft,
+                      parameters: {
+                        ...draft.parameters,
+                        direction: event.target.value as "left" | "right",
+                      },
+                    }))
+                  }
+                >
+                  <option value="left">{t("cameraMove.left")}</option>
+                  <option value="right">{t("cameraMove.right")}</option>
+                </select>
+              </label>
+            )}
+            {isTranslationMove(draft.presetId) && (
+              <p>{t("cameraMove.translationHint")}</p>
+            )}
             <label>
               {t("cameraMove.distance")}
               <input
                 type="number"
-                min="0.001"
-                max="10000"
+                min={distanceContract.min}
+                max={distanceContract.max}
                 step="0.1"
                 value={draft.parameters.distance}
                 onChange={(event) =>
                   setDraft((draft) => ({
                     ...draft,
-                    parameters: { distance: Number(event.target.value) },
+                    parameters: {
+                      ...draft.parameters,
+                      distance: Number(event.target.value),
+                    },
                   }))
                 }
               />
             </label>
+            <p>{t("cameraMove.distanceRange")}</p>
+            <div role="group" aria-label={t("cameraMove.amplitude")}>
+              {distanceContract.shortcuts.map((distance) => (
+                <button
+                  key={distance}
+                  onClick={() =>
+                    setDraft((draft) => ({
+                      ...draft,
+                      parameters: { ...draft.parameters, distance },
+                    }))
+                  }
+                >
+                  {distance} m
+                </button>
+              ))}
+            </div>
           </section>
         )}
         {step === 2 && (

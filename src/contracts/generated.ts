@@ -187,6 +187,8 @@ export interface CameraMoveLinearInput extends ContractInput {
 
 export interface CameraMoveParametersInput extends ContractInput {
   readonly distance?: number;
+  readonly direction?: "left" | "right" | null;
+  readonly viewingPolicy?: "fixed-target" | "parallel-sightline" | null;
 }
 
 export interface CameraNumberFrameInput extends ContractInput {
@@ -2411,6 +2413,8 @@ export interface CameraMoveLinear extends Contract {
 
 export interface CameraMoveParameters extends Contract {
   readonly distance: number;
+  readonly direction?: "left" | "right" | null;
+  readonly viewingPolicy?: "fixed-target" | "parallel-sightline" | null;
 }
 
 export interface CameraNumberFrame extends Contract {

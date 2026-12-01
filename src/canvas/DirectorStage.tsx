@@ -1,5 +1,5 @@
 import { StageCameraMoveTrack } from "./StageCameraMoveTrack.tsx";
-import { sampleCameraMove, stageWithCameraMove } from "./stageCameraMoves.ts";
+import { sampleCameraMove, stageWithCameraMove, CAMERA_MOVE_PRESETS, isTranslationMove } from "./stageCameraMoves.ts";
 import { StageCameraMoveEditor } from "./StageCameraMoveEditor.tsx";
 import { type CameraMoveClip } from "./stageCameraMoves.ts";
 import { StagePanelHeading, StagePanelSearch } from "./DirectorStageChrome";
@@ -4687,7 +4687,7 @@ export function DirectorStage({
         start,
         duration: Math.min(2, current.duration - start),
         startingPose: sampleStageCamera(current, cameraId, start),
-        parameters: { distance: 1 },
+        parameters: { distance: 1, ...(isTranslationMove(presetId) ? {viewingPolicy: "fixed-target" as const, ...(presetId === "lateral" ? {direction: "right" as const} : {})} : {}) },
         easing: { kind: "linear" },
       },
     });
@@ -6604,7 +6604,7 @@ export function DirectorStage({
                 </select>
               </label>
               <div className="cw-stage-preset-grid">
-                {(["push-in", "pull-out"] as const).map((preset) => (
+                {CAMERA_MOVE_PRESETS.map(({id: preset}) => (
                   <button
                     key={preset}
                     disabled={!(movementDestination || selectedCameraId)}

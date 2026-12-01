@@ -1239,7 +1239,7 @@ class CreationCanvas:
             from opendirector.domain.creation.camera_moves import CAMERA_MOVE_PRESETS
             return CAMERA_MOVE_PRESETS
         if query.type == 'director.cameraMove.preview':
-            from opendirector.domain.creation.camera_moves import camera_move_issue, normalize_camera_moves
+            from opendirector.domain.creation.camera_moves import camera_move_issue, normalize_camera_moves, controlled_channels
             document = next((doc for doc in snapshot.editorDocuments if doc.id == query.objectId), None)
             if document is None or document.kind != 'director':
                 raise ContractError('missing_object', '导演台文档不存在。', query.objectId)
@@ -1258,7 +1258,7 @@ class CreationCanvas:
             issue = composition_issue or camera_move_issue(normalize_camera_moves(stage))
             return dict(documentId=str(document.id), version=document.revision, canApply=issue is None,
                         reason=None if issue is None else issue[0], affectedClipId=query.clip.id,
-                        controlledChannels=['position','target'],
+                        controlledChannels=controlled_channels(query.clip.model_dump(mode='json')),
                         startingComposition=dict(before=previous_pose, after=camera['pose']) if query.applyStartingComposition else None,
                         preservedChannels=['up'] + (['focalLength'] if previous_pose['fov'] == camera['pose']['fov'] and previous_camera['channels']['focalLength'] == camera['channels']['focalLength'] else []),
                         affectedRange=dict(start=0 if composition_changed else query.clip.start, end=stage['duration']))
