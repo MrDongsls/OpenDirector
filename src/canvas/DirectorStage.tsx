@@ -4687,7 +4687,7 @@ export function DirectorStage({
         start,
         duration: Math.min(2, current.duration - start),
         startingPose: sampleStageCamera(current, cameraId, start),
-        parameters: { distance: 1, ...(isOrbitMove(presetId) ? {center: structuredClone(sampleStageCamera(current,cameraId,start).target),orbitDirection: "clockwise" as const,sweep:presetId === "half-arc" ? 180 : 90} : {}), ...(isTranslationMove(presetId) ? {viewingPolicy: "fixed-target" as const, ...(presetId === "lateral" ? {direction: "right" as const} : {})} : {}) },
+        parameters: { distance: 1, ...(presetId === "spiral-rise" ? {height:1} : {}), ...(isOrbitMove(presetId) ? {center: structuredClone(sampleStageCamera(current,cameraId,start).target),orbitDirection: "clockwise" as const,sweep:presetId === "half-arc" ? 180 : 90} : {}), ...(isTranslationMove(presetId) ? {viewingPolicy: "fixed-target" as const, ...(presetId === "lateral" ? {direction: "right" as const} : {})} : {}) },
         easing: { kind: "linear" },
       },
     });
