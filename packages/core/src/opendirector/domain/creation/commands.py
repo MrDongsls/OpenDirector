@@ -2,7 +2,7 @@
 from typing import Annotated, Literal, Union
 from uuid import UUID
 
-from pydantic import ConfigDict, Field, TypeAdapter, create_model, model_validator
+from pydantic import ConfigDict, Field, FiniteFloat, TypeAdapter, create_model, model_validator
 
 from .assets import AssetRef, MediaMetadata
 from .base import CanvasColor, Contract, Digest, GenerationKind, Identifier, MediaKind, NonNegative, ObjectVersion, Point, Positive, PositiveInt, Revision, digest, unique
@@ -362,6 +362,15 @@ class DirectorCameraMovePut(Contract):
     applyStartingComposition: bool = Field(default=False, description='Explicitly set the first move camera static baseline to its starting composition, including pre-move framing. Rejects animated channels and later moves; unrelated lens animation is preserved.')
 
 
+class DirectorCameraMoveRetime(Contract):
+    documentId: UUID = Field(description='Director Stage document to edit.')
+    cameraId: Identifier = Field(description='Owning camera.')
+    clipId: Identifier = Field(description='Existing movement; identity, geometry and normalized path are preserved.')
+    edge: Literal['move', 'left', 'right'] = Field(description='Move start preserving duration, stretch left keeping end, or stretch right keeping start. Never trims or ripples.')
+    time: FiniteFloat = Field(description='Requested absolute start (move/left) or end (right), in seconds. Out-of-bounds and overlap reject atomically.')
+    snapToFrame: bool = Field(default=True, description='Snap the edited endpoint to the current FPS grid. Changing FPS alone never retimes a movement.')
+
+
 class DirectorCameraMoveDelete(Contract):
     documentId: UUID = Field(description='Director Stage document to edit.')
     cameraId: Identifier = Field(description='Owning camera.')
@@ -486,7 +495,7 @@ class CommandBase(Contract):
             created = {op.payload.document.id for op in payload.operations if op.type == 'editor.create'}
             required = list(dict.fromkeys(
                 ('editor_document', op.payload.documentId) for op in payload.operations
-                if op.type in {'director.cameraMove.put', 'director.cameraMove.delete', 'director.storyboard.reorder', 'director.storyboard.resize', 'director.storyboard.delete', 'director.camera.delete', 'director.duration.set'}
+                if op.type in {'director.cameraMove.put', 'director.cameraMove.retime', 'director.cameraMove.delete', 'director.storyboard.reorder', 'director.storyboard.resize', 'director.storyboard.delete', 'director.camera.delete', 'director.duration.set'}
                 and op.payload.documentId not in created))
         elif self.type in {'project.rename', 'project.trash', 'project.restore'}:
             required = [('project', self.projectId)]
@@ -524,7 +533,7 @@ class CommandBase(Contract):
             required = [('editor_document', payload.document.id)]
         elif self.type == 'director.apply':
             required = [('editor_document', payload.document.id)]
-        elif self.type in {'director.cameraMove.put', 'director.cameraMove.delete', 'director.storyboard.append', 'director.storyboard.reorder', 'director.storyboard.resize', 'director.storyboard.delete', 'director.camera.delete', 'director.duration.set'}:
+        elif self.type in {'director.cameraMove.put', 'director.cameraMove.retime', 'director.cameraMove.delete', 'director.storyboard.append', 'director.storyboard.reorder', 'director.storyboard.resize', 'director.storyboard.delete', 'director.camera.delete', 'director.duration.set'}:
             required = [('editor_document', payload.documentId)]
         return required
 
@@ -579,6 +588,7 @@ _COMMANDS = (
     ('EditorCreateCommand', 'editor.create', EditorWrite, 'Create an editable document.'),
     ('EditorSaveCommand', 'editor.save', EditorWrite, 'Save an editable document.'),
     ('DirectorCameraMovePutCommand', 'director.cameraMove.put', DirectorCameraMovePut, 'Create or update an editable camera movement by stable ID on an explicitly named camera.'),
+    ('DirectorCameraMoveRetimeCommand', 'director.cameraMove.retime', DirectorCameraMoveRetime, 'Move or stretch the complete normalized camera path without trimming or rippling other content.'),
     ('DirectorCameraMoveDeleteCommand', 'director.cameraMove.delete', DirectorCameraMoveDelete, 'Delete one movement and its derived influence; undo restores the recipe.'),
     ('DirectorApplyCommand', 'director.apply', DirectorApply, 'Apply an authoritative Director Stage document atomically.'),
     ('DirectorStoryboardAppendCommand', 'director.storyboard.append', DirectorStoryboardAppend, 'Append an existing camera to the end of the continuous Director Stage Storyboard.'),
@@ -599,7 +609,7 @@ for _name, _type, _payload, _description in _COMMANDS:
 
 _BATCH_TYPES = {'canvas.createGeneration', 'canvas.show', 'canvas.move', 'canvas.update', 'canvas.layoutRuns', 'canvas.layoutPipelines', 'canvas.hide', 'canvas.materialize', 'canvas.applyEdit',
                 'canvas.configure', 'canvas.attachEditor', 'canvas.detachEditor', 'generationSpec.create', 'generationSpec.update',
-                'reference.add', 'reference.update', 'reference.restore', 'reference.remove', 'editor.create', 'editor.save', 'director.apply', 'director.cameraMove.put', 'director.cameraMove.delete', 'director.storyboard.reorder', 'director.storyboard.resize', 'director.storyboard.delete', 'director.camera.delete', 'director.duration.set',
+                'reference.add', 'reference.update', 'reference.restore', 'reference.remove', 'editor.create', 'editor.save', 'director.apply', 'director.cameraMove.put', 'director.cameraMove.retime', 'director.cameraMove.delete', 'director.storyboard.reorder', 'director.storyboard.resize', 'director.storyboard.delete', 'director.camera.delete', 'director.duration.set',
                 'result.select', 'generationSpec.setPrompt'}
 _OPERATIONS = tuple(create_model(name + 'Operation', __base__=Contract,
                     __doc__=description, type=(Literal[kind], Field(description='Operation discriminator.')),

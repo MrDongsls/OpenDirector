@@ -122,3 +122,18 @@ def apply_starting_composition(camera, clip):
         for key in camera.get('keyframes', ()):
             key['value'][field] = value
     return None
+
+
+def retime_camera_move(clip, edge, time, fps, snap=True):
+    """Endpoint arithmetic shared by body moves and either stretch operation.
+
+    Only the edited endpoint snaps. The fixed endpoint and path remain intact.
+    Admission rejects invalid intervals after this pure calculation.
+    """
+    def normalized(value):
+        return floor(value * 1_000_000_000 + .5) / 1_000_000_000 if isfinite(value * 1_000_000_000) else value
+    value = normalized(floor(time * fps + .5) / fps if snap and isfinite(time * fps) else time)
+    start = clip['start'] if edge == 'right' else value
+    duration = clip['duration'] if edge == 'move' else (
+        value - clip['start'] if edge == 'right' else clip['start'] + clip['duration'] - value)
+    return {**clip, 'start': start, 'duration': normalized(duration)}

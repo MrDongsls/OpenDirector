@@ -597,6 +597,150 @@ try {
     ),
   );
   assert.equal(saved.data.cameras[0].moveClips[0].id, clip.id);
+  // Timing gestures operate on temporary interval presentation, then save once.
+  const timingBase = structuredClone(saved);
+  const baselineClip = timingBase.data.cameras[0].moveClips[0];
+  const lane = interval.locator("..");
+  const laneBox = await lane.boundingBox();
+  const timingEvidence = [];
+  const getClip = (s) => doc(s).data.cameras[0].moveClips?.[0];
+  const sample = async (document, at) =>
+    page.evaluate(
+      async ({ stage, at }) => {
+        const { sampleStageCamera } =
+          await import("/src/canvas/stageDocument.ts");
+        return sampleStageCamera(stage, "camera-1", at);
+      },
+      { stage: document.data, at },
+    );
+  const endpointBefore = await sample(
+    timingBase,
+    baselineClip.start + baselineClip.duration,
+  );
+  async function drag(edge, delta, cancelKind, outside = false) {
+    const storedBeforeDrag = await state();
+    const box = await interval.boundingBox();
+    const x =
+      edge === "left"
+        ? box.x + 3
+        : edge === "right"
+          ? box.x + box.width - 3
+          : box.x + box.width / 2;
+    const y = box.y + box.height / 2;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + (delta * laneBox.width) / 6, y, { steps: 8 });
+    assert.deepEqual(await state(), storedBeforeDrag, "pointer updates do not write");
+    if (cancelKind === "Escape") await page.keyboard.press("Escape");
+    if (cancelKind === "pointercancel")
+      await lane.dispatchEvent("pointercancel", {
+        pointerId: 1,
+        isPrimary: true,
+      });
+    if (cancelKind === "blur")
+      await page.evaluate(() => window.dispatchEvent(new Event("blur")));
+    if (cancelKind)
+      await page.mouse.move(
+        outside ? 15 : laneBox.x + laneBox.width - 10,
+        outside ? 15 : y,
+      );
+    await page.mouse.up();
+  }
+  for (const [edge, delta, expectedStart, expectedDuration] of [
+    ["move", 0.5, 1.5, 2],
+    ["left", -0.5, 1, 2.5],
+    ["right", 0.5, 1, 3],
+  ]) {
+    const beforeTiming = doc(await state());
+    await drag(edge, delta);
+    saved = doc(
+      await until((s) => doc(s).revision === beforeTiming.revision + 1),
+    );
+    const actual = getClip({ editorDocuments: [saved] });
+    assert.ok(
+      Math.abs(actual.start - expectedStart) < 0.034,
+      JSON.stringify(actual),
+    );
+    assert.ok(
+      Math.abs(actual.duration - expectedDuration) < 0.034,
+      JSON.stringify(actual),
+    );
+    assert.deepEqual(
+      await sample(saved, actual.start + actual.duration),
+      endpointBefore,
+    );
+    assert.deepEqual(saved.data.shots, timingBase.data.shots);
+    assert.equal(await playhead.inputValue(), mainAt);
+    timingEvidence.push({ edge, clip: actual, revision: saved.revision });
+  }
+  // One undo restores exactly the previous interval, and creates no extra recipe.
+  await undo.click();
+  const prior = timingEvidence[1].clip;
+  const undoLabel = await interval.getAttribute("aria-label");
+  assert.ok(undoLabel.includes(prior.start.toFixed(3)) && undoLabel.includes((prior.start + prior.duration).toFixed(3)), undoLabel);
+  const redo = page.locator('.cw-stage-console').getByRole('button', {name: locale === 'zh-CN' ? '重做' : 'Redo', exact: true});
+  await redo.click();
+  const redone = timingEvidence[2].clip;
+  const redoLabel = await interval.getAttribute("aria-label");
+  assert.ok(redoLabel.includes(redone.start.toFixed(3)) && redoLabel.includes((redone.start + redone.duration).toFixed(3)), redoLabel);
+  await undo.click();
+  await page.getByRole("button", {name: L.applyEdits, exact: true}).click();
+  await until((s) => getClip(s)?.start === prior.start && getClip(s)?.duration === prior.duration);
+  assert.deepEqual(getClip(await state()), prior);
+  await open();
+  await page.getByRole("button", {name: L.dynamic, exact: true}).click();
+  await playhead.fill(mainAt);
+  // Both endpoints have precise numeric alternatives using the same arithmetic.
+  await interval.click();
+  await dialog.getByRole("button", { name: L.next, exact: true }).click();
+  await dialog.getByRole("button", { name: L.next, exact: true }).click();
+  const leftName =
+    locale === "zh-CN"
+      ? "伸缩开始，固定结束（秒）"
+      : "Stretch start, keep end (s)";
+  const rightName =
+    locale === "zh-CN"
+      ? "伸缩结束，固定开始（秒）"
+      : "Stretch end, keep start (s)";
+  await dialog.getByLabel(locale === "zh-CN" ? "按当前帧率吸附时间" : "Snap timing to current FPS", {exact: true}).uncheck();
+  await dialog.getByLabel(leftName, { exact: true }).fill("0.517");
+  await dialog.getByLabel(rightName, { exact: true }).fill("4.5");
+  await page.screenshot({ path: `${out}/timing.png` });
+  await dialog.getByRole("button", { name: L.apply, exact: true }).click();
+  await dialog.waitFor({ state: "detached" });
+  saved = doc(
+    await until((s) => getClip(s)?.start === 0.517 && getClip(s)?.duration === 3.983),
+  );
+  assert.deepEqual(await sample(saved, 4.5), endpointBefore);
+  const noWrite = await state();
+  // Travel away and back is a no-op, including an off-frame stored endpoint.
+  const noOpBox = await interval.boundingBox();
+  await page.mouse.move(noOpBox.x + noOpBox.width / 2, noOpBox.y + 8);
+  await page.mouse.down();
+  await page.mouse.move(noOpBox.x + noOpBox.width / 2 + 20, noOpBox.y + 8);
+  await page.mouse.move(noOpBox.x + noOpBox.width / 2, noOpBox.y + 8);
+  await page.mouse.up();
+  for (const kind of ["Escape", "pointercancel", "blur"]) {
+    for (const outside of [false, true]) {
+      await drag(kind === "Escape" ? "left" : kind === "pointercancel" ? "right" : "move", 0.2, kind, outside);
+      assert.equal(
+        await playhead.inputValue(),
+        mainAt,
+        `${kind} release outside=${outside}`,
+      );
+      assert.deepEqual(await state(), noWrite);
+      assert.equal(await dialog.count(), 0);
+    }
+  }
+  assert.deepEqual(await state(), noWrite);
+  writeFileSync(
+    `${out}/timing-evidence.json`,
+    JSON.stringify(
+      { timingEvidence, savedRecipe: getClip(noWrite), endpointBefore },
+      null,
+      2,
+    ),
+  );
   await page.reload();
   await open();
   await page.getByRole("button", { name: L.dynamic, exact: true }).click();

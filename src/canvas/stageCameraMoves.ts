@@ -62,7 +62,7 @@ export function cameraMoveIssue(
   camera: StageCameraRig,
   duration: number,
   fps: number,
-): string | null {
+) {
   const clips = [...(camera.moveClips ?? [])].sort((a, b) => a.start - b.start);
   const ids = new Set<string>();
   let previous: CameraMoveClip | undefined;
@@ -218,4 +218,30 @@ export function stageWithCameraMove(
     structuredClone(clip),
   ];
   return next;
+}
+
+export type CameraMoveEdge = "move" | "left" | "right";
+
+/** Snap only the edited endpoint; fixed endpoint, normalized path and identity stay intact.
+ * Matches director.cameraMove.retime. Shared admission rejects invalid intervals. */
+export function retimeCameraMove(
+  clip: CameraMoveClip,
+  edge: CameraMoveEdge,
+  time: number,
+  fps: number,
+  snap = true,
+): CameraMoveClip {
+  const normalize = (value: number) => Math.floor(value * 1e9 + 0.5) / 1e9;
+  const value = normalize(snap ? Math.floor(time * fps + 0.5) / fps : time);
+  return {
+    ...clip,
+    start: edge === "right" ? clip.start : value,
+    duration: normalize(
+      edge === "move"
+        ? clip.duration
+        : edge === "right"
+          ? value - clip.start
+          : clip.start + clip.duration - value,
+    ),
+  };
 }

@@ -58,4 +58,11 @@ export const cameraMoves = {
   "cameraMove.keepComposition": "保留构图",
   "cameraMove.baselineDisclosure":
     "应用编辑后的首段起始构图也会改变运镜前的相机静态构图。现有动画保持不变，后续运镜仍需满足接缝规则。",
+  "cameraMove.interval":
+    "{name}，{start}–{end} 秒。拖动整体移动；打开后可精确输入时间。",
+  "cameraMove.leftTime": "伸缩开始，固定结束（秒）",
+  "cameraMove.rightTime": "伸缩结束，固定开始（秒）",
+  "cameraMove.snap": "按当前帧率吸附时间",
+  "cameraMove.stretchHint":
+    "整体移动保持时长；两端伸缩把完整路径映射到新区间，其他内容保持原位。",
 } as const;

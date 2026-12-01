@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useI18n } from "../i18n/I18nProvider.tsx";
 import {
   cameraMoveIssue,
+  retimeCameraMove,
   stageWithCameraMove,
   type CameraMoveClip,
 } from "./stageCameraMoves.ts";
@@ -121,6 +122,7 @@ export function StageCameraMoveEditor({
   const fresh = sampleStageCamera(stage, cameraId, draft.start);
   const summary = (pose: CameraMoveClip["startingPose"]) =>
     `${t("cameraMove.position")}: ${[pose.position.x, pose.position.y, pose.position.z].map((value) => value.toFixed(2)).join(", ")}; ${t("cameraMove.lookAt")}: ${[pose.target.x, pose.target.y, pose.target.z].map((value) => value.toFixed(2)).join(", ")}; ${t("cameraMove.fov")}: ${pose.fov.toFixed(2)}`;
+  const [snapTiming, setSnapTiming] = useState(true);
   const numeric = (key: "start" | "duration", label: string) => (
     <label>
       {label}
@@ -130,7 +132,15 @@ export function StageCameraMoveEditor({
         value={draft[key]}
         onChange={(event) => {
           const value = Math.round(Number(event.target.value) * 1e9) / 1e9;
-          setDraft((draft) => ({ ...draft, [key]: value }));
+          setDraft((draft) =>
+            retimeCameraMove(
+              draft,
+              key === "start" ? "move" : "right",
+              key === "start" ? value : draft.start + value,
+              stage.fps,
+              snapTiming,
+            ),
+          );
           setPlaying(false);
           setAt(key === "start" ? value : draft.start);
           setResampling(false);
@@ -348,6 +358,42 @@ export function StageCameraMoveEditor({
           <section>
             {numeric("start", t("cameraMove.start"))}
             {numeric("duration", t("cameraMove.duration"))}
+            {(["left", "right"] as const).map((edge) => (
+              <label key={edge}>
+                {t(`cameraMove.${edge}Time`)}
+                <input
+                  type="number"
+                  step={1 / stage.fps}
+                  value={
+                    edge === "left"
+                      ? draft.start
+                      : Math.round((draft.start + draft.duration) * 1e9) / 1e9
+                  }
+                  onChange={(event) => {
+                    setDraft((draft) =>
+                      retimeCameraMove(
+                        draft,
+                        edge,
+                        Number(event.target.value),
+                        stage.fps,
+                        snapTiming,
+                      ),
+                    );
+                    setPlaying(false);
+                    setResampling(false);
+                  }}
+                />
+              </label>
+            ))}
+            <label>
+              <input
+                type="checkbox"
+                checked={snapTiming}
+                onChange={(event) => setSnapTiming(event.target.checked)}
+              />
+              {t("cameraMove.snap")}
+            </label>
+            <p>{t("cameraMove.stretchHint")}</p>
             <button
               onClick={() => {
                 setDraft((draft) => ({ ...draft, start: mainTime }));
