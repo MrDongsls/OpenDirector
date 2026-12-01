@@ -4683,6 +4683,7 @@
               "camera_move_overlap",
               "camera_move_geometry",
               "camera_move_animation",
+              "camera_move_lens_animation",
               "camera_move_seam",
               "timeline_package_invalid",
               "timeline_package_too_large",
@@ -5842,6 +5843,12 @@
           "clip": {
             "$ref": "#/$defs/CameraMoveClip",
             "description": "Proposed new recipe or replacement of the same clip ID."
+          },
+          "applyStartingComposition": {
+            "default": false,
+            "description": "Preview the explicit static baseline adjustment with the movement, without writing.",
+            "title": "Applystartingcomposition",
+            "type": "boolean"
           }
         },
         "required": [
@@ -5875,6 +5882,12 @@
           "clip": {
             "$ref": "#/$defs/CameraMoveClip",
             "description": "Complete recipe, inserted or updated by stable ID on this camera."
+          },
+          "applyStartingComposition": {
+            "default": false,
+            "description": "Explicitly set the first move camera static baseline to its starting composition, including pre-move framing. Rejects animated channels and later moves; unrelated lens animation is preserved.",
+            "title": "Applystartingcomposition",
+            "type": "boolean"
           }
         },
         "required": [
@@ -25702,6 +25715,7 @@
               "camera_move_overlap",
               "camera_move_geometry",
               "camera_move_animation",
+              "camera_move_lens_animation",
               "camera_move_seam",
               "timeline_package_invalid",
               "timeline_package_too_large",
@@ -26869,6 +26883,12 @@
           "clip": {
             "$ref": "#/$defs/CameraMoveClip",
             "description": "Proposed new recipe or replacement of the same clip ID."
+          },
+          "applyStartingComposition": {
+            "default": false,
+            "description": "Preview the explicit static baseline adjustment with the movement, without writing.",
+            "title": "Applystartingcomposition",
+            "type": "boolean"
           }
         },
         "required": [
@@ -26877,7 +26897,8 @@
           "type",
           "objectId",
           "cameraId",
-          "clip"
+          "clip",
+          "applyStartingComposition"
         ],
         "title": "DirectorCameraMovePreviewQuery",
         "type": "object"
@@ -26902,12 +26923,19 @@
           "clip": {
             "$ref": "#/$defs/CameraMoveClip",
             "description": "Complete recipe, inserted or updated by stable ID on this camera."
+          },
+          "applyStartingComposition": {
+            "default": false,
+            "description": "Explicitly set the first move camera static baseline to its starting composition, including pre-move framing. Rejects animated channels and later moves; unrelated lens animation is preserved.",
+            "title": "Applystartingcomposition",
+            "type": "boolean"
           }
         },
         "required": [
           "documentId",
           "cameraId",
-          "clip"
+          "clip",
+          "applyStartingComposition"
         ],
         "title": "DirectorCameraMovePut",
         "type": "object"

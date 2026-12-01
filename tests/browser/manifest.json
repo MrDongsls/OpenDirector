@@ -3,7 +3,7 @@
     {
       "file": "director_stage_camera_moves.mjs",
       "lanes": ["manual"],
-      "note": "Bilingual push/pull: explicit destination, transient scrub preview, shared renderer, atomic apply, interval editing/deletion and reopen against isolated creation_server.py/Vite."
+      "note": "Bilingual guided camera moves: preserved three-step draft, explicit resampling, sampled target capture, independent dual rendered animated preview, cancellation/focus, atomic composition apply and reopen against isolated creation_server.py/Vite."
     },
     {
       "file": "canvas_creation.mjs",

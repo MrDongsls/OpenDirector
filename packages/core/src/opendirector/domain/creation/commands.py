@@ -359,6 +359,7 @@ class DirectorCameraMovePut(Contract):
     documentId: UUID = Field(description='Director Stage document to edit.')
     cameraId: Identifier = Field(description='Explicit existing destination camera; preview selection does not choose it.')
     clip: CameraMoveClip = Field(description='Complete recipe, inserted or updated by stable ID on this camera.')
+    applyStartingComposition: bool = Field(default=False, description='Explicitly set the first move camera static baseline to its starting composition, including pre-move framing. Rejects animated channels and later moves; unrelated lens animation is preserved.')
 
 
 class DirectorCameraMoveDelete(Contract):
@@ -761,6 +762,7 @@ class DirectorCameraMovePreviewQuery(QueryBase):
     objectId: UUID = Field(description='Director Stage document ID.')
     cameraId: Identifier = Field(description='Explicit destination camera.')
     clip: CameraMoveClip = Field(description='Proposed new recipe or replacement of the same clip ID.')
+    applyStartingComposition: bool = Field(default=False, description='Preview the explicit static baseline adjustment with the movement, without writing.')
 
 
 class DirectorCameraMovesQuery(QueryBase):
