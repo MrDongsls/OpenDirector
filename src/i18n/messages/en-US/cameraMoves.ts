@@ -18,7 +18,7 @@ export const cameraMoves = {
   "cameraMove.resample": "Resample starting composition",
   "cameraMove.resampleHint":
     "Changing start time retains the starting composition; resampling replaces composition adjustments.",
-  "cameraMove.scene": "Scene path (top view)",
+  "cameraMove.scene": "Scene and movement path",
   "cameraMove.camera": "Destination camera view",
   "cameraMove.play": "Play preview",
   "cameraMove.pause": "Pause preview",
@@ -45,4 +45,20 @@ export const cameraMoves = {
   "cameraMove.composition": "Starting composition",
   "cameraMove.path": "Movement path",
   "cameraMove.timingStep": "Timing and preview",
+  "cameraMove.close": "Close movement preview",
+  "cameraMove.steps": "Movement setup steps",
+  "cameraMove.lensIndependent":
+    "Existing lens animation remains independent; edit it in the camera lens channel.",
+  "cameraMove.pickTarget": "Capture object position",
+  "cameraMove.pickChoose": "Choose an object",
+  "cameraMove.captureHint":
+    "Captures the world position at {time} s. This is a fixed point, not continuous tracking.",
+  "cameraMove.useCurrent": "Use main playhead time",
+  "cameraMove.resampleReview": "Review composition replacement",
+  "cameraMove.resampleBefore": "Replaces these draft values:",
+  "cameraMove.resampleAfter": "With sampled camera values:",
+  "cameraMove.confirmResample": "Replace composition",
+  "cameraMove.keepComposition": "Keep composition",
+  "cameraMove.baselineDisclosure":
+    "Applying an edited first composition also changes this camera’s static framing before the movement. Existing animation is preserved; later movement joins must still match.",
 } as const;
