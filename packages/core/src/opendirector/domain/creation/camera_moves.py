@@ -31,6 +31,11 @@ def controlled_channels(clip):
                  if preset['id'] == clip['presetId'] and preset['algorithmVersion'] == clip['algorithmVersion']), [])
 
 
+def relative_angular_join(clip, has_previous):
+    """A first zero-time angular recipe joins the absolute static target."""
+    return clip['presetId'] in ANGULAR and (has_previous or clip['start'] > 0)
+
+
 def angular_basis(clip):
     """Rodrigues coefficients a*cos(t)+b*sin(t)+c for the captured sightline."""
     pose=clip['startingPose']
@@ -252,7 +257,7 @@ def camera_move_issue(stage):
             expected = effective_pose({**camera,'moveClips':[c for c in camera.get('moveClips',()) if c['start']<start]},start)
             if 'focalLength' in controlled_channels(clip) and abs(pose['fov']-expected['fov'])>1e-6:
                 return 'camera_move_seam',clip['id']
-            relative = clip['presetId'] in ANGULAR and (previous is not None or clip['start'] > 0)
+            relative = relative_angular_join(clip, previous is not None)
             if any(abs((pose[channel][axis]-(pose['position'][axis] if relative and channel=='target' else 0))-(expected[channel][axis]-(expected['position'][axis] if relative and channel=='target' else 0))) > 1e-6 for channel in controlled_channels(clip) if channel in {'position','target'} for axis in ('x','y','z')):
                 return 'camera_move_seam', clip['id']
             previous = clip
@@ -504,7 +509,7 @@ def seam_details(camera):
     details = []
     clips = sorted(camera.get('moveClips', ()), key=lambda c: c['start'])
     if any(primitive_issue(c) for c in clips): return []
-    for clip in clips:
+    for index, clip in enumerate(clips):
         if primitive_issue(clip):
             continue
         before = {**camera, 'moveClips': [c for c in clips if c['start'] < clip['start']]}
@@ -514,7 +519,7 @@ def seam_details(camera):
             field = 'fov' if channel == 'focalLength' else channel
             actual = clip['parameters']['baselineUp'] if channel == 'up' else clip['startingPose'][field]
             expected = effective_up(before, clip['start']) if channel == 'up' else pose[field]
-            if channel == 'target' and clip['presetId'] in ANGULAR:
+            if channel == 'target' and relative_angular_join(clip, index > 0):
                 expected = {a: clip['startingPose']['position'][a] + pose['target'][a] - pose['position'][a] for a in ('x','y','z')}
             if not values_equal(channel, actual, expected):
                 details.append(dict(clipId=clip['id'], time=clip['start'], channel=channel,
