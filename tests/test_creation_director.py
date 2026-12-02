@@ -1354,7 +1354,7 @@ def test_camera_move_commands_preview_replay_delete_and_history(project):
         return service.query_snapshot(TypeAdapter(Query).validate_python(dict(queryId=uuid4(),projectId=pid,type=kind,**values)))
     before = store.snapshot(pid)
     catalog = query('director.cameraMove.presets')
-    assert [(p['id'],p['algorithmVersion'],p['parameters'].get('distance',p['parameters'].get('sweep'))['unit']) for p in catalog] == [('push-in',1,'m'),('pull-out',1,'m'),('lateral',1,'m'),('rise',1,'m'),('descend',1,'m'),('orbit',1,'deg'),('half-arc',1,'deg'),('spiral-rise',1,'deg')]
+    assert [(p['id'],p['algorithmVersion'],p['parameters'].get('distance',p['parameters'].get('sweep',p['parameters'].get('angle')))['unit']) for p in catalog] == [('push-in',1,'m'),('pull-out',1,'m'),('lateral',1,'m'),('rise',1,'m'),('descend',1,'m'),('orbit',1,'deg'),('half-arc',1,'deg'),('spiral-rise',1,'deg'),('pan-left',1,'deg'),('pan-right',1,'deg'),('tilt',1,'deg')]
     preview = query('director.cameraMove.preview',objectId=document_id,cameraId='camera-1',clip=camera_move())
     assert preview['canApply'] and preview['controlledChannels'] == ['position','target'] and preview['affectedRange'] == dict(start=1,end=6)
     assert store.snapshot(pid) == before
@@ -1929,3 +1929,154 @@ def test_spiral_static_horizontal_up_checks_interior_sweep(project,target_y,acce
     if not accepted:
         assert result.issues[0].code=='camera_move_geometry'
         assert store.snapshot(pid)==before
+
+@pytest.mark.parametrize('preset,params',[('pan-left',dict(angle=90)),('pan-right',dict(angle=90)),('tilt',dict(angle=60,tiltDirection='up'))])
+def test_angular_moves_discover_target_ownership_and_preserve_independent_position(project,preset,params):
+    from opendirector.application.creation_canvas import CreationCanvas
+    from opendirector.domain.creation.commands import Query
+    from pydantic import TypeAdapter
+    store,pid,session=project;identity=uuid4()
+    document=director_document(pid,identity)
+    pose=dict(position=dict(x=0,y=0,z=10),target=dict(x=0,y=0,z=0),fov=45)
+    document['data']['cameras'][0]['pose']=pose
+    assert send(store,pid,'editor.create',session=session,document=document).status=='applied'
+    def query(kind,**values):
+        return CreationCanvas(store).query_snapshot(TypeAdapter(Query).validate_python(dict(queryId=uuid4(),projectId=pid,type=kind,**values)))
+    contract=next(p for p in query('director.cameraMove.presets') if p['id']==preset)
+    assert contract['controlledChannels']==['target']
+    assert contract['parameters']['angle']['unit']=='deg'
+    clip=camera_move(presetId=preset,startingPose=pose,parameters=params)
+    assert query('director.cameraMove.preview',objectId=identity,cameraId='camera-1',clip=clip)['canApply']
+    current=stored_stage(store,pid,identity)
+    receipt=send(store,pid,'director.cameraMove.put',session=session,versions=[ver('editor_document',current)],documentId=identity,cameraId='camera-1',clip=clip)
+    assert receipt.status=='applied',receipt
+    current=stored_stage(store,pid,identity)
+    data=current.data.model_dump(mode='json')
+    data['cameras'][0]['channels']['position']=[dict(id='p0',time=0,value=dict(x=0,y=0,z=10)),dict(id='start',time=1,value=dict(x=0,y=0,z=10)),dict(id='p1',time=4,value=dict(x=3,y=2,z=12))]
+    data['cameras'][0]['channels']['focalLength']=[dict(id='f0',time=0,value=45),dict(id='f1',time=4,value=30)]
+    result=send(store,pid,'editor.save',session=session,versions=[ver('editor_document',current)],document={**current.model_dump(mode='json'),'data':data})
+    assert result.status=='applied',result
+    queried=query('director.cameraMove.get',objectId=identity)['cameras'][0]['clips'][0]
+    assert queried['id']==clip['id'] and queried['parameters']['angle']==params['angle']
+    changed={**clip,'parameters':{**params,'angle':45}}
+    preview=query('director.cameraMove.preview',objectId=identity,cameraId='camera-1',clip=changed,applyStartingComposition=True)
+    assert preview['canApply'] and preview['preservedChannels']==['position','up','focalLength']
+    current=stored_stage(store,pid,identity)
+    receipt=send(store,pid,'director.cameraMove.put',session=session,versions=[ver('editor_document',current)],documentId=identity,cameraId='camera-1',clip=changed,applyStartingComposition=True)
+    assert receipt.status=='applied',receipt
+    saved=stored_stage(store,pid,identity)
+    assert saved.data.cameras[0].channels.position==current.data.cameras[0].channels.position
+    assert saved.data.cameras[0].channels.focalLength==current.data.cameras[0].channels.focalLength
+    reopened=CreationProjects(LocalProjects(store.local.repository))
+    assert stored_stage(reopened,pid,identity)==saved
+    deleted=send(store,pid,'director.cameraMove.delete',session=session,versions=[ver('editor_document',saved)],documentId=identity,cameraId='camera-1',clipId=clip['id'])
+    assert deleted.status=='applied'
+    current=stored_stage(store,pid,identity)
+    assert send(store,pid,'history.undo',session=session,versions=[ver('editor_document',current)],targetCommandId=deleted.commandId).status=='applied'
+    assert stored_stage(store,pid,identity).data.cameras[0].moveClips==saved.data.cameras[0].moveClips
+
+
+def test_angular_effective_position_join_and_malformed_other_recipe_reject_atomically(project):
+    store,pid,session=project;identity=uuid4();document=director_document(pid,identity)
+    pose=dict(position=dict(x=0,y=0,z=10),target=dict(x=0,y=0,z=0),fov=45)
+    camera=document['data']['cameras'][0];camera['pose']=pose
+    camera['channels']=dict(position=[dict(id='a',time=0,value=pose['position']),dict(id='start',time=1,value=pose['position']),dict(id='b',time=6,value=dict(x=6,y=0,z=10))])
+    first=camera_move('left',presetId='pan-left',startingPose=pose,parameters=dict(angle=90))
+    camera['moveClips']=[first]
+    assert send(store,pid,'editor.create',session=session,document=document).status=='applied'
+    second=camera_move('right',presetId='pan-right',start=3,startingPose=dict(position=dict(x=2.4,y=0,z=10),target=dict(x=-7.6,y=0,z=10),fov=45),parameters=dict(angle=90))
+    current=stored_stage(store,pid,identity)
+    assert send(store,pid,'director.cameraMove.put',session=session,versions=[ver('editor_document',current)],documentId=identity,cameraId='camera-1',clip=second).status=='applied'
+    current=stored_stage(store,pid,identity);raw=current.model_dump(mode='json')
+    raw['data']['cameras'][0]['channels']['position'][2]['value']['x']=12
+    assert send(store,pid,'editor.save',session=session,versions=[ver('editor_document',current)],document=raw).status=='applied'
+    current=stored_stage(store,pid,identity);raw=current.model_dump(mode='json');before=store.snapshot(pid)
+    raw['data']['cameras'][0]['moveClips'].append(camera_move('invalid',presetId='orbit',start=5,duration=1,parameters=dict(distance=1)))
+    receipt=send(store,pid,'editor.save',session=session,versions=[ver('editor_document',current)],document=raw)
+    assert receipt.status=='rejected' and receipt.issues[0].code=='camera_move_geometry',receipt
+    assert store.snapshot(pid)==before
+
+@pytest.mark.parametrize('case',['zero','vertical','interior','animated-zero','huge-position','tilt-crossing','missing-angle','missing-direction'])
+def test_angular_invalid_geometry_rejects_put_and_generic_save_atomically(project,case):
+    store,pid,session=project;identity=uuid4();document=director_document(pid,identity)
+    pose=dict(position=dict(x=0,y=0,z=10),target=dict(x=0,y=0,z=0),fov=45)
+    camera=document['data']['cameras'][0];camera['pose']=pose
+    assert send(store,pid,'editor.create',session=session,document=document).status=='applied'
+    current=stored_stage(store,pid,identity);raw=current.model_dump(mode='json');camera=raw['data']['cameras'][0]
+    if case=='interior':camera['channels']['up']=[dict(id='up',time=0,value=dict(x=-1,y=0,z=0))]
+    if case=='animated-zero':camera['channels']['up']=[dict(id='a',time=0,value=dict(x=0,y=1,z=0)),dict(id='b',time=6,value=dict(x=0,y=-1,z=0))]
+    if case=='huge-position':camera['channels']['position']=[dict(id='huge',time=0,value=dict(x=1e308,y=0,z=10))]
+    if case=='zero':pose={**pose,'target':pose['position']}
+    if case=='vertical':pose={**pose,'target':dict(x=0,y=10,z=10)}
+    if case=='tilt-crossing':pose={**pose,'target':dict(x=0,y=10,z=0)}
+    clip=camera_move(presetId='tilt' if case in {'tilt-crossing','missing-direction'} else 'pan-left',startingPose=pose,parameters=dict(angle=80 if case=='tilt-crossing' else 180,tiltDirection='up'))
+    if case=='missing-angle':del clip['parameters']['angle']
+    if case=='missing-direction':clip['parameters']=dict(angle=30)
+    camera['moveClips']=[clip]
+    before=store.snapshot(pid)
+    if case=='zero':
+        from pydantic import ValidationError
+        with pytest.raises(ValidationError):
+            send(store,pid,'editor.save',session=session,versions=[ver('editor_document',current)],document=raw)
+        assert store.snapshot(pid)==before
+        return
+    receipt=send(store,pid,'editor.save',session=session,versions=[ver('editor_document',current)],document=raw)
+    assert receipt.status=='rejected' and receipt.issues[0].code=='camera_move_geometry',receipt
+    assert store.snapshot(pid)==before
+    # Cases whose invalid geometry is entirely in the recipe also use the dedicated command.
+    if case not in {'interior','animated-zero','huge-position'}:
+        receipt=send(store,pid,'director.cameraMove.put',session=session,versions=[ver('editor_document',current)],documentId=identity,cameraId='camera-1',clip=clip)
+        assert receipt.status=='rejected' and receipt.issues[0].code=='camera_move_geometry',receipt
+        assert store.snapshot(pid)==before
+
+
+def test_angular_join_to_position_move_uses_effective_static_key_baseline(project):
+    store,pid,session=project;identity=uuid4();document=director_document(pid,identity)
+    pose=dict(position=dict(x=0,y=0,z=10),target=dict(x=0,y=0,z=0),fov=45)
+    camera=document['data']['cameras'][0];camera['pose']=pose
+    camera['channels']=dict(position=[dict(id='static',time=0,value=dict(x=5,y=0,z=10))])
+    camera['moveClips']=[camera_move('pan',presetId='pan-left',startingPose={**pose,'position':dict(x=5,y=0,z=10)},parameters=dict(angle=90))]
+    assert send(store,pid,'editor.create',session=session,document=document).status=='applied'
+    current=stored_stage(store,pid,identity)
+    next_clip=camera_move('push',start=3,duration=1,startingPose=dict(position=dict(x=5,y=0,z=10),target=dict(x=-5,y=0,z=15),fov=45))
+    receipt=send(store,pid,'director.cameraMove.put',session=session,versions=[ver('editor_document',current)],documentId=identity,cameraId='camera-1',clip=next_clip)
+    assert receipt.status=='applied',receipt
+
+
+def test_angular_positive_start_checks_actual_manual_target_before_accepting_unowned_position_changes(project):
+    store,pid,session=project;identity=uuid4();document=director_document(pid,identity)
+    pose=dict(position=dict(x=0,y=0,z=10),target=dict(x=0,y=0,z=0),fov=45)
+    document['data']['cameras'][0]['pose']=pose
+    assert send(store,pid,'editor.create',session=session,document=document).status=='applied'
+    current=stored_stage(store,pid,identity);before=store.snapshot(pid)
+    stale=camera_move(presetId='pan-left',startingPose={**pose,'position':dict(x=1,y=0,z=10)},parameters=dict(angle=30))
+    receipt=send(store,pid,'director.cameraMove.put',session=session,versions=[ver('editor_document',current)],documentId=identity,cameraId='camera-1',clip=stale)
+    assert receipt.status=='rejected' and receipt.issues[0].code=='camera_move_seam'
+    assert store.snapshot(pid)==before
+    correct={**stale,'startingPose':pose}
+    assert send(store,pid,'director.cameraMove.put',session=session,versions=[ver('editor_document',current)],documentId=identity,cameraId='camera-1',clip=correct).status=='applied'
+    current=stored_stage(store,pid,identity);raw=current.model_dump(mode='json');before=store.snapshot(pid)
+    raw['data']['cameras'][0]['channels']['position']=[dict(id='a',time=0,value=pose['position']),dict(id='b',time=4,value=dict(x=4,y=0,z=10))]
+    receipt=send(store,pid,'editor.save',session=session,versions=[ver('editor_document',current)],document=raw)
+    assert receipt.status=='rejected' and receipt.issues[0].code=='camera_move_seam'
+    assert store.snapshot(pid)==before
+    raw['data']['cameras'][0]['channels']['position'].insert(1,dict(id='start',time=1,value=pose['position']))
+    assert send(store,pid,'editor.save',session=session,versions=[ver('editor_document',current)],document=raw).status=='applied'
+    # At time zero the recipe defines the opening target; there is no preceding frame.
+    current=stored_stage(store,pid,identity);raw=current.model_dump(mode='json')
+    raw['data']['cameras'][0]['moveClips'][0]['start']=0
+    raw['data']['cameras'][0]['channels']['position'].pop(1)
+    assert send(store,pid,'editor.save',session=session,versions=[ver('editor_document',current)],document=raw).status=='applied'
+
+
+def test_angular_rejects_finite_manual_position_keys_with_overflowing_interpolation_delta(project):
+    store,pid,session=project;identity=uuid4();document=director_document(pid,identity)
+    pose=dict(position=dict(x=0,y=0,z=0),target=dict(x=0,y=0,z=-1e307),fov=45)
+    camera=document['data']['cameras'][0];camera['pose']=pose
+    camera['channels']=dict(position=[dict(id='a',time=0,value=dict(x=-1e308,y=0,z=0)),dict(id='b',time=4,value=dict(x=1e308,y=0,z=0))])
+    assert send(store,pid,'editor.create',session=session,document=document).status=='applied'
+    current=stored_stage(store,pid,identity);before=store.snapshot(pid)
+    clip=camera_move(presetId='pan-left',start=0,startingPose=pose,parameters=dict(angle=30))
+    receipt=send(store,pid,'director.cameraMove.put',session=session,versions=[ver('editor_document',current)],documentId=identity,cameraId='camera-1',clip=clip)
+    assert receipt.status=='rejected' and receipt.issues[0].code=='camera_move_geometry',receipt
+    assert store.snapshot(pid)==before

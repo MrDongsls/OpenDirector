@@ -424,7 +424,7 @@ function parseCameraMoves(raw: unknown, t: Translate): CameraMoveClip[] | undefi
     if (typeof name !== "string" || name.length > 255 || !Number.isInteger(algorithmVersion))
       throw new Error(t("cameraMove.unsupported"));
     const parameters = value.parameters === undefined ? {} : value.parameters;
-    if (!record(parameters) || Object.keys(parameters).some(key => !["distance", "direction", "viewingPolicy", "center", "orbitDirection", "sweep", "height"].includes(key)))
+    if (!record(parameters) || Object.keys(parameters).some(key => !["distance", "direction", "viewingPolicy", "center", "orbitDirection", "sweep", "height", "angle", "tiltDirection"].includes(key)))
       throw new Error(t("cameraMove.geometry"));
     if (parameters.center !== undefined && (!record(parameters.center) || Object.keys(parameters.center).some(key => !["x","y","z"].includes(key)))) throw new Error(t("cameraMove.geometry"));
     const easing = value.easing === undefined ? { kind: "linear" } : value.easing;
@@ -447,6 +447,8 @@ function parseCameraMoves(raw: unknown, t: Translate): CameraMoveClip[] | undefi
         ...(parameters.orbitDirection === undefined ? {} : {orbitDirection: parameters.orbitDirection as "clockwise" | "counterclockwise"}),
         ...(parameters.sweep === undefined ? {} : {sweep: parameters.sweep as number}),
         ...(parameters.height === undefined ? {} : {height: parameters.height as number}),
+        ...(parameters.angle === undefined ? {} : {angle: parameters.angle as number}),
+        ...(parameters.tiltDirection === undefined ? {} : {tiltDirection: parameters.tiltDirection as "up" | "down"}),
         distance: (parameters.distance === undefined ? 1 : parameters.distance) as number,
         ...(parameters.direction === undefined ? {} : {direction: parameters.direction as "left" | "right"}),
         ...(parameters.viewingPolicy === undefined ? {} : {viewingPolicy: parameters.viewingPolicy as "fixed-target" | "parallel-sightline"})},
@@ -1086,6 +1088,8 @@ function sameCameraMoves(a: readonly CameraMoveClip[], b: readonly CameraMoveCli
       clip.start === other.start && clip.duration === other.duration &&
       (clip.parameters.center === undefined ? other.parameters.center === undefined : other.parameters.center !== undefined && sameVector(clip.parameters.center, other.parameters.center)) &&
       clip.parameters.height === other.parameters.height &&
+      clip.parameters.angle === other.parameters.angle &&
+      clip.parameters.tiltDirection === other.parameters.tiltDirection &&
       clip.parameters.orbitDirection === other.parameters.orbitDirection &&
       clip.parameters.sweep === other.parameters.sweep &&
       clip.parameters.distance === other.parameters.distance &&
@@ -1230,6 +1234,10 @@ function sample<T>(
       : transitionProgress(left.transition ?? LINEAR_TRANSITION, (time - left.time) / (right.time - left.time)),
   );
 }
+/** Manual position before recipe ownership; shared with admission so first joins use actual interpolation. */
+export function sampleStageCameraManualPosition(camera: StageCameraRig, time: number): StageCamera["position"] {
+  return channelAt(camera.pose.position, cameraChannelsOf(camera).position, time, mixVector);
+}
 export function sampleStageCamera(
   stage: LocalStageDocument,
   id: string,
@@ -1239,26 +1247,24 @@ export function sampleStageCamera(
   const c = stage.cameras.find((c) => c.id === id);
   if (!c) throw new Error(t("editors.stage.error.cameraMissing"));
   const channels = cameraChannelsOf(c);
-  const clip = [...(c.moveClips ?? [])]
-    .sort((a, b) => a.start - b.start)
-    .reverse()
-    .find((clip) => clip.start <= time);
-  const move = clip
-    ? sampleCameraMove(
-        clip,
-        transitionProgress(
-          clip.easing,
-          Math.max(0, Math.min(1, (time - clip.start) / clip.duration)),
-        ),
-      )
-    : undefined;
+  // Resolve each channel's latest owner independently; target-only moves do not
+  // erase a preceding position hold. Rotation targets follow this effective position.
+  const clips = [...(c.moveClips ?? [])]
+    .sort((a, b) => b.start - a.start)
+    .filter((clip) => clip.start <= time);
+  const evaluate = (clip: CameraMoveClip, position?: StageCamera["position"]) =>
+    sampleCameraMove(clip, transitionProgress(clip.easing,
+      Math.max(0, Math.min(1, (time - clip.start) / clip.duration))), position);
+  const positionOwner = clips.find((clip) => cameraMoveControlledChannels(clip).includes("position"));
+  const position = positionOwner
+    ? evaluate(positionOwner).position
+    : channelAt(c.pose.position, channels.position, time, mixVector);
+  const targetOwner = clips.find((clip) => cameraMoveControlledChannels(clip).includes("target"));
   return {
-    position:
-      (clip && cameraMoveControlledChannels(clip).includes("position") ? move?.position : undefined) ??
-      channelAt(c.pose.position, channels.position, time, mixVector),
-    target:
-      (clip && cameraMoveControlledChannels(clip).includes("target") ? move?.target : undefined) ??
-      channelAt(c.pose.target, channels.target, time, mixVector),
+    position,
+    target: targetOwner
+      ? evaluate(targetOwner, position).target
+      : channelAt(c.pose.target, channels.target, time, mixVector),
     fov: channelAt(c.pose.fov, channels.focalLength, time, lerp),
     ...(c.pose.roll ? { roll: c.pose.roll } : {}),
   };

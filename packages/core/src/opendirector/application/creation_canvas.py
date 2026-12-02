@@ -1278,7 +1278,7 @@ class CreationCanvas:
                         reason=None if issue is None else issue[0], affectedClipId=query.clip.id,
                         controlledChannels=controlled_channels(query.clip.model_dump(mode='json')),
                         startingComposition=dict(before=previous_pose, after=camera['pose']) if query.applyStartingComposition else None,
-                        preservedChannels=['up'] + (['focalLength'] if previous_pose['fov'] == camera['pose']['fov'] and previous_camera['channels']['focalLength'] == camera['channels']['focalLength'] else []),
+                        preservedChannels=[name for name in ('position','target','up') if name not in controlled_channels(query.clip.model_dump(mode='json')) and previous_pose.get(name) == camera['pose'].get(name) and previous_camera['channels'][name] == camera['channels'][name]] + (['focalLength'] if previous_pose['fov'] == camera['pose']['fov'] and previous_camera['channels']['focalLength'] == camera['channels']['focalLength'] else []),
                         affectedRange=dict(start=0 if composition_changed else query.clip.start, end=stage['duration']))
         if query.type == 'director.cameraMove.get':
             document = next((doc for doc in snapshot.editorDocuments if doc.id == query.objectId), None)

@@ -1,3 +1,4 @@
+import { sampleStageCameraManualPosition } from "./stageDocument.ts";
 import type {
   StageCamera,
   StageCameraRig,
@@ -15,12 +16,17 @@ export interface CameraMoveClip {
     | "descend"
     | "orbit"
     | "half-arc"
-    | "spiral-rise";
+    | "spiral-rise"
+    | "pan-left"
+    | "pan-right"
+    | "tilt";
   algorithmVersion: 1;
   start: number;
   duration: number;
   startingPose: StageCamera;
   parameters: {
+    angle?: number;
+    tiltDirection?: "up" | "down";
     distance: number;
     center?: { x: number; y: number; z: number };
     orbitDirection?: "clockwise" | "counterclockwise";
@@ -41,12 +47,39 @@ export const CAMERA_MOVE_PRESETS = (
     "orbit",
     "half-arc",
     "spiral-rise",
+    "pan-left",
+    "pan-right",
+    "tilt",
   ] as const
 ).map((id) => ({
   id,
   algorithmVersion: 1 as const,
-  controlledChannels: ["position", "target"] as const,
+  controlledChannels: isAngularMove(id)
+    ? (["target"] as const)
+    : (["position", "target"] as const),
   parameters: {
+    ...(isAngularMove(id)
+      ? {
+          angle: {
+            type: "number",
+            required: true,
+            min: 0.1,
+            max: id === "tilt" ? 89 : 180,
+            default: 30,
+            unit: "deg",
+          },
+          ...(id === "tilt"
+            ? {
+                tiltDirection: {
+                  type: "string",
+                  required: true,
+                  enum: ["up", "down"],
+                  default: "up",
+                },
+              }
+            : {}),
+        }
+      : {}),
     ...(isOrbitMove(id)
       ? {
           center: {
@@ -83,7 +116,7 @@ export const CAMERA_MOVE_PRESETS = (
           },
         }
       : {}),
-    ...(!isOrbitMove(id)
+    ...(!isOrbitMove(id) && !isAngularMove(id)
       ? {
           distance: {
             type: "number",
@@ -128,6 +161,124 @@ export function cameraMoveControlledChannels(
     )?.controlledChannels ?? []
   );
 }
+export function isAngularMove(presetId: CameraMoveClip["presetId"]) {
+  return ["pan-left", "pan-right", "tilt"].includes(presetId);
+}
+
+/** Pan uses world +Y; tilt uses the captured horizontal camera-right axis.
+ * The target is an offset from the effective position, which remains independently authored. */
+function angularBasis(clip: CameraMoveClip) {
+  const p = clip.startingPose;
+  const f = {
+    x: p.target.x - p.position.x,
+    y: p.target.y - p.position.y,
+    z: p.target.z - p.position.z,
+  };
+  const h = Math.hypot(f.x, f.z);
+  const axis =
+    clip.presetId === "tilt"
+      ? { x: -f.z / h, y: 0, z: f.x / h }
+      : { x: 0, y: 1, z: 0 };
+  const dot = axis.x * f.x + axis.y * f.y + axis.z * f.z;
+  const c = { x: axis.x * dot, y: axis.y * dot, z: axis.z * dot };
+  const a = { x: f.x - c.x, y: f.y - c.y, z: f.z - c.z };
+  const b = {
+    x: axis.y * f.z - axis.z * f.y,
+    y: axis.z * f.x - axis.x * f.z,
+    z: axis.x * f.y - axis.y * f.x,
+  };
+  const angle =
+    ((clip.parameters.angle! * Math.PI) / 180) *
+    (clip.presetId === "pan-right" ||
+    (clip.presetId === "tilt" && clip.parameters.tiltDirection === "down")
+      ? -1
+      : 1);
+  return { a, b, c, angle, length: Math.hypot(f.x, f.y, f.z), horizontal: h };
+}
+function rotationDotMaximum(a: number, b: number, c: number, angle: number) {
+  const candidates = [0, angle],
+    critical = Math.atan2(b, a);
+  for (let k = -3; k <= 3; k++) {
+    const t = critical + k * Math.PI;
+    if (t >= Math.min(0, angle) && t <= Math.max(0, angle)) candidates.push(t);
+  }
+  return Math.max(
+    ...candidates.map((t) => Math.abs(a * Math.cos(t) + b * Math.sin(t) + c)),
+  );
+}
+function safeAngularGeometry(camera: StageCameraRig, clip: CameraMoveClip) {
+  const { a, b, c, angle, length, horizontal } = angularBasis(clip);
+  if (!Number.isFinite(length) || length <= 1e-6 || horizontal <= 1e-6)
+    return false;
+  const up = camera.channels?.up?.length
+    ? camera.channels.up.map((k) => k.value)
+    : [{ x: 0, y: 1, z: 0 }];
+  const norm = Math.hypot(up[0]!.x, up[0]!.y, up[0]!.z);
+  if (!Number.isFinite(norm) || norm <= 1e-6) return false;
+  const ref = { x: up[0]!.x / norm, y: up[0]!.y / norm, z: up[0]!.z / norm };
+  const dot = (v: typeof a) => v.x * ref.x + v.y * ref.y + v.z * ref.z;
+  const maxDot = rotationDotMaximum(
+    dot(a) / length,
+    dot(b) / length,
+    dot(c) / length,
+    angle,
+  );
+  const minParallel = Math.min(...up.map(dot));
+  const maxPerp = Math.max(
+    ...up.map((v) =>
+      Math.hypot(
+        v.x - ref.x * dot(v),
+        v.y - ref.y * dot(v),
+        v.z - ref.z * dot(v),
+      ),
+    ),
+  );
+  if (
+    maxDot >= 1 - 1e-12 ||
+    minParallel <= 1e-6 ||
+    Math.sqrt(Math.max(0, 1 - maxDot * maxDot)) * minParallel <=
+      maxDot * maxPerp + 1e-6
+  )
+    return false;
+  const positionKeys =
+    camera.channels?.position ??
+    camera.keyframes.map((key) => ({ ...key, value: key.value.position }));
+  // The existing interpolator subtracts endpoints before blending. Finite
+  // convex bounds alone do not prove those intermediate deltas are representable.
+  if (
+    positionKeys.some(
+      (key, index) =>
+        index > 0 &&
+        (["x", "y", "z"] as const).some(
+          (axis) =>
+            !Number.isFinite(
+              key.value[axis] - positionKeys[index - 1]!.value[axis],
+            ),
+        ),
+    )
+  )
+    return false;
+  const positions = [
+    camera.pose.position,
+    ...(camera.channels?.position ?? []).map((k) => k.value),
+    ...(camera.moveClips ?? []).flatMap((m) =>
+      isOrbitMove(m.presetId) &&
+      (!m.parameters.center || m.parameters.sweep === undefined)
+        ? []
+        : [m.startingPose.position, sampleCameraMove(m, 1).position],
+    ),
+  ];
+  return positions.every((p) =>
+    ["x", "y", "z"].every((axis) => {
+      const value = p[axis as "x"];
+      return (
+        Number.isFinite(Math.abs(value) + length) &&
+        length > 1e-6 + 64 * Number.EPSILON * (Math.abs(value) + length)
+      );
+    }),
+  );
+}
+
 export function isTranslationMove(presetId: CameraMoveClip["presetId"]) {
   return ["lateral", "rise", "descend"].includes(presetId);
 }
@@ -144,8 +295,23 @@ export function isOrbitMove(presetId: CameraMoveClip["presetId"]) {
 export function sampleCameraMove(
   clip: CameraMoveClip,
   progress: number,
+  effectivePosition?: StageCamera["position"],
 ): StageCamera {
   const pose = clip.startingPose;
+  if (isAngularMove(clip.presetId)) {
+    const { a, b, c, angle } = angularBasis(clip),
+      t = angle * Math.max(0, Math.min(1, progress));
+    const position = effectivePosition ?? pose.position;
+    return {
+      ...pose,
+      position: { ...position },
+      target: {
+        x: position.x + a.x * Math.cos(t) + b.x * Math.sin(t) + c.x,
+        y: position.y + a.y * Math.cos(t) + b.y * Math.sin(t) + c.y,
+        z: position.z + a.z * Math.cos(t) + b.z * Math.sin(t) + c.z,
+      },
+    };
+  }
   if (isOrbitMove(clip.presetId)) {
     if (progress <= 0)
       return {
@@ -362,6 +528,7 @@ export function cameraMoveIssue(
   const clips = [...(camera.moveClips ?? [])].sort((a, b) => a.start - b.start);
   const ids = new Set<string>();
   let previous: CameraMoveClip | undefined;
+  let previousPose: StageCamera | undefined;
   for (const clip of clips) {
     if (
       !clip ||
@@ -413,6 +580,18 @@ export function cameraMoveIssue(
         (!Number.isFinite(clip.parameters.height) ||
           clip.parameters.height! < 0.001 ||
           clip.parameters.height! > 10000)) ||
+      (isAngularMove(clip.presetId) &&
+        (!Number.isFinite(clip.parameters.angle) ||
+          clip.parameters.angle! < 0.1 ||
+          clip.parameters.angle! > (clip.presetId === "tilt" ? 89 : 180) ||
+          (clip.presetId === "tilt" &&
+            !["up", "down"].includes(clip.parameters.tiltDirection ?? "")))) ||
+      (clip.parameters.angle !== undefined &&
+        (!Number.isFinite(clip.parameters.angle) ||
+          clip.parameters.angle < 0.1 ||
+          clip.parameters.angle > 180)) ||
+      (clip.parameters.tiltDirection !== undefined &&
+        !["up", "down"].includes(clip.parameters.tiltDirection)) ||
       distance < 0.001 ||
       distance > 10000 ||
       (isTranslationMove(clip.presetId) &&
@@ -439,7 +618,9 @@ export function cameraMoveIssue(
     if (
       !Number.isFinite(separation) ||
       separation <= 1e-6 ||
-      !validMoveGeometry(clip) ||
+      (isAngularMove(clip.presetId)
+        ? !safeAngularGeometry(camera, clip)
+        : !validMoveGeometry(clip)) ||
       (clip.presetId === "spiral-rise" && !safeSpiralOrientation(camera, clip))
     )
       return "cameraMove.geometry";
@@ -456,6 +637,12 @@ export function cameraMoveIssue(
     // Conservative ownership includes interpolation crossing the interval and the held endpoint.
     const channels = camera.channels;
     const baseline = structuredClone(camera.pose);
+    // Unowned channels still contribute to the effective pose used by later joins.
+    for (const name of ["position", "target"] as const) {
+      const first =
+        channels?.[name]?.[0]?.value ?? camera.keyframes[0]?.value[name];
+      if (first) baseline[name] = { ...first };
+    }
     for (const name of cameraMoveControlledChannels(clip)) {
       const keys =
         channels?.[name] ??
@@ -472,20 +659,35 @@ export function cameraMoveIssue(
         return "cameraMove.animation";
       if (keys[0]) baseline[name] = { ...keys[0].value };
     }
-    const expected = previous ? sampleCameraMove(previous, 1) : baseline;
+    if (!previousPose)
+      baseline.position = sampleStageCameraManualPosition(camera, clip.start);
+    const expected = previousPose ?? baseline;
+    // At time zero there is no earlier frame; positive starts must join the
+    // actual manual target, including unowned position interpolation.
+    const relative =
+      isAngularMove(clip.presetId) && (!!previous || clip.start > 0);
     if (
       cameraMoveControlledChannels(clip).some((name) =>
         ["x", "y", "z"].some(
           (axis) =>
             Math.abs(
-              p[name as "position"][axis as "x"] -
-                expected[name as "position"][axis as "x"],
+              p[name][axis as "x"] -
+                (relative && name === "target" ? p.position[axis as "x"] : 0) -
+                (expected[name][axis as "x"] -
+                  (relative && name === "target"
+                    ? expected.position[axis as "x"]
+                    : 0)),
             ) > 1e-6,
         ),
       )
     )
       return "cameraMove.seam";
     previous = clip;
+    previousPose = sampleCameraMove(
+      clip,
+      1,
+      isAngularMove(clip.presetId) ? expected.position : undefined,
+    );
   }
   return null;
 }
@@ -515,9 +717,9 @@ export function stageWithCameraMove(
       const baseline = keys[0]?.value ?? camera.pose[field];
       const old = camera.moveClips?.find((old) => old.id === clip.id);
       if (
-        field === "fov" &&
         old &&
-        Math.abs(old.startingPose.fov - clip.startingPose.fov) <= 1e-6
+        JSON.stringify(old.startingPose[field]) ===
+          JSON.stringify(clip.startingPose[field])
       )
         continue;
       const same = (a: unknown, b: unknown) => {

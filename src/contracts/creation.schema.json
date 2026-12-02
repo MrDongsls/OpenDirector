@@ -1895,7 +1895,7 @@
             "type": "string"
           },
           "presetId": {
-            "description": "Versioned preset ID: push-in, pull-out, lateral, rise, descend, orbit, half-arc, spiral-rise. Unknown IDs reject on write.",
+            "description": "Versioned preset ID: push-in, pull-out, lateral, rise, descend, orbit, half-arc, spiral-rise, pan-left, pan-right, tilt. Unknown IDs reject on write.",
             "title": "Presetid",
             "type": "string"
           },
@@ -1964,6 +1964,38 @@
       "CameraMoveParameters": {
         "additionalProperties": false,
         "properties": {
+          "angle": {
+            "anyOf": [
+              {
+                "maximum": 180,
+                "minimum": 0.1,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Required pan/tilt angle in degrees: pan .1–180, tilt .1–89. Pan left/right rotates the sightline about world Y; tilt rotates about captured horizontal camera-right. Only target is owned, evaluated relative to independently sampled position.",
+            "title": "Angle"
+          },
+          "tiltDirection": {
+            "anyOf": [
+              {
+                "enum": [
+                  "up",
+                  "down"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Required tilt direction; up rotates the opening sightline toward world +Y, down toward -Y. Singular up/view paths reject.",
+            "title": "Tiltdirection"
+          },
           "height": {
             "anyOf": [
               {
@@ -2163,7 +2195,7 @@
           },
           "moveClips": {
             "default": [],
-            "description": "Parameterized camera moves; position and target ownership is derived from the preset version.",
+            "description": "Parameterized camera moves; channel ownership is derived from the preset version.",
             "items": {
               "$ref": "#/$defs/CameraMoveClip"
             },
@@ -24752,7 +24784,7 @@
             "type": "string"
           },
           "presetId": {
-            "description": "Versioned preset ID: push-in, pull-out, lateral, rise, descend, orbit, half-arc, spiral-rise. Unknown IDs reject on write.",
+            "description": "Versioned preset ID: push-in, pull-out, lateral, rise, descend, orbit, half-arc, spiral-rise, pan-left, pan-right, tilt. Unknown IDs reject on write.",
             "title": "Presetid",
             "type": "string"
           },
@@ -24828,6 +24860,38 @@
       "CameraMoveParameters": {
         "additionalProperties": false,
         "properties": {
+          "angle": {
+            "anyOf": [
+              {
+                "maximum": 180,
+                "minimum": 0.1,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Required pan/tilt angle in degrees: pan .1–180, tilt .1–89. Pan left/right rotates the sightline about world Y; tilt rotates about captured horizontal camera-right. Only target is owned, evaluated relative to independently sampled position.",
+            "title": "Angle"
+          },
+          "tiltDirection": {
+            "anyOf": [
+              {
+                "enum": [
+                  "up",
+                  "down"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Required tilt direction; up rotates the opening sightline toward world +Y, down toward -Y. Singular up/view paths reject.",
+            "title": "Tiltdirection"
+          },
           "height": {
             "anyOf": [
               {
@@ -25031,7 +25095,7 @@
           },
           "moveClips": {
             "default": [],
-            "description": "Parameterized camera moves; position and target ownership is derived from the preset version.",
+            "description": "Parameterized camera moves; channel ownership is derived from the preset version.",
             "items": {
               "$ref": "#/$defs/CameraMoveClip"
             },
