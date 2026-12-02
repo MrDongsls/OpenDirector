@@ -3951,7 +3951,11 @@ export function DirectorStage({
         viewpointEndpoint.position.z,
       );
       helper.camera.position.copy(cameraPosition);
+      const sampledUp=sampleStageCameraUp(stage,rig.id,time);
+      helper.camera.up.set(sampledUp.x,sampledUp.y,sampledUp.z);
       helper.camera.lookAt(viewpointPosition);
+      // Group.lookAt points local +Z forward; its local roll sign is reversed.
+      helper.camera.rotateZ(-(pose.roll??0));
       helper.cameraHitTarget.position.copy(cameraPosition);
       helper.viewpoint.position.copy(viewpointPosition);
       helper.viewpointHitTarget.position.copy(viewpointPosition);
@@ -3961,12 +3965,8 @@ export function DirectorStage({
         .clone()
         .sub(cameraPosition)
         .normalize();
-      const upSeed =
-        Math.abs(direction.dot(new THREE.Vector3(0, 1, 0))) > 0.95
-          ? new THREE.Vector3(1, 0, 0)
-          : new THREE.Vector3(0, 1, 0);
-      const right = direction.clone().cross(upSeed).normalize();
-      const up = right.clone().cross(direction).normalize();
+      const right=new THREE.Vector3(-1,0,0).applyQuaternion(helper.camera.quaternion);
+      const up=new THREE.Vector3(0,1,0).applyQuaternion(helper.camera.quaternion);
       // The frustum is part of the camera marker, so keep its wireframe at
       // the same 1/4 display scale as the camera body.
       const distance =
@@ -4687,7 +4687,7 @@ export function DirectorStage({
         start,
         duration: Math.min(2, current.duration - start),
         startingPose: sampleStageCamera(current, cameraId, start),
-        parameters: { distance: 1, ...(isAngularMove(presetId) ? {angle:30,...(presetId === "tilt" ? {tiltDirection:"up" as const} : {})} : {}), ...(presetId === "spiral-rise" ? {height:1} : {}), ...(isOrbitMove(presetId) ? {center: structuredClone(sampleStageCamera(current,cameraId,start).target),orbitDirection: "clockwise" as const,sweep:presetId === "half-arc" ? 180 : 90} : {}), ...(isTranslationMove(presetId) ? {viewingPolicy: "fixed-target" as const, ...(presetId === "lateral" ? {direction: "right" as const} : {})} : {}) },
+        parameters: { distance: 1, ...(presetId === "roll" ? {angle:30,baselineUp:sampleStageCameraUp(current,cameraId,start)} : {}), ...(isAngularMove(presetId) ? {angle:30,...(presetId === "tilt" ? {tiltDirection:"up" as const} : {})} : {}), ...(presetId === "spiral-rise" ? {height:1} : {}), ...(isOrbitMove(presetId) ? {center: structuredClone(sampleStageCamera(current,cameraId,start).target),orbitDirection: "clockwise" as const,sweep:presetId === "half-arc" ? 180 : 90} : {}), ...(isTranslationMove(presetId) ? {viewingPolicy: "fixed-target" as const, ...(presetId === "lateral" ? {direction: "right" as const} : {})} : {}) },
         easing: { kind: "linear" },
       },
     });
@@ -4731,6 +4731,18 @@ export function DirectorStage({
         );
         marker.position.copy(position);
         overlays.add(marker);
+      }
+      if(selected.presetId === "roll") {
+        const markerCamera=new THREE.PerspectiveCamera();
+        const markerPoints:THREE.Vector3[]=[];
+        for(let i=0;i<=8;i++) {
+          const at=selected.start+selected.duration*i/8;
+          const pose=sampleStageCamera(draft,cameraId,at,t);
+          poseStagePreviewCamera(markerCamera,pose,sampleStageCameraUp(draft,cameraId,at),1);
+          const origin=new THREE.Vector3(pose.position.x,pose.position.y,pose.position.z);
+          markerPoints.push(origin,origin.clone().add(new THREE.Vector3(0,1,0).applyQuaternion(markerCamera.quaternion)));
+        }
+        overlays.add(new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(markerPoints),new THREE.LineBasicMaterial({color:0xbda0ff,depthTest:false})));
       }
       const bounds = new THREE.Box3().setFromPoints([
         ...points,
@@ -5296,14 +5308,7 @@ export function DirectorStage({
         progress: setRenderProgress,
         draw: (at) => {
           const pose = plan.sampleAt(at);
-          camera.position.set(
-            pose.camera.position.x,
-            pose.camera.position.y,
-            pose.camera.position.z,
-          );
-          camera.fov = pose.camera.fov;
-          camera.updateProjectionMatrix();
-          applyRoll(camera, pose.camera);
+          poseStagePreviewCamera(camera,pose.camera,plan.upAt(at),size.width/size.height);
           for (const child of root.children) {
             const object = pose.objects.find(
               (item) => item.id === child.userData.objectId,

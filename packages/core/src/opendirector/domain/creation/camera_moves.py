@@ -9,21 +9,22 @@ from uuid import UUID
 from opendirector.domain.camera_move_errors import CAMERA_MOVE_MESSAGES
 from opendirector.domain.creation.validation import ContractError
 
-PRESET_NAMES = {'push-in': ('推近', 'Push in'), 'pull-out': ('拉远', 'Pull out'), 'lateral': ('横移', 'Lateral'), 'rise': ('上升', 'Rise'), 'descend': ('下降', 'Descend'), 'orbit': ('环绕', 'Orbit'), 'half-arc': ('半弧', 'Half arc'), 'spiral-rise': ('螺旋上升', 'Spiral rise'), 'pan-left': ('向左摇摄','Pan left'), 'pan-right': ('向右摇摄','Pan right'), 'tilt': ('俯仰','Tilt')}
+PRESET_NAMES = {'push-in': ('推近', 'Push in'), 'pull-out': ('拉远', 'Pull out'), 'lateral': ('横移', 'Lateral'), 'rise': ('上升', 'Rise'), 'descend': ('下降', 'Descend'), 'orbit': ('环绕', 'Orbit'), 'half-arc': ('半弧', 'Half arc'), 'spiral-rise': ('螺旋上升', 'Spiral rise'), 'pan-left': ('向左摇摄','Pan left'), 'pan-right': ('向右摇摄','Pan right'), 'tilt': ('俯仰','Tilt'), 'roll': ('滚转','Roll')}
 ANGULAR = {'pan-left','pan-right','tilt'}
 ORBITS = {'orbit', 'half-arc', 'spiral-rise'}
 TRANSLATIONS = {'lateral', 'rise', 'descend'}
 CAMERA_MOVE_PRESETS = tuple(dict(id=preset, algorithmVersion=1,
     nameKey=f'cameraMove.{preset}', names=dict(zip(('zh-CN','en-US'), names)),
-    controlledChannels=['target'] if preset in ANGULAR else ['position', 'target'],
+    controlledChannels=['up'] if preset=='roll' else ['target'] if preset in ANGULAR else ['position', 'target'],
     parameters=dict(
+        **(dict(angle=dict(type='number',required=True,min=-180,max=180,default=30,unit='deg'),baselineUp=dict(type='vector3',required=True,default='sampled-up')) if preset=='roll' else {}),
         **(dict(angle=dict(type='number',required=True,min=.1,max=89 if preset=='tilt' else 180,default=30,unit='deg',descriptions={'en-US':'Rotate captured sightline about world Y (pan) or captured horizontal right (tilt). Target offset follows effective position; position and lens remain independent.','zh-CN':'摇摄绕世界 Y 轴，俯仰绕捕获的水平右轴旋转视线；目标偏移跟随实际位置，位置和镜头保持独立。'}),**(dict(tiltDirection=dict(type='string',required=True,enum=['up','down'],default='up')) if preset=='tilt' else {})) if preset in ANGULAR else {}),
         **(dict(height=dict(type='number', required=True, min=.001, max=10000,
             default=1, unit='m', nameKey='cameraMove.height', descriptions={
                 'en-US': 'Camera and captured target rise equally along world Y; center stays fixed. No subject tracking.',
                 'zh-CN': '相机与捕获的目标沿世界 Y 轴等量升高，世界中心固定，不跟踪主体。',
             })) if preset == 'spiral-rise' else {}),
-        **(dict(center=dict(type='vector3', required=True, unit='m', default='starting-target'), orbitDirection=dict(type='string', required=True, enum=['clockwise','counterclockwise'], default='clockwise'), sweep=dict(type='number', required=True, min=180 if preset=='half-arc' else .1, max=180 if preset=='half-arc' else 360, default=180 if preset=='half-arc' else 90, unit='deg')) if preset in ORBITS else {}), **(dict(distance=dict(type='number', default=1, min=.001, max=10000, unit='m', shortcuts=[.5,1,2])) if preset not in ORBITS | ANGULAR else {}),
+        **(dict(center=dict(type='vector3', required=True, unit='m', default='starting-target'), orbitDirection=dict(type='string', required=True, enum=['clockwise','counterclockwise'], default='clockwise'), sweep=dict(type='number', required=True, min=180 if preset=='half-arc' else .1, max=180 if preset=='half-arc' else 360, default=180 if preset=='half-arc' else 90, unit='deg')) if preset in ORBITS else {}), **(dict(distance=dict(type='number', default=1, min=.001, max=10000, unit='m', shortcuts=[.5,1,2])) if preset not in ORBITS | ANGULAR | {'roll'} else {}),
         **(dict(viewingPolicy=dict(type='string', enum=['fixed-target','parallel-sightline'], default='fixed-target', required=True)) if preset in TRANSLATIONS else {}),
         **(dict(direction=dict(type='string', enum=['left','right'], default='right', required=True)) if preset == 'lateral' else {})))
     for preset, names in PRESET_NAMES.items())
@@ -84,6 +85,7 @@ def safe_angular_geometry(camera,clip):
 
 def endpoint(clip):
     pose, parameters = clip['startingPose'], clip['parameters']
+    if clip['presetId']=='roll':return dict(pose)
     if clip['presetId'] in ANGULAR:
         a,b,c,angle,_,_=angular_basis(clip)
         return {**pose,'target':{axis:pose['position'][axis]+a[i]*cos(angle)+b[i]*sin(angle)+c[i] for i,axis in enumerate(('x','y','z'))}}
@@ -118,6 +120,7 @@ def endpoint(clip):
 
 
 def valid_geometry(clip):
+    if clip['presetId']=='roll': return True
     end = endpoint(clip)
     if end is None:
         return False
@@ -177,11 +180,43 @@ def safe_spiral_orientation(camera, clip):
     maximum = max(hypot(value['x'], value['z']) for value in up)
     return minimum > 1e-6 and horizontal*minimum > vertical*maximum + 1e-6
 
+def primitive_issue(clip):
+    """Validate every recipe before another recipe can inspect its derived path.
+
+    Cross-clip orientation and seam proofs may read later clips. A malformed
+    later path must yield a business issue rather than an unchecked derived read.
+    """
+    preset, parameters = clip['presetId'], clip['parameters']
+    if preset not in PRESET_NAMES or clip['algorithmVersion'] != 1:
+        return 'camera_move_unsupported'
+    angle = parameters.get('angle')
+    if angle is not None and not (.1 <= angle <= 180 if preset != 'roll' else -180 <= angle <= 180):
+        return 'camera_move_geometry'
+    if preset == 'roll':
+        up = parameters.get('baselineUp')
+        if angle is None or not up or not isfinite(hypot(*up.values())) or hypot(*up.values()) <= 1e-6:
+            return 'camera_move_geometry'
+    elif preset in ANGULAR:
+        if angle is None or angle > (89 if preset == 'tilt' else 180) or (preset == 'tilt' and parameters.get('tiltDirection') not in {'up', 'down'}):
+            return 'camera_move_geometry'
+        _, _, _, _, length, horizontal = angular_basis(clip)
+        if not isfinite(length) or length <= 1e-6 or horizontal <= 1e-6:
+            return 'camera_move_geometry'
+    elif not valid_geometry(clip):
+        return 'camera_move_geometry'
+    if (preset in TRANSLATIONS and parameters.get('viewingPolicy') not in {'fixed-target', 'parallel-sightline'}) or (preset == 'lateral' and parameters.get('direction') not in {'left', 'right'}):
+        return 'camera_move_geometry'
+    return None
+
+
 def camera_move_issue(stage):
     identities = set()
     for camera in stage['cameras']:
         previous = None
-        previous_pose = None
+        for clip in camera.get('moveClips', ()):
+            issue = primitive_issue(clip)
+            if issue:
+                return issue, clip['id']
         for clip in sorted(camera.get('moveClips', ()), key=lambda clip: clip['start']):
             if clip['id'] in identities or clip['presetId'] not in PRESET_NAMES or clip['algorithmVersion'] != 1:
                 return 'camera_move_unsupported', clip['id']
@@ -195,29 +230,23 @@ def camera_move_issue(stage):
             length = hypot(*(pose['target'][axis]-pose['position'][axis] for axis in ('x','y','z')))
             if (not isfinite(length) or length <= 1e-6 or
                 (clip['presetId'] in TRANSLATIONS and clip['parameters'].get('viewingPolicy') not in {'fixed-target','parallel-sightline'}) or
-                (clip['presetId']=='lateral' and clip['parameters'].get('direction') not in {'left','right'}) or (not safe_angular_geometry(camera,clip) if clip['presetId'] in ANGULAR else not valid_geometry(clip)) or
+                (clip['presetId']=='lateral' and clip['parameters'].get('direction') not in {'left','right'}) or (not safe_roll_geometry(camera,clip) if clip['presetId']=='roll' else not safe_angular_geometry(camera,clip) if clip['presetId'] in ANGULAR else not valid_geometry(clip)) or
                 (clip['presetId']=='spiral-rise' and not safe_spiral_orientation(camera,clip))):
                 return 'camera_move_geometry', clip['id']
-            baseline = dict(camera['pose'])
-            for channel in ('position','target'):
-                if camera['channels'][channel]:
-                    baseline[channel] = camera['channels'][channel][0]['value']
-            for channel in controlled_channels(clip):
+            if clip['presetId']=='roll':
+                keys=camera['channels']['up']
+                if any(any(abs(k['value'][a]-keys[0]['value'][a])>1e-6 for a in ('x','y','z')) for k in keys):return 'camera_move_animation',clip['id']
+                expected_up=effective_up({**camera,'moveClips':[c for c in camera.get('moveClips',()) if c['start']<start]},start)
+                if any(abs(clip['parameters']['baselineUp'][a]-expected_up[a])>1e-6 for a in ('x','y','z')):return 'camera_move_seam',clip['id']
+            for channel in (c for c in controlled_channels(clip) if c!='up'):
                 keys = camera['channels'][channel]
                 if any(any(abs(key['value'][axis]-keys[0]['value'][axis]) > 1e-6 for axis in ('x','y','z')) for key in keys):
                     return 'camera_move_animation', clip['id']
-                if keys:
-                    baseline[channel] = keys[0]['value']
-            if previous_pose is None:
-                baseline['position'] = sample_channel(camera, 'position', clip['start'])
-            expected = previous_pose or baseline
+            expected = effective_pose({**camera,'moveClips':[c for c in camera.get('moveClips',()) if c['start']<start]},start)
             relative = clip['presetId'] in ANGULAR and (previous is not None or clip['start'] > 0)
-            if any(abs((pose[channel][axis]-(pose['position'][axis] if relative and channel=='target' else 0))-(expected[channel][axis]-(expected['position'][axis] if relative and channel=='target' else 0))) > 1e-6 for channel in controlled_channels(clip) for axis in ('x','y','z')):
+            if any(abs((pose[channel][axis]-(pose['position'][axis] if relative and channel=='target' else 0))-(expected[channel][axis]-(expected['position'][axis] if relative and channel=='target' else 0))) > 1e-6 for channel in controlled_channels(clip) if channel!='up' for axis in ('x','y','z')):
                 return 'camera_move_seam', clip['id']
             previous = clip
-            previous_pose = endpoint(clip)
-            if clip['presetId'] in ANGULAR:
-                previous_pose = {**previous_pose, 'position': expected['position'], 'target': {axis:expected['position'][axis]+previous_pose['target'][axis]-pose['position'][axis] for axis in ('x','y','z')}}
     return None
 
 def normalize_camera_moves(stage):
@@ -241,7 +270,7 @@ def sample_channel(camera, channel, time):
     """Manual vector/FOV channel at absolute time, with the shared Bezier timing semantics."""
     keys = camera['channels'][channel]
     if not keys:
-        return camera['pose']['fov' if channel == 'focalLength' else channel]
+        return dict(x=0,y=1,z=0) if channel=='up' else camera['pose']['fov' if channel == 'focalLength' else channel]
     left = next((key for key in reversed(keys) if key['time'] <= time), keys[0])
     right = next((key for key in keys if key['time'] >= time), keys[-1])
     progress = 0 if left['time'] == right['time'] else (time-left['time'])/(right['time']-left['time'])
@@ -313,3 +342,85 @@ def retime_camera_move(clip, edge, time, fps, snap=True):
     duration = clip['duration'] if edge == 'move' else (
         value - clip['start'] if edge == 'right' else clip['start'] + clip['duration'] - value)
     return {**clip, 'start': start, 'duration': normalized(duration)}
+
+
+def roll_up(clip, progress, pose):
+    captured=clip['parameters']['baselineUp'];norm=hypot(*captured.values())
+    up={a:v/norm for a,v in captured.items()}
+    d=[pose['position'][a]-pose['target'][a] for a in ('x','y','z')]
+    length=hypot(*d);a=[v/length for v in d];u=[up[k] for k in ('x','y','z')]
+    t=clip['parameters']['angle']*pi/180*max(0,min(1,progress));c,s=cos(t),sin(t)
+    dot=sum(x*y for x,y in zip(a,u));cross=[a[1]*u[2]-a[2]*u[1],a[2]*u[0]-a[0]*u[2],a[0]*u[1]-a[1]*u[0]]
+    return dict(zip(('x','y','z'),(u[i]*c+cross[i]*s+a[i]*dot*(1-c) for i in range(3))))
+
+
+def safe_roll_geometry(camera,clip):
+    up=clip['parameters'].get('baselineUp');angle=clip['parameters'].get('angle')
+    if not up or angle is None or not -180<=angle<=180 or not isfinite(hypot(*up.values())) or hypot(*up.values())<=1e-6:return False
+    positions=[camera['pose']['position']]+[k['value'] for k in camera['channels']['position']]
+    targets=[camera['pose']['target']]+[k['value'] for k in camera['channels']['target']]
+    for other in camera.get('moveClips',()):
+        if other['presetId']=='roll':continue
+        if other['presetId'] in ORBITS|ANGULAR:
+            oriented={**camera,'channels':{**camera['channels'],'up':[dict(value=up)]}}
+            if not (safe_angular_geometry(oriented,other) if other['presetId'] in ANGULAR else safe_spiral_orientation(oriented,other)):return False
+            continue
+        end=endpoint(other)
+        if end is None:return False
+        positions.extend((other['startingPose']['position'],end['position']));targets.extend((other['startingPose']['target'],end['target']))
+    axes=('x','y','z')
+    def bounds(values,project):
+        projected=[project(v) for v in values]
+        return min(projected),max(projected)
+    pb=[bounds(positions,lambda v,a=a:v[a]) for a in axes]
+    tb=[bounds(targets,lambda v,a=a:v[a]) for a in axes]
+    if any(not isfinite(hi-lo) for lo,hi in pb+tb):return False
+    view_bounds=[max(abs(tlo-phi),abs(thi-plo)) for (plo,phi),(tlo,thi) in zip(pb,tb)]
+    if not isfinite(hypot(*view_bounds)):return False
+    # Linear extrema factor across independent channels, without a key product.
+    projections=(lambda v:v['y']*up['z']-v['z']*up['y'],lambda v:v['z']*up['x']-v['x']*up['z'],lambda v:v['x']*up['y']-v['y']*up['x'])
+    for project in projections:
+        plo,phi=bounds(positions,project);tlo,thi=bounds(targets,project)
+        lo,hi=tlo-phi,thi-plo
+        if isfinite(lo) and isfinite(hi) and (lo>1e-6 or hi< -1e-6):return True
+    return False
+
+
+def eased_progress(clip,time):
+    p=max(0,min(1,(time-clip['start'])/clip['duration']))
+    transition=clip.get('easing',{})
+    if transition.get('kind')=='bezier':
+        x1,y1,x2,y2=transition['controlPoints']
+        def cubic(a,b,t):return 3*(1-t)*(1-t)*t*a+3*(1-t)*t*t*b+t*t*t
+        low,high=0,1
+        for _ in range(20):
+            mid=(low+high)/2
+            if cubic(x1,x2,mid)<p:low=mid
+            else:high=mid
+        p=cubic(y1,y2,(low+high)/2)
+    return p
+
+
+def effective_pose(camera,time):
+    pose={**camera['pose'],'position':sample_channel(camera,'position',time),'target':sample_channel(camera,'target',time)}
+    clips=sorted((c for c in camera.get('moveClips',()) if c['start']<=time),key=lambda c:c['start'],reverse=True)
+    for channel in ('position','target'):
+        owner=next((c for c in clips if channel in controlled_channels(c)),None)
+        if owner:
+            # Endpoint functions are linear-progress samplers with the same captured geometry.
+            p=eased_progress(owner,time)
+            opening=owner['startingPose'];end=endpoint(owner)
+            if owner['presetId'] in ANGULAR:
+                a,b,c,angle,_,_=angular_basis(owner)
+                pose[channel]={axis:pose['position'][axis]+a[i]*cos(angle*p)+b[i]*sin(angle*p)+c[i] for i,axis in enumerate(('x','y','z'))}
+            elif owner['presetId'] in ORBITS:
+                center=owner['parameters']['center'];angle=owner['parameters']['sweep']*pi/180*p*(1 if owner['parameters']['orbitDirection']=='clockwise' else -1)
+                v=opening[channel]
+                pose[channel]=dict(x=center['x']+(v['x']-center['x'])*cos(angle)+(v['z']-center['z'])*sin(angle),y=v['y']+(owner['parameters'].get('height',0)*p if owner['presetId']=='spiral-rise' else 0),z=center['z']-(v['x']-center['x'])*sin(angle)+(v['z']-center['z'])*cos(angle))
+            else:pose[channel]={a:opening[channel][a]+(end[channel][a]-opening[channel][a])*p for a in ('x','y','z')}
+    return pose
+
+
+def effective_up(camera,time,exclude=None):
+    owner=next((c for c in sorted(camera.get('moveClips',()),key=lambda c:c['start'],reverse=True) if c['start']<=time and c['id']!=exclude and c['presetId']=='roll'),None)
+    return roll_up(owner,eased_progress(owner,time),effective_pose(camera,time)) if owner else sample_channel(camera,'up',time)
