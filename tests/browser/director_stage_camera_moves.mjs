@@ -137,6 +137,7 @@ await command("creation.batch", {
                 name: "A",
                 aspectRatio: "4:3",
                 pose,
+                ...(process.env.DIRECTOR_STAGE_REPLACEMENT_ONLY === "1" ? {channels:{position:[{id:"before",time:0,value:{...pose.position,x:9}},{id:"bound",time:.5,value:pose.position,transition:{kind:"bezier",controlPoints:[.2,.7,.6,.9]}},{id:"after",time:5,value:{...pose.position,x:3}}],target:[],up:[],focalLength:[]}} : {}),
                 keyframes: [],
               },
               {
@@ -677,10 +678,86 @@ async function rollJourney() {
   writeFileSync(`${out}/roll-evidence.json`,JSON.stringify({recipe,samples,frames,receipt,exported},null,2));
 }
 
+async function replacementJourney() {
+  const label=locale === "zh-CN" ? {review:"审查已有动画",approve:"替换已披露范围内的动画",adjust:"修改运镜范围",stale:"草稿或文档已变化"} : {review:"Review existing animation",approve:"Replace animation in the disclosed range",adjust:"Adjust movement range",stale:"The draft or document changed"};
+  await page.getByRole("button",{name:L.dynamic,exact:true}).click();
+  await page.getByLabel(L.playhead,{exact:true}).fill("1");
+  await page.getByLabel(L.target,{exact:true}).selectOption("camera-1");
+  await page.getByRole("button",{name:L.push,exact:true}).click();
+  await dialog.getByRole("button",{name:L.next,exact:true}).click();
+  await dialog.getByRole("button",{name:L.next,exact:true}).click();
+  assert.equal(await dialog.getByLabel(L.start,{exact:true}).inputValue(),"1");
+  assert.ok(await dialog.getByRole("button",{name:L.apply,exact:true}).isDisabled());
+  const before=await state(), original=doc(before);
+  await dialog.getByRole("button",{name:label.review,exact:true}).click();
+  await dialog.locator('[data-replacement-review]').waitFor();
+  assert.match(await dialog.locator('[data-replacement-review]').innerText(),/0.5–6/);
+  assert.deepEqual(await state(),before,"review is side-effect free");
+  await dialog.getByRole("button",{name:label.adjust,exact:true}).click();
+  await dialog.getByLabel(L.start,{exact:true}).fill(".25");
+  assert.equal(await dialog.getByLabel(label.approve,{exact:true}).count(),0,"range edit invalidates approval");
+  await dialog.getByLabel(L.start,{exact:true}).fill("1");
+  await dialog.getByRole("button",{name:label.review,exact:true}).click();
+  await dialog.getByLabel(label.approve,{exact:true}).check();
+  assert.ok(await dialog.getByRole("button",{name:L.apply,exact:true}).isEnabled());
+  await page.screenshot({path:`${out}/replacement-reviewed.png`});
+  await dialog.locator("[data-replacement-review]").screenshot({path:`${out}/replacement-disclosure.png`});
+  // A public Agent edit advances the document while the wizard keeps its draft.
+  const changed=structuredClone(original);changed.data.objects[0].name="Agent renamed performer";changed.data.cameras[0].name="Agent camera A";
+  const agent=async(tool,input)=>{
+    const response=await fetch(`${api}/api/creation-test-agent-storyboard`,{method:"POST",headers:{...headers,"X-OpenDirector-Session":browserSession},body:JSON.stringify({projectId:pid,tool,input})});
+    assert.ok(response.ok,await response.clone().text());return response.json();
+  };
+  const rename=await agent("execute_command",{type:"editor.save",payload:{document:changed},expectedVersions:[{objectType:"editor_document",id:did,revision:original.revision}]});
+  assert.equal(rename.status,"applied",JSON.stringify(rename));
+  await page.evaluate(async pid=>{const {creationClient}=await import('/src/backend/creationClient.ts');await creationClient(pid).refresh();},pid);
+  await dialog.getByRole("button",{name:L.apply,exact:true}).click();
+  await dialog.getByText(label.stale,{exact:false}).waitFor();
+  assert.equal(doc(await state()).revision,original.revision+1,"stale Apply writes nothing");
+  await page.screenshot({path:`${out}/replacement-stale.png`});
+  assert.equal(await dialog.getByLabel(L.start,{exact:true}).inputValue(),"1");
+  assert.ok(await dialog.getByRole("button",{name:L.apply,exact:true}).isDisabled());
+  await dialog.getByRole("button",{name:label.review,exact:true}).click();
+  await dialog.getByLabel(label.approve,{exact:true}).check();
+  const feedbackStart=Date.now();
+  await dialog.getByRole("button",{name:L.apply,exact:true}).click();
+  await dialog.waitFor({state:"detached"});
+  const applyElapsedMs=Date.now()-feedbackStart;
+  const saved=doc(await until(s=>doc(s).data.cameras[0].moveClips?.length));
+  const recipe=saved.data.cameras[0].moveClips[0];
+  assert.equal(saved.data.objects[0].name,"Agent renamed performer");
+  assert.equal(saved.data.cameras[0].name,"Agent camera A");
+  assert.equal(saved.data.cameras[0].channels.position.at(-1).time,1);
+  const outside=await page.evaluate(async({before,after})=>{const {sampleStageCamera}=await import('/src/canvas/stageDocument.ts');return Array.from({length:100},(_,i)=>{const time=i/200;return {time,before:sampleStageCamera(before,"camera-1",time),after:sampleStageCamera(after,"camera-1",time)};});},{before:original.data,after:saved.data});
+  for(const entry of outside)assert.deepEqual(entry.after,entry.before);
+  await page.locator(`[data-camera-move-id="${recipe.id}"]`).click();
+  await dialog.getByRole("button",{name:L.delete,exact:true}).click();await dialog.waitFor({state:"detached"});
+  const deleted=doc(await until(s=>!doc(s).data.cameras[0].moveClips?.length));
+  assert.deepEqual(deleted.data.cameras[0].channels,saved.data.cameras[0].channels,"delete does not restore replaced curve");
+  // Undo deletion, then undo replacement as a single local edit and persist it.
+  await page.locator('.cw-stage-console').getByRole("button",{name:L.undo,exact:true}).click();
+  await page.locator('.cw-stage-console').getByRole("button",{name:L.undo,exact:true}).click();
+  await page.getByRole("button",{name:L.applyEdits,exact:true}).click();
+  const restored=doc(await until(s=>JSON.stringify(doc(s).data.cameras[0].channels.position)===JSON.stringify(original.data.cameras[0].channels.position)));
+  assert.equal(restored.data.objects[0].name,"Agent renamed performer","undo preserves intervening Agent content");
+  assert.equal(restored.data.cameras[0].name,"Agent camera A","undo preserves intervening Agent camera rename");
+  const reviewed=await agent("query",{type:"director.cameraMove.preview",objectId:did,cameraId:"camera-1",clip:recipe});
+  assert.deepEqual(reviewed.impact.channels,["position"]);assert.deepEqual(reviewed.impact.affectedRange,{start:.5,end:6});
+  const accepted=await agent("execute_command",{type:"director.cameraMove.put",payload:{documentId:did,cameraId:"camera-1",clip:recipe,replacementReview:reviewed.replacement.review},expectedVersions:[{objectType:"editor_document",id:did,revision:restored.revision}]});
+  assert.equal(accepted.status,"applied",JSON.stringify(accepted));
+  const final=doc(await state());
+  assert.deepEqual(final.data.cameras[0].channels,saved.data.cameras[0].channels);
+  writeFileSync(`${out}/replacement-evidence.json`,JSON.stringify({locale,projectId:pid,original,saved,deleted,restored,reviewed,accepted,final,outside,applyElapsedMs},null,2));
+}
+
 try {
   await page.goto(`${base}/ai-tool/ai-canvas/${pid}?creation=unified`);
   if(process.env.DIRECTOR_STAGE_REFRESH_ONLY !== "1") await open();
-  if(process.env.DIRECTOR_STAGE_REFRESH_ONLY === "1") {
+  if(process.env.DIRECTOR_STAGE_REPLACEMENT_ONLY === "1") {
+    await replacementJourney();assert.deepEqual(errors,[]);
+    writeFileSync(`${out}/evidence.json`,JSON.stringify({locale,projectId:pid,status:"passed",scope:"replacement",errors},null,2));
+    console.log(JSON.stringify({locale,projectId:pid,status:"passed",scope:"replacement"}));
+  } else if(process.env.DIRECTOR_STAGE_REFRESH_ONLY === "1") {
     await refreshJourney();
   } else if(process.env.DIRECTOR_STAGE_DOLLY_ONLY === "1") {
     await dollyJourney();assert.deepEqual(errors,[]);

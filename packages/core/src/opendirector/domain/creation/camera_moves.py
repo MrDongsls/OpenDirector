@@ -1,9 +1,4 @@
-"""Pure conservative admission for version-one camera movement recipes.
-
-Ownership includes the endpoint hold. Until explicit replacement lands, animated
-preset-controlled channels are rejected, including curves spanning the entire clip.
-Static baseline keys are harmless. Other channels are independent.
-"""
+"""Shared effective-animation admission and reviewed replacement for camera moves."""
 from math import floor, hypot, isfinite, sin, cos, pi, atan2, tan, atan
 from uuid import UUID
 from opendirector.domain.camera_move_errors import CAMERA_MOVE_MESSAGES
@@ -242,15 +237,11 @@ def camera_move_issue(stage):
                 (clip['presetId']=='spiral-rise' and not safe_spiral_orientation(camera,clip)) or
                 (clip['presetId']=='dolly-zoom' and not safe_dolly_orientation(camera,clip))):
                 return 'camera_move_geometry', clip['id']
+            if animation_impact(camera, clip, stage['duration'])['channels']:
+                return 'camera_move_animation', clip['id']
             if clip['presetId']=='roll':
-                keys=camera['channels']['up']
-                if any(any(abs(k['value'][a]-keys[0]['value'][a])>1e-6 for a in ('x','y','z')) for k in keys):return 'camera_move_animation',clip['id']
                 expected_up=effective_up({**camera,'moveClips':[c for c in camera.get('moveClips',()) if c['start']<start]},start)
-                if any(abs(clip['parameters']['baselineUp'][a]-expected_up[a])>1e-6 for a in ('x','y','z')):return 'camera_move_seam',clip['id']
-            for channel in (c for c in controlled_channels(clip) if c!='up'):
-                keys = camera['channels'][channel]
-                if any((abs(key['value']-keys[0]['value'])>1e-6 if channel=='focalLength' else any(abs(key['value'][axis]-keys[0]['value'][axis]) > 1e-6 for axis in ('x','y','z'))) for key in keys):
-                    return 'camera_move_animation', clip['id']
+                if not values_equal('up',clip['parameters']['baselineUp'],expected_up):return 'camera_move_seam',clip['id']
             expected = effective_pose({**camera,'moveClips':[c for c in camera.get('moveClips',()) if c['start']<start]},start)
             if 'focalLength' in controlled_channels(clip) and abs(pose['fov']-expected['fov'])>1e-6:
                 return 'camera_move_seam',clip['id']
@@ -319,7 +310,7 @@ def apply_starting_composition(camera, clip):
         value = clip['startingPose'][field]
         baseline = keys[0]['value'] if keys else camera['pose'][field]
         equal = (lambda a, b: all(abs(a[axis]-b[axis]) <= 1e-6 for axis in ('x','y','z'))) if channel != 'focalLength' else (lambda a, b: abs(a-b) <= 1e-6)
-        if old and equal(value, old['startingPose'][field]):
+        if equal(value, sample_channel(camera,channel,clip['start'])) or (old and equal(value, old['startingPose'][field])):
             continue
         # Lens keys are an independent channel: composing a positional recipe
         # never changes them. The wizard disables lens edits in this case.
@@ -477,3 +468,99 @@ def finite_vector_interpolation(camera):
     Check all sampled vector channels once, before recipe-specific proofs.
     """
     return all(isfinite(right['value'][axis]-left['value'][axis]) for channel in ('position','target','up') for left,right in zip(camera['channels'][channel],camera['channels'][channel][1:]) for axis in ('x','y','z'))
+
+
+def values_equal(channel, left, right):
+    if channel=='up':
+        norms=[hypot(*value.values()) for value in (left,right)]
+        if any(not isfinite(n) or n<=1e-6 for n in norms):return False
+        return all(abs(left[a]/norms[0]-right[a]/norms[1])<=1e-6 for a in ('x','y','z'))
+    return abs(left-right)<=1e-6 if channel=='focalLength' else all(abs(left[a]-right[a])<=1e-6 for a in ('x','y','z'))
+
+
+def animation_impact(camera, clip, duration):
+    """Disclose complete interpolation segments and the move's endpoint hold.
+
+    Keeping the original left bounding key (including its outgoing transition)
+    makes samples strictly before that key identical. No partial Bezier is split.
+    """
+    channels=[]; start=clip['start']; reasons=set(); ranges={}
+    for channel in controlled_channels(clip):
+        keys=camera['channels'][channel]
+        anchor=sample_channel(camera,channel,clip['start']) if channel=='up' else None
+        affected=[(left,right) for left,right in zip(keys,keys[1:])
+                  if right['time']>clip['start'] and left['time']<duration
+                  and ((not values_equal(channel,left['value'],anchor) or not values_equal(channel,right['value'],anchor)) if channel=='up' else left['value']!=right['value'])]
+        if affected:
+            channels.append(channel)
+            boundary=max(0,min(clip['start'],*(left['time'] for left,right in affected)))
+            desired=clip['parameters'].get('baselineUp') if channel=='up' else clip['startingPose']['fov' if channel=='focalLength' else channel]
+            if boundary==clip['start'] and desired!=sample_channel(camera,channel,clip['start']):
+                earlier=[key['time'] for key in keys if key['time']<clip['start']]
+                if earlier:boundary=min(boundary,earlier[-1])
+            ranges[channel]=dict(start=boundary,end=duration)
+            start=min(start,boundary)
+            reasons.update(('interpolation','boundary_anchor','endpoint_hold'))
+    return dict(cameraId=camera['id'],cameraName=camera['name'],channels=channels,channelRanges=ranges,affectedRange=dict(start=max(0,start),end=duration),reasons=sorted(reasons))
+
+
+def replacement_basis(camera, clip, duration, composition):
+    from hashlib import sha256
+    import json
+    impact=animation_impact(camera,clip,duration)
+    if impact['channels'] and composition:
+        # Explicit opening-composition edits can also affect static pre-roll.
+        impact['affectedRange']['start']=0
+        impact['reasons'].append('starting_composition')
+        for channel,field in (('position','position'),('target','target'),('focalLength','fov')):
+            if not values_equal(channel,sample_channel(camera,channel,clip['start']),clip['startingPose'][field]) and channel not in impact['channels']:
+                keys=camera['channels'][channel]
+                if not any(not values_equal(channel,k['value'],keys[0]['value']) for k in keys):
+                    impact['channels'].append(channel)
+        impact['channelRanges']={ch:dict(start=0,end=duration) for ch in impact['channels']}
+    basis=sha256(json.dumps(dict(camera=camera,clip=clip,duration=duration,composition=composition,impact=impact),sort_keys=True,separators=(',',':'),allow_nan=False).encode()).hexdigest()
+    return impact,basis
+
+
+def replace_animation(camera, clip, impact):
+    """Remove only disclosed suffixes; preserve the left boundary and earlier keys.
+
+    A new manual anchor at move start records the captured composition. Deleting
+    the recipe later exposes this baseline, never the replaced historical curve.
+    """
+    from copy import deepcopy
+    from uuid import uuid5, NAMESPACE_URL
+    def anchor_id(channel,boundary=False):
+        return str(uuid5(NAMESPACE_URL,f"camera-move-replacement/{clip['id']}/{channel}/{boundary}"))
+    for channel in impact['channels']:
+        boundary=impact['channelRanges'][channel]['start']
+        keys=[deepcopy(k) for k in camera['channels'][channel] if k['time']<=boundary]
+        value=clip['parameters']['baselineUp'] if channel=='up' else clip['startingPose']['fov' if channel=='focalLength' else channel]
+        if not keys or keys[-1]['time']<boundary:
+            keys.append(dict(id=anchor_id(channel,True),time=boundary,value=deepcopy(sample_channel(camera,channel,boundary))))
+        if keys and keys[-1]['time']==clip['start']:
+            keys[-1]['value']=deepcopy(value)
+        else:
+            keys.append(dict(id=anchor_id(channel),time=clip['start'],value=deepcopy(value)))
+        camera['channels'][channel]=keys
+    # Legacy aggregate frames are projections and must not resurrect erased keys.
+    if impact['channels']:
+        camera['keyframes']=[]
+
+
+def validate_replacement_transition(before, after, approved):
+    old_cameras={c['id']:c for c in before['data']['cameras']}
+    for camera in after['data']['cameras']:
+        old=old_cameras.get(camera['id'])
+        if old is None: continue
+        old_clips={c['id']:c for c in old.get('moveClips',())}
+        for clip in camera.get('moveClips',()):
+            proof=approved.get((str(after['id']),camera['id'],clip['id']))
+            if proof:
+                if clip!=proof['clip'] or any(camera['channels'][ch]!=keys for ch,keys in proof['channels'].items()):
+                    raise ContractError('camera_move_review_stale',CAMERA_MOVE_MESSAGES['camera_move_review_stale'][0],UUID(str(after['id'])))
+                continue
+            if old_clips.get(clip['id'])==clip:continue
+            impact=animation_impact(old,clip,before['data']['duration'])
+            if impact['channels'] and any(old['channels'][ch]!=camera['channels'][ch] for ch in impact['channels']):
+                raise ContractError('camera_move_review_required',CAMERA_MOVE_MESSAGES['camera_move_review_required'][0],UUID(str(after['id'])))

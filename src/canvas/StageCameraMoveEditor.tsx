@@ -1,6 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useI18n } from "../i18n/I18nProvider.tsx";
 import {
+  stageWithReplacement,
+  type CameraMoveReview,
+  type CameraMovePreflight,
   sampleCameraMove,
   cameraMoveIssue,
   CAMERA_MOVE_PRESETS,
@@ -27,6 +30,7 @@ export function StageCameraMoveEditor({
   onClose,
   capture,
   onDelete,
+  onReview,
 }: {
   stage: LocalStageDocument;
   cameraId: string;
@@ -35,7 +39,12 @@ export function StageCameraMoveEditor({
   onApply: (
     clip: CameraMoveClip,
     applyStartingComposition: boolean,
+    review?: CameraMoveReview,
   ) => Promise<void>;
+  onReview?: (
+    clip: CameraMoveClip,
+    composition: boolean,
+  ) => Promise<CameraMovePreflight>;
   onClose: () => void;
   onDelete?: () => Promise<void>;
   capture: (
@@ -47,6 +56,26 @@ export function StageCameraMoveEditor({
 }) {
   const { t } = useI18n();
   const [draft, setDraft] = useState(() => structuredClone(clip));
+  const [review, setReview] = useState<{
+    key: string;
+    result: CameraMovePreflight;
+  } | null>(null);
+  const [approved, setApproved] = useState(false);
+  const [staleReview, setStaleReview] = useState(false);
+  const [reviewing, setReviewing] = useState(false);
+  const reviewKey = JSON.stringify({ draft, stage });
+  const currentReviewKey = useRef(reviewKey);
+  currentReviewKey.current = reviewKey;
+  useEffect(() => {
+    if (review && review.key !== reviewKey) {
+      setReview(null);
+      setApproved(false);
+      setStaleReview(true);
+    }
+  }, [review, reviewKey]);
+  const validReview = review?.key === reviewKey ? review.result : null;
+  const replacementApproved =
+    !!validReview && approved && validReview.replacement.canApply;
   const [step, setStep] = useState(0);
   const [at, setAt] = useState(clip.start);
   const [playing, setPlaying] = useState(false);
@@ -100,8 +129,16 @@ export function StageCameraMoveEditor({
   const compositionChanged =
     JSON.stringify(draft.startingPose) !== JSON.stringify(clip.startingPose);
   const candidate = useMemo(
-    () => stageWithCameraMove(stage, cameraId, draft, compositionChanged),
-    [stage, cameraId, draft, compositionChanged],
+    () =>
+      stageWithCameraMove(
+        replacementApproved
+          ? stageWithReplacement(stage, cameraId, draft, compositionChanged)
+          : stage,
+        cameraId,
+        draft,
+        compositionChanged,
+      ),
+    [stage, cameraId, draft, compositionChanged, replacementApproved],
   );
   const camera = candidate.cameras.find((camera) => camera.id === cameraId)!;
   const lensKeys = camera.channels?.focalLength ?? [];
@@ -169,7 +206,17 @@ export function StageCameraMoveEditor({
             onChange={(event) =>
               setDraft((draft) => ({
                 ...draft,
-                ...(draft.presetId === "dolly-zoom" && field === "target" ? {parameters:{...draft.parameters,anchor:{...draft.startingPose.target,[axis]:Number(event.target.value)}}} : {}),
+                ...(draft.presetId === "dolly-zoom" && field === "target"
+                  ? {
+                      parameters: {
+                        ...draft.parameters,
+                        anchor: {
+                          ...draft.startingPose.target,
+                          [axis]: Number(event.target.value),
+                        },
+                      },
+                    }
+                  : {}),
                 startingPose: {
                   ...draft.startingPose,
                   [field]: {
@@ -193,6 +240,11 @@ export function StageCameraMoveEditor({
       await action();
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : String(reason));
+      if (review) {
+        setReview(null);
+        setApproved(false);
+        setStaleReview(true);
+      }
     } finally {
       busy.current = false;
       setSaving(false);
@@ -844,9 +896,81 @@ export function StageCameraMoveEditor({
         >
           {t(playing ? "cameraMove.pause" : "cameraMove.play")}
         </button>
-        {(issue || error) && (
-          <p role="alert">{issue ? t(issue as never) : error}</p>
+        {issue === "cameraMove.animation" && onReview && !validReview && (
+          <button
+            disabled={reviewing || saving}
+            onClick={async () => {
+              const key = reviewKey;
+              setReviewing(true);
+              setError("");
+              setApproved(false);
+              try {
+                const result = await onReview(draft, compositionChanged);
+                if (currentReviewKey.current === key) {
+                  setReview({ key, result });
+                  setStaleReview(false);
+                }
+              } catch (error) {
+                setError(
+                  error instanceof Error ? error.message : String(error),
+                );
+              } finally {
+                setReviewing(false);
+              }
+            }}
+          >
+            {t(reviewing ? "cameraMove.reviewing" : "cameraMove.review")}
+          </button>
         )}
+        {(staleReview || (review && !validReview)) && (
+          <p role="status">{t("cameraMove.reviewStale")}</p>
+        )}
+        {validReview && validReview.impact.channels.length > 0 && (
+          <section data-replacement-review>
+            <p>
+              {t("cameraMove.impact", {
+                camera: validReview.impact.cameraName,
+                version: validReview.version,
+                channels: validReview.impact.channels
+                  .map((channel) => t(`cameraMove.channel.${channel}` as never))
+                  .join(", "),
+                start: validReview.impact.affectedRange.start,
+                end: validReview.impact.affectedRange.end,
+              })}
+            </p>
+            <p>{t("cameraMove.expansion")}</p>
+            <p>{t("cameraMove.reviewDraftHint")}</p>
+            <ul>
+              {validReview.impact.reasons.map((reason) => (
+                <li key={reason}>
+                  {t(`cameraMove.reason.${reason}` as never)}
+                </li>
+              ))}
+            </ul>
+            <button
+              onClick={() => {
+                setStep(2);
+                setApproved(false);
+              }}
+            >
+              {t("cameraMove.adjustRange")}
+            </button>
+            <label>
+              <input
+                type="checkbox"
+                checked={replacementApproved}
+                disabled={!validReview.replacement.canApply}
+                onChange={(event) => setApproved(event.target.checked)}
+              />
+              {t("cameraMove.approveReplacement")}
+            </label>
+            {!validReview.replacement.canApply && (
+              <p role="alert">{t("cameraMove.replacementUnavailable")}</p>
+            )}
+          </section>
+        )}
+        {issue && <p role="alert">{t(issue as never)}</p>}
+        {error && <p role="alert">{error}</p>}
         <footer>
           {onDelete && (
             <button disabled={saving} onClick={() => void perform(onDelete)}>
@@ -869,7 +993,15 @@ export function StageCameraMoveEditor({
             <button
               disabled={!!issue || saving}
               onClick={() =>
-                void perform(() => onApply(draft, compositionChanged))
+                void perform(() =>
+                  onApply(
+                    draft,
+                    compositionChanged,
+                    replacementApproved
+                      ? validReview!.replacement.review
+                      : undefined,
+                  ),
+                )
               }
             >
               {t("cameraMove.apply")}
