@@ -17,6 +17,8 @@ import { defaultTranslate } from "./assistantTranslate.ts";
 import {
   parseLocalStageValue,
   sampleStagePreview,
+  sampleStageCameraUp,
+  stageStoryboardBlockAt,
   type LocalStageDocument,
   type StageShot,
 } from "./stageDocument.ts";
@@ -191,6 +193,10 @@ export function stageExportPlan(
   }
   return {
     duration: storyboard ? readStageStoryboard(frozen).end : frozen.duration,
+    upAt: (at: number) => {
+      const id=storyboard?stageStoryboardBlockAt(frozen,at)?.cameraId:source;
+      return id?sampleStageCameraUp(frozen,id,at):{x:0,y:1,z:0};
+    },
     sampleAt: (at: number) => sampleStagePreview(frozen,
       storyboard ? { kind: "storyboard" } : { kind: "camera", cameraId: source }, at, t),
   };
