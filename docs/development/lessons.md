@@ -216,8 +216,12 @@ When work exposes a consequential risk or a recurring problem, add a lesson or u
 
 - **Channel ownership follow-up:** Target-only pan/tilt exposed assumptions that every recipe owns position and target. `tests/stageCameraMoves.test.ts` covers retained position holds, independently animated positions, relative angular joins, and a following position move using a constant-key baseline. Resolve the latest owner per channel, include unowned effective baselines in join evaluation, and preserve unchanged composition fields when reopening recipes.
 
+- **Frozen-input follow-up:** The public accepted-export regressions in `tests/stageCameraMoves.test.ts` reproduced mutable aliases in recipe `center` and `baselineUp`: changing the editable vector after `stageExportPlan` acceptance changed its supposedly frozen samples. Starting pose and authored channel vectors already copied correctly. Parse both recipe vectors through the same validating, copying boundary, and mutate nested editable inputs after acceptance when checking snapshot isolation.
+
 ## Finite coordinates can produce an invalid movement path
 
 - **Trigger:** Rotating a camera around a faraway world-space center.
 - **Evidence:** The public orbit command and sampler regressions in `tests/test_creation_director.py` and `tests/stageCameraMoves.test.ts` use finite center coordinates of `-1e308`. Radius and rotated coordinates can overflow, although each submitted coordinate passes finite-number validation.
 - **Check:** Validate derived geometry as well as inputs. Bound both position and target circles, including extrema between samples, reject non-finite bounds atomically, and preserve the original project. Endpoint-only checks miss paths that overflow during traversal. A second public case with center `1e18` collapses a 10 m viewing vector at the midpoint even though its endpoint remains separated; require separation to exceed the conservative coordinate roundoff bound as well.
+
+- **Collection preflight follow-up:** `tests/test_creation_director.py::test_roll_validation_rejects_malformed_later_curves_without_partial_write` reproduced another derived-access failure: roll's cross-clip orientation proof read a later orbit's missing sweep before that orbit reached its own validation. Validate every recipe's primitive path contract before any cross-clip proof inspects it. Return an explicit issue with the invalid clip identity and preserve the authoritative document; adding one missing-key guard to each new proof leaves the same failure available to the next consumer.

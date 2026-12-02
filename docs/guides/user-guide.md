@@ -239,6 +239,13 @@ To see what a camera sees, use the drop-down on the camera-preview frame: it cho
 
 The camera-preview frame takes the shape of the camera's own aspect ratio, and the stage's when it shows the Storyboard.
 
+
+### Animate frame roll
+
+In **Cameras**, choose the destination camera and **Roll**. Review composition, enter an angle from −180° to 180°, then set timing and preview before applying. Positive roll matches the static camera tilt: with a horizontal view, 30° dynamic roll plus 15° static roll produces 45° inclination. Roll captures the starting up vector once, rotates it around the current view axis, and applies static tilt afterward. Timing edits preserve that capture; resampling explicitly replaces it.
+
+Only the up channel belongs to roll. Position, target and lens remain editable and animated independently; an old recipe composition never replaces those later edits unless you explicitly edit its starting composition. The resulting orientation also holds after the interval. Zero or collinear viewing/up vectors reject; conservative full-path checks may also reject an unproven path, in which case simplify independent position/target animation. Preview, camera helpers, thumbnails, playback and browser MP4 rendering use the same orientation. Applied moves can be reopened, changed and undone. The assistant uses the same preset catalog and `director.cameraMove.put` command, with a signed `angle` and captured `baselineUp`.
+
 ### Arrange a Director Stage Storyboard
 
 The Storyboard is the **Shots** row of the Director Stage timeline: blocks that each show one camera, laid end to end from zero. Choose **+** on that row to add a camera as a new block at the end. The new block is selected and the playhead moves to where it starts.

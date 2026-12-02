@@ -1354,7 +1354,7 @@ def test_camera_move_commands_preview_replay_delete_and_history(project):
         return service.query_snapshot(TypeAdapter(Query).validate_python(dict(queryId=uuid4(),projectId=pid,type=kind,**values)))
     before = store.snapshot(pid)
     catalog = query('director.cameraMove.presets')
-    assert [(p['id'],p['algorithmVersion'],p['parameters'].get('distance',p['parameters'].get('sweep',p['parameters'].get('angle')))['unit']) for p in catalog] == [('push-in',1,'m'),('pull-out',1,'m'),('lateral',1,'m'),('rise',1,'m'),('descend',1,'m'),('orbit',1,'deg'),('half-arc',1,'deg'),('spiral-rise',1,'deg'),('pan-left',1,'deg'),('pan-right',1,'deg'),('tilt',1,'deg')]
+    assert [(p['id'],p['algorithmVersion'],p['parameters'].get('distance',p['parameters'].get('sweep',p['parameters'].get('angle')))['unit']) for p in catalog] == [('push-in',1,'m'),('pull-out',1,'m'),('lateral',1,'m'),('rise',1,'m'),('descend',1,'m'),('orbit',1,'deg'),('half-arc',1,'deg'),('spiral-rise',1,'deg'),('pan-left',1,'deg'),('pan-right',1,'deg'),('tilt',1,'deg'),('roll',1,'deg')]
     preview = query('director.cameraMove.preview',objectId=document_id,cameraId='camera-1',clip=camera_move())
     assert preview['canApply'] and preview['controlledChannels'] == ['position','target'] and preview['affectedRange'] == dict(start=1,end=6)
     assert store.snapshot(pid) == before
@@ -2080,3 +2080,84 @@ def test_angular_rejects_finite_manual_position_keys_with_overflowing_interpolat
     receipt=send(store,pid,'director.cameraMove.put',session=session,versions=[ver('editor_document',current)],documentId=identity,cameraId='camera-1',clip=clip)
     assert receipt.status=='rejected' and receipt.issues[0].code=='camera_move_geometry',receipt
     assert store.snapshot(pid)==before
+
+
+def test_roll_discovery_commands_preserve_independent_channels_and_captured_up(project):
+    from opendirector.domain.creation.camera_moves import CAMERA_MOVE_PRESETS
+    contract=next(p for p in CAMERA_MOVE_PRESETS if p['id']=='roll')
+    assert contract['controlledChannels']==['up']
+    assert contract['parameters']['angle']['min']==-180
+    store,pid,session=project;identity=uuid4();document=director_document(pid,identity)
+    pose=dict(position=dict(x=0,y=0,z=10),target=dict(x=0,y=0,z=0),fov=45,roll=.5)
+    document['data']['cameras'][0]['pose']=pose
+    assert send(store,pid,'editor.create',session=session,document=document).status=='applied'
+    current=stored_stage(store,pid,identity)
+    clip=camera_move(presetId='roll',startingPose=pose,parameters=dict(angle=-90,baselineUp=dict(x=0,y=1,z=0)))
+    result=send(store,pid,'director.cameraMove.put',session=session,versions=[ver('editor_document',current)],documentId=identity,cameraId='camera-1',clip=clip)
+    assert result.status=='applied',result
+    current=stored_stage(store,pid,identity);raw=current.model_dump(mode='json')
+    raw['data']['cameras'][0]['pose']['position']['x']=2
+    raw['data']['cameras'][0]['pose']['fov']=60
+    result=send(store,pid,'editor.save',session=session,versions=[ver('editor_document',current)],document=raw)
+    assert result.status=='applied',result
+    reopened=stored_stage(store,pid,identity)
+    assert reopened.data.cameras[0].pose.position.x==2
+    assert reopened.data.cameras[0].pose.fov==60
+    assert reopened.data.cameras[0].moveClips[0].parameters.baselineUp.y==1
+    clip['name']='renamed after independent edits'
+    result=send(store,pid,'director.cameraMove.put',session=session,versions=[ver('editor_document',reopened)],documentId=identity,cameraId='camera-1',clip=clip)
+    assert result.status=='applied',result
+    updated=stored_stage(store,pid,identity)
+    assert updated.data.cameras[0].pose.position.x==2 and updated.data.cameras[0].pose.fov==60
+
+
+@pytest.mark.parametrize('case',['missing-up','zero-up','collinear-up','view-crossing','animated-up','stale-up'])
+def test_roll_rejects_unrenderable_paths_and_up_conflicts_atomically(project,case):
+    store,pid,session=project;identity=uuid4();raw=director_document(pid,identity)
+    pose=dict(position=dict(x=0,y=0,z=10),target=dict(x=0,y=0,z=0),fov=45)
+    raw['data']['cameras'][0]['pose']=pose
+    assert send(store,pid,'editor.create',session=session,document=raw).status=='applied'
+    current=stored_stage(store,pid,identity);raw=current.model_dump(mode='json');camera=raw['data']['cameras'][0]
+    parameters=dict(angle=90,baselineUp=dict(x=0,y=1,z=0))
+    if case=='missing-up':parameters.pop('baselineUp')
+    if case=='zero-up':parameters['baselineUp']=dict(x=0,y=0,z=0)
+    if case=='collinear-up':parameters['baselineUp']=dict(x=0,y=0,z=1)
+    if case=='stale-up':parameters['baselineUp']=dict(x=1,y=1,z=0)
+    if case=='view-crossing':camera['channels']['target']=[dict(id='a',time=0,value=dict(x=0,y=0,z=0)),dict(id='b',time=6,value=dict(x=0,y=0,z=20))]
+    if case=='animated-up':camera['channels']['up']=[dict(id='a',time=0,value=dict(x=0,y=1,z=0)),dict(id='b',time=6,value=dict(x=1,y=1,z=0))]
+    camera['moveClips']=[camera_move(presetId='roll',startingPose=pose,parameters=parameters)]
+    before=store.snapshot(pid)
+    receipt=send(store,pid,'editor.save',session=session,versions=[ver('editor_document',current)],document=raw)
+    assert receipt.status=='rejected',receipt
+    assert receipt.issues[0].code==('camera_move_animation' if case=='animated-up' else 'camera_move_seam' if case=='stale-up' else 'camera_move_geometry')
+    assert store.snapshot(pid)==before
+
+
+def test_roll_validation_rejects_malformed_later_curves_without_partial_write(project):
+    store,pid,session=project;identity=uuid4();raw=director_document(pid,identity)
+    pose=dict(position=dict(x=0,y=0,z=10),target=dict(x=0,y=0,z=0),fov=45)
+    raw['data']['cameras'][0]['pose']=pose
+    assert send(store,pid,'editor.create',session=session,document=raw).status=='applied'
+    current=stored_stage(store,pid,identity);raw=current.model_dump(mode='json')
+    raw['data']['cameras'][0]['moveClips']=[camera_move('r',presetId='roll',startingPose=pose,parameters=dict(angle=90,baselineUp=dict(x=0,y=1,z=0))),camera_move('bad',presetId='orbit',start=3,duration=1,startingPose=pose,parameters={})]
+    before=store.snapshot(pid)
+    result=send(store,pid,'editor.save',session=session,versions=[ver('editor_document',current)],document=raw)
+    assert result.status=='rejected' and result.issues[0].code=='camera_move_geometry'
+    assert store.snapshot(pid)==before
+
+
+@pytest.mark.parametrize('language,fragment',[('en-US','Roll requires'),('zh-CN','滚转需要')])
+def test_roll_geometry_rejections_are_readable_in_both_languages(project,language,fragment):
+    from fastapi.testclient import TestClient
+    from opendirector_api.main import create_app
+    store,pid,session=project;identity=uuid4()
+    send(store,pid,'editor.create',session=session,document=director_document(pid,identity))
+    current=stored_stage(store,pid,identity)
+    clip=camera_move(presetId='roll',parameters=dict(angle=90,baselineUp=dict(x=0,y=0,z=0)))
+    command=parse_command(dict(commandId=uuid4(),projectId=pid,type='director.cameraMove.put',expectedVersions=[ver('editor_document',current)],payload=dict(documentId=identity,cameraId='camera-1',clip=clip)))
+    http=TestClient(create_app(store.local),headers={'X-OpenDirector-Request':'1','X-OpenDirector-Session':session,'Accept-Language':language})
+    response=http.post(f'/api/creation/projects/{pid}/commands',json=command.model_dump(mode='json'))
+    assert response.status_code==200 and response.json()['status']=='rejected'
+    assert response.json()['issues'][0]['code']=='camera_move_geometry'
+    assert fragment in response.json()['issues'][0]['message']
+    assert stored_stage(store,pid,identity)==current

@@ -538,3 +538,89 @@ test("angular admission rejects finite independent position keys whose interpola
   camera.moveClips=[{id:"pan",name:"",presetId:"pan-left",algorithmVersion:1,start:0,duration:2,startingPose:structuredClone(camera.pose),parameters:{distance:1,angle:30},easing:{kind:"linear"}}];
   assert.throws(()=>parseLocalStageValue(stage));
 });
+
+test("roll owns up only, adds to static roll, and follows independently animated sightlines", async () => {
+  const { sampleStageCameraUp } = await import('../src/canvas/stageDocument.ts');
+  const stage=createLocalStage(), camera=stage.cameras[0]!;
+  camera.pose={position:{x:0,y:0,z:10},target:{x:0,y:0,z:0},fov:45,roll:Math.PI/6};
+  camera.moveClips=[{id:'roll',name:'',presetId:'roll',algorithmVersion:1,start:1,duration:2,startingPose:structuredClone(camera.pose),parameters:{distance:1,angle:90,baselineUp:{x:0,y:1,z:0}},easing:{kind:'linear'}}];
+  camera.channels!.position=[{id:'a',time:0,value:{x:0,y:0,z:10}},{id:'b',time:6,value:{x:6,y:0,z:10}}];
+  camera.channels!.target=[{id:'a',time:0,value:{x:0,y:0,z:0}},{id:'b',time:6,value:{x:6,y:0,z:0}}];
+  const parsed=parseLocalStageValue(stage);
+  assert.deepEqual(sampleStageCamera(parsed,camera.id,2).position,{x:2,y:0,z:10});
+  assert.deepEqual(sampleStageCamera(parsed,camera.id,2).target,{x:2,y:0,z:0});
+  const mid=sampleStageCameraUp(parsed,camera.id,2), end=sampleStageCameraUp(parsed,camera.id,3);
+  assert.ok(Math.abs(mid.x+Math.SQRT1_2)<1e-9 && Math.abs(mid.y-Math.SQRT1_2)<1e-9);
+  assert.ok(Math.abs(end.x+1)<1e-9 && Math.abs(end.y)<1e-9);
+  assert.deepEqual(sampleStageCameraUp(parsed,camera.id,6),end);
+  assert.equal(sampleStageCamera(parsed,camera.id,2).roll,Math.PI/6);
+});
+
+test('roll admission enforces up ownership and continuous captured up while rejecting interior singularities', async()=>{
+  const {sampleStageCameraUp}=await import('../src/canvas/stageDocument.ts');
+  const stage=createLocalStage(),c=stage.cameras[0]!;
+  c.pose={position:{x:0,y:0,z:10},target:{x:0,y:0,z:0},fov:45};
+  c.moveClips=[{id:'r',name:'',presetId:'roll',algorithmVersion:1,start:1,duration:2,startingPose:c.pose,parameters:{distance:1,angle:90,baselineUp:{x:0,y:1,z:0}},easing:{kind:'linear'}}];
+  const first=parseLocalStageValue(stage);
+  const next=structuredClone(c.moveClips[0]!);next.id='r2';next.start=3;next.parameters.baselineUp=sampleStageCameraUp(first,c.id,3);next.parameters.angle=-90;
+  c.moveClips.push(next);
+  assert.ok(Math.abs(sampleStageCameraUp(parseLocalStageValue(stage),c.id,5).y-1)<1e-9);
+  const bad=structuredClone(stage);bad.cameras[0]!.moveClips![1]!.parameters.baselineUp={x:0,y:1,z:0};
+  assert.throws(()=>parseLocalStageValue(bad));
+  for(const target of [{x:0,y:0,z:20},{x:0,y:10,z:10}]){
+    const bad=structuredClone(first);bad.cameras[0]!.channels!.target=[{id:'a',time:0,value:{x:0,y:0,z:0}},{id:'b',time:6,value:target}];assert.throws(()=>parseLocalStageValue(bad));
+  }
+  const animated=structuredClone(first);animated.cameras[0]!.channels!.up=[{id:'a',time:0,value:{x:0,y:1,z:0}},{id:'b',time:6,value:{x:1,y:1,z:0}}];assert.throws(()=>parseLocalStageValue(animated));
+});
+
+test('preview and frozen export camera orientation combines dynamic 45 and static 30 degrees',async()=>{
+  const THREE=await import('three');
+  const {sampleStageCameraUp}=await import('../src/canvas/stageDocument.ts');
+  const {poseStagePreviewCamera}=await import('../src/canvas/stageStoryboardThumbnailRender.ts');
+  const {stageExportPlan}=await import('../src/canvas/stageStoryboard.ts');
+  const stage=createLocalStage(),c=stage.cameras[0]!;
+  c.pose={position:{x:0,y:0,z:10},target:{x:0,y:0,z:0},fov:45,roll:Math.PI/6};
+  c.moveClips=[{id:'r',name:'',presetId:'roll',algorithmVersion:1,start:1,duration:2,startingPose:c.pose,parameters:{distance:1,angle:90,baselineUp:{x:0,y:1,z:0}},easing:{kind:'linear'}}];
+  const plan=stageExportPlan(stage,c.id);
+  const view=new THREE.PerspectiveCamera();
+  poseStagePreviewCamera(view,sampleStageCamera(stage,c.id,2),sampleStageCameraUp(stage,c.id,2),1);
+  const up=new THREE.Vector3(0,1,0).applyQuaternion(view.quaternion);
+  assert.ok(Math.abs(up.x+.9659258262890683)<1e-9 && Math.abs(up.y-.25881904510252074)<1e-9);
+  c.moveClips[0]!.parameters.angle=10;
+  c.moveClips[0]!.parameters.baselineUp!.x=1;
+  c.moveClips[0]!.parameters.baselineUp!.y=0;
+  const exported=new THREE.PerspectiveCamera();poseStagePreviewCamera(exported,plan.sampleAt(2).camera,plan.upAt(2),1);
+  assert.ok(view.quaternion.angleTo(exported.quaternion)<1e-7,'export freezes and poses the accepted up alongside camera pose');
+});
+
+test('roll rejects finite independent view coordinates whose derived norm overflows',()=>{
+  const stage=createLocalStage(),c=stage.cameras[0]!;c.pose={position:{x:0,y:0,z:10},target:{x:0,y:0,z:0},fov:45};
+  c.channels!.position=[{id:'huge',time:0,value:{x:1.5e308,y:1.5e308,z:1.5e308}}];
+  c.moveClips=[{id:'r',name:'',presetId:'roll',algorithmVersion:1,start:1,duration:2,startingPose:c.pose,parameters:{distance:1,angle:90,baselineUp:{x:0,y:1,z:0}},easing:{kind:'linear'}}];
+  assert.throws(()=>parseLocalStageValue(stage));
+});
+
+test('held roll follows later target-only movement without restoring stale position, target or FOV',async()=>{
+  const {sampleStageCameraUp}=await import('../src/canvas/stageDocument.ts');
+  const stage=createLocalStage(),c=stage.cameras[0]!;c.pose={position:{x:0,y:0,z:10},target:{x:0,y:0,z:0},fov:45};
+  c.moveClips=[{id:'r',name:'',presetId:'roll',algorithmVersion:1,start:1,duration:1,startingPose:c.pose,parameters:{distance:1,angle:60,baselineUp:{x:0,y:1,z:0}},easing:{kind:'linear'}},{id:'p',name:'',presetId:'pan-left',algorithmVersion:1,start:2,duration:2,startingPose:c.pose,parameters:{distance:1,angle:30},easing:{kind:'linear'}}];
+  const parsed=parseLocalStageValue(stage),pose=sampleStageCamera(parsed,c.id,4),up=sampleStageCameraUp(parsed,c.id,4);
+  assert.ok(Math.abs(pose.target.x+5)<1e-9);
+  for(const [actual,expected] of [[up.x,-.75],[up.y,.5],[up.z,.4330127018922193]])assert.ok(Math.abs(actual-expected)<1e-9);
+  const manual=structuredClone(stage);manual.cameras[0]!.moveClips!.pop();manual.cameras[0]!.moveClips![0]!.parameters.angle=90;
+  manual.cameras[0]!.channels!.target=[{id:'a',time:0,value:{x:0,y:0,z:0}},{id:'b',time:6,value:{x:6,y:0,z:0}}];
+  const redirected=sampleStageCameraUp(parseLocalStageValue(manual),c.id,6);
+  assert.ok(Math.abs(redirected.x+.8574929257125441)<1e-9 && Math.abs(redirected.z+.5144957554275265)<1e-9);
+});
+
+test('accepted export copies neighboring recipe center, starting pose and authored up vectors',async()=>{
+  const {stageExportPlan}=await import('../src/canvas/stageStoryboard.ts');
+  const stage=createLocalStage(),c=stage.cameras[0]!;c.pose={position:{x:0,y:0,z:10},target:{x:0,y:0,z:0},fov:45};
+  c.channels!.up=[{id:'up',time:0,value:{x:0,y:2,z:0}}];
+  c.moveClips=[{id:'orbit',name:'',presetId:'orbit',algorithmVersion:1,start:1,duration:2,startingPose:structuredClone(c.pose),parameters:{distance:1,center:{x:0,y:0,z:0},sweep:90,orbitDirection:'clockwise'},easing:{kind:'linear'}}];
+  const plan=stageExportPlan(stage,c.id),before=plan.sampleAt(2),up=plan.upAt(2);
+  c.moveClips[0]!.parameters.center!.x=3;
+  c.moveClips[0]!.startingPose.position.z=20;c.moveClips[0]!.startingPose.target.x=2;
+  c.channels!.up[0]!.value.z=1;c.pose.position.x=8;
+  assert.deepEqual(plan.sampleAt(2),before);assert.deepEqual(plan.upAt(2),up);
+});

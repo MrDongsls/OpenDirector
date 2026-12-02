@@ -1,4 +1,7 @@
-import { sampleStageCameraManualPosition } from "./stageDocument.ts";
+import {
+  sampleStageCameraRigUp,
+  sampleStageCameraRigPose,
+} from "./stageDocument.ts";
 import type {
   StageCamera,
   StageCameraRig,
@@ -19,13 +22,15 @@ export interface CameraMoveClip {
     | "spiral-rise"
     | "pan-left"
     | "pan-right"
-    | "tilt";
+    | "tilt"
+    | "roll";
   algorithmVersion: 1;
   start: number;
   duration: number;
   startingPose: StageCamera;
   parameters: {
     angle?: number;
+    baselineUp?: { x: number; y: number; z: number };
     tiltDirection?: "up" | "down";
     distance: number;
     center?: { x: number; y: number; z: number };
@@ -50,20 +55,24 @@ export const CAMERA_MOVE_PRESETS = (
     "pan-left",
     "pan-right",
     "tilt",
+    "roll",
   ] as const
 ).map((id) => ({
   id,
   algorithmVersion: 1 as const,
-  controlledChannels: isAngularMove(id)
-    ? (["target"] as const)
-    : (["position", "target"] as const),
+  controlledChannels:
+    id === "roll"
+      ? (["up"] as const)
+      : isAngularMove(id)
+        ? (["target"] as const)
+        : (["position", "target"] as const),
   parameters: {
-    ...(isAngularMove(id)
+    ...(isAngularMove(id) || id === "roll"
       ? {
           angle: {
             type: "number",
             required: true,
-            min: 0.1,
+            min: id === "roll" ? -180 : 0.1,
             max: id === "tilt" ? 89 : 180,
             default: 30,
             unit: "deg",
@@ -116,7 +125,16 @@ export const CAMERA_MOVE_PRESETS = (
           },
         }
       : {}),
-    ...(!isOrbitMove(id) && !isAngularMove(id)
+    ...(id === "roll"
+      ? {
+          baselineUp: {
+            type: "vector3",
+            required: true,
+            default: "sampled-up",
+          },
+        }
+      : {}),
+    ...(!isOrbitMove(id) && !isAngularMove(id) && id !== "roll"
       ? {
           distance: {
             type: "number",
@@ -152,7 +170,7 @@ export const CAMERA_MOVE_PRESETS = (
 }));
 export function cameraMoveControlledChannels(
   clip: CameraMoveClip,
-): readonly ("position" | "target")[] {
+): readonly ("position" | "target" | "up")[] {
   return (
     CAMERA_MOVE_PRESETS.find(
       (preset) =>
@@ -298,6 +316,7 @@ export function sampleCameraMove(
   effectivePosition?: StageCamera["position"],
 ): StageCamera {
   const pose = clip.startingPose;
+  if (clip.presetId === "roll") return structuredClone(pose);
   if (isAngularMove(clip.presetId)) {
     const { a, b, c, angle } = angularBasis(clip),
       t = angle * Math.max(0, Math.min(1, progress));
@@ -528,7 +547,7 @@ export function cameraMoveIssue(
   const clips = [...(camera.moveClips ?? [])].sort((a, b) => a.start - b.start);
   const ids = new Set<string>();
   let previous: CameraMoveClip | undefined;
-  let previousPose: StageCamera | undefined;
+
   for (const clip of clips) {
     if (
       !clip ||
@@ -588,7 +607,7 @@ export function cameraMoveIssue(
             !["up", "down"].includes(clip.parameters.tiltDirection ?? "")))) ||
       (clip.parameters.angle !== undefined &&
         (!Number.isFinite(clip.parameters.angle) ||
-          clip.parameters.angle < 0.1 ||
+          clip.parameters.angle < (clip.presetId === "roll" ? -180 : 0.1) ||
           clip.parameters.angle > 180)) ||
       (clip.parameters.tiltDirection !== undefined &&
         !["up", "down"].includes(clip.parameters.tiltDirection)) ||
@@ -618,9 +637,11 @@ export function cameraMoveIssue(
     if (
       !Number.isFinite(separation) ||
       separation <= 1e-6 ||
-      (isAngularMove(clip.presetId)
-        ? !safeAngularGeometry(camera, clip)
-        : !validMoveGeometry(clip)) ||
+      (clip.presetId === "roll"
+        ? !safeRollGeometry(camera, clip)
+        : isAngularMove(clip.presetId)
+          ? !safeAngularGeometry(camera, clip)
+          : !validMoveGeometry(clip)) ||
       (clip.presetId === "spiral-rise" && !safeSpiralOrientation(camera, clip))
     )
       return "cameraMove.geometry";
@@ -636,14 +657,31 @@ export function cameraMoveIssue(
       return "cameraMove.geometry";
     // Conservative ownership includes interpolation crossing the interval and the held endpoint.
     const channels = camera.channels;
-    const baseline = structuredClone(camera.pose);
-    // Unowned channels still contribute to the effective pose used by later joins.
-    for (const name of ["position", "target"] as const) {
-      const first =
-        channels?.[name]?.[0]?.value ?? camera.keyframes[0]?.value[name];
-      if (first) baseline[name] = { ...first };
+    if (clip.presetId === "roll") {
+      const upKeys = channels?.up ?? [];
+      if (
+        upKeys.some((k) =>
+          (["x", "y", "z"] as const).some(
+            (a) => Math.abs(k.value[a] - upKeys[0]!.value[a]) > 1e-6,
+          ),
+        )
+      )
+        return "cameraMove.animation";
+      const expectedUp = sampleStageCameraRigUp(
+        { ...camera, moveClips: clips.filter((c) => c.start < clip.start) },
+        clip.start,
+      );
+      if (
+        (["x", "y", "z"] as const).some(
+          (a) =>
+            Math.abs(clip.parameters.baselineUp![a] - expectedUp[a]) > 1e-6,
+        )
+      )
+        return "cameraMove.seam";
     }
-    for (const name of cameraMoveControlledChannels(clip)) {
+    for (const name of cameraMoveControlledChannels(clip).filter(
+      (name): name is "position" | "target" => name !== "up",
+    )) {
       const keys =
         channels?.[name] ??
         camera.keyframes.map((k) => ({ ...k, value: k.value[name] }));
@@ -657,37 +695,36 @@ export function cameraMoveIssue(
         )
       )
         return "cameraMove.animation";
-      if (keys[0]) baseline[name] = { ...keys[0].value };
     }
-    if (!previousPose)
-      baseline.position = sampleStageCameraManualPosition(camera, clip.start);
-    const expected = previousPose ?? baseline;
+    const expected = sampleStageCameraRigPose(
+      { ...camera, moveClips: clips.filter((c) => c.start < clip.start) },
+      clip.start,
+    );
     // At time zero there is no earlier frame; positive starts must join the
     // actual manual target, including unowned position interpolation.
     const relative =
       isAngularMove(clip.presetId) && (!!previous || clip.start > 0);
     if (
-      cameraMoveControlledChannels(clip).some((name) =>
-        ["x", "y", "z"].some(
-          (axis) =>
-            Math.abs(
-              p[name][axis as "x"] -
-                (relative && name === "target" ? p.position[axis as "x"] : 0) -
-                (expected[name][axis as "x"] -
+      cameraMoveControlledChannels(clip)
+        .filter((name): name is "position" | "target" => name !== "up")
+        .some((name) =>
+          ["x", "y", "z"].some(
+            (axis) =>
+              Math.abs(
+                p[name][axis as "x"] -
                   (relative && name === "target"
-                    ? expected.position[axis as "x"]
-                    : 0)),
-            ) > 1e-6,
-        ),
-      )
+                    ? p.position[axis as "x"]
+                    : 0) -
+                  (expected[name][axis as "x"] -
+                    (relative && name === "target"
+                      ? expected.position[axis as "x"]
+                      : 0)),
+              ) > 1e-6,
+          ),
+        )
     )
       return "cameraMove.seam";
     previous = clip;
-    previousPose = sampleCameraMove(
-      clip,
-      1,
-      isAngularMove(clip.presetId) ? expected.position : undefined,
-    );
   }
   return null;
 }
@@ -773,4 +810,128 @@ export function retimeCameraMove(
           : clip.start + clip.duration - value,
     ),
   };
+}
+
+/** Positive dynamic angle matches THREE.rotateZ: around camera backward, then static rig roll. */
+export function sampleCameraMoveUp(
+  clip: CameraMoveClip,
+  progress: number,
+  pose: StageCamera,
+) {
+  const captured = clip.parameters.baselineUp!;
+  const norm = Math.hypot(captured.x, captured.y, captured.z);
+  const up = {
+    x: captured.x / norm,
+    y: captured.y / norm,
+    z: captured.z / norm,
+  };
+  const d = {
+    x: pose.position.x - pose.target.x,
+    y: pose.position.y - pose.target.y,
+    z: pose.position.z - pose.target.z,
+  };
+  const length = Math.hypot(d.x, d.y, d.z),
+    a = { x: d.x / length, y: d.y / length, z: d.z / length };
+  const t =
+      ((clip.parameters.angle! * Math.PI) / 180) *
+      Math.max(0, Math.min(1, progress)),
+    c = Math.cos(t),
+    s = Math.sin(t);
+  const dot = a.x * up.x + a.y * up.y + a.z * up.z;
+  return {
+    x: up.x * c + (a.y * up.z - a.z * up.y) * s + a.x * dot * (1 - c),
+    y: up.y * c + (a.z * up.x - a.x * up.z) * s + a.y * dot * (1 - c),
+    z: up.z * c + (a.x * up.y - a.y * up.x) * s + a.z * dot * (1 - c),
+  };
+}
+
+/** Conservative hull proof over all independent manual vector interpolation.
+ * Cross(view, capturedUp) is linear in view; a separated component proves both
+ * nonzero view and non-collinearity throughout every interval, including holds. */
+function safeRollGeometry(camera: StageCameraRig, clip: CameraMoveClip) {
+  const up = clip.parameters.baselineUp;
+  if (
+    !up ||
+    ![up.x, up.y, up.z, clip.parameters.angle].every(Number.isFinite) ||
+    !Number.isFinite(Math.hypot(up.x, up.y, up.z)) ||
+    Math.hypot(up.x, up.y, up.z) <= 1e-6
+  )
+    return false;
+  const values = (channel: "position" | "target") => [
+    camera.pose[channel],
+    ...(camera.channels?.[channel] ?? []).map((k) => k.value),
+  ];
+  const positions = values("position"),
+    targets = values("target");
+  for (const other of camera.moveClips ?? []) {
+    if (other.presetId === "roll") continue;
+    // Conservative bounds for curved recipes; reject unproven combinations.
+    if (isOrbitMove(other.presetId) || isAngularMove(other.presetId)) {
+      if (
+        isOrbitMove(other.presetId) &&
+        (!other.parameters.center || other.parameters.sweep === undefined)
+      )
+        return false;
+      const oriented = {
+        ...camera,
+        channels: {
+          ...camera.channels,
+          up: [{ id: "proof", time: 0, value: up }],
+        },
+      } as StageCameraRig;
+      if (
+        !(isAngularMove(other.presetId)
+          ? safeAngularGeometry(oriented, other)
+          : safeSpiralOrientation(oriented, other))
+      )
+        return false;
+      continue;
+    }
+    const end = sampleCameraMove(other, 1);
+    positions.push(other.startingPose.position, end.position);
+    targets.push(other.startingPose.target, end.target);
+  }
+  const range = (
+    values: typeof positions,
+    project: (v: StageCamera["position"]) => number,
+  ) =>
+    values.reduce(
+      (bounds, v) => {
+        const value = project(v);
+        return [Math.min(bounds[0]!, value), Math.max(bounds[1]!, value)];
+      },
+      [Infinity, -Infinity],
+    );
+  const axes = ["x", "y", "z"] as const;
+  const pBounds = axes.map((a) => range(positions, (v) => v[a])),
+    tBounds = axes.map((a) => range(targets, (v) => v[a]));
+  if (
+    [...pBounds, ...tBounds].some(([min, max]) => !Number.isFinite(max! - min!))
+  )
+    return false;
+  const viewBounds = axes.map((_, i) =>
+    Math.max(
+      Math.abs(tBounds[i]![0]! - pBounds[i]![1]!),
+      Math.abs(tBounds[i]![1]! - pBounds[i]![0]!),
+    ),
+  );
+  if (!Number.isFinite(Math.hypot(...viewBounds))) return false;
+  const projections = [
+    (v: StageCamera["position"]) => v.y * up.z - v.z * up.y,
+    (v: StageCamera["position"]) => v.z * up.x - v.x * up.z,
+    (v: StageCamera["position"]) => v.x * up.y - v.y * up.x,
+  ];
+  // Extrema of cross(target-position, up) factor into independent extrema.
+  // This is linear in key count; no Cartesian product of channel keys is needed.
+  return projections.some((project) => {
+    const p = range(positions, project),
+      t = range(targets, project);
+    const min = t[0]! - p[1]!,
+      max = t[1]! - p[0]!;
+    return (
+      Number.isFinite(min) &&
+      Number.isFinite(max) &&
+      (min > 1e-6 || max < -1e-6)
+    );
+  });
 }

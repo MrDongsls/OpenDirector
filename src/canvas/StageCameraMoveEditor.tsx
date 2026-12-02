@@ -13,6 +13,7 @@ import {
 import {
   sampleStage,
   sampleStageCamera,
+  sampleStageCameraUp,
   type LocalStageDocument,
 } from "./stageDocument.ts";
 
@@ -337,6 +338,28 @@ export function StageCameraMoveEditor({
                     presetId: event.target.value as CameraMoveClip["presetId"],
                     parameters: {
                       distance: draft.parameters.distance,
+                      ...(event.target.value === "roll"
+                        ? {
+                            angle: 30,
+                            baselineUp: sampleStageCameraUp(
+                              {
+                                ...stage,
+                                cameras: stage.cameras.map((c) =>
+                                  c.id === cameraId
+                                    ? {
+                                        ...c,
+                                        moveClips: c.moveClips?.filter(
+                                          (m) => m.id !== draft.id,
+                                        ),
+                                      }
+                                    : c,
+                                ),
+                              },
+                              cameraId,
+                              draft.start,
+                            ),
+                          }
+                        : {}),
                       ...(isAngularMove(
                         event.target.value as CameraMoveClip["presetId"],
                       )
@@ -442,14 +465,14 @@ export function StageCameraMoveEditor({
             {isTranslationMove(draft.presetId) && (
               <p>{t("cameraMove.translationHint")}</p>
             )}
-            {isAngularMove(draft.presetId) ? (
+            {isAngularMove(draft.presetId) || draft.presetId === "roll" ? (
               <>
                 <label>
                   {t("cameraMove.angle")}
                   <input
                     aria-label={t("cameraMove.angle")}
                     type="number"
-                    min=".1"
+                    min={draft.presetId === "roll" ? -180 : 0.1}
                     max={draft.presetId === "tilt" ? 89 : 180}
                     step=".1"
                     value={draft.parameters.angle}
@@ -485,9 +508,15 @@ export function StageCameraMoveEditor({
                     </select>
                   </label>
                 )}
-                <p>{t("cameraMove.angularHint")}</p>
-                <p>{t("cameraMove.angularRange")}</p>
-                <p>{t("cameraMove.angularUp")}</p>
+                {draft.presetId === "roll" ? (
+                  <p>{t("cameraMove.rollHint")}</p>
+                ) : (
+                  <>
+                    <p>{t("cameraMove.angularHint")}</p>
+                    <p>{t("cameraMove.angularRange")}</p>
+                    <p>{t("cameraMove.angularUp")}</p>
+                  </>
+                )}
               </>
             ) : isOrbitMove(draft.presetId) ? (
               <>
@@ -717,6 +746,30 @@ export function StageCameraMoveEditor({
                     setDraft((draft) => ({
                       ...draft,
                       startingPose: structuredClone(fresh),
+                      ...(draft.presetId === "roll"
+                        ? {
+                            parameters: {
+                              ...draft.parameters,
+                              baselineUp: sampleStageCameraUp(
+                                {
+                                  ...stage,
+                                  cameras: stage.cameras.map((c) =>
+                                    c.id === cameraId
+                                      ? {
+                                          ...c,
+                                          moveClips: c.moveClips?.filter(
+                                            (m) => m.id !== draft.id,
+                                          ),
+                                        }
+                                      : c,
+                                  ),
+                                },
+                                cameraId,
+                                draft.start,
+                              ),
+                            },
+                          }
+                        : {}),
                     }));
                     setResampling(false);
                   }}
