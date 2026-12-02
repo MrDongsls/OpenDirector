@@ -864,7 +864,7 @@ class DirectorCameraMovePresetsQuery(QueryBase):
 
 
 class DirectorCameraMovePreviewQuery(QueryBase):
-    type: Literal['director.cameraMove.preview'] = Field(description='Validate a proposed complete recipe without a write, lease acquisition, history entry or project switch.')
+    type: Literal['director.cameraMove.preview'] = Field(description='Validate a complete recipe without a write or session switch. Returns per-channel seams (clipId, time, actual, expected, tolerance) and explicit alignedClip proposals. Apply a selected proposal with put; edit and explicitly align multiple recipes atomically with editor.save and expectedVersions. Manual-anchor seams never rewrite curves.')
     objectId: UUID = Field(description='Director Stage document ID.')
     cameraId: Identifier = Field(description='Explicit destination camera.')
     clip: CameraMoveClip = Field(description='Proposed new recipe or replacement of the same clip ID.')

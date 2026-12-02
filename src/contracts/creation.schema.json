@@ -6159,7 +6159,7 @@
           },
           "type": {
             "const": "director.cameraMove.preview",
-            "description": "Validate a proposed complete recipe without a write, lease acquisition, history entry or project switch.",
+            "description": "Validate a complete recipe without a write or session switch. Returns per-channel seams (clipId, time, actual, expected, tolerance) and explicit alignedClip proposals. Apply a selected proposal with put; edit and explicitly align multiple recipes atomically with editor.save and expectedVersions. Manual-anchor seams never rewrite curves.",
             "title": "Type",
             "type": "string"
           },
@@ -29202,7 +29202,7 @@
           },
           "type": {
             "const": "director.cameraMove.preview",
-            "description": "Validate a proposed complete recipe without a write, lease acquisition, history entry or project switch.",
+            "description": "Validate a complete recipe without a write or session switch. Returns per-channel seams (clipId, time, actual, expected, tolerance) and explicit alignedClip proposals. Apply a selected proposal with put; edit and explicitly align multiple recipes atomically with editor.save and expectedVersions. Manual-anchor seams never rewrite curves.",
             "title": "Type",
             "type": "string"
           },

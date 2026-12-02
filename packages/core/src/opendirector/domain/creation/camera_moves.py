@@ -31,6 +31,11 @@ def controlled_channels(clip):
                  if preset['id'] == clip['presetId'] and preset['algorithmVersion'] == clip['algorithmVersion']), [])
 
 
+def relative_angular_join(clip, has_previous):
+    """A first zero-time angular recipe joins the absolute static target."""
+    return clip['presetId'] in ANGULAR and (has_previous or clip['start'] > 0)
+
+
 def angular_basis(clip):
     """Rodrigues coefficients a*cos(t)+b*sin(t)+c for the captured sightline."""
     pose=clip['startingPose']
@@ -239,13 +244,20 @@ def camera_move_issue(stage):
                 return 'camera_move_geometry', clip['id']
             if animation_impact(camera, clip, stage['duration'])['channels']:
                 return 'camera_move_animation', clip['id']
+            for channel in controlled_channels(clip):
+                resume = manual_resume_time(camera, clip, channel)
+                if isfinite(resume) and not any(c['start']>start and c['start']<=resume and channel in controlled_channels(c) for c in camera.get('moveClips',())):
+                    held_camera = {**camera, 'channels': {**camera['channels'], channel: []}}
+                    held = effective_up(held_camera,resume) if channel=='up' else effective_pose(held_camera,resume)['fov' if channel=='focalLength' else channel]
+                    if not values_equal(channel, held, sample_channel(camera,channel,resume)):
+                        return 'camera_move_seam', clip['id']
             if clip['presetId']=='roll':
                 expected_up=effective_up({**camera,'moveClips':[c for c in camera.get('moveClips',()) if c['start']<start]},start)
                 if not values_equal('up',clip['parameters']['baselineUp'],expected_up):return 'camera_move_seam',clip['id']
             expected = effective_pose({**camera,'moveClips':[c for c in camera.get('moveClips',()) if c['start']<start]},start)
             if 'focalLength' in controlled_channels(clip) and abs(pose['fov']-expected['fov'])>1e-6:
                 return 'camera_move_seam',clip['id']
-            relative = clip['presetId'] in ANGULAR and (previous is not None or clip['start'] > 0)
+            relative = relative_angular_join(clip, previous is not None)
             if any(abs((pose[channel][axis]-(pose['position'][axis] if relative and channel=='target' else 0))-(expected[channel][axis]-(expected['position'][axis] if relative and channel=='target' else 0))) > 1e-6 for channel in controlled_channels(clip) if channel in {'position','target'} for axis in ('x','y','z')):
                 return 'camera_move_seam', clip['id']
             previous = clip
@@ -265,7 +277,9 @@ def validate_camera_moves(stage, document_id):
     issue = camera_move_issue(stage)
     if issue:
         code, identity = issue
-        raise ContractError(code, CAMERA_MOVE_MESSAGES[code][0], UUID(str(document_id)), field=f'data.cameras.moveClips.{identity}')
+        detail = next((d for camera in stage['cameras'] for d in seam_details(camera) if d['clipId']==identity), None) if code=='camera_move_seam' else None
+        suffix = f".{detail['channel']}@{detail['time']}s" if detail else ''
+        raise ContractError(code, CAMERA_MOVE_MESSAGES[code][0], UUID(str(document_id)), field=f'data.cameras.moveClips.{identity}{suffix}')
 
 
 def sample_channel(camera, channel, time):
@@ -277,7 +291,7 @@ def sample_channel(camera, channel, time):
     right = next((key for key in keys if key['time'] >= time), keys[-1])
     progress = 0 if left['time'] == right['time'] else (time-left['time'])/(right['time']-left['time'])
     transition = left.get('transition')
-    if transition and transition['kind'] == 'bezier':
+    if 0 < progress < 1 and transition and transition['kind'] == 'bezier':
         x1, y1, x2, y2 = transition['controlPoints']
         def cubic(a, b, t):
             return 3*(1-t)*(1-t)*t*a + 3*(1-t)*t*t*b + t*t*t
@@ -391,7 +405,7 @@ def safe_roll_geometry(camera,clip):
 def eased_progress(clip,time):
     p=max(0,min(1,(time-clip['start'])/clip['duration']))
     transition=clip.get('easing',{})
-    if transition.get('kind')=='bezier':
+    if 0 < p < 1 and transition.get('kind')=='bezier':
         x1,y1,x2,y2=transition['controlPoints']
         def cubic(a,b,t):return 3*(1-t)*(1-t)*t*a+3*(1-t)*t*t*b+t*t*t
         low,high=0,1
@@ -407,7 +421,7 @@ def effective_pose(camera,time):
     pose={**camera['pose'],'position':sample_channel(camera,'position',time),'target':sample_channel(camera,'target',time),'fov':sample_lens(camera,time)}
     clips=sorted((c for c in camera.get('moveClips',()) if c['start']<=time),key=lambda c:c['start'],reverse=True)
     for channel in ('position','target'):
-        owner=next((c for c in clips if channel in controlled_channels(c)),None)
+        owner=next((c for c in clips if channel in controlled_channels(c) and time < manual_resume_time(camera,c,channel)),None)
         if owner:
             # Endpoint functions are linear-progress samplers with the same captured geometry.
             p=eased_progress(owner,time)
@@ -421,13 +435,13 @@ def effective_pose(camera,time):
                 v=opening[channel]
                 pose[channel]=dict(x=center['x']+(v['x']-center['x'])*cos(angle)+(v['z']-center['z'])*sin(angle),y=v['y']+(owner['parameters'].get('height',0)*p if owner['presetId']=='spiral-rise' else 0),z=center['z']-(v['x']-center['x'])*sin(angle)+(v['z']-center['z'])*cos(angle))
             else:pose[channel]={a:opening[channel][a]+(end[channel][a]-opening[channel][a])*p for a in ('x','y','z')}
-    lens_owner=next((c for c in clips if 'focalLength' in controlled_channels(c)),None)
+    lens_owner=next((c for c in clips if 'focalLength' in controlled_channels(c) and time < manual_resume_time(camera,c,'focalLength')),None)
     if lens_owner:pose['fov']=dolly_pose(lens_owner,eased_progress(lens_owner,time))['fov']
     return pose
 
 
 def effective_up(camera,time,exclude=None):
-    owner=next((c for c in sorted(camera.get('moveClips',()),key=lambda c:c['start'],reverse=True) if c['start']<=time and c['id']!=exclude and c['presetId']=='roll'),None)
+    owner=next((c for c in sorted(camera.get('moveClips',()),key=lambda c:c['start'],reverse=True) if c['start']<=time and c['id']!=exclude and c['presetId']=='roll' and time < manual_resume_time(camera,c,'up')),None)
     return roll_up(owner,eased_progress(owner,time),effective_pose(camera,time)) if owner else sample_channel(camera,'up',time)
 
 
@@ -470,12 +484,62 @@ def finite_vector_interpolation(camera):
     return all(isfinite(right['value'][axis]-left['value'][axis]) for channel in ('position','target','up') for left,right in zip(camera['channels'][channel],camera['channels'][channel][1:]) for axis in ('x','y','z'))
 
 
-def values_equal(channel, left, right):
+def values_equal(channel, left, right, tolerance=1e-6):
     if channel=='up':
         norms=[hypot(*value.values()) for value in (left,right)]
         if any(not isfinite(n) or n<=1e-6 for n in norms):return False
-        return all(abs(left[a]/norms[0]-right[a]/norms[1])<=1e-6 for a in ('x','y','z'))
-    return abs(left-right)<=1e-6 if channel=='focalLength' else all(abs(left[a]-right[a])<=1e-6 for a in ('x','y','z'))
+        return all(abs(left[a]/norms[0]-right[a]/norms[1])<=tolerance for a in ('x','y','z'))
+    return abs(left-right)<=tolerance if channel=='focalLength' else all(abs(left[a]-right[a])<=tolerance for a in ('x','y','z'))
+
+
+# Per-component world metres, vertical FOV degrees, normalized-up components.
+# Renderer fixture and scope: docs/guides/camera-moves.md.
+SEAM_TOLERANCE = 1e-6
+
+
+def manual_resume_time(camera, clip, channel):
+    keys = camera['channels'][channel]
+    return next((left['time'] for left, right in zip(keys, keys[1:])
+                 if left['time'] >= clip['start'] + clip['duration']
+                 and (not values_equal(channel, left['value'], right['value'], tolerance=0) if channel=='up' else left['value']!=right['value'])), float('inf'))
+
+
+def seam_details(camera):
+    """Disclose stored start joins, including relative sightlines and manual anchors."""
+    details = []
+    clips = sorted(camera.get('moveClips', ()), key=lambda c: c['start'])
+    if any(primitive_issue(c) for c in clips): return []
+    for index, clip in enumerate(clips):
+        if primitive_issue(clip):
+            continue
+        before = {**camera, 'moveClips': [c for c in clips if c['start'] < clip['start']]}
+        pose = effective_pose(before, clip['start'])
+        aligned = {**clip, 'startingPose': {**clip['startingPose']}, 'parameters': {**clip['parameters']}}
+        for channel in controlled_channels(clip):
+            field = 'fov' if channel == 'focalLength' else channel
+            actual = clip['parameters']['baselineUp'] if channel == 'up' else clip['startingPose'][field]
+            expected = effective_up(before, clip['start']) if channel == 'up' else pose[field]
+            if channel == 'target' and relative_angular_join(clip, index > 0):
+                expected = {a: clip['startingPose']['position'][a] + pose['target'][a] - pose['position'][a] for a in ('x','y','z')}
+            if not values_equal(channel, actual, expected):
+                details.append(dict(clipId=clip['id'], time=clip['start'], channel=channel,
+                                    kind='starting_composition', actual=actual, expected=expected, tolerance=SEAM_TOLERANCE))
+            if channel == 'up': aligned['parameters']['baselineUp'] = expected
+            else: aligned['startingPose'][field] = expected
+        if clip['presetId'] == 'dolly-zoom':
+            aligned['parameters']['anchor'] = aligned['startingPose']['target']
+        for channel in controlled_channels(clip):
+            resume = manual_resume_time(camera, clip, channel)
+            if not isfinite(resume) or any(c['start']>clip['start'] and c['start']<=resume and channel in controlled_channels(c) for c in clips): continue
+            held_camera = {**camera, 'channels': {**camera['channels'], channel: []}}
+            expected = effective_up(held_camera,resume) if channel=='up' else effective_pose(held_camera,resume)['fov' if channel=='focalLength' else channel]
+            actual = sample_channel(camera,channel,resume)
+            if not values_equal(channel, actual, expected):
+                details.append(dict(clipId=clip['id'],time=resume,channel=channel,kind='manual_anchor',actual=actual,expected=expected,tolerance=SEAM_TOLERANCE,alignedClip=None))
+        # Only this recipe is offered. Neighbors and manual curves are never rewritten.
+        for detail in details:
+            if detail['clipId'] == clip['id'] and detail['kind']=='starting_composition': detail['alignedClip'] = aligned
+    return details
 
 
 def animation_impact(camera, clip, duration):
@@ -488,8 +552,15 @@ def animation_impact(camera, clip, duration):
     for channel in controlled_channels(clip):
         keys=camera['channels'][channel]
         anchor=sample_channel(camera,channel,clip['start']) if channel=='up' else None
+        resume = manual_resume_time(camera, clip, channel)
+        mismatch = False
+        if isfinite(resume) and primitive_issue(clip) is None and not any(c['id']!=clip['id'] and c['start']>clip['start'] and c['start']<=resume and channel in controlled_channels(c) for c in camera.get('moveClips',())):
+            held_camera = {**camera, 'moveClips': [c for c in camera.get('moveClips',()) if c['id']!=clip['id']] + [clip], 'channels': {**camera['channels'], channel: []}}
+            held = effective_up(held_camera,resume) if channel=='up' else effective_pose(held_camera,resume)['fov' if channel=='focalLength' else channel]
+            mismatch = not values_equal(channel,held,sample_channel(camera,channel,resume))
         affected=[(left,right) for left,right in zip(keys,keys[1:])
                   if right['time']>clip['start'] and left['time']<duration
+                  and (left['time']<clip['start']+clip['duration'] or mismatch and left['time']>=resume)
                   and ((not values_equal(channel,left['value'],anchor) or not values_equal(channel,right['value'],anchor)) if channel=='up' else left['value']!=right['value'])]
         if affected:
             channels.append(channel)
@@ -497,7 +568,7 @@ def animation_impact(camera, clip, duration):
             desired=clip['parameters'].get('baselineUp') if channel=='up' else clip['startingPose']['fov' if channel=='focalLength' else channel]
             if boundary==clip['start'] and desired!=sample_channel(camera,channel,clip['start']):
                 earlier=[key['time'] for key in keys if key['time']<clip['start']]
-                if earlier:boundary=min(boundary,earlier[-1])
+                boundary=min(boundary,earlier[-1]) if earlier else 0
             ranges[channel]=dict(start=boundary,end=duration)
             start=min(start,boundary)
             reasons.update(('interpolation','boundary_anchor','endpoint_hold'))

@@ -1283,7 +1283,7 @@ class CreationCanvas:
             from opendirector.domain.creation.camera_moves import CAMERA_MOVE_PRESETS
             return CAMERA_MOVE_PRESETS
         if query.type == 'director.cameraMove.preview':
-            from opendirector.domain.creation.camera_moves import camera_move_issue, normalize_camera_moves, controlled_channels, dolly_pose
+            from opendirector.domain.creation.camera_moves import camera_move_issue, normalize_camera_moves, controlled_channels, dolly_pose, seam_details
             document = next((doc for doc in snapshot.editorDocuments if doc.id == query.objectId), None)
             if document is None or document.kind != 'director':
                 raise ContractError('missing_object', '导演台文档不存在。', query.objectId)
@@ -1312,7 +1312,7 @@ class CreationCanvas:
             camera['moveClips'] = [clip for clip in camera.get('moveClips', []) if clip['id'] != query.clip.id]
             camera['moveClips'].append(query.clip.model_dump(mode='json'))
             issue = composition_issue or camera_move_issue(normalize_camera_moves(stage))
-            return dict(impact=impact, replacement=dict(canApply=replacement_issue is None, reason=None if replacement_issue is None else replacement_issue[0], review=dict(version=document.revision,basis=basis)), documentId=str(document.id), version=document.revision, canApply=issue is None,
+            return dict(seams=seam_details(camera), rejectedClipId=None if issue is None else issue[1], impact=impact, replacement=dict(canApply=replacement_issue is None, reason=None if replacement_issue is None else replacement_issue[0], review=dict(version=document.revision,basis=basis)), documentId=str(document.id), version=document.revision, canApply=issue is None,
                         reason=None if issue is None else issue[0], affectedClipId=query.clip.id,
                         controlledChannels=controlled_channels(query.clip.model_dump(mode='json')),
                         startingComposition=dict(before=previous_pose, after=camera['pose']) if query.applyStartingComposition else None,

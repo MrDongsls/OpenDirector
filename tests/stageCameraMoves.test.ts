@@ -738,3 +738,134 @@ test("replacement impact catches accumulated up drift while proportional up rema
   camera.moveClips[0]!.parameters.baselineUp={x:0,y:1,z:0};
   assert.equal(cameraMoveIssue(camera,stage.duration,stage.fps),null);
 });
+
+test('completed moves yield to later manual motion at a continuous authored anchor', () => {
+  const stage = createLocalStage(); const c = stage.cameras[0]!;
+  c.pose = {position:{x:0,y:0,z:10},target:{x:0,y:0,z:0},fov:45};
+  c.moveClips = [{id:'first',name:'',presetId:'push-in',algorithmVersion:1,start:.25,duration:1.25,startingPose:structuredClone(c.pose),parameters:{distance:2},easing:{kind:'linear'}}];
+  c.channels!.target = [{id:'anchor',time:2.25,value:{x:0,y:0,z:0}},{id:'later',time:4.25,value:{x:2,y:0,z:0}}];
+  const parsed = parseLocalStageValue(stage);
+  assert.equal(sampleStageCamera(parsed,c.id,1.5).position.z,8);
+  assert.equal(sampleStageCamera(parsed,c.id,2).target.x,0);
+  assert.equal(sampleStageCamera(parsed,c.id,2.25).target.x,0);
+  assert.equal(sampleStageCamera(parsed,c.id,3.25).target.x,1);
+  assert.equal(sampleStageCamera(parsed,c.id,4.25).target.x,2);
+});
+
+test('fractional adjacent moves give the right clip its exact shared boundary and final endpoint', async () => {
+  const {sampleCameraMove} = await import('../src/canvas/stageCameraMoves.ts');
+  const stage=createLocalStage(), c=stage.cameras[0]!;
+  c.pose={position:{x:0,y:0,z:10},target:{x:0,y:0,z:0},fov:45};
+  const first={id:'left',name:'Left',presetId:'push-in' as const,algorithmVersion:1 as const,start:.125,duration:1.375,startingPose:structuredClone(c.pose),parameters:{distance:2},easing:{kind:'bezier' as const,controlPoints:[.2,.8,.6,.9] as [number,number,number,number]}};
+  const second={...first,id:'right',name:'Right',start:1.5,duration:1.125,startingPose:sampleCameraMove(first,1)};
+  c.moveClips=[first,second];const parsed=parseLocalStageValue(stage);
+  assert.deepEqual(sampleStageCamera(parsed,c.id,1.5),second.startingPose);
+  assert.equal(sampleStageCamera(parsed,c.id,2.625).position.z,6);
+  assert.equal(sampleStageCamera(parsed,c.id,6).position.z,6);
+});
+
+test('explicit recipe alignment reports affected channels without changing neighbors or stored timing', async () => {
+  const {cameraMoveSeams,cameraMoveIssue,sampleCameraMove}=await import('../src/canvas/stageCameraMoves.ts');
+  const stage=createLocalStage(),camera=stage.cameras[0]!;
+  camera.pose={position:{x:0,y:0,z:10},target:{x:0,y:0,z:0},fov:45};
+  const first={id:'first',name:'First',presetId:'push-in' as const,algorithmVersion:1 as const,start:.25,duration:1.25,startingPose:structuredClone(camera.pose),parameters:{distance:2},easing:{kind:'linear' as const}};
+  const second={...structuredClone(first),id:'second',name:'Second',start:1.5,duration:1.5,startingPose:sampleCameraMove(first,1)};
+  camera.moveClips=[first,second];
+  first.parameters.distance=3;
+  const before=structuredClone(camera);
+  const seams=cameraMoveSeams(camera);
+  assert.equal(seams.length,1);
+  assert.deepEqual([seams[0]!.clipId,seams[0]!.time,seams[0]!.channel],['second',1.5,'position']);
+  assert.deepEqual(seams[0]!.expected,{x:0,y:0,z:7});
+  assert.deepEqual(camera,before);
+  camera.moveClips[1]=seams[0]!.alignedClip!;
+  assert.equal(cameraMoveIssue(camera,stage.duration,stage.fps),null);
+  assert.deepEqual(camera.moveClips[0],before.moveClips![0]);
+  assert.equal(camera.moveClips[1]!.start,1.5);
+  assert.equal(sampleStageCamera(stage,camera.id,3).position.z,5);
+});
+
+test('seam tolerance accepts floating noise while real mismatches disclose the manual hold anchor', async () => {
+  const {cameraMoveSeams,cameraMoveIssue}=await import('../src/canvas/stageCameraMoves.ts');
+  const stage=createLocalStage(),c=stage.cameras[0]!;
+  c.pose={position:{x:0,y:0,z:10},target:{x:0,y:0,z:0},fov:45};
+  c.moveClips=[{id:'move',name:'',presetId:'push-in',algorithmVersion:1,start:.25,duration:1.25,startingPose:{...structuredClone(c.pose),position:{x:5e-7,y:0,z:10}},parameters:{distance:2},easing:{kind:'linear'}}];
+  assert.equal(cameraMoveIssue(c,6,30),null);
+  assert.equal(cameraMoveSeams(c).length,0);
+  c.moveClips[0]!.startingPose.position.x=.01;
+  assert.equal(cameraMoveIssue(c,6,30),'cameraMove.seam');
+  c.moveClips[0]!.startingPose=structuredClone(c.pose);
+  c.channels!.target=[{id:'resume',time:2.25,value:{x:.1,y:0,z:0}},{id:'later',time:4.25,value:{x:2,y:0,z:0}}];
+  const details=cameraMoveSeams(c);
+  assert.ok(details.some(d=>d.time===2.25 && d.channel==='target' && d.alignedClip===null));
+  assert.equal(cameraMoveIssue(c,6,30),'cameraMove.animation');
+});
+
+test('later manual ownership never resurrects an older recipe hold on position, target, up or FOV', async () => {
+  const {sampleCameraMove}=await import('../src/canvas/stageCameraMoves.ts');
+  const {sampleStageCameraUp,editStageCameraAt}=await import('../src/canvas/stageDocument.ts');
+  for (const channel of ['position','target','up','focalLength'] as const) {
+    const stage=createLocalStage(),c=stage.cameras[0]!;
+    c.pose={position:{x:0,y:0,z:10},target:{x:0,y:0,z:0},fov:45};
+    const first={id:'a',name:'A',presetId:(channel==='up'?'roll':channel==='position' || channel==='focalLength'?'dolly-zoom':'push-in') as 'roll'|'dolly-zoom'|'push-in',algorithmVersion:1 as const,start:.25,duration:1.25,startingPose:structuredClone(c.pose),parameters:{distance:channel==='target' || channel==='up'?1:-2,anchor:{x:0,y:0,z:0},...(channel==='up'?{angle:0,baselineUp:{x:0,y:1,z:0}}:{})},easing:{kind:'linear' as const}};
+    const second={...structuredClone(first),id:'b',name:'B',start:1.5,duration:1,startingPose:sampleCameraMove(first,1)};
+    if(second.presetId==='dolly-zoom')second.parameters.distance=2;
+    c.moveClips=[first,second];
+    if(channel==='focalLength')c.channels!.focalLength=[{id:'anchor',time:3,value:45},{id:'later',time:5,value:55}];
+    else c.channels![channel]=[{id:'anchor',time:3,value:channel==='position'?{x:0,y:0,z:10}:channel==='target'?{x:0,y:0,z:0}:{x:0,y:1,z:0}},{id:'later',time:5,value:channel==='position'?{x:2,y:0,z:10}:channel==='target'?{x:2,y:0,z:0}:{x:.2,y:1,z:0}}];
+    const parsed=parseLocalStageValue(stage);
+    if(channel==='up')assert.ok(Math.abs(sampleStageCameraUp(parsed,c.id,4).x-.1)<1e-12);
+    else if(channel==='focalLength')assert.equal(sampleStageCamera(parsed,c.id,4).fov,50);
+    else assert.equal(sampleStageCamera(parsed,c.id,4)[channel].x,1);
+    if(channel==='target') {
+      const edited=editStageCameraAt(parsed,c.id,4,{target:{x:1.5,y:0,z:0}});
+      assert.equal(sampleStageCamera(edited,c.id,4).target.x,1.5);
+    }
+  }
+});
+
+test('continuous multi-segment manual suffix stays intact and a mismatching anchor still offers reviewed replacement', async () => {
+  const {cameraMoveImpact,stageWithReplacement,cameraMoveIssue}=await import('../src/canvas/stageCameraMoves.ts');
+  const stage=createLocalStage(),c=stage.cameras[0]!;
+  c.pose={position:{x:0,y:0,z:10},target:{x:0,y:0,z:0},fov:45};
+  const move={id:'move',name:'',presetId:'push-in' as const,algorithmVersion:1 as const,start:.25,duration:1.25,startingPose:structuredClone(c.pose),parameters:{distance:2},easing:{kind:'linear' as const}};
+  c.moveClips=[move];
+  c.channels!.target=[{id:'resume',time:2.25,value:{x:0,y:0,z:0}},{id:'middle',time:3.25,value:{x:1,y:0,z:0}},{id:'last',time:4.25,value:{x:3,y:0,z:0}}];
+  assert.deepEqual(cameraMoveImpact(c,move,6).channels,[]);
+  assert.equal(sampleStageCamera(parseLocalStageValue(stage),c.id,4.25).target.x,3);
+  c.channels!.target[0]!.value.x=.1;
+  const impact=cameraMoveImpact(c,move,6);
+  assert.deepEqual(impact.channels,['target']);
+  assert.deepEqual(impact.affectedRange,{start:0,end:6});
+  const replaced=stageWithReplacement(stage,c.id,move,false);
+  assert.equal(cameraMoveIssue(replaced.cameras[0]!,6,30),null);
+});
+
+test('slow authored up motion after a matching hold anchor is sampled rather than hidden by pairwise noise tolerance', async () => {
+  const {sampleStageCameraUp}=await import('../src/canvas/stageDocument.ts');
+  const stage=createLocalStage(),c=stage.cameras[0]!;
+  c.pose={position:{x:0,y:0,z:10},target:{x:0,y:0,z:0},fov:45};
+  c.moveClips=[{id:'roll',name:'',presetId:'roll',algorithmVersion:1,start:.25,duration:1.25,startingPose:structuredClone(c.pose),parameters:{distance:1,angle:0,baselineUp:{x:0,y:1,z:0}},easing:{kind:'linear'}}];
+  c.channels!.up=Array.from({length:21},(_,i)=>({id:`u${i}`,time:2+i*.1,value:{x:i*5e-7,y:1,z:0}}));
+  const saved=parseLocalStageValue(stage);
+  assert.ok(Math.abs(sampleStageCameraUp(saved,c.id,4).x-1e-5)<1e-12);
+});
+
+test('first angular move at zero reports the same absolute-target join as admission and offers an admissible alignment', async () => {
+  const {cameraMoveSeams,cameraMoveIssue}=await import('../src/canvas/stageCameraMoves.ts');
+  const stage=createLocalStage(),c=stage.cameras[0]!;
+  c.pose={position:{x:0,y:0,z:10},target:{x:0,y:0,z:0},fov:45};
+  const clip={id:'opening-pan',name:'Opening pan',presetId:'pan-right' as const,algorithmVersion:1 as const,start:0,duration:1,startingPose:{position:{x:1,y:0,z:10},target:{x:0,y:0,z:0},fov:45},parameters:{distance:1,angle:30},easing:{kind:'linear' as const}};
+  c.moveClips=[clip];
+  assert.equal(cameraMoveIssue(c,stage.duration,stage.fps),null);
+  assert.deepEqual(cameraMoveSeams(c),[]);
+  assert.equal(sampleStageCamera(parseLocalStageValue(stage),c.id,0).target.x,-1);
+  c.moveClips=[{...structuredClone(clip),startingPose:{...structuredClone(clip.startingPose),target:{x:1,y:0,z:0}}}];
+  assert.equal(cameraMoveIssue(c,stage.duration,stage.fps),'cameraMove.seam');
+  const seams=cameraMoveSeams(c);
+  assert.equal(seams.length,1);
+  assert.deepEqual(seams[0]!.expected,{x:0,y:0,z:0});
+  c.moveClips=[seams[0]!.alignedClip!];
+  assert.equal(cameraMoveIssue(c,stage.duration,stage.fps),null);
+  assert.equal(sampleStageCamera(parseLocalStageValue(stage),c.id,0).target.x,-1);
+});

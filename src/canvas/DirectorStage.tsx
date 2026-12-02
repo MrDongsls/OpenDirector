@@ -7992,7 +7992,7 @@ export function DirectorStage({
             capture={captureMovement}
             onClose={() => setMovementDraft(null)}
             onReview={onPreviewCameraMove ? (clip,applyStartingComposition) => onPreviewCameraMove({stage:stageRef.current,cameraId:movementDraft.cameraId,clip,applyStartingComposition}) : undefined}
-            onApply={async (clip, applyStartingComposition, replacementReview?: CameraMoveReview) => {
+            onApply={async (clip, applyStartingComposition, replacementReview?: CameraMoveReview, alignedNeighbors: CameraMoveClip[] = []) => {
               if(replacementReview && onApplyCameraMove) {
                 const applied=await onApplyCameraMove({stage:stageRef.current,cameraId:movementDraft.cameraId,clip,applyStartingComposition,replacementReview});
                 const next=applied.stage;
@@ -8009,7 +8009,7 @@ export function DirectorStage({
               await persistMovement(camera.id, [
                 ...(camera.moveClips ?? []).filter(
                   (value) => value.id !== clip.id,
-                ),
+                ).map(value=>alignedNeighbors.find(aligned=>aligned.id===value.id) ?? value),
                 clip,
               ], applyStartingComposition ? clip : undefined);
             }}
