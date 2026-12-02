@@ -5,6 +5,7 @@ import {
   CAMERA_MOVE_PRESETS,
   isTranslationMove,
   isOrbitMove,
+  isAngularMove,
   retimeCameraMove,
   stageWithCameraMove,
   type CameraMoveClip,
@@ -336,6 +337,16 @@ export function StageCameraMoveEditor({
                     presetId: event.target.value as CameraMoveClip["presetId"],
                     parameters: {
                       distance: draft.parameters.distance,
+                      ...(isAngularMove(
+                        event.target.value as CameraMoveClip["presetId"],
+                      )
+                        ? {
+                            angle: 30,
+                            ...(event.target.value === "tilt"
+                              ? { tiltDirection: "up" as const }
+                              : {}),
+                          }
+                        : {}),
                       ...(event.target.value === "spiral-rise"
                         ? { height: draft.parameters.height ?? 1 }
                         : {}),
@@ -431,7 +442,54 @@ export function StageCameraMoveEditor({
             {isTranslationMove(draft.presetId) && (
               <p>{t("cameraMove.translationHint")}</p>
             )}
-            {isOrbitMove(draft.presetId) ? (
+            {isAngularMove(draft.presetId) ? (
+              <>
+                <label>
+                  {t("cameraMove.angle")}
+                  <input
+                    aria-label={t("cameraMove.angle")}
+                    type="number"
+                    min=".1"
+                    max={draft.presetId === "tilt" ? 89 : 180}
+                    step=".1"
+                    value={draft.parameters.angle}
+                    onChange={(event) =>
+                      setDraft((draft) => ({
+                        ...draft,
+                        parameters: {
+                          ...draft.parameters,
+                          angle: Number(event.target.value),
+                        },
+                      }))
+                    }
+                  />
+                </label>
+                {draft.presetId === "tilt" && (
+                  <label>
+                    {t("cameraMove.tiltDirection")}
+                    <select
+                      aria-label={t("cameraMove.tiltDirection")}
+                      value={draft.parameters.tiltDirection}
+                      onChange={(event) =>
+                        setDraft((draft) => ({
+                          ...draft,
+                          parameters: {
+                            ...draft.parameters,
+                            tiltDirection: event.target.value as "up" | "down",
+                          },
+                        }))
+                      }
+                    >
+                      <option value="up">{t("cameraMove.up")}</option>
+                      <option value="down">{t("cameraMove.down")}</option>
+                    </select>
+                  </label>
+                )}
+                <p>{t("cameraMove.angularHint")}</p>
+                <p>{t("cameraMove.angularRange")}</p>
+                <p>{t("cameraMove.angularUp")}</p>
+              </>
+            ) : isOrbitMove(draft.presetId) ? (
               <>
                 <fieldset>
                   <legend>{t("cameraMove.center")}</legend>

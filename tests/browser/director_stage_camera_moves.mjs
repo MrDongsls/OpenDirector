@@ -231,10 +231,18 @@ const page = await browser.newPage({
   deviceScaleFactor: 2,
 });
 page.setDefaultTimeout(20000);
-await page.addInitScript((value) => {
+await page.addInitScript(({value,refreshOnly}) => {
+  if(refreshOnly) {
+    const native=window.setTimeout,timers=new Set();
+    const probe=window.__angularPreload={native,timers,due:null};
+    window.setTimeout=function(callback,delay,...args){
+      if(typeof callback !== 'function' || ![450,900].includes(Number(delay)) || !(new Error().stack??'').includes('useWorkspaceDocument.ts')) return native.call(window,callback,delay,...args);
+      const timer=native.call(window,()=>{timers.delete(timer);probe.due=()=>callback.apply(window,args);},delay);timers.add(timer);return timer;
+    };
+  }
   localStorage.setItem("opendirector.locale.v1", value);
   localStorage.setItem("opendirector.modelSetup.v1", "dismissed");
-}, locale);
+}, {value:locale,refreshOnly:process.env.DIRECTOR_STAGE_REFRESH_ONLY === "1"});
 let browserSession;
 page.on("request", request => {browserSession=request.headers()["x-opendirector-session"] ?? browserSession;});
 const errors = [];
@@ -431,10 +439,121 @@ async function orbitJourney(spiralOnly=false) {
   }
   writeFileSync(`${out}/orbit-evidence.json`,JSON.stringify(evidence,null,2));
 }
+async function retainDueAutosaveUntilAgentRefresh(clipId) {
+  await page.evaluate(async({pid,itemId,clipId})=>{
+    const {workspaceProjection}=await import('/src/backend/workspace.ts');
+    const projection=workspaceProjection(pid),preload=window.__angularPreload,native=preload?.native??window.setTimeout;
+    const descriptor=Object.getOwnPropertyDescriptor(projection,'baseline');
+    let baseline=descriptor.value,due,invoked=0,restored=false;
+    const timers=preload?.timers??new Set(),getDue=()=>preload?.due??due;
+    if(!preload) window.setTimeout=function(callback,delay,...args){
+      if(typeof callback !== 'function' || ![450,900].includes(Number(delay)) || !(new Error().stack??'').includes('useWorkspaceDocument.ts')) return native.call(window,callback,delay,...args);
+      const timer=native.call(window,()=>{timers.delete(timer);due=()=>callback.apply(window,args);},delay);timers.add(timer);return timer;
+    };
+    const restore=()=>{if(restored)return;restored=true;window.setTimeout=native;for(const timer of timers)clearTimeout(timer);Object.defineProperty(projection,'baseline',{...descriptor,value:baseline});};
+    Object.defineProperty(projection,'baseline',{configurable:true,enumerable:descriptor.enumerable,get:()=>baseline,set:next=>{
+      baseline=next;
+      if(!getDue() || !next.nodes.find(n=>n.id===itemId)?.data.localStage?.cameras[0].moveClips?.some(c=>c.id===clipId))return;
+      const callback=getDue();due=undefined;if(preload)preload.due=null;restore();queueMicrotask(()=>{invoked++;callback();});
+    }});
+    window.__angularAutosave={ready:()=>!!getDue(),report:()=>({invoked,restored}),details:()=>({due:!!getDue(),baselineClips:baseline.nodes.find(n=>n.id===itemId)?.data.localStage?.cameras[0].moveClips,nodeIds:baseline.nodes.map(n=>n.id),itemId,snapshotClips:projection.client.snapshot.editorDocuments.find(d=>d.kind==="director")?.data.cameras[0].moveClips}),restore};
+  },{pid,itemId,clipId});
+}
+
+async function refreshJourney() {
+  const clipId=crypto.randomUUID();
+  await page.getByRole("button",{name:L.open,exact:true}).waitFor();
+  await retainDueAutosaveUntilAgentRefresh(clipId);
+  await page.waitForFunction(()=>window.__angularAutosave.ready());
+  const current=doc(await state());
+  const clip={id:clipId,name:"",presetId:"pan-left",algorithmVersion:1,start:1,duration:2,startingPose:current.data.cameras[0].pose,parameters:{distance:1,angle:30},easing:{kind:"linear"}};
+  const response=await fetch(`${api}/api/creation-test-agent-storyboard`,{method:"POST",headers:{...headers,"X-OpenDirector-Session":browserSession},body:JSON.stringify({projectId:pid,tool:"execute_command",input:{type:"director.cameraMove.put",payload:{documentId:did,cameraId:"camera-1",clip},expectedVersions:[{objectType:"editor_document",id:did,revision:current.revision}]}})});
+  assert.ok(response.ok,await response.clone().text());const receipt=await response.json();assert.equal(receipt.status,"applied",JSON.stringify(receipt));
+  await page.evaluate(async pid=>{const {creationClient}=await import("/src/backend/creationClient.ts");await creationClient(pid).refresh();},pid);
+  await page.waitForFunction(()=>window.__angularAutosave.report().invoked===1);
+  await page.waitForTimeout(1000);
+  const stored=doc(await state()),timing=await page.evaluate(()=>window.__angularAutosave.report());
+  assert.deepEqual(timing,{invoked:1,restored:true});
+  assert.equal(stored.revision,current.revision+1,"expired autosave must not create another business write");
+  assert.equal(stored.data.cameras[0].moveClips?.[0]?.id,clip.id,"expired autosave must preserve Agent recipe");
+  writeFileSync(`${out}/refresh-evidence.json`,JSON.stringify({locale,projectId:pid,clip,receipt,stored,timing},null,2));
+  console.log(JSON.stringify({locale,projectId:pid,status:"passed",scope:"refresh"}));
+}
+
+async function angularJourney() {
+  const evidence=[],angleLabel=locale === "zh-CN" ? "视线转角（度）" : "Viewing angle (°)";
+  for(const [presetId,title] of [["pan-left",locale === "zh-CN" ? "向左摇摄" : "Pan left"],["pan-right",locale === "zh-CN" ? "向右摇摄" : "Pan right"],["tilt",locale === "zh-CN" ? "俯仰" : "Tilt"]]) {
+    await page.getByLabel(L.target,{exact:true}).selectOption("camera-1");
+    await page.getByRole("button",{name:title,exact:true}).click();
+    // A horizontal ten-metre sightline provides independent worked angle samples.
+    for(const [field,value] of [[`${L.position} X`,0],[`${L.position} Y`,1],[`${L.position} Z`,10],[`${L.lookAt} X`,0],[`${L.lookAt} Y`,1],[`${L.lookAt} Z`,0]]) await dialog.getByLabel(field,{exact:true}).fill(String(value));
+    await dialog.getByRole("button",{name:L.next,exact:true}).click();
+    assert.equal(await dialog.getByLabel(angleLabel,{exact:true}).inputValue(),"30");
+    assert.equal(await dialog.getByLabel(L.distance,{exact:true}).count(),0);
+    if(presetId === "tilt") await dialog.getByLabel(locale === "zh-CN" ? "俯仰方向" : "Tilt direction",{exact:true}).selectOption("up");
+    await page.screenshot({path:`${out}/${presetId}-controls.png`});
+    await dialog.getByRole("button",{name:L.next,exact:true}).click();
+    await dialog.getByLabel(L.start,{exact:true}).fill("1");
+    const before=await state(),frames=[];
+    for(const at of [1,2,3]) {
+      await dialog.getByLabel(L.time,{exact:true}).fill(String(at));await page.waitForTimeout(180);
+      frames.push(await dialog.locator('img[data-move-view]').evaluateAll(imgs=>imgs.map(img=>({view:img.dataset.moveView,src:img.src}))));
+      await page.screenshot({path:`${out}/${presetId}-preview-${at}.png`});
+    }
+    assert.deepEqual(await state(),before,"temporary rendered previews do not save");
+    assert.equal(frames[1].length,2);assert.notEqual(frames[0][1].src,frames[1][1].src);assert.notEqual(frames[1][1].src,frames[2][1].src);
+    await dialog.getByRole("button",{name:L.apply,exact:true}).click();await dialog.waitFor({state:"detached"});
+    const persisted=doc(await until(s=>doc(s).data.cameras[0].moveClips?.[0]?.presetId===presetId)),recipe=persisted.data.cameras[0].moveClips[0];
+    assert.equal(recipe.parameters.angle,30);
+    const poses=await Promise.all([1,2,3,6].map(at=>sample(persisted,at)));
+    const targets=presetId === "tilt" ? [[0,1,0],[0,3.5881904510252074,.3407417371093171],[0,6,1.3397459621556127]] : [[0,1,0],[(presetId === "pan-left" ? -1 : 1)*2.5881904510252074,1,.3407417371093171],[(presetId === "pan-left" ? -1 : 1)*5,1,1.3397459621556127]];
+    for(let i=0;i<3;i++) {assert.deepEqual(poses[i].position,{x:0,y:1,z:10});for(const [j,axis] of ["x","y","z"].entries())assert.ok(Math.abs(poses[i].target[axis]-targets[i][j])<1e-6,JSON.stringify(poses));}
+    assert.deepEqual(poses[3],poses[2]);
+    await page.reload();await open();await page.getByRole("button",{name:L.dynamic,exact:true}).click();
+    await page.locator(`[data-camera-move-id="${recipe.id}"]`).click();await dialog.getByRole("button",{name:L.next,exact:true}).click();
+    assert.equal(await dialog.getByLabel(angleLabel,{exact:true}).inputValue(),"30");await dialog.getByLabel(angleLabel,{exact:true}).fill("40");
+    await dialog.getByRole("button",{name:L.next,exact:true}).click();await dialog.getByRole("button",{name:L.apply,exact:true}).click();await dialog.waitFor({state:"detached"});
+    const edited=doc(await until(s=>doc(s).data.cameras[0].moveClips?.[0]?.parameters.angle===40));
+    assert.equal(edited.data.cameras[0].moveClips[0].id,recipe.id);
+    assert.deepEqual(edited.data.cameras[0].moveClips[0].startingPose,recipe.startingPose);
+    if(presetId === "pan-left") await retainDueAutosaveUntilAgentRefresh(recipe.id);
+    await page.locator(`[data-camera-move-id="${recipe.id}"]`).click();await dialog.getByRole("button",{name:L.delete,exact:true}).click();await dialog.waitFor({state:"detached"});await until(s=>!doc(s).data.cameras[0].moveClips?.length);
+    if(presetId === "pan-left") await page.waitForFunction(()=>window.__angularAutosave.ready());
+    const current=doc(await state());
+    const response=await fetch(`${api}/api/creation-test-agent-storyboard`,{method:"POST",headers:{...headers,"X-OpenDirector-Session":browserSession},body:JSON.stringify({projectId:pid,tool:"execute_command",input:{type:"director.cameraMove.put",payload:{documentId:did,cameraId:"camera-1",clip:recipe},expectedVersions:[{objectType:"editor_document",id:did,revision:current.revision}]}})});
+    assert.ok(response.ok,await response.clone().text());const receipt=await response.json();assert.equal(receipt.status,"applied",JSON.stringify(receipt));
+    if(presetId === "pan-left") {
+      // Read the real authoritative Agent update through the public client;
+      // the controlled regression does not depend on event-stream latency.
+      await page.evaluate(async pid=>{const {creationClient}=await import('/src/backend/creationClient.ts');await creationClient(pid).refresh();},pid);
+      await page.waitForFunction(()=>window.__angularAutosave.report().invoked===1);
+      assert.deepEqual(await page.evaluate(()=>window.__angularAutosave.report()),{invoked:1,restored:true});
+      // The real due closure executes after the Agent baseline advances; it must
+      // not rewrite its pre-Agent document using the newly advanced versions.
+      await page.waitForTimeout(1200);
+      assert.equal(doc(await state()).data.cameras[0].moveClips?.[0]?.id,recipe.id,"expired autosave must preserve Agent recipe");
+    }
+    const agentDoc=doc(await until(s=>doc(s).data.cameras[0].moveClips?.[0]?.id===recipe.id));
+    const agentPoses=await Promise.all([1,2,3,6].map(at=>sample(agentDoc,at)));assert.deepEqual(agentPoses,poses);
+    evidence.push({recipe,poses,edited:edited.data.cameras[0].moveClips[0],agent:{recipe:agentDoc.data.cameras[0].moveClips[0],poses:agentPoses,receipt}});
+    await page.reload();await open();await page.getByRole("button",{name:L.dynamic,exact:true}).click();await page.locator(`[data-camera-move-id="${recipe.id}"]`).click();
+    await dialog.getByRole("button",{name:L.next,exact:true}).click();assert.equal(await dialog.getByLabel(angleLabel,{exact:true}).inputValue(),"30");
+    await dialog.getByLabel(L.time,{exact:true}).fill("2");await page.waitForTimeout(180);await page.screenshot({path:`${out}/${presetId}-agent-midpoint.png`});
+    await dialog.getByRole("button",{name:L.delete,exact:true}).click();await dialog.waitFor({state:"detached"});await until(s=>!doc(s).data.cameras[0].moveClips?.length);
+  }
+  writeFileSync(`${out}/angular-evidence.json`,JSON.stringify(evidence,null,2));
+}
+
 try {
   await page.goto(`${base}/ai-tool/ai-canvas/${pid}?creation=unified`);
-  await open();
-  if (process.env.DIRECTOR_STAGE_ORBITS_ONLY === "1" || process.env.DIRECTOR_STAGE_SPIRAL_ONLY === "1") {
+  if(process.env.DIRECTOR_STAGE_REFRESH_ONLY !== "1") await open();
+  if(process.env.DIRECTOR_STAGE_REFRESH_ONLY === "1") {
+    await refreshJourney();
+  } else if(process.env.DIRECTOR_STAGE_ANGULAR_ONLY === "1") {
+    await angularJourney();assert.deepEqual(errors,[]);
+    writeFileSync(`${out}/evidence.json`,JSON.stringify({locale,projectId:pid,errors,status:"passed",scope:"angular"},null,2));
+    console.log(JSON.stringify({locale,projectId:pid,output:out,status:"passed",scope:"angular"}));
+  } else if (process.env.DIRECTOR_STAGE_ORBITS_ONLY === "1" || process.env.DIRECTOR_STAGE_SPIRAL_ONLY === "1") {
     await orbitJourney(process.env.DIRECTOR_STAGE_SPIRAL_ONLY === "1");
     assert.deepEqual(errors, []);
     writeFileSync(`${out}/evidence.json`,JSON.stringify({locale,projectId:pid,errors,status:"passed",scope:"orbits"},null,2));
@@ -936,6 +1055,7 @@ try {
   await translationJourney();
   await orbitJourney();
   await orbitJourney(true);
+  await angularJourney();
   assert.deepEqual(errors, []);
   writeFileSync(
     `${out}/evidence.json`,
@@ -962,9 +1082,11 @@ try {
   );
   }
 } catch (error) {
+  writeFileSync(`${out}/failure-timing.json`,JSON.stringify((await page.evaluate(()=>window.__angularAutosave?.details()).catch(error=>({diagnosticError:String(error)})))??null,null,2));
   writeFileSync(`${out}/failure.txt`, `${error.stack ?? error}\n${await page.locator("body").innerText().catch(() => "Page unavailable")}`);
   await page.screenshot({ path: `${out}/failure.png` }).catch(() => {});
   throw error;
 } finally {
+  await page.evaluate(()=>window.__angularAutosave?.restore()).catch(()=>{});
   await browser.close().catch(() => {});
 }

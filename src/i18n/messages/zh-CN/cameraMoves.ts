@@ -1,4 +1,18 @@
 export const cameraMoves = {
+  "cameraMove.pan-left": "向左摇摄",
+  "cameraMove.pan-right": "向右摇摄",
+  "cameraMove.tilt": "俯仰",
+  "cameraMove.angle": "视线转角（度）",
+  "cameraMove.tiltDirection": "俯仰方向",
+  "cameraMove.up": "向上",
+  "cameraMove.down": "向下",
+  "cameraMove.angularHint":
+    "仅控制目标通道。左右摇摄以起始视线为准绕世界 Y 轴转动；俯仰绕捕获的水平右轴向上或向下转动。位置和镜头独立：编辑位置也会平移旋转后的目标偏移，不跟踪主体。",
+  "cameraMove.angularRange":
+    "摇摄范围：0.1–180 度；俯仰范围：0.1–89 度。时长和缓动决定角度进度，垂直起始视线无效。",
+  "cameraMove.angularUp":
+    "全程旋转不得出现零向量或上方向与视线共线；动画上方向按关键帧向量锥保守校验。若被拒绝，请调整上方向关键帧或起始目标。",
+
   "cameraMove.orientationHint":
     "静态上方向检查整个扫角。动态上方向采用保守验证：保持共同竖直方向，竖直分量需足以匹配视线仰角。零向量、共线或无法证明安全的姿态路径会被拒绝；请调整上方向通道或起始目标。",
   "cameraMove.spiral-rise": "螺旋上升",
@@ -63,9 +77,9 @@ export const cameraMoves = {
   "cameraMove.timing": "运镜需要有效的非负秒数，至少一帧，且在主时间线以内。",
   "cameraMove.overlap": "同一相机的运镜不能重叠。",
   "cameraMove.geometry":
-    "请使用有效运镜参数，保持相机与目标全程分离；环绕需要固定中心、非零水平半径、方向及有效扫角。螺旋上升还需正高度及全程安全的上方向；请调整上方向通道或起始目标。",
+    "请使用有效运镜参数，保持相机与目标全程分离；环绕需要固定中心、非零水平半径、方向及有效扫角。螺旋上升需要正高度。摇摄和俯仰需要有效角度、方向与非垂直视线；旋转全程上方向和视线不得为零或共线。请调整上方向通道或起始目标。",
   "cameraMove.animation":
-    "位置或目标通道由运镜控制，不能与现有动画共用，包括跨区间插值和终点保持。请编辑运镜；其他通道仍可编辑。",
+    "此预设控制的通道属于运镜，不能与现有动画共用，包括跨区间插值和终点保持。请编辑运镜；未控制的位置和镜头通道仍可编辑。",
   "cameraMove.seam": "起始构图必须接续前一段终点或静态基线；请重新采样。",
   "cameraMove.saved": "运镜已应用",
   "cameraMove.name": "运镜名称",
