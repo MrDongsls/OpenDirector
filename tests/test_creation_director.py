@@ -2621,3 +2621,28 @@ def test_slow_up_suffix_resumes_without_pairwise_tolerance_hiding_authored_motio
     assert send(store,pid,'editor.create',session=session,document=raw).status=='applied'
     saved=stored_stage(store,pid,identity).data.cameras[0].model_dump(mode='json')
     assert abs(effective_up(saved,4)['x']-1e-5)<1e-12
+
+
+@pytest.mark.parametrize('target_x',[0,1])
+def test_first_zero_time_angular_preview_matches_absolute_target_admission(project,target_x):
+    from opendirector.application.creation_canvas import CreationCanvas
+    from opendirector.domain.creation.commands import Query
+    from pydantic import TypeAdapter
+    store,pid,session=project;identity=uuid4()
+    raw=director_document(pid,identity)
+    raw['data']['cameras'][0]['pose']=dict(position=dict(x=0,y=0,z=10),target=dict(x=0,y=0,z=0),fov=45)
+    assert send(store,pid,'editor.create',session=session,document=raw).status=='applied'
+    clip=camera_move('opening-pan',presetId='pan-right',start=0,duration=1,startingPose=dict(position=dict(x=1,y=0,z=10),target=dict(x=target_x,y=0,z=0),fov=45),parameters=dict(angle=30))
+    preview=CreationCanvas(store).query_snapshot(TypeAdapter(Query).validate_python(dict(queryId=uuid4(),projectId=pid,type='director.cameraMove.preview',objectId=identity,cameraId='camera-1',clip=clip)))
+    if target_x==0:
+        assert preview['canApply'] and preview['seams']==[]
+        chosen=clip
+    else:
+        assert not preview['canApply'] and preview['reason']=='camera_move_seam'
+        assert len(preview['seams'])==1
+        seam=preview['seams'][0]
+        assert seam['channel']=='target' and seam['expected']==dict(x=0,y=0,z=0)
+        chosen=seam['alignedClip']
+    current=stored_stage(store,pid,identity)
+    result=send(store,pid,'director.cameraMove.put',session=session,versions=[ver('editor_document',current)],documentId=identity,cameraId='camera-1',clip=chosen)
+    assert result.status=='applied'

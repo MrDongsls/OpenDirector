@@ -850,3 +850,22 @@ test('slow authored up motion after a matching hold anchor is sampled rather tha
   const saved=parseLocalStageValue(stage);
   assert.ok(Math.abs(sampleStageCameraUp(saved,c.id,4).x-1e-5)<1e-12);
 });
+
+test('first angular move at zero reports the same absolute-target join as admission and offers an admissible alignment', async () => {
+  const {cameraMoveSeams,cameraMoveIssue}=await import('../src/canvas/stageCameraMoves.ts');
+  const stage=createLocalStage(),c=stage.cameras[0]!;
+  c.pose={position:{x:0,y:0,z:10},target:{x:0,y:0,z:0},fov:45};
+  const clip={id:'opening-pan',name:'Opening pan',presetId:'pan-right' as const,algorithmVersion:1 as const,start:0,duration:1,startingPose:{position:{x:1,y:0,z:10},target:{x:0,y:0,z:0},fov:45},parameters:{distance:1,angle:30},easing:{kind:'linear' as const}};
+  c.moveClips=[clip];
+  assert.equal(cameraMoveIssue(c,stage.duration,stage.fps),null);
+  assert.deepEqual(cameraMoveSeams(c),[]);
+  assert.equal(sampleStageCamera(parseLocalStageValue(stage),c.id,0).target.x,-1);
+  c.moveClips=[{...structuredClone(clip),startingPose:{...structuredClone(clip.startingPose),target:{x:1,y:0,z:0}}}];
+  assert.equal(cameraMoveIssue(c,stage.duration,stage.fps),'cameraMove.seam');
+  const seams=cameraMoveSeams(c);
+  assert.equal(seams.length,1);
+  assert.deepEqual(seams[0]!.expected,{x:0,y:0,z:0});
+  c.moveClips=[seams[0]!.alignedClip!];
+  assert.equal(cameraMoveIssue(c,stage.duration,stage.fps),null);
+  assert.equal(sampleStageCamera(parseLocalStageValue(stage),c.id,0).target.x,-1);
+});

@@ -639,10 +639,15 @@ function seamValueEqual(channel: string, a: unknown, b: unknown, tolerance=CAMER
   return Math.min(na,nb)>1e-6 && (['x','y','z'] as const).every(axis=>Math.abs(left[axis]/na-right[axis]/nb)<=tolerance);
 }
 
+function relativeAngularJoin(clip: CameraMoveClip, hasPrevious: boolean) {
+  return isAngularMove(clip.presetId) && (hasPrevious || clip.start > 0);
+}
+
 export function cameraMoveSeams(camera: StageCameraRig) {
   const details: {clipId:string;time:number;channel:string;actual:unknown;expected:unknown;tolerance:number;alignedClip:CameraMoveClip | null}[] = [];
   if (camera.moveClips?.some(c=>primitiveCameraMoveIssue(c))) return details;
-  for (const clip of [...(camera.moveClips ?? [])].sort((a,b)=>a.start-b.start)) {
+  const clips=[...(camera.moveClips ?? [])].sort((a,b)=>a.start-b.start);
+  for (const [index,clip] of clips.entries()) {
     if (primitiveCameraMoveIssue(clip)) continue;
     const before = {...camera,moveClips:camera.moveClips?.filter(c=>c.start<clip.start)};
     const pose = sampleStageCameraRigPose(before,clip.start);
@@ -651,7 +656,7 @@ export function cameraMoveSeams(camera: StageCameraRig) {
     for (const channel of cameraMoveControlledChannels(clip)) {
       const actual = channel==='up' ? clip.parameters.baselineUp : channel==='focalLength' ? clip.startingPose.fov : clip.startingPose[channel];
       let expected = channel==='up' ? sampleStageCameraRigUp(before,clip.start) : channel==='focalLength' ? pose.fov : pose[channel];
-      if (channel==='target' && isAngularMove(clip.presetId)) expected = Object.fromEntries((['x','y','z'] as const).map(axis=>[axis,clip.startingPose.position[axis]+pose.target[axis]-pose.position[axis]])) as unknown as StageCamera['target'];
+      if (channel==='target' && relativeAngularJoin(clip,index>0)) expected = Object.fromEntries((['x','y','z'] as const).map(axis=>[axis,clip.startingPose.position[axis]+pose.target[axis]-pose.position[axis]])) as unknown as StageCamera['target'];
       if (!seamValueEqual(channel,actual,expected)) entries.push({clipId:clip.id,time:clip.start,channel,actual,expected,tolerance:CAMERA_MOVE_SEAM_TOLERANCE});
       if (channel==='up') alignedClip.parameters.baselineUp = expected as StageCamera['target'];
       else if(channel==='focalLength') alignedClip.startingPose.fov = expected as number;
@@ -783,7 +788,7 @@ export function cameraMoveIssue(
     // At time zero there is no earlier frame; positive starts must join the
     // actual manual target, including unowned position interpolation.
     const relative =
-      isAngularMove(clip.presetId) && (!!previous || clip.start > 0);
+      relativeAngularJoin(clip,!!previous);
     if (
       cameraMoveControlledChannels(clip)
         .filter(
