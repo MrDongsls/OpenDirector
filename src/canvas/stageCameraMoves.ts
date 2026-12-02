@@ -620,6 +620,58 @@ function primitiveCameraMoveIssue(clip:CameraMoveClip) {
     return null;
 }
 
+export const CAMERA_MOVE_SEAM_TOLERANCE = 1e-6;
+
+export function cameraMoveResumeTime(camera: StageCameraRig, clip: CameraMoveClip, channel: ReturnType<typeof cameraMoveControlledChannels>[number]) {
+  const keys = camera.channels?.[channel] ?? [];
+  return keys.find((left, index) => {
+    const right = keys[index + 1];
+    return right && left.time >= clip.start + clip.duration && (channel==='up' ? !seamValueEqual(channel,left.value,right.value,0) : (typeof left.value==='number' && typeof right.value==='number' ? left.value!==right.value : (['x','y','z'] as const).some(axis=>(left.value as StageCamera['position'])[axis] !== (right.value as StageCamera['position'])[axis])));
+  })?.time ?? Infinity;
+}
+
+function seamValueEqual(channel: string, a: unknown, b: unknown, tolerance=CAMERA_MOVE_SEAM_TOLERANCE): boolean {
+  if (typeof a === 'number' && typeof b === 'number') return Math.abs(a-b) <= tolerance;
+  if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return false;
+  const left = a as {x:number;y:number;z:number}, right = b as typeof left;
+  const na = channel === 'up' ? Math.hypot(left.x,left.y,left.z) : 1;
+  const nb = channel === 'up' ? Math.hypot(right.x,right.y,right.z) : 1;
+  return Math.min(na,nb)>1e-6 && (['x','y','z'] as const).every(axis=>Math.abs(left[axis]/na-right[axis]/nb)<=tolerance);
+}
+
+export function cameraMoveSeams(camera: StageCameraRig) {
+  const details: {clipId:string;time:number;channel:string;actual:unknown;expected:unknown;tolerance:number;alignedClip:CameraMoveClip | null}[] = [];
+  if (camera.moveClips?.some(c=>primitiveCameraMoveIssue(c))) return details;
+  for (const clip of [...(camera.moveClips ?? [])].sort((a,b)=>a.start-b.start)) {
+    if (primitiveCameraMoveIssue(clip)) continue;
+    const before = {...camera,moveClips:camera.moveClips?.filter(c=>c.start<clip.start)};
+    const pose = sampleStageCameraRigPose(before,clip.start);
+    const alignedClip = structuredClone(clip);
+    const entries: Omit<(typeof details)[number],'alignedClip'>[] = [];
+    for (const channel of cameraMoveControlledChannels(clip)) {
+      const actual = channel==='up' ? clip.parameters.baselineUp : channel==='focalLength' ? clip.startingPose.fov : clip.startingPose[channel];
+      let expected = channel==='up' ? sampleStageCameraRigUp(before,clip.start) : channel==='focalLength' ? pose.fov : pose[channel];
+      if (channel==='target' && isAngularMove(clip.presetId)) expected = Object.fromEntries((['x','y','z'] as const).map(axis=>[axis,clip.startingPose.position[axis]+pose.target[axis]-pose.position[axis]])) as unknown as StageCamera['target'];
+      if (!seamValueEqual(channel,actual,expected)) entries.push({clipId:clip.id,time:clip.start,channel,actual,expected,tolerance:CAMERA_MOVE_SEAM_TOLERANCE});
+      if (channel==='up') alignedClip.parameters.baselineUp = expected as StageCamera['target'];
+      else if(channel==='focalLength') alignedClip.startingPose.fov = expected as number;
+      else alignedClip.startingPose[channel] = expected as StageCamera['target'];
+    }
+    if (clip.presetId==='dolly-zoom') alignedClip.parameters.anchor = structuredClone(alignedClip.startingPose.target);
+    details.push(...entries.map(entry=>({...entry,alignedClip})));
+    for (const channel of cameraMoveControlledChannels(clip)) {
+      const resume=cameraMoveResumeTime(camera,clip,channel);
+      if (!Number.isFinite(resume) || camera.moveClips?.some(c=>c.start>clip.start && c.start<=resume && cameraMoveControlledChannels(c).includes(channel))) continue;
+      const held={...camera,channels:{...camera.channels!,[channel]:[]}};
+      const expected=channel==='up' ? sampleStageCameraRigUp(held,resume) : channel==='focalLength' ? sampleStageCameraRigPose(held,resume).fov : sampleStageCameraRigPose(held,resume)[channel];
+      const actual=camera.channels?.[channel]?.find(k=>k.time===resume)?.value;
+      if (!seamValueEqual(channel,actual,expected)) details.push({clipId:clip.id,time:resume,channel,actual,expected,tolerance:CAMERA_MOVE_SEAM_TOLERANCE,alignedClip:null});
+    }
+
+  }
+  return details;
+}
+
 export function cameraMoveIssue(
   camera: StageCameraRig,
   duration: number,
@@ -691,6 +743,15 @@ export function cameraMoveIssue(
       return "cameraMove.geometry";
     if (cameraMoveImpact(camera, clip, duration).channels.length)
       return "cameraMove.animation";
+    for (const channel of cameraMoveControlledChannels(clip)) {
+      const resume = cameraMoveResumeTime(camera,clip,channel);
+      if (Number.isFinite(resume) && !clips.some(c=>c.start>clip.start && c.start<=resume && cameraMoveControlledChannels(c).includes(channel))) {
+        const heldCamera = {...camera,channels:{...camera.channels!,[channel]:[]}};
+        const held = channel==='up' ? sampleStageCameraRigUp(heldCamera,resume) : channel==='focalLength' ? sampleStageCameraRigPose(heldCamera,resume).fov : sampleStageCameraRigPose(heldCamera,resume)[channel];
+        const key = camera.channels?.[channel]?.find(k=>k.time===resume);
+        if (!seamValueEqual(channel,held,key?.value)) return 'cameraMove.seam';
+      }
+    }
     if (clip.presetId === "roll") {
       const expectedUp = sampleStageCameraRigUp(
         { ...camera, moveClips: clips.filter((c) => c.start < clip.start) },
@@ -1057,11 +1118,19 @@ export function cameraMoveImpact(
         )
       );
     };
+    const resume = cameraMoveResumeTime(camera,clip,channel);
+    let mismatch = false;
+    if (Number.isFinite(resume) && !primitiveCameraMoveIssue(clip) && !camera.moveClips?.some(c=>c.id!==clip.id && c.start>clip.start && c.start<=resume && cameraMoveControlledChannels(c).includes(channel))) {
+      const held={...camera,moveClips:[...(camera.moveClips ?? []).filter(c=>c.id!==clip.id),clip],channels:{...camera.channels!,[channel]:[]}};
+      const expected=channel==='up' ? sampleStageCameraRigUp(held,resume) : channel==='focalLength' ? sampleStageCameraRigPose(held,resume).fov : sampleStageCameraRigPose(held,resume)[channel];
+      mismatch=!seamValueEqual(channel,expected,keys.find(k=>k.time===resume)?.value);
+    }
     const affected = keys
       .slice(1)
       .flatMap((right, i) =>
         right.time > clip.start &&
         keys[i]!.time < duration &&
+        (keys[i]!.time < clip.start + clip.duration || mismatch && keys[i]!.time >= resume) &&
         (channel === "up"
           ? (!equalUp(keys[i]!.value, upAnchor!) || !equalUp(right.value, upAnchor!))
           : differs(keys[i]!.value, right.value))
@@ -1093,7 +1162,7 @@ export function cameraMoveImpact(
         JSON.stringify(desired) !== JSON.stringify(sampled)
       ) {
         const earlier = keys.filter((k) => k.time < clip.start).at(-1);
-        if (earlier) boundary = Math.min(boundary, earlier.time);
+        boundary = earlier ? Math.min(boundary, earlier.time) : 0;
       }
       channelRanges[channel] = { start: boundary, end: duration };
       start = Math.min(start, boundary);
