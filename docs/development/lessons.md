@@ -249,6 +249,10 @@ When work exposes a consequential risk or a recurring problem, add a lesson or u
 
 - **Composition follow-up:** The guided-movement public command regression in `tests/test_creation_director.py::test_camera_move_composition_update_preserves_independently_edited_lens` reproduced an old recipe FOV snapshot overwriting a later independent static lens edit while applying a changed position. Compare intended changes with the existing recipe as well as the camera baseline, preserve untouched lens values, and exercise direct Agent requests against animated lens keys rather than relying on disabled UI controls.
 
+- **External-refresh follow-up:** The camera-move browser journey reproduced an Agent recipe being deleted by an expired canvas autosave after a clean background refresh advanced the CAS basis. Its `DIRECTOR_STAGE_REFRESH_ONLY=1` browser regression reproduced the loss twice on the old path, then preserved the authoritative recipe and revision after the fix. It retains a real due save callback and invokes it at Agent baseline installation. Run timing probes against a fresh dev server/page so timestamped HMR module instances cannot detach an imported client from the active application. Invalidate earlier autosave/visibility callbacks before advancing the projection, and synchronously install matching history so a foreground flush cannot use the previous rendered document with new versions. Verify both the authoritative recipe and revision after the original callback runs.
+
+- **Channel ownership follow-up:** Target-only pan/tilt exposed assumptions that every recipe owns position and target. `tests/stageCameraMoves.test.ts` covers retained position holds, independently animated positions, relative angular joins, and a following position move using a constant-key baseline. Resolve the latest owner per channel, include unowned effective baselines in join evaluation, and preserve unchanged composition fields when reopening recipes.
+
 ## Finite coordinates can produce an invalid movement path
 
 - **Trigger:** Rotating a camera around a faraway world-space center.

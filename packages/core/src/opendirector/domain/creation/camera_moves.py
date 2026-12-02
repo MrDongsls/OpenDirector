@@ -1,7 +1,7 @@
 """Pure conservative admission for version-one camera movement recipes.
 
 Ownership includes the endpoint hold. Until explicit replacement lands, animated
-position/target channels are rejected, including curves spanning the entire clip.
+preset-controlled channels are rejected, including curves spanning the entire clip.
 Static baseline keys are harmless. Other channels are independent.
 """
 from math import floor, hypot, isfinite, sin, cos, pi, atan2
@@ -9,19 +9,21 @@ from uuid import UUID
 from opendirector.domain.camera_move_errors import CAMERA_MOVE_MESSAGES
 from opendirector.domain.creation.validation import ContractError
 
-PRESET_NAMES = {'push-in': ('推近', 'Push in'), 'pull-out': ('拉远', 'Pull out'), 'lateral': ('横移', 'Lateral'), 'rise': ('上升', 'Rise'), 'descend': ('下降', 'Descend'), 'orbit': ('环绕', 'Orbit'), 'half-arc': ('半弧', 'Half arc'), 'spiral-rise': ('螺旋上升', 'Spiral rise')}
+PRESET_NAMES = {'push-in': ('推近', 'Push in'), 'pull-out': ('拉远', 'Pull out'), 'lateral': ('横移', 'Lateral'), 'rise': ('上升', 'Rise'), 'descend': ('下降', 'Descend'), 'orbit': ('环绕', 'Orbit'), 'half-arc': ('半弧', 'Half arc'), 'spiral-rise': ('螺旋上升', 'Spiral rise'), 'pan-left': ('向左摇摄','Pan left'), 'pan-right': ('向右摇摄','Pan right'), 'tilt': ('俯仰','Tilt')}
+ANGULAR = {'pan-left','pan-right','tilt'}
 ORBITS = {'orbit', 'half-arc', 'spiral-rise'}
 TRANSLATIONS = {'lateral', 'rise', 'descend'}
 CAMERA_MOVE_PRESETS = tuple(dict(id=preset, algorithmVersion=1,
     nameKey=f'cameraMove.{preset}', names=dict(zip(('zh-CN','en-US'), names)),
-    controlledChannels=['position', 'target'],
+    controlledChannels=['target'] if preset in ANGULAR else ['position', 'target'],
     parameters=dict(
+        **(dict(angle=dict(type='number',required=True,min=.1,max=89 if preset=='tilt' else 180,default=30,unit='deg',descriptions={'en-US':'Rotate captured sightline about world Y (pan) or captured horizontal right (tilt). Target offset follows effective position; position and lens remain independent.','zh-CN':'摇摄绕世界 Y 轴，俯仰绕捕获的水平右轴旋转视线；目标偏移跟随实际位置，位置和镜头保持独立。'}),**(dict(tiltDirection=dict(type='string',required=True,enum=['up','down'],default='up')) if preset=='tilt' else {})) if preset in ANGULAR else {}),
         **(dict(height=dict(type='number', required=True, min=.001, max=10000,
             default=1, unit='m', nameKey='cameraMove.height', descriptions={
                 'en-US': 'Camera and captured target rise equally along world Y; center stays fixed. No subject tracking.',
                 'zh-CN': '相机与捕获的目标沿世界 Y 轴等量升高，世界中心固定，不跟踪主体。',
             })) if preset == 'spiral-rise' else {}),
-        **(dict(center=dict(type='vector3', required=True, unit='m', default='starting-target'), orbitDirection=dict(type='string', required=True, enum=['clockwise','counterclockwise'], default='clockwise'), sweep=dict(type='number', required=True, min=180 if preset=='half-arc' else .1, max=180 if preset=='half-arc' else 360, default=180 if preset=='half-arc' else 90, unit='deg')) if preset in ORBITS else {}), **(dict(distance=dict(type='number', default=1, min=.001, max=10000, unit='m', shortcuts=[.5,1,2])) if preset not in ORBITS else {}),
+        **(dict(center=dict(type='vector3', required=True, unit='m', default='starting-target'), orbitDirection=dict(type='string', required=True, enum=['clockwise','counterclockwise'], default='clockwise'), sweep=dict(type='number', required=True, min=180 if preset=='half-arc' else .1, max=180 if preset=='half-arc' else 360, default=180 if preset=='half-arc' else 90, unit='deg')) if preset in ORBITS else {}), **(dict(distance=dict(type='number', default=1, min=.001, max=10000, unit='m', shortcuts=[.5,1,2])) if preset not in ORBITS | ANGULAR else {}),
         **(dict(viewingPolicy=dict(type='string', enum=['fixed-target','parallel-sightline'], default='fixed-target', required=True)) if preset in TRANSLATIONS else {}),
         **(dict(direction=dict(type='string', enum=['left','right'], default='right', required=True)) if preset == 'lateral' else {})))
     for preset, names in PRESET_NAMES.items())
@@ -32,8 +34,59 @@ def controlled_channels(clip):
                  if preset['id'] == clip['presetId'] and preset['algorithmVersion'] == clip['algorithmVersion']), [])
 
 
+def angular_basis(clip):
+    """Rodrigues coefficients a*cos(t)+b*sin(t)+c for the captured sightline."""
+    pose=clip['startingPose']
+    f=[pose['target'][axis]-pose['position'][axis] for axis in ('x','y','z')]
+    horizontal=hypot(f[0],f[2])
+    axis=[-f[2]/horizontal,0,f[0]/horizontal] if clip['presetId']=='tilt' and horizontal>1e-6 else [0,1,0]
+    dot=sum(x*y for x,y in zip(axis,f))
+    c=[x*dot for x in axis]
+    a=[x-y for x,y in zip(f,c)]
+    b=[axis[1]*f[2]-axis[2]*f[1],axis[2]*f[0]-axis[0]*f[2],axis[0]*f[1]-axis[1]*f[0]]
+    angle=(clip['parameters'].get('angle') or 0)*pi/180*(-1 if clip['presetId']=='pan-right' or (clip['presetId']=='tilt' and clip['parameters'].get('tiltDirection')=='down') else 1)
+    return a,b,c,angle,hypot(*f),horizontal
+
+
+def rotation_dot_maximum(a,b,c,angle):
+    critical=atan2(b,a)
+    angles=[0,angle]+[critical+k*pi for k in range(-3,4) if min(0,angle)<=critical+k*pi<=max(0,angle)]
+    return max(abs(a*cos(t)+b*sin(t)+c) for t in angles)
+
+
+def safe_angular_geometry(camera,clip):
+    """Exact static-up extrema; animated-up convex cone excludes every singularity."""
+    parameters=clip['parameters']
+    if parameters.get('angle') is None or not .1<=parameters['angle']<=(89 if clip['presetId']=='tilt' else 180) or (clip['presetId']=='tilt' and parameters.get('tiltDirection') not in {'up','down'}):
+        return False
+    a,b,c,angle,length,horizontal=angular_basis(clip)
+    if not isfinite(length) or length<=1e-6 or horizontal<=1e-6:
+        return False
+    up=[[key['value'][axis] for axis in ('x','y','z')] for key in camera['channels']['up']] or [[0,1,0]]
+    norm=hypot(*up[0])
+    if not isfinite(norm) or norm<=1e-6:
+        return False
+    ref=[x/norm for x in up[0]]
+    def dot(v): return sum(x*y for x,y in zip(v,ref))
+    maximum=rotation_dot_maximum(dot(a)/length,dot(b)/length,dot(c)/length,angle)
+    minimum=min(map(dot,up))
+    perpendicular=max(hypot(*(x-y*dot(v) for x,y in zip(v,ref))) for v in up)
+    if maximum>=1-1e-12 or minimum<=1e-6 or (max(0,1-maximum*maximum)**.5)*minimum<=maximum*perpendicular+1e-6:
+        return False
+    keys=camera['channels']['position']
+    # The sampler subtracts endpoints before blending; guard that arithmetic too.
+    if any(not isfinite(right['value'][axis]-left['value'][axis]) for left,right in zip(keys,keys[1:]) for axis in ('x','y','z')):
+        return False
+    positions=[camera['pose']['position']]+[k['value'] for k in keys]
+    positions += [p for m in camera.get('moveClips',()) if (end := endpoint(m)) is not None for p in (m['startingPose']['position'],end['position'])]
+    return all(isfinite(abs(p[axis])+length) and length>1e-6+64*2.220446049250313e-16*(abs(p[axis])+length) for p in positions for axis in ('x','y','z'))
+
+
 def endpoint(clip):
     pose, parameters = clip['startingPose'], clip['parameters']
+    if clip['presetId'] in ANGULAR:
+        a,b,c,angle,_,_=angular_basis(clip)
+        return {**pose,'target':{axis:pose['position'][axis]+a[i]*cos(angle)+b[i]*sin(angle)+c[i] for i,axis in enumerate(('x','y','z'))}}
     if clip['presetId'] in ORBITS:
         center = parameters.get('center')
         if center is None or parameters.get('sweep') is None:
@@ -128,6 +181,7 @@ def camera_move_issue(stage):
     identities = set()
     for camera in stage['cameras']:
         previous = None
+        previous_pose = None
         for clip in sorted(camera.get('moveClips', ()), key=lambda clip: clip['start']):
             if clip['id'] in identities or clip['presetId'] not in PRESET_NAMES or clip['algorithmVersion'] != 1:
                 return 'camera_move_unsupported', clip['id']
@@ -141,20 +195,29 @@ def camera_move_issue(stage):
             length = hypot(*(pose['target'][axis]-pose['position'][axis] for axis in ('x','y','z')))
             if (not isfinite(length) or length <= 1e-6 or
                 (clip['presetId'] in TRANSLATIONS and clip['parameters'].get('viewingPolicy') not in {'fixed-target','parallel-sightline'}) or
-                (clip['presetId']=='lateral' and clip['parameters'].get('direction') not in {'left','right'}) or not valid_geometry(clip) or
+                (clip['presetId']=='lateral' and clip['parameters'].get('direction') not in {'left','right'}) or (not safe_angular_geometry(camera,clip) if clip['presetId'] in ANGULAR else not valid_geometry(clip)) or
                 (clip['presetId']=='spiral-rise' and not safe_spiral_orientation(camera,clip))):
                 return 'camera_move_geometry', clip['id']
             baseline = dict(camera['pose'])
+            for channel in ('position','target'):
+                if camera['channels'][channel]:
+                    baseline[channel] = camera['channels'][channel][0]['value']
             for channel in controlled_channels(clip):
                 keys = camera['channels'][channel]
                 if any(any(abs(key['value'][axis]-keys[0]['value'][axis]) > 1e-6 for axis in ('x','y','z')) for key in keys):
                     return 'camera_move_animation', clip['id']
                 if keys:
                     baseline[channel] = keys[0]['value']
-            expected = endpoint(previous) if previous else baseline
-            if any(abs(pose[channel][axis]-expected[channel][axis]) > 1e-6 for channel in controlled_channels(clip) for axis in ('x','y','z')):
+            if previous_pose is None:
+                baseline['position'] = sample_channel(camera, 'position', clip['start'])
+            expected = previous_pose or baseline
+            relative = clip['presetId'] in ANGULAR and (previous is not None or clip['start'] > 0)
+            if any(abs((pose[channel][axis]-(pose['position'][axis] if relative and channel=='target' else 0))-(expected[channel][axis]-(expected['position'][axis] if relative and channel=='target' else 0))) > 1e-6 for channel in controlled_channels(clip) for axis in ('x','y','z')):
                 return 'camera_move_seam', clip['id']
             previous = clip
+            previous_pose = endpoint(clip)
+            if clip['presetId'] in ANGULAR:
+                previous_pose = {**previous_pose, 'position': expected['position'], 'target': {axis:expected['position'][axis]+previous_pose['target'][axis]-pose['position'][axis] for axis in ('x','y','z')}}
     return None
 
 def normalize_camera_moves(stage):
@@ -174,11 +237,11 @@ def validate_camera_moves(stage, document_id):
         raise ContractError(code, CAMERA_MOVE_MESSAGES[code][0], UUID(str(document_id)), field=f'data.cameras.moveClips.{identity}')
 
 
-def sample_lens(camera, time):
-    """FOV degrees at absolute stage time; matches the public stage sampler."""
-    keys = camera['channels']['focalLength']
+def sample_channel(camera, channel, time):
+    """Manual vector/FOV channel at absolute time, with the shared Bezier timing semantics."""
+    keys = camera['channels'][channel]
     if not keys:
-        return camera['pose']['fov']
+        return camera['pose']['fov' if channel == 'focalLength' else channel]
     left = next((key for key in reversed(keys) if key['time'] <= time), keys[0])
     right = next((key for key in keys if key['time'] >= time), keys[-1])
     progress = 0 if left['time'] == right['time'] else (time-left['time'])/(right['time']-left['time'])
@@ -195,7 +258,13 @@ def sample_lens(camera, time):
             else:
                 high = midpoint
         progress = cubic(y1, y2, (low+high)/2)
+    if channel != 'focalLength':
+        return {axis:left['value'][axis]+(right['value'][axis]-left['value'][axis])*progress for axis in ('x','y','z')}
     return left['value']+(right['value']-left['value'])*progress
+
+
+def sample_lens(camera, time):
+    return sample_channel(camera, 'focalLength', time)
 
 
 def apply_starting_composition(camera, clip):
@@ -210,7 +279,7 @@ def apply_starting_composition(camera, clip):
         value = clip['startingPose'][field]
         baseline = keys[0]['value'] if keys else camera['pose'][field]
         equal = (lambda a, b: all(abs(a[axis]-b[axis]) <= 1e-6 for axis in ('x','y','z'))) if channel != 'focalLength' else (lambda a, b: abs(a-b) <= 1e-6)
-        if channel == 'focalLength' and old and equal(value, old['startingPose']['fov']):
+        if old and equal(value, old['startingPose'][field]):
             continue
         # Lens keys are an independent channel: composing a positional recipe
         # never changes them. The wizard disables lens edits in this case.

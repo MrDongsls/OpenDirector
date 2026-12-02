@@ -490,6 +490,8 @@ class CameraChannels(Contract):
 
 
 class CameraMoveParameters(Contract):
+    angle: Annotated[float, Field(strict=True, ge=.1, le=180)] | None = Field(default=None, exclude_if=lambda value: value is None, description="Required pan/tilt angle in degrees: pan .1–180, tilt .1–89. Pan left/right rotates the sightline about world Y; tilt rotates about captured horizontal camera-right. Only target is owned, evaluated relative to independently sampled position.")
+    tiltDirection: Literal["up", "down"] | None = Field(default=None, exclude_if=lambda value: value is None, description="Required tilt direction; up rotates the opening sightline toward world +Y, down toward -Y. Singular up/view paths reject.")
     height: Annotated[float, Field(strict=True, ge=.001, le=10000)] | None = Field(default=None, exclude_if=lambda value: value is None, description="Required spiral-rise height in metres. Camera and captured target rise equally along world Y; fixed center does not rise. No subject tracking.")
     center: Vector3 | None = Field(default=None, exclude_if=lambda value: value is None, description="Required fixed world-space orbit center in metres; capture starting target by default.")
     orbitDirection: Literal["clockwise", "counterclockwise"] | None = Field(default=None, exclude_if=lambda value: value is None, description="World Y rotation: clockwise moves +Z toward +X, viewed from +Y.")
@@ -506,7 +508,7 @@ class CameraMoveLinear(Contract):
 class CameraMoveClip(Contract):
     id: Identifier = Field(description='Stable movement identity, retained through edits and history.')
     name: str = Field(default='', max_length=255, description='Optional user name; otherwise use localized preset name.')
-    presetId: str = Field(description='Versioned preset ID: push-in, pull-out, lateral, rise, descend, orbit, half-arc, spiral-rise. Unknown IDs reject on write.')
+    presetId: str = Field(description='Versioned preset ID: push-in, pull-out, lateral, rise, descend, orbit, half-arc, spiral-rise, pan-left, pan-right, tilt. Unknown IDs reject on write.')
     algorithmVersion: Annotated[int, Field(strict=True, ge=1)] = Field(default=1, description='Sampling algorithm version; currently 1.')
     start: Number = Field(description='Absolute start in seconds, normalized at the application boundary.')
     duration: Number = Field(description='Complete path duration in seconds; at least one stage frame.')
@@ -522,7 +524,7 @@ class CameraRig(Contract):
     pose: StageCamera = Field(description='Camera position and look-at target.')
     keyframes: tuple[CameraFrame, ...] = Field(default=(), description='Ordered animation keyframes.')
     channels: CameraChannels = Field(default_factory=CameraChannels, description='Independent authoritative camera channels.')
-    moveClips: tuple[CameraMoveClip, ...] = Field(default=(), exclude_if=lambda value: not value, description='Parameterized camera moves; position and target ownership is derived from the preset version.')
+    moveClips: tuple[CameraMoveClip, ...] = Field(default=(), exclude_if=lambda value: not value, description='Parameterized camera moves; channel ownership is derived from the preset version.')
 
     @model_validator(mode='before')
     @classmethod

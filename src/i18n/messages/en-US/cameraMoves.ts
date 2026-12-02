@@ -1,4 +1,18 @@
 export const cameraMoves = {
+  "cameraMove.pan-left": "Pan left",
+  "cameraMove.pan-right": "Pan right",
+  "cameraMove.tilt": "Tilt",
+  "cameraMove.angle": "Viewing angle (°)",
+  "cameraMove.tiltDirection": "Tilt direction",
+  "cameraMove.up": "Up",
+  "cameraMove.down": "Down",
+  "cameraMove.angularHint":
+    "Owns target only. Pan left/right turns around world Y relative to the opening sightline; tilt turns up/down about its captured horizontal right axis. Position and lens remain independent: position edits translate the rotated target offset too. No subject tracking.",
+  "cameraMove.angularRange":
+    "Pan: 0.1–180°. Tilt: 0.1–89°. Duration and easing set angular progress. A vertical opening sightline is invalid.",
+  "cameraMove.angularUp":
+    "The full rotation must avoid zero or collinear up/view vectors. Animated up is checked conservatively using its key-value cone; adjust up keys or the opening target if rejected.",
+
   "cameraMove.orientationHint":
     "Static up vectors are checked over the full sweep. Animated up is admitted conservatively: keep a common vertical sign and enough vertical component relative to the viewing elevation. Zero, collinear or unproven orientation paths reject; adjust the up channel or starting target.",
   "cameraMove.spiral-rise": "Spiral rise",
@@ -64,9 +78,9 @@ export const cameraMoves = {
     "Use finite nonnegative seconds, at least one frame, within the main timeline.",
   "cameraMove.overlap": "Camera moves on the same camera cannot overlap.",
   "cameraMove.geometry":
-    "Use valid movement parameters and keep camera and target separated. Orbit needs a fixed center, nonzero horizontal radius, direction and valid sweep. Spiral rise also needs positive height and a provably safe up-vector path; adjust the up channel or starting target.",
+    "Use valid movement parameters and keep camera and target separated. Orbit needs a fixed center, nonzero horizontal radius, direction and valid sweep. Spiral rise needs positive height. Pan/tilt needs a valid angle, direction and nonvertical sightline. Rotations require a safe nonzero, noncollinear up/view path; adjust up or the starting target.",
   "cameraMove.animation":
-    "Position and target belong to the move and cannot share existing animation, including spanning interpolation and endpoint hold. Edit the move; other channels remain editable.",
+    "Channels controlled by this preset belong to the move and cannot share existing animation, including spanning interpolation and endpoint hold. Edit the move; uncontrolled position and lens channels remain editable.",
   "cameraMove.seam":
     "The starting composition must join the preceding endpoint or static baseline; resample it.",
   "cameraMove.saved": "Movement applied",

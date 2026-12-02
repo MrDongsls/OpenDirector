@@ -431,3 +431,110 @@ test("spiral accepts safe horizontal static up and rejects an interior collinear
   camera.pose.target.y=2;camera.moveClips[0]!.startingPose=structuredClone(camera.pose);
   assert.throws(()=>parseLocalStageValue(stage));
 });
+
+test("pan and tilt rotate sightline through known angles while leaving position and lens independent", async () => {
+  const { editStageCameraAt } = await import("../src/canvas/stageDocument.ts");
+  for (const [presetId, parameters, middle, end] of [
+    ["pan-left", { angle:90 }, {x:-Math.SQRT1_2*10,y:0,z:10-Math.SQRT1_2*10}, {x:-10,y:0,z:10}],
+    ["pan-right", { angle:90 }, {x:Math.SQRT1_2*10,y:0,z:10-Math.SQRT1_2*10}, {x:10,y:0,z:10}],
+    ["tilt", { angle:60, tiltDirection:"up" }, {x:0,y:5,z:10-Math.sqrt(75)}, {x:0,y:Math.sqrt(75),z:5}],
+    ["tilt", { angle:60, tiltDirection:"down" }, {x:0,y:-5,z:10-Math.sqrt(75)}, {x:0,y:-Math.sqrt(75),z:5}],
+  ] as const) {
+    const stage=createLocalStage(), camera=stage.cameras[0]!;
+    camera.pose={position:{x:0,y:0,z:10},target:{x:0,y:0,z:0},fov:45};
+    camera.channels!.position=[{id:"start",time:1,value:{...camera.pose.position}}];
+    camera.moveClips=[{id:"angular",name:"",presetId,algorithmVersion:1,start:1,duration:2,startingPose:structuredClone(camera.pose),parameters:{distance:1,...parameters},easing:{kind:"linear"}}];
+    const parsed=parseLocalStageValue(stage);
+    for (const [time,target] of [[1,camera.pose.target],[2,middle],[3,end],[5,end]] as const) {
+      const sample=sampleStageCamera(parsed,camera.id,time);
+      assert.deepEqual(sample.position,{x:0,y:0,z:10});
+      for (const axis of ["x","y","z"] as const) assert.ok(Math.abs(sample.target[axis]-target[axis])<1e-6);
+    }
+    const edited=editStageCameraAt(parsed,camera.id,2,{position:{x:3,y:2,z:12},fov:35});
+    const sample=sampleStageCamera(edited,camera.id,2);
+    assert.deepEqual(sample.position,{x:3,y:2,z:12});
+    assert.equal(sample.fov,35);
+    for (const axis of ["x","y","z"] as const) assert.ok(Math.abs(sample.target[axis]-middle[axis]-({x:3,y:2,z:2})[axis])<1e-6);
+    assert.throws(()=>editStageCameraAt(parsed,camera.id,2,{target:{x:4,y:0,z:0}}));
+  }
+});
+
+
+test("adjacent angular moves join relative sightlines across independent animated positions and later edits",()=>{
+  const stage=createLocalStage(),camera=stage.cameras[0]!;
+  camera.pose={position:{x:0,y:0,z:10},target:{x:0,y:0,z:0},fov:45};
+  camera.channels!.position=[{id:"a",time:0,value:{x:0,y:0,z:10}},{id:"start",time:1,value:{x:0,y:0,z:10}},{id:"b",time:6,value:{x:6,y:0,z:10}}];
+  camera.moveClips=[{id:"left",name:"",presetId:"pan-left",algorithmVersion:1,start:1,duration:2,startingPose:structuredClone(camera.pose),parameters:{distance:1,angle:90},easing:{kind:"linear"}}];
+  const first=parseLocalStageValue(stage);
+  const boundary=sampleStageCamera(first,camera.id,3);
+  first.cameras[0]!.moveClips!.push({id:"right",name:"",presetId:"pan-right",algorithmVersion:1,start:3,duration:2,startingPose:boundary,parameters:{distance:1,angle:90},easing:{kind:"linear"}});
+  const joined=parseLocalStageValue(first);
+  assert.deepEqual(sampleStageCamera(joined,camera.id,3),boundary);
+  assert.ok(Math.abs(sampleStageCamera(joined,camera.id,5).target.x-4.8)<1e-6);
+  joined.cameras[0]!.channels!.position[2]!.value.x=12;
+  const edited=parseLocalStageValue(joined);
+  assert.ok(Math.abs(sampleStageCamera(edited,camera.id,3).target.x+5.2)<1e-6);
+});
+
+test("angular admission rejects full-path orientation singularities and unrepresentable target offsets",()=>{
+  for(const change of ["zero","vertical","interior","animated-zero","overflow","tilt-crossing"]){
+    const stage=createLocalStage(),camera=stage.cameras[0]!;
+    camera.pose={position:{x:0,y:0,z:10},target:{x:0,y:0,z:0},fov:45};
+    if(change === "zero") camera.pose.target={...camera.pose.position};
+    if(change === "vertical") camera.pose.target={x:0,y:10,z:10};
+    if(change === "interior") camera.channels!.up=[{id:"up",time:0,value:{x:-1,y:0,z:0}}];
+    if(change === "animated-zero") camera.channels!.up=[{id:"a",time:0,value:{x:0,y:1,z:0}},{id:"b",time:6,value:{x:0,y:-1,z:0}}];
+    if(change === "overflow") camera.channels!.position=[{id:"huge",time:0,value:{x:1e308,y:0,z:10}}];
+    if(change === "tilt-crossing") camera.pose.target={x:0,y:10,z:0};
+    camera.moveClips=[{id:"bad",name:"",presetId:change === "tilt-crossing" ? "tilt" : "pan-left",algorithmVersion:1,start:1,duration:2,startingPose:structuredClone(camera.pose),parameters:{distance:1,angle:change === "tilt-crossing" ? 80 : 180,tiltDirection:"up"},easing:{kind:"linear"}}];
+    assert.throws(()=>parseLocalStageValue(stage),change);
+  }
+});
+
+test("target-only moves preserve earlier position holds, angle history and thumbnail invalidation",async()=>{
+  const {createStageHistory,commitStageHistory,navigateStageHistory}=await import("../src/canvas/stageHistory.ts");
+  const {prepareStageStoryboardThumbnailKeys}=await import("../src/canvas/stageStoryboardThumbnail.ts");
+  const stage=createLocalStage(),camera=stage.cameras[0]!;
+  camera.pose={position:{x:0,y:0,z:10},target:{x:0,y:0,z:0},fov:45};
+  camera.moveClips=[{id:"push",name:"",presetId:"push-in",algorithmVersion:1,start:0,duration:1,startingPose:structuredClone(camera.pose),parameters:{distance:2},easing:{kind:"linear"}}, {id:"pan",name:"",presetId:"pan-left",algorithmVersion:1,start:1,duration:2,startingPose:{position:{x:0,y:0,z:8},target:{x:0,y:0,z:0},fov:45},parameters:{distance:1,angle:90},easing:{kind:"linear"}}];
+  const parsed=parseLocalStageValue(stage);
+  assert.deepEqual(sampleStageCamera(parsed,camera.id,2).position,{x:0,y:0,z:8});
+  assert.ok(Math.abs(sampleStageCamera(parsed,camera.id,3).target.x+8)<1e-6);
+  const edited=structuredClone(parsed);edited.cameras[0]!.moveClips![1]!.parameters.angle=60;
+  const history=commitStageHistory(createStageHistory(parsed),edited);
+  assert.equal(navigateStageHistory(history,"undo").present.cameras[0]!.moveClips![1]!.parameters.angle,90);
+  assert.equal(navigateStageHistory(navigateStageHistory(history,"undo"),"redo").present.cameras[0]!.moveClips![1]!.parameters.angle,60);
+  const shot={id:"shot",cameraId:camera.id,start:1,duration:2};
+  assert.notEqual(prepareStageStoryboardThumbnailKeys(parsed,0)(shot),prepareStageStoryboardThumbnailKeys(edited,0)(shot));
+});
+
+test("a target-only move preserves a static position-key baseline when joining the next positional move",()=>{
+  const stage=createLocalStage(),camera=stage.cameras[0]!;
+  camera.pose={position:{x:0,y:0,z:10},target:{x:0,y:0,z:0},fov:45};
+  camera.channels!.position=[{id:"static",time:0,value:{x:5,y:0,z:10}}];
+  camera.moveClips=[{id:"pan",name:"",presetId:"pan-left",algorithmVersion:1,start:1,duration:2,startingPose:{...camera.pose,position:{x:5,y:0,z:10}},parameters:{distance:1,angle:90},easing:{kind:"linear"}}];
+  const parsed=parseLocalStageValue(stage),boundary=sampleStageCamera(parsed,camera.id,3);
+  parsed.cameras[0]!.moveClips!.push({id:"push",name:"",presetId:"push-in",algorithmVersion:1,start:3,duration:1,startingPose:boundary,parameters:{distance:1},easing:{kind:"linear"}});
+  assert.deepEqual(sampleStageCamera(parseLocalStageValue(parsed),camera.id,3),boundary);
+});
+
+
+test("positive-start pan rejects a stale reference position and position curves that change its opening target",()=>{
+  const stage=createLocalStage(),camera=stage.cameras[0]!;
+  camera.pose={position:{x:0,y:0,z:10},target:{x:0,y:0,z:0},fov:45};
+  camera.moveClips=[{id:"pan",name:"",presetId:"pan-left",algorithmVersion:1,start:1,duration:2,startingPose:{...camera.pose,position:{x:1,y:0,z:10}},parameters:{distance:1,angle:30},easing:{kind:"linear"}}];
+  assert.throws(()=>parseLocalStageValue(stage));
+  camera.moveClips[0]!.startingPose=structuredClone(camera.pose);
+  camera.channels!.position=[{id:"a",time:0,value:{x:0,y:0,z:10}},{id:"b",time:4,value:{x:4,y:0,z:10}}];
+  assert.throws(()=>parseLocalStageValue(stage));
+  camera.moveClips[0]!.start=0;
+  assert.doesNotThrow(()=>parseLocalStageValue(stage));
+});
+
+test("angular admission rejects finite independent position keys whose interpolation subtraction overflows",()=>{
+  const stage=createLocalStage(),camera=stage.cameras[0]!;
+  camera.pose={position:{x:0,y:0,z:0},target:{x:0,y:0,z:-1e307},fov:45};
+  camera.channels!.position=[{id:"a",time:0,value:{x:-1e308,y:0,z:0}},{id:"b",time:4,value:{x:1e308,y:0,z:0}}];
+  camera.moveClips=[{id:"pan",name:"",presetId:"pan-left",algorithmVersion:1,start:0,duration:2,startingPose:structuredClone(camera.pose),parameters:{distance:1,angle:30},easing:{kind:"linear"}}];
+  assert.throws(()=>parseLocalStageValue(stage));
+});
