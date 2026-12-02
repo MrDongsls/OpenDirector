@@ -18,6 +18,12 @@ export interface StageStoryboardThumbnailViewport {
 const NEAR = 0.05;
 const FAR = 1000;
 
+/** Normalize authored up without THREE.Vector3's squared-norm overflow. */
+export function setStageCameraUp(camera: THREE.Object3D, up: Vector3Value) {
+  const length=Math.hypot(up.x,up.y,up.z);
+  camera.up.set(up.x/length,up.y/length,up.z/length);
+}
+
 /** Pose a camera as a sample has it, the way the viewport's preview cameras are
  * posed: the authored up vector first, then the look at its target, the roll on top. */
 export function poseStagePreviewCamera(
@@ -30,7 +36,7 @@ export function poseStagePreviewCamera(
   camera.aspect = aspect;
   camera.fov = fov;
   camera.position.set(pose.position.x, pose.position.y, pose.position.z);
-  camera.up.set(up.x, up.y, up.z);
+  setStageCameraUp(camera,up);
   camera.lookAt(pose.target.x, pose.target.y, pose.target.z);
   camera.rotateZ(pose.roll ?? 0);
   camera.updateProjectionMatrix();

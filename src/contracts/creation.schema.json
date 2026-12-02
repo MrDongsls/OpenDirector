@@ -1835,7 +1835,7 @@
           },
           "focalLength": {
             "default": [],
-            "description": "Independent camera focal-length channel.",
+            "description": "Independent vertical field-of-view channel in degrees; historical name focalLength does not mean millimetres.",
             "items": {
               "$ref": "#/$defs/CameraNumberFrame"
             },
@@ -1895,7 +1895,7 @@
             "type": "string"
           },
           "presetId": {
-            "description": "Versioned preset ID: push-in, pull-out, lateral, rise, descend, orbit, half-arc, spiral-rise, pan-left, pan-right, tilt, roll. Unknown IDs reject on write.",
+            "description": "Versioned preset ID: push-in, pull-out, lateral, rise, descend, orbit, half-arc, spiral-rise, pan-left, pan-right, tilt, roll, dolly-zoom. Unknown IDs reject on write.",
             "title": "Presetid",
             "type": "string"
           },
@@ -1964,6 +1964,18 @@
       "CameraMoveParameters": {
         "additionalProperties": false,
         "properties": {
+          "anchor": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Vector3"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Required dolly-zoom fixed world framing anchor in metres, equal to captured starting target. Owns position, target and focalLength (vertical FOV degrees). Positive distance moves toward anchor, negative away; lens stays within 1–179 degrees throughout. No subject tracking."
+          },
           "angle": {
             "anyOf": [
               {
@@ -2069,9 +2081,9 @@
           },
           "distance": {
             "default": 1,
-            "description": "Resolved travel distance in metres.",
+            "description": "Resolved travel in metres: dolly-zoom requires signed distance with absolute value .001–10000, positive toward anchor and negative away. Other distance presets require positive .001–10000.",
             "maximum": 10000,
-            "minimum": 0.001,
+            "minimum": -10000,
             "title": "Distance",
             "type": "number"
           },
@@ -2131,7 +2143,7 @@
             "type": "number"
           },
           "value": {
-            "description": "Keyframed camera focal length.",
+            "description": "Keyframed camera vertical field of view in degrees; historical channel name is focalLength, not millimetres.",
             "exclusiveMinimum": 0,
             "title": "Value",
             "type": "number"
@@ -24730,7 +24742,7 @@
           },
           "focalLength": {
             "default": [],
-            "description": "Independent camera focal-length channel.",
+            "description": "Independent vertical field-of-view channel in degrees; historical name focalLength does not mean millimetres.",
             "items": {
               "$ref": "#/$defs/CameraNumberFrame"
             },
@@ -24796,7 +24808,7 @@
             "type": "string"
           },
           "presetId": {
-            "description": "Versioned preset ID: push-in, pull-out, lateral, rise, descend, orbit, half-arc, spiral-rise, pan-left, pan-right, tilt, roll. Unknown IDs reject on write.",
+            "description": "Versioned preset ID: push-in, pull-out, lateral, rise, descend, orbit, half-arc, spiral-rise, pan-left, pan-right, tilt, roll, dolly-zoom. Unknown IDs reject on write.",
             "title": "Presetid",
             "type": "string"
           },
@@ -24872,6 +24884,18 @@
       "CameraMoveParameters": {
         "additionalProperties": false,
         "properties": {
+          "anchor": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Vector3"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Required dolly-zoom fixed world framing anchor in metres, equal to captured starting target. Owns position, target and focalLength (vertical FOV degrees). Positive distance moves toward anchor, negative away; lens stays within 1–179 degrees throughout. No subject tracking."
+          },
           "angle": {
             "anyOf": [
               {
@@ -24977,9 +25001,9 @@
           },
           "distance": {
             "default": 1,
-            "description": "Resolved travel distance in metres.",
+            "description": "Resolved travel in metres: dolly-zoom requires signed distance with absolute value .001–10000, positive toward anchor and negative away. Other distance presets require positive .001–10000.",
             "maximum": 10000,
-            "minimum": 0.001,
+            "minimum": -10000,
             "title": "Distance",
             "type": "number"
           },
@@ -25042,7 +25066,7 @@
             "type": "number"
           },
           "value": {
-            "description": "Keyframed camera focal length.",
+            "description": "Keyframed camera vertical field of view in degrees; historical channel name is focalLength, not millimetres.",
             "exclusiveMinimum": 0,
             "title": "Value",
             "type": "number"

@@ -624,3 +624,94 @@ test('accepted export copies neighboring recipe center, starting pose and author
   c.channels!.up[0]!.value.z=1;c.pose.position.x=8;
   assert.deepEqual(plan.sampleAt(2),before);assert.deepEqual(plan.upAt(2),up);
 });
+
+test('dolly zoom preserves anchor scale with nonlinear FOV throughout its path and endpoint hold', () => {
+  const stage=createLocalStage(), camera=stage.cameras[0]!;
+  camera.pose={position:{x:0,y:0,z:10},target:{x:0,y:0,z:0},fov:90};
+  camera.moveClips=[{id:'dolly',name:'',presetId:'dolly-zoom',algorithmVersion:1,start:1,duration:2,startingPose:structuredClone(camera.pose),parameters:{anchor:{x:0,y:0,z:0},distance:5},easing:{kind:'linear'}}];
+  const reopened=parseLocalStageValue(stage);
+  assert.equal(sampleStageCamera(reopened,camera.id,0).fov,90);
+  assert.equal(sampleStageCamera(reopened,camera.id,2).position.z,7.5);
+  assert.ok(Math.abs(sampleStageCamera(reopened,camera.id,2).fov-106.26020470831196)<1e-9);
+  assert.ok(Math.abs(sampleStageCamera(reopened,camera.id,3).fov-126.86989764584402)<1e-9);
+  assert.deepEqual(sampleStageCamera(reopened,camera.id,3),sampleStageCamera(reopened,camera.id,6));
+  for(const at of [1,1.2,1.7,2,2.9,3]) {
+    const pose=sampleStageCamera(reopened,camera.id,at);
+    // Unit half-height at the anchor projects to 0.1 at every depth (90° opening at 10 m).
+    assert.ok(Math.abs(1/(pose.position.z*Math.tan(pose.fov*Math.PI/360))-.1)<1e-12);
+  }
+});
+
+test('dolly zoom owns scalar lens as well as vectors while preserving valid up and rejecting interior anchor crossings',async()=>{
+  const {editStageCameraAt,sampleStageCameraUp}=await import('../src/canvas/stageDocument.ts');
+  const stage=createLocalStage(),c=stage.cameras[0]!;
+  c.pose={position:{x:0,y:0,z:10},target:{x:0,y:0,z:0},fov:90};
+  c.moveClips=[{id:'d',name:'',presetId:'dolly-zoom',algorithmVersion:1,start:1,duration:2,startingPose:structuredClone(c.pose),parameters:{anchor:{x:0,y:0,z:0},distance:-5},easing:{kind:'linear'}}];
+  const parsed=parseLocalStageValue(stage);
+  assert.ok(Math.abs(sampleStageCamera(parsed,c.id,3).fov-67.38013505195957)<1e-9);
+  assert.throws(()=>editStageCameraAt(parsed,c.id,2,{fov:70}));
+  const independentlyEdited=structuredClone(parsed);independentlyEdited.cameras[0]!.channels!.up=[{id:'u',time:0,value:{x:.2,y:1,z:0}}];
+  const upEdited=editStageCameraAt(parseLocalStageValue(independentlyEdited),c.id,2,{roll:.3});
+  assert.equal(sampleStageCameraUp(upEdited,c.id,2).x,.2);
+  assert.equal(upEdited.cameras[0]!.pose.fov,90,'editing up must not persist sampled coupled lens');
+  for(const distance of [20,10,9.999999999,10000]) {
+    const bad=structuredClone(stage);bad.cameras[0]!.moveClips![0]!.parameters.distance=distance;
+    assert.throws(()=>parseLocalStageValue(bad),String(distance));
+  }
+  const animated=structuredClone(stage);animated.cameras[0]!.channels!.focalLength=[{id:'a',time:0,value:90},{id:'b',time:6,value:70}];
+  assert.throws(()=>parseLocalStageValue(animated));
+});
+
+test('recipe collection preflight reports malformed later dolly before orientation proofs sample it',()=>{
+  const stage=createLocalStage(),c=stage.cameras[0]!;
+  c.pose={position:{x:0,y:0,z:10},target:{x:0,y:0,z:0},fov:45};
+  c.moveClips=[{id:'r',name:'',presetId:'roll',algorithmVersion:1,start:0,duration:1,startingPose:c.pose,parameters:{distance:1,angle:30,baselineUp:{x:0,y:1,z:0}},easing:{kind:'linear'}},{id:'bad',name:'',presetId:'dolly-zoom',algorithmVersion:1,start:2,duration:1,startingPose:c.pose,parameters:{distance:10},easing:{kind:'linear'}}];
+  assert.throws(()=>parseLocalStageValue(stage),error=>error instanceof Error && !error.message.includes('undefined'));
+});
+
+test('shared recipe admission rejects independent up interpolation whose finite endpoints overflow during sampling',()=>{
+  const stage=createLocalStage(),c=stage.cameras[0]!;
+  c.pose={position:{x:0,y:0,z:10},target:{x:0,y:0,z:0},fov:90};
+  c.channels!.up=[{id:'a',time:0,value:{x:1e308,y:1,z:0}},{id:'b',time:6,value:{x:-1e308,y:1,z:0}}];
+  c.moveClips=[{id:'d',name:'',presetId:'dolly-zoom',algorithmVersion:1,start:1,duration:2,startingPose:structuredClone(c.pose),parameters:{anchor:{x:0,y:0,z:0},distance:5},easing:{kind:'linear'}}];
+  assert.throws(()=>parseLocalStageValue(stage));
+});
+
+test('shared camera posing preserves orientation for equivalent enormous and unit up vectors',async()=>{
+  const THREE=await import('three');const {poseStagePreviewCamera}=await import('../src/canvas/stageStoryboardThumbnailRender.ts');
+  const pose={position:{x:0,y:0,z:10},target:{x:0,y:0,z:0},fov:90},huge=new THREE.PerspectiveCamera(),unit=new THREE.PerspectiveCamera();
+  poseStagePreviewCamera(huge,pose,{x:1e308,y:1,z:0},1);
+  poseStagePreviewCamera(unit,pose,{x:1,y:1e-308,z:0},1);
+  assert.ok(Math.abs(huge.quaternion.length()-1)<1e-12,'camera orientation remains a unit quaternion');
+  assert.ok(huge.quaternion.angleTo(unit.quaternion)<1e-7);
+  assert.ok(Math.abs(new THREE.Vector3(0,1,0).applyQuaternion(huge.quaternion).x-1)<1e-12);
+});
+
+test('dolly zoom rejects finite but unrepresentable translation and effectively collinear huge up',()=>{
+  const stage=createLocalStage(),c=stage.cameras[0]!;
+  c.pose={position:{x:0,y:0,z:1e200},target:{x:0,y:0,z:0},fov:90};
+  c.moveClips=[{id:'d',name:'',presetId:'dolly-zoom',algorithmVersion:1,start:1,duration:2,startingPose:structuredClone(c.pose),parameters:{anchor:{x:0,y:0,z:0},distance:5},easing:{kind:'linear'}}];
+  assert.throws(()=>parseLocalStageValue(stage),'requested metres must survive coordinate roundoff');
+  c.pose.position.z=10;c.moveClips[0]!.startingPose=structuredClone(c.pose);c.channels!.up=[{id:'u',time:0,value:{x:0,y:1,z:1e308}}];
+  assert.throws(()=>parseLocalStageValue(stage),'raw huge magnitude must not hide collinearity');
+});
+
+test('dolly zoom joins each owned channel independently and freezes anchor and coupled projection for export',async()=>{
+  const {stageExportPlan}=await import('../src/canvas/stageStoryboard.ts');
+  const {sampleStagePreview}=await import('../src/canvas/stageDocument.ts');
+  const stage=createLocalStage(),c=stage.cameras[0]!;
+  c.pose={position:{x:0,y:0,z:10},target:{x:0,y:0,z:0},fov:90};
+  const opening={id:'d',name:'',presetId:'dolly-zoom' as const,algorithmVersion:1 as const,start:1,duration:1,startingPose:structuredClone(c.pose),parameters:{anchor:{x:0,y:0,z:0},distance:5},easing:{kind:'linear' as const}};
+  c.moveClips=[opening];const after=sampleStageCamera(stage,c.id,2);
+  c.moveClips.push({...structuredClone(opening),id:'away',start:3,startingPose:after,parameters:{anchor:{x:0,y:0,z:0},distance:-5}});
+  const parsed=parseLocalStageValue(stage),plan=stageExportPlan(parsed,c.id);
+  assert.ok(Math.abs(sampleStageCamera(parsed,c.id,4).fov-90)<1e-10);
+  assert.equal(sampleStageCamera(parsed,c.id,4).position.z,10);
+  const preview=sampleStagePreview(parsed,{kind:'camera',cameraId:c.id},1.5),accepted=plan.sampleAt(1.5);
+  assert.deepEqual(preview.camera,accepted.camera);
+  parsed.cameras[0]!.moveClips![0]!.parameters.anchor!.x=10;
+  parsed.cameras[0]!.moveClips![0]!.startingPose.fov=45;
+  assert.deepEqual(plan.sampleAt(1.5).camera,accepted.camera,'accepted plan owns a copy of nested anchor and FOV');
+  const stale=structuredClone(stage);stale.cameras[0]!.moveClips![1]!.startingPose.fov=90;
+  assert.throws(()=>parseLocalStageValue(stale),'position joins cannot hide a stale FOV');
+});
