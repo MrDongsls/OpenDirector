@@ -678,6 +678,89 @@ async function rollJourney() {
   writeFileSync(`${out}/roll-evidence.json`,JSON.stringify({recipe,samples,frames,receipt,exported},null,2));
 }
 
+async function seamJourney() {
+  const alignName = name => locale==='zh-CN' ? `将 ${name} 对齐前序姿态` : `Align ${name} to preceding pose`;
+  const agent=async(tool,input)=>{
+    const response=await fetch(`${api}/api/creation-test-agent-storyboard`,{method:'POST',headers:{...headers,'X-OpenDirector-Session':browserSession},body:JSON.stringify({projectId:pid,tool,input})});
+    assert.ok(response.ok,await response.clone().text());return response.json();
+  };
+  const original=doc(await state());
+  const first={id:'seam-first',name:'First',presetId:'push-in',algorithmVersion:1,start:.125,duration:1.375,startingPose:pose,parameters:{distance:1},easing:{kind:'bezier',controlPoints:[.2,.8,.6,.9]}};
+  const joined=await page.evaluate(async clip=>{const {sampleCameraMove}=await import('/src/canvas/stageCameraMoves.ts');return sampleCameraMove(clip,1);},first);
+  const second={...structuredClone(first),id:'seam-second',name:'Second',start:1.5,duration:1.125,startingPose:joined};
+  const setup=structuredClone(original);setup.data.cameras[0].moveClips=[first,second];
+  const accepted=await agent('execute_command',{type:'editor.save',expectedVersions:[{objectType:'editor_document',id:did,revision:original.revision}],payload:{document:setup}});
+  assert.equal(accepted.status,'applied',JSON.stringify(accepted));
+  // Reopen deliberately to read this saved fixture into the isolated editor.
+  await page.reload();await open();await page.getByRole("button",{name:L.dynamic,exact:true}).click();
+  const before=doc(await state());
+  await page.locator('[data-camera-move-id="seam-first"]').click();
+  await dialog.getByRole('button',{name:L.next,exact:true}).click();
+  await dialog.getByLabel(L.distance,{exact:true}).fill('2');
+  const region=dialog.getByRole('region',{name:locale==='zh-CN'?'相机接缝不连续':'Discontinuous camera joins'});
+  await region.waitFor();
+  assert.match(await region.innerText(),/Second/);
+  assert.match(await region.innerText(),/1\.500000000/);
+  await page.screenshot({path:`${out}/seam-disclosure.png`});
+  assert.deepEqual(doc(await state()),before,'seam review does not write');
+  await dialog.getByRole('button',{name:alignName('Second'),exact:true}).click();
+  await dialog.getByRole('button',{name:L.next,exact:true}).click();
+  await dialog.getByRole('button',{name:L.apply,exact:true}).click();
+  await dialog.waitFor({state:'detached'});
+  const saved=doc(await until(s=>doc(s).revision>before.revision));
+  assert.equal(saved.revision,before.revision+1);
+  const savedFirst=saved.data.cameras[0].moveClips.find(c=>c.id==='seam-first'),savedSecond=saved.data.cameras[0].moveClips.find(c=>c.id==='seam-second');
+  assert.equal(savedFirst.parameters.distance,2);
+  assert.equal(savedSecond.parameters.distance,1);
+  assert.equal(savedSecond.start,1.5);
+  assert.deepEqual(saved.data.cameras[0].channels,before.data.cameras[0].channels);
+  const samples=await page.evaluate(async stage=>{const {sampleStageCamera}=await import('/src/canvas/stageDocument.ts');return [.125,1.5,2.625,6].map(time=>({time,pose:sampleStageCamera(stage,'camera-1',time)}));},saved.data);
+  assert.deepEqual(samples[1].pose.position,savedSecond.startingPose.position);
+  assert.deepEqual(samples[1].pose.target,savedSecond.startingPose.target);
+  assert.equal(samples[1].pose.fov,savedSecond.startingPose.fov);
+  assert.deepEqual(samples[2].pose,samples[3].pose);
+  // Shared Agent query reports the same following seam and offers the same scoped recipe.
+  const changed={...savedFirst,parameters:{distance:3}};
+  const reviewed=await agent('query',{type:'director.cameraMove.preview',objectId:did,cameraId:'camera-1',clip:changed});
+  assert.equal(reviewed.reason,'camera_move_seam');assert.equal(reviewed.seams[0].clipId,'seam-second');assert.equal(reviewed.seams[0].channel,'position');
+  await page.locator('.cw-stage-console').getByRole('button',{name:L.undo,exact:true}).click();
+  await page.getByRole('button',{name:L.applyEdits,exact:true}).click();
+  const restored=doc(await until(s=>doc(s).revision>saved.revision));
+  assert.deepEqual(restored.data.cameras[0].moveClips,before.data.cameras[0].moveClips);
+  writeFileSync(`${out}/seam-evidence.json`,JSON.stringify({locale,projectId:pid,before,saved,restored,reviewed,samples},null,2));
+  // Real WebGL readback through the application's shared camera posing function.
+  const renderer=await page.evaluate(async()=>{
+    const THREE=await import('/node_modules/.vite/deps/three.js');
+    const {poseStagePreviewCamera}=await import('/src/canvas/stageStoryboardThumbnailRender.ts');
+    const scene=new THREE.Scene();scene.background=new THREE.Color('#151923');
+    const blocks=[[-1,1,0,0xe64b4b],[1.5,1.5,-2,0x43c37c],[0,.5,2,0x498cf0]];
+    for(const [x,y,z,color] of blocks){const mesh=new THREE.Mesh(new THREE.BoxGeometry(1,y*2,1),new THREE.MeshBasicMaterial({color}));mesh.position.set(x,y,z);scene.add(mesh);}
+    scene.add(new THREE.GridHelper(16,16,0xffffff,0x555555));
+    const gl=new THREE.WebGLRenderer({antialias:true,preserveDrawingBuffer:true});gl.setSize(1920,1080);gl.setPixelRatio(1);
+    const camera=new THREE.PerspectiveCamera(45,16/9,.05,1000);
+    const pose={position:{x:5,y:3.5,z:7},target:{x:0,y:1,z:0},fov:45};
+    const up={x:0,y:1,z:0},canvas=document.createElement('canvas');canvas.width=1920;canvas.height=1080;const ctx=canvas.getContext('2d',{willReadFrequently:true});
+    const points=blocks.map(([x,y,z])=>new THREE.Vector3(x,y,z));
+    const render=(p,u)=>{poseStagePreviewCamera(camera,p,u,16/9);gl.render(scene,camera);ctx.drawImage(gl.domElement,0,0);return {pixels:ctx.getImageData(0,0,1920,1080).data,landmarks:points.map(point=>{const v=point.clone().project(camera);return {x:(v.x+1)*960,y:(1-v.y)*540};}),image:canvas.toDataURL('image/png')};};
+    const baseline=render(pose,up),comparisons=[];
+    for(const channel of ['position','target','up','focalLength'])for(const axis of channel==='focalLength'?['fov']:['x','y','z']){
+      const p=structuredClone(pose),u=structuredClone(up);
+      if(channel==='focalLength')p.fov+=1e-6;else if(channel==='up')u[axis]+=1e-6;else p[channel][axis]+=1e-6;
+      const next=render(p,u);let changed=0,maxChannel=0,squared=0;
+      for(let i=0;i<next.pixels.length;i+=4){let differs=false;for(let c=0;c<3;c++){const delta=Math.abs(next.pixels[i+c]-baseline.pixels[i+c]);maxChannel=Math.max(maxChannel,delta);squared+=delta*delta;differs ||= delta>0;}changed+=Number(differs);}
+      const maxLandmarkPx=Math.max(...next.landmarks.map((point,i)=>Math.hypot(point.x-baseline.landmarks[i].x,point.y-baseline.landmarks[i].y)));
+      comparisons.push({channel,axis,changedPixels:changed,changedFraction:changed/(1920*1080),maxChannel,rmse:Math.sqrt(squared/(1920*1080*3)),maxLandmarkPx});
+    }
+    const discontinuous=render({...pose,position:{...pose.position,x:pose.position.x+.01}},up);
+    const realDiscontinuityPx=Math.max(...discontinuous.landmarks.map((point,i)=>Math.hypot(point.x-baseline.landmarks[i].x,point.y-baseline.landmarks[i].y)));
+    gl.dispose();return {width:1920,height:1080,pixelRatio:1,comparisons,realDiscontinuityPx,scene:baseline.image};
+  });
+  writeFileSync(`${out}/seam-renderer.png`,Buffer.from(renderer.scene.split(',')[1],'base64'));delete renderer.scene;
+  writeFileSync(`${out}/seam-renderer.json`,JSON.stringify(renderer,null,2));
+  for(const result of renderer.comparisons){assert.ok(result.maxLandmarkPx<.01,JSON.stringify(result));assert.ok(result.changedFraction<.001,JSON.stringify(result));assert.ok(result.rmse<1,JSON.stringify(result));}
+  assert.ok(renderer.realDiscontinuityPx>.1,JSON.stringify(renderer));
+}
+
 async function replacementJourney() {
   const label=locale === "zh-CN" ? {review:"审查已有动画",approve:"替换已披露范围内的动画",adjust:"修改运镜范围",stale:"草稿或文档已变化"} : {review:"Review existing animation",approve:"Replace animation in the disclosed range",adjust:"Adjust movement range",stale:"The draft or document changed"};
   await page.getByRole("button",{name:L.dynamic,exact:true}).click();
@@ -753,7 +836,10 @@ async function replacementJourney() {
 try {
   await page.goto(`${base}/ai-tool/ai-canvas/${pid}?creation=unified`);
   if(process.env.DIRECTOR_STAGE_REFRESH_ONLY !== "1") await open();
-  if(process.env.DIRECTOR_STAGE_REPLACEMENT_ONLY === "1") {
+  if(process.env.DIRECTOR_STAGE_SEAMS_ONLY === "1") {
+    await seamJourney();assert.deepEqual(errors,[]);
+    writeFileSync(`${out}/evidence.json`,JSON.stringify({locale,projectId:pid,status:'passed',scope:'seams',errors},null,2));console.log(JSON.stringify({locale,projectId:pid,status:'passed',scope:'seams'}));
+  } else if(process.env.DIRECTOR_STAGE_REPLACEMENT_ONLY === "1") {
     await replacementJourney();assert.deepEqual(errors,[]);
     writeFileSync(`${out}/evidence.json`,JSON.stringify({locale,projectId:pid,status:"passed",scope:"replacement",errors},null,2));
     console.log(JSON.stringify({locale,projectId:pid,status:"passed",scope:"replacement"}));

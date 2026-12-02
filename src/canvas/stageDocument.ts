@@ -2,6 +2,7 @@ import {
   cameraMoveIssue,
   sampleCameraMove,
   cameraMoveControlledChannels,
+  cameraMoveResumeTime,
   sampleCameraMoveUp,
   type CameraMoveClip,
 } from "./stageCameraMoves.ts";
@@ -1207,7 +1208,7 @@ const cubic = (a: number, b: number, t: number) => {
 };
 export function transitionProgress(transition: StageTransition, progress: number): number {
   const target = Math.max(0, Math.min(1, progress));
-  if (transition.kind === "linear") return target;
+  if (transition.kind === "linear" || target === 0 || target === 1) return target;
   const [x1, y1, x2, y2] = transition.controlPoints;
   let low = 0;
   let high = 1;
@@ -1268,17 +1269,17 @@ export function sampleStageCameraRigPose(c: StageCameraRig,time: number): StageC
   const evaluate = (clip: CameraMoveClip, position?: StageCamera["position"]) =>
     sampleCameraMove(clip, transitionProgress(clip.easing,
       Math.max(0, Math.min(1, (time - clip.start) / clip.duration))), position);
-  const positionOwner = clips.find((clip) => cameraMoveControlledChannels(clip).includes("position"));
+  const positionOwner = clips.find((clip) => cameraMoveControlledChannels(clip).includes("position") && time < cameraMoveResumeTime(c,clip,"position"));
   const position = positionOwner
     ? evaluate(positionOwner).position
     : channelAt(c.pose.position, channels.position, time, mixVector);
-  const targetOwner = clips.find((clip) => cameraMoveControlledChannels(clip).includes("target"));
+  const targetOwner = clips.find((clip) => cameraMoveControlledChannels(clip).includes("target") && time < cameraMoveResumeTime(c,clip,"target"));
   return {
     position,
     target: targetOwner
       ? evaluate(targetOwner, position).target
       : channelAt(c.pose.target, channels.target, time, mixVector),
-    fov: clips.find(clip=>cameraMoveControlledChannels(clip).includes("focalLength")) ? evaluate(clips.find(clip=>cameraMoveControlledChannels(clip).includes("focalLength"))!).fov : channelAt(c.pose.fov, channels.focalLength, time, lerp),
+    fov: clips.find(clip=>cameraMoveControlledChannels(clip).includes("focalLength") && time < cameraMoveResumeTime(c,clip,"focalLength")) ? evaluate(clips.find(clip=>cameraMoveControlledChannels(clip).includes("focalLength") && time < cameraMoveResumeTime(c,clip,"focalLength"))!).fov : channelAt(c.pose.fov, channels.focalLength, time, lerp),
     ...(c.pose.roll ? { roll: c.pose.roll } : {}),
   };
 }
@@ -1334,7 +1335,7 @@ export function sampleStageCameraUp(
   return sampleStageCameraRigUp(c,time);
 }
 export function sampleStageCameraRigUp(c: StageCameraRig,time: number): Vector3Value {
-  const owner = [...(c.moveClips??[])].sort((a,b)=>b.start-a.start).find(clip=>clip.start<=time && cameraMoveControlledChannels(clip).includes("up"));
+  const owner = [...(c.moveClips??[])].sort((a,b)=>b.start-a.start).find(clip=>clip.start<=time && time < cameraMoveResumeTime(c,clip,"up") && cameraMoveControlledChannels(clip).includes("up"));
   if(owner) return sampleCameraMoveUp(owner,transitionProgress(owner.easing, Math.max(0,Math.min(1,(time-owner.start)/owner.duration))),sampleStageCameraRigPose(c,time));
   return channelAt(defaultCameraUp(),cameraChannelsOf(c).up,time,mixVector);
 }
@@ -1639,9 +1640,9 @@ export function editStageCameraAt(
   const pose = parseCamera({ ...current, ...patch }, t);
   if (sameCamera(current, pose)) return stage;
   const rig = stage.cameras.find((camera) => camera.id === id)!;
-  if (rig.moveClips?.some(clip=>cameraMoveControlledChannels(clip).includes("focalLength")) && Math.abs(current.fov-pose.fov)>1e-9) throw new Error(t("cameraMove.animation"));
+  if (rig.moveClips?.some(clip=>time>=clip.start && time<clip.start+clip.duration && cameraMoveControlledChannels(clip).includes("focalLength")) && Math.abs(current.fov-pose.fov)>1e-9) throw new Error(t("cameraMove.animation"));
   if (
-    rig.moveClips?.some(clip => cameraMoveControlledChannels(clip).filter((channel): channel is "position" | "target" => channel === "position" || channel === "target").some(channel => !sameVector(current[channel], pose[channel])))
+    rig.moveClips?.some(clip => time>=clip.start && time<clip.start+clip.duration && cameraMoveControlledChannels(clip).filter((channel): channel is "position" | "target" => channel === "position" || channel === "target").some(channel => !sameVector(current[channel], pose[channel])))
   )
     throw new Error(t("cameraMove.animation"));
   return parseLocalStageValue(

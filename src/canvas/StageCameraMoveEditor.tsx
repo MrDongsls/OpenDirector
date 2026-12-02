@@ -6,6 +6,7 @@ import {
   type CameraMovePreflight,
   sampleCameraMove,
   cameraMoveIssue,
+  cameraMoveSeams,
   CAMERA_MOVE_PRESETS,
   isTranslationMove,
   isOrbitMove,
@@ -40,6 +41,7 @@ export function StageCameraMoveEditor({
     clip: CameraMoveClip,
     applyStartingComposition: boolean,
     review?: CameraMoveReview,
+    alignedNeighbors?: CameraMoveClip[],
   ) => Promise<void>;
   onReview?: (
     clip: CameraMoveClip,
@@ -56,6 +58,9 @@ export function StageCameraMoveEditor({
 }) {
   const { t } = useI18n();
   const [draft, setDraft] = useState(() => structuredClone(clip));
+  const [alignmentOnly, setAlignmentOnly] = useState(false);
+  const [alignedNeighbors, setAlignedNeighbors] = useState<CameraMoveClip[]>([]);
+
   const [review, setReview] = useState<{
     key: string;
     result: CameraMovePreflight;
@@ -63,7 +68,7 @@ export function StageCameraMoveEditor({
   const [approved, setApproved] = useState(false);
   const [staleReview, setStaleReview] = useState(false);
   const [reviewing, setReviewing] = useState(false);
-  const reviewKey = JSON.stringify({ draft, stage });
+  const reviewKey = JSON.stringify({ draft, stage, alignmentOnly, alignedNeighbors });
   const currentReviewKey = useRef(reviewKey);
   currentReviewKey.current = reviewKey;
   useEffect(() => {
@@ -127,18 +132,18 @@ export function StageCameraMoveEditor({
     return () => cancelAnimationFrame(frame);
   }, [playing, draft.start, draft.duration]);
   const compositionChanged =
-    JSON.stringify(draft.startingPose) !== JSON.stringify(clip.startingPose);
+    !alignmentOnly && JSON.stringify(draft.startingPose) !== JSON.stringify(clip.startingPose);
   const candidate = useMemo(
     () =>
       stageWithCameraMove(
         replacementApproved
           ? stageWithReplacement(stage, cameraId, draft, compositionChanged)
-          : stage,
+          : {...stage,cameras:stage.cameras.map(c=>c.id===cameraId ? {...c,moveClips:c.moveClips?.map(m=>alignedNeighbors.find(a=>a.id===m.id) ?? m)} : c)},
         cameraId,
         draft,
         compositionChanged,
       ),
-    [stage, cameraId, draft, compositionChanged, replacementApproved],
+    [stage, cameraId, draft, compositionChanged, replacementApproved, alignedNeighbors],
   );
   const camera = candidate.cameras.find((camera) => camera.id === cameraId)!;
   const lensKeys = camera.channels?.focalLength ?? [];
@@ -147,6 +152,7 @@ export function StageCameraMoveEditor({
   );
   const distanceContract = CAMERA_MOVE_PRESETS[0]!.parameters.distance!;
   const issue = cameraMoveIssue(camera, stage.duration, stage.fps);
+  const seams = cameraMoveSeams(camera);
   useEffect(() => {
     if (issue) {
       setPictures({ scene: "", camera: "" });
@@ -163,7 +169,7 @@ export function StageCameraMoveEditor({
     }
   }, [candidate, cameraId, at, capture, issue, t]);
   const sampled = sampleStage(stage, at);
-  const fresh = sampleStageCamera(stage, cameraId, draft.start);
+  const fresh = sampleStageCamera({...stage,cameras:stage.cameras.map(c=>c.id===cameraId ? {...c,moveClips:c.moveClips?.filter(m=>m.id!==draft.id && m.start<draft.start)} : c)}, cameraId, draft.start);
   const summary = (pose: CameraMoveClip["startingPose"]) =>
     `${t("cameraMove.position")}: ${[pose.position.x, pose.position.y, pose.position.z].map((value) => value.toFixed(2)).join(", ")}; ${t("cameraMove.lookAt")}: ${[pose.target.x, pose.target.y, pose.target.z].map((value) => value.toFixed(2)).join(", ")}; ${t("cameraMove.fov")}: ${pose.fov.toFixed(2)}`;
   const [snapTiming, setSnapTiming] = useState(true);
@@ -192,6 +198,10 @@ export function StageCameraMoveEditor({
       />
     </label>
   );
+  const editComposition = (update: (draft: CameraMoveClip) => CameraMoveClip) => {
+    setAlignmentOnly(false);
+    setDraft(update);
+  };
   const vector = (field: "position" | "target", label: string) => (
     <fieldset>
       <legend>{label}</legend>
@@ -204,7 +214,7 @@ export function StageCameraMoveEditor({
             step="0.1"
             value={draft.startingPose[field][axis]}
             onChange={(event) =>
-              setDraft((draft) => ({
+              editComposition((draft) => ({
                 ...draft,
                 ...(draft.presetId === "dolly-zoom" && field === "target"
                   ? {
@@ -329,7 +339,7 @@ export function StageCameraMoveEditor({
                 disabled={animatedLens}
                 value={draft.startingPose.fov}
                 onChange={(event) =>
-                  setDraft((draft) => ({
+                  editComposition((draft) => ({
                     ...draft,
                     startingPose: {
                       ...draft.startingPose,
@@ -350,7 +360,7 @@ export function StageCameraMoveEditor({
                     (object) => object.id === event.target.value,
                   );
                   if (object)
-                    setDraft((draft) => ({
+                    editComposition((draft) => ({
                       ...draft,
                       ...(draft.presetId === "dolly-zoom" ? {parameters:{...draft.parameters,anchor:{...object.position}}} : {}),
                       startingPose: {
@@ -809,6 +819,7 @@ export function StageCameraMoveEditor({
                 </p>
                 <button
                   onClick={() => {
+                    setAlignmentOnly(true);
                     setDraft((draft) => ({
                       ...draft,
                       startingPose: structuredClone(fresh),
@@ -896,11 +907,28 @@ export function StageCameraMoveEditor({
         >
           {t(playing ? "cameraMove.pause" : "cameraMove.play")}
         </button>
+        {seams.length > 0 && <section aria-label={t("cameraMove.seams")}>
+          <p>{t("cameraMove.alignDisclosure")}</p>
+          {seams.map(seam=><div key={`${seam.clipId}:${seam.channel}`}>
+            <p>{t("cameraMove.seamDetail", {clip: camera.moveClips?.find(c=>c.id===seam.clipId)?.name || seam.clipId,time:seam.time.toFixed(9),channel:t(`cameraMove.channel.${seam.channel}` as never),actual:JSON.stringify(seam.actual),expected:JSON.stringify(seam.expected)})}</p>
+            {seam.alignedClip && <button disabled={replacementApproved} onClick={()=>{
+              const aligned=seam.alignedClip;
+              if (!aligned) return;
+              if (seam.clipId===draft.id) {setAlignmentOnly(true);setDraft(aligned);}
+              else setAlignedNeighbors(neighbors=>[...neighbors.filter(c=>c.id!==seam.clipId),aligned]);
+            }}>{t("cameraMove.align",{clip:camera.moveClips?.find(c=>c.id===seam.clipId)?.name || seam.clipId})}</button>}
+          </div>)}
+          <p>{t("cameraMove.transitionGuidance")}</p>
+        </section>}
+        {alignedNeighbors.length > 0 && <p role="status">{t("cameraMove.alignedNeighbors",{clips:alignedNeighbors.map(c=>c.name || c.id).join(", ")})}</p>}
+        {issue === "cameraMove.animation" && alignedNeighbors.length>0 && <p>{t("cameraMove.reviewClearsAlignment")}</p>}
         {issue === "cameraMove.animation" && onReview && !validReview && (
           <button
             disabled={reviewing || saving}
             onClick={async () => {
-              const key = reviewKey;
+              const key = JSON.stringify({draft,stage,alignmentOnly,alignedNeighbors:[]});
+              setAlignedNeighbors([]);
+              currentReviewKey.current = key;
               setReviewing(true);
               setError("");
               setApproved(false);
@@ -1000,6 +1028,7 @@ export function StageCameraMoveEditor({
                     replacementApproved
                       ? validReview!.replacement.review
                       : undefined,
+                    alignedNeighbors,
                   ),
                 )
               }

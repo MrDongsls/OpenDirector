@@ -2484,3 +2484,165 @@ def test_camera_move_review_detects_cumulative_small_manual_key_changes(project,
     clip=camera_move(startingPose=pose,presetId='roll' if channel=='up' else 'dolly-zoom' if channel=='focalLength' else 'push-in',parameters=dict(distance=1,angle=30,baselineUp=sample_channel(camera,'up',1),anchor=pose['target']))
     review=CreationCanvas(store).query_snapshot(TypeAdapter(Query).validate_python(dict(queryId=uuid4(),projectId=pid,type='director.cameraMove.preview',objectId=identity,cameraId='camera-1',clip=clip)))
     assert not review['canApply'] and review['impact']['channels']==[channel]
+
+
+def test_camera_move_preview_discloses_channel_seam_and_explicit_scoped_alignment(project):
+    from opendirector.application.creation_canvas import CreationCanvas
+    from opendirector.domain.creation.commands import Query
+    from pydantic import TypeAdapter
+    store,pid,session=project
+    identity=uuid4()
+    raw=director_document(pid,identity)
+    raw['data']['cameras'][0]['moveClips']=[camera_move()]
+    assert send(store,pid,'editor.create',session=session,document=raw).status=='applied'
+    current=stored_stage(store,pid,identity)
+    proposed=camera_move('next',start=3,duration=1)
+    before=store.snapshot(pid)
+    preview=CreationCanvas(store).query_snapshot(TypeAdapter(Query).validate_python(dict(queryId=uuid4(),projectId=pid,type='director.cameraMove.preview',objectId=identity,cameraId='camera-1',clip=proposed)))
+    assert preview['reason']=='camera_move_seam'
+    seam=preview['seams'][0]
+    assert (seam['clipId'],seam['time'],seam['channel'],seam['tolerance'])==('next',3,'position',1e-6)
+    assert seam['actual']==CAMERA['position'] and seam['expected']!=seam['actual']
+    assert store.snapshot(pid)==before
+    aligned=seam['alignedClip']
+    command=parse_command(dict(commandId=uuid4(),projectId=pid,type='director.cameraMove.put',expectedVersions=[ver('editor_document',current)],payload=dict(documentId=identity,cameraId='camera-1',clip=aligned)))
+    receipt=store.execute(command,session=session)
+    assert receipt.status=='applied'
+    assert store.execute(command,session=session)==receipt
+    reopened=CreationProjects(LocalProjects(store.local.repository)).snapshot(pid)
+    assert reopened.editorDocuments[0].data.cameras[0].moveClips[1].startingPose.model_dump()==aligned['startingPose']
+    latest=stored_stage(store,pid,identity)
+    assert latest.data.cameras[0].moveClips[0]==current.data.cameras[0].moveClips[0]
+    assert send(store,pid,'history.undo',session=session,versions=[ver('editor_document',latest)],targetCommandId=receipt.commandId).status=='applied'
+    assert stored_stage(store,pid,identity).data==current.data
+
+
+@pytest.mark.parametrize('delta,expected',[(5e-7,'applied'),(.01,'rejected')])
+def test_camera_move_admission_tolerates_noise_but_rejects_actual_channel_discontinuity(project,delta,expected):
+    import copy
+    store,pid,session=project;identity=uuid4()
+    raw=director_document(pid,identity)
+    proposed=camera_move(start=.125,duration=1.375)
+    proposed['startingPose']=copy.deepcopy(CAMERA)
+    proposed['startingPose']['position']['x']+=delta
+    raw['data']['cameras'][0]['moveClips']=[proposed]
+    result=send(store,pid,'editor.create',session=session,document=raw)
+    assert result.status==expected
+    if expected=='rejected':
+        assert result.issues[0].code=='camera_move_seam'
+        assert '.position@0.125s' in result.issues[0].field
+
+
+def test_camera_move_manual_resume_matches_anchor_and_survives_reopening(project):
+    from opendirector.domain.creation.camera_moves import effective_pose
+    import copy
+    store,pid,session=project;identity=uuid4()
+    raw=director_document(pid,identity)
+    c=raw['data']['cameras'][0]
+    c['moveClips']=[camera_move(start=.25,duration=1.25)]
+    c['channels']=dict(position=[],target=[dict(id='resume',time=2.25,value=CAMERA['target']),dict(id='later',time=4.25,value={**CAMERA['target'],'x':2})],up=[],focalLength=[])
+    assert send(store,pid,'editor.create',session=session,document=raw).status=='applied'
+    reloaded=CreationProjects(LocalProjects(store.local.repository)).snapshot(pid).editorDocuments[0]
+    saved=reloaded.data.cameras[0].model_dump(mode='json')
+    assert effective_pose(saved,2)['target']['x']==0
+    assert effective_pose(saved,3.25)['target']['x']==1
+    assert effective_pose(saved,4.25)['target']['x']==2
+    before=stored_stage(store,pid,identity)
+    bad=before.model_dump(mode='json');bad['data']['cameras'][0]['channels']['target'][0]['value']['x']=.1
+    result=send(store,pid,'editor.save',session=session,versions=[ver('editor_document',before)],document=bad)
+    assert result.status=='rejected' and result.issues[0].code=='camera_move_animation'
+    assert stored_stage(store,pid,identity)==before
+
+
+def test_editing_earlier_endpoint_requires_explicit_neighbor_alignment_in_one_atomic_save(project):
+    from opendirector.domain.creation.camera_moves import endpoint,seam_details
+    import copy
+    store,pid,session=project;identity=uuid4()
+    raw=director_document(pid,identity)
+    first=camera_move(start=.125,duration=1.375)
+    second=camera_move('next',start=1.5,duration=1.125,startingPose=endpoint(first))
+    raw['data']['cameras'][0]['moveClips']=[first,second]
+    assert send(store,pid,'editor.create',session=session,document=raw).status=='applied'
+    before=stored_stage(store,pid,identity)
+    changed=copy.deepcopy(first);changed['parameters']['distance']=2
+    rejected=send(store,pid,'director.cameraMove.put',session=session,versions=[ver('editor_document',before)],documentId=identity,cameraId='camera-1',clip=changed)
+    assert rejected.status=='rejected' and '.next.position@1.5s' in rejected.issues[0].field
+    assert stored_stage(store,pid,identity)==before
+    document=before.model_dump(mode='json');camera=document['data']['cameras'][0];camera['moveClips'][0]=changed
+    camera['moveClips'][1]=seam_details(camera)[0]['alignedClip']
+    command=parse_command(dict(commandId=uuid4(),projectId=pid,type='editor.save',expectedVersions=[ver('editor_document',before)],payload=dict(document=document)))
+    receipt=store.execute(command,session=session)
+    assert receipt.status=='applied' and store.execute(command,session=session)==receipt
+    after=stored_stage(store,pid,identity)
+    assert after.data.cameras[0].channels==before.data.cameras[0].channels
+    assert after.data.cameras[0].moveClips[1].start==1.5
+    assert after.data.cameras[0].moveClips[1].parameters==before.data.cameras[0].moveClips[1].parameters
+    stale=store.execute(command.model_copy(update={'commandId':uuid4()}),session=session)
+    assert stale.status=='rejected' and stale.issues[0].code=='revision_conflict'
+    assert send(store,pid,'history.undo',session=session,versions=[ver('editor_document',after)],targetCommandId=receipt.commandId).status=='applied'
+    assert stored_stage(store,pid,identity).data==before.data
+
+
+def test_preview_preserves_continuous_manual_suffix_and_reviews_discontinuous_suffix_replacement(project):
+    from opendirector.application.creation_canvas import CreationCanvas
+    from opendirector.domain.creation.commands import Query
+    from pydantic import TypeAdapter
+    store,pid,session=project;identity=uuid4()
+    raw=director_document(pid,identity)
+    camera=raw['data']['cameras'][0]
+    camera['channels']=dict(position=[],target=[dict(id='resume',time=2.25,value=CAMERA['target']),dict(id='middle',time=3.25,value={**CAMERA['target'],'x':1}),dict(id='last',time=4.25,value={**CAMERA['target'],'x':3})],up=[],focalLength=[])
+    assert send(store,pid,'editor.create',session=session,document=raw).status=='applied'
+    def preview(clip):
+        return CreationCanvas(store).query_snapshot(TypeAdapter(Query).validate_python(dict(queryId=uuid4(),projectId=pid,type='director.cameraMove.preview',objectId=identity,cameraId='camera-1',clip=clip)))
+    proposed=camera_move(start=.25,duration=1.25)
+    good=preview(proposed)
+    assert good['canApply'] and good['impact']['channels']==[]
+    current=stored_stage(store,pid,identity);bad=current.model_dump(mode='json')
+    bad['data']['cameras'][0]['channels']['target'][0]['value']['x']=.1
+    assert send(store,pid,'editor.save',session=session,versions=[ver('editor_document',current)],document=bad).status=='applied'
+    reviewed=preview(proposed)
+    assert not reviewed['canApply'] and reviewed['reason']=='camera_move_animation'
+    assert reviewed['impact']['channels']==['target']
+    assert reviewed['impact']['affectedRange']==dict(start=0,end=6)
+    assert reviewed['replacement']['canApply']
+    assert any(s['kind']=='manual_anchor' and s['time']==2.25 and s['alignedClip'] is None for s in reviewed['seams'])
+    current=stored_stage(store,pid,identity)
+    result=send(store,pid,'director.cameraMove.put',session=session,versions=[ver('editor_document',current)],documentId=identity,cameraId='camera-1',clip=proposed,replacementReview=reviewed['replacement']['review'])
+    assert result.status=='applied'
+
+
+def test_slow_up_suffix_resumes_without_pairwise_tolerance_hiding_authored_motion(project):
+    from opendirector.domain.creation.camera_moves import effective_up
+    store,pid,session=project;identity=uuid4()
+    raw=director_document(pid,identity)
+    c=raw['data']['cameras'][0]
+    c['moveClips']=[camera_move(presetId='roll',start=.25,duration=1.25,parameters=dict(angle=0,baselineUp=dict(x=0,y=1,z=0)))]
+    c['channels']=dict(position=[],target=[],focalLength=[],up=[dict(id=f'up-{i}',time=2+i*.1,value=dict(x=i*5e-7,y=1,z=0)) for i in range(21)])
+    assert send(store,pid,'editor.create',session=session,document=raw).status=='applied'
+    saved=stored_stage(store,pid,identity).data.cameras[0].model_dump(mode='json')
+    assert abs(effective_up(saved,4)['x']-1e-5)<1e-12
+
+
+@pytest.mark.parametrize('target_x',[0,1])
+def test_first_zero_time_angular_preview_matches_absolute_target_admission(project,target_x):
+    from opendirector.application.creation_canvas import CreationCanvas
+    from opendirector.domain.creation.commands import Query
+    from pydantic import TypeAdapter
+    store,pid,session=project;identity=uuid4()
+    raw=director_document(pid,identity)
+    raw['data']['cameras'][0]['pose']=dict(position=dict(x=0,y=0,z=10),target=dict(x=0,y=0,z=0),fov=45)
+    assert send(store,pid,'editor.create',session=session,document=raw).status=='applied'
+    clip=camera_move('opening-pan',presetId='pan-right',start=0,duration=1,startingPose=dict(position=dict(x=1,y=0,z=10),target=dict(x=target_x,y=0,z=0),fov=45),parameters=dict(angle=30))
+    preview=CreationCanvas(store).query_snapshot(TypeAdapter(Query).validate_python(dict(queryId=uuid4(),projectId=pid,type='director.cameraMove.preview',objectId=identity,cameraId='camera-1',clip=clip)))
+    if target_x==0:
+        assert preview['canApply'] and preview['seams']==[]
+        chosen=clip
+    else:
+        assert not preview['canApply'] and preview['reason']=='camera_move_seam'
+        assert len(preview['seams'])==1
+        seam=preview['seams'][0]
+        assert seam['channel']=='target' and seam['expected']==dict(x=0,y=0,z=0)
+        chosen=seam['alignedClip']
+    current=stored_stage(store,pid,identity)
+    result=send(store,pid,'director.cameraMove.put',session=session,versions=[ver('editor_document',current)],documentId=identity,cameraId='camera-1',clip=chosen)
+    assert result.status=='applied'
