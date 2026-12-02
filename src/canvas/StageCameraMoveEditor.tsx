@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useI18n } from "../i18n/I18nProvider.tsx";
 import {
+  sampleCameraMove,
   cameraMoveIssue,
   CAMERA_MOVE_PRESETS,
   isTranslationMove,
@@ -168,6 +169,7 @@ export function StageCameraMoveEditor({
             onChange={(event) =>
               setDraft((draft) => ({
                 ...draft,
+                ...(draft.presetId === "dolly-zoom" && field === "target" ? {parameters:{...draft.parameters,anchor:{...draft.startingPose.target,[axis]:Number(event.target.value)}}} : {}),
                 startingPose: {
                   ...draft.startingPose,
                   [field]: {
@@ -298,6 +300,7 @@ export function StageCameraMoveEditor({
                   if (object)
                     setDraft((draft) => ({
                       ...draft,
+                      ...(draft.presetId === "dolly-zoom" ? {parameters:{...draft.parameters,anchor:{...object.position}}} : {}),
                       startingPose: {
                         ...draft.startingPose,
                         target: { ...object.position },
@@ -337,7 +340,8 @@ export function StageCameraMoveEditor({
                     ...draft,
                     presetId: event.target.value as CameraMoveClip["presetId"],
                     parameters: {
-                      distance: draft.parameters.distance,
+                      distance: Math.abs(draft.parameters.distance),
+                      ...(event.target.value === "dolly-zoom" ? {anchor:structuredClone(draft.startingPose.target)} : {}),
                       ...(event.target.value === "roll"
                         ? {
                             angle: 30,
@@ -624,11 +628,20 @@ export function StageCameraMoveEditor({
             ) : (
               <>
                 {" "}
+                {draft.presetId === "dolly-zoom" && <>
+                  <fieldset><legend>{t("cameraMove.anchor")}</legend>
+                    {(["x","y","z"] as const).map(axis=><label key={axis}>{axis.toUpperCase()}<input aria-label={`${t("cameraMove.anchor")} ${axis.toUpperCase()}`} type="number" step=".1" value={draft.parameters.anchor?.[axis] ?? 0} onChange={event=>setDraft(draft=>{
+                      const anchor={...draft.parameters.anchor!,[axis]:Number(event.target.value)};
+                      return {...draft,parameters:{...draft.parameters,anchor},startingPose:{...draft.startingPose,target:{...anchor}}};
+                    })}/></label>)}
+                  </fieldset>
+                  <p>{t("cameraMove.dollyHint")}</p>
+                </>}
                 <label>
                   {t("cameraMove.distance")}
                   <input
                     type="number"
-                    min={distanceContract.min}
+                    min={draft.presetId === "dolly-zoom" ? -10000 : distanceContract.min}
                     max={distanceContract.max}
                     step="0.1"
                     value={draft.parameters.distance}
@@ -643,7 +656,7 @@ export function StageCameraMoveEditor({
                     }
                   />
                 </label>
-                <p>{t("cameraMove.distanceRange")}</p>
+                <p>{t(draft.presetId === "dolly-zoom" ? "cameraMove.dollyRange" : "cameraMove.distanceRange")}</p>
                 <div role="group" aria-label={t("cameraMove.amplitude")}>
                   {distanceContract.shortcuts.map((distance) => (
                     <button
@@ -665,6 +678,7 @@ export function StageCameraMoveEditor({
         )}
         {step === 2 && (
           <section>
+            {draft.presetId === "dolly-zoom" && !issue && <p data-dolly-lens>{t("cameraMove.coupledLens",{start:draft.startingPose.fov.toFixed(2),end:sampleCameraMove(draft,1).fov.toFixed(2)})}</p>}
             {numeric("start", t("cameraMove.start"))}
             {numeric("duration", t("cameraMove.duration"))}
             {(["left", "right"] as const).map((edge) => (
@@ -746,6 +760,7 @@ export function StageCameraMoveEditor({
                     setDraft((draft) => ({
                       ...draft,
                       startingPose: structuredClone(fresh),
+                      ...(draft.presetId === "dolly-zoom" ? {parameters:{...draft.parameters,anchor:structuredClone(fresh.target)}} : {}),
                       ...(draft.presetId === "roll"
                         ? {
                             parameters: {

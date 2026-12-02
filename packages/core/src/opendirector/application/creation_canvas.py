@@ -1239,7 +1239,7 @@ class CreationCanvas:
             from opendirector.domain.creation.camera_moves import CAMERA_MOVE_PRESETS
             return CAMERA_MOVE_PRESETS
         if query.type == 'director.cameraMove.preview':
-            from opendirector.domain.creation.camera_moves import camera_move_issue, normalize_camera_moves, controlled_channels
+            from opendirector.domain.creation.camera_moves import camera_move_issue, normalize_camera_moves, controlled_channels, dolly_pose
             document = next((doc for doc in snapshot.editorDocuments if doc.id == query.objectId), None)
             if document is None or document.kind != 'director':
                 raise ContractError('missing_object', '导演台文档不存在。', query.objectId)
@@ -1260,7 +1260,8 @@ class CreationCanvas:
                         reason=None if issue is None else issue[0], affectedClipId=query.clip.id,
                         controlledChannels=controlled_channels(query.clip.model_dump(mode='json')),
                         startingComposition=dict(before=previous_pose, after=camera['pose']) if query.applyStartingComposition else None,
-                        preservedChannels=[name for name in ('position','target','up') if name not in controlled_channels(query.clip.model_dump(mode='json')) and previous_pose.get(name) == camera['pose'].get(name) and previous_camera['channels'][name] == camera['channels'][name]] + (['focalLength'] if previous_pose['fov'] == camera['pose']['fov'] and previous_camera['channels']['focalLength'] == camera['channels']['focalLength'] else []),
+                        preservedChannels=[name for name in ('position','target','up') if name not in controlled_channels(query.clip.model_dump(mode='json')) and previous_pose.get(name) == camera['pose'].get(name) and previous_camera['channels'][name] == camera['channels'][name]] + (['focalLength'] if 'focalLength' not in controlled_channels(query.clip.model_dump(mode='json')) and previous_pose['fov'] == camera['pose']['fov'] and previous_camera['channels']['focalLength'] == camera['channels']['focalLength'] else []),
+                        coupledLens=dict(startFov=query.clip.startingPose.fov,endFov=dolly_pose(query.clip.model_dump(mode='json'),1)['fov'],unit='deg',anchor=query.clip.parameters.anchor.model_dump(mode='json'),distance=query.clip.parameters.distance) if issue is None and query.clip.presetId=='dolly-zoom' else None,
                         affectedRange=dict(start=0 if composition_changed else query.clip.start, end=stage['duration']))
         if query.type == 'director.cameraMove.get':
             document = next((doc for doc in snapshot.editorDocuments if doc.id == query.objectId), None)

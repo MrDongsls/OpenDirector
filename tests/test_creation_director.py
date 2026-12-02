@@ -1354,7 +1354,7 @@ def test_camera_move_commands_preview_replay_delete_and_history(project):
         return service.query_snapshot(TypeAdapter(Query).validate_python(dict(queryId=uuid4(),projectId=pid,type=kind,**values)))
     before = store.snapshot(pid)
     catalog = query('director.cameraMove.presets')
-    assert [(p['id'],p['algorithmVersion'],p['parameters'].get('distance',p['parameters'].get('sweep',p['parameters'].get('angle')))['unit']) for p in catalog] == [('push-in',1,'m'),('pull-out',1,'m'),('lateral',1,'m'),('rise',1,'m'),('descend',1,'m'),('orbit',1,'deg'),('half-arc',1,'deg'),('spiral-rise',1,'deg'),('pan-left',1,'deg'),('pan-right',1,'deg'),('tilt',1,'deg'),('roll',1,'deg')]
+    assert [(p['id'],p['algorithmVersion'],p['parameters'].get('distance',p['parameters'].get('sweep',p['parameters'].get('angle')))['unit']) for p in catalog] == [('push-in',1,'m'),('pull-out',1,'m'),('lateral',1,'m'),('rise',1,'m'),('descend',1,'m'),('orbit',1,'deg'),('half-arc',1,'deg'),('spiral-rise',1,'deg'),('pan-left',1,'deg'),('pan-right',1,'deg'),('tilt',1,'deg'),('roll',1,'deg'),('dolly-zoom',1,'m')]
     preview = query('director.cameraMove.preview',objectId=document_id,cameraId='camera-1',clip=camera_move())
     assert preview['canApply'] and preview['controlledChannels'] == ['position','target'] and preview['affectedRange'] == dict(start=1,end=6)
     assert store.snapshot(pid) == before
@@ -2161,3 +2161,64 @@ def test_roll_geometry_rejections_are_readable_in_both_languages(project,languag
     assert response.json()['issues'][0]['code']=='camera_move_geometry'
     assert fragment in response.json()['issues'][0]['message']
     assert stored_stage(store,pid,identity)==current
+
+
+def test_dolly_zoom_commands_expose_coupled_fov_and_preserve_anchor_recipe_after_reopen(project):
+    from opendirector.application.creation_canvas import CreationCanvas
+    from opendirector.domain.creation.commands import Query
+    from pydantic import TypeAdapter
+    store,pid,session=project
+    did=uuid4();raw=director_document(pid,did)
+    pose=dict(position=dict(x=0,y=0,z=10),target=dict(x=0,y=0,z=0),fov=90)
+    raw['data']['cameras'][0]['pose']=pose
+    assert send(store,pid,'editor.create',session=session,document=raw).status=='applied'
+    service=CreationCanvas(store)
+    def query(kind,**values):return service.query_snapshot(TypeAdapter(Query).validate_python(dict(queryId=uuid4(),projectId=pid,type=kind,**values)))
+    contract=next(p for p in query('director.cameraMove.presets') if p['id']=='dolly-zoom')
+    assert contract['controlledChannels']==['position','target','focalLength']
+    clip=camera_move(presetId='dolly-zoom',startingPose=pose,parameters=dict(anchor=dict(x=0,y=0,z=0),distance=5))
+    before=store.snapshot(pid)
+    preview=query('director.cameraMove.preview',objectId=did,cameraId='camera-1',clip=clip)
+    assert preview['canApply'] and preview['preservedChannels']==['up']
+    assert preview['coupledLens']['unit']=='deg' and preview['coupledLens']['startFov']==90
+    assert preview['coupledLens']['endFov']==pytest.approx(126.86989764584402)
+    assert store.snapshot(pid)==before
+    current=stored_stage(store,pid,did)
+    receipt=send(store,pid,'director.cameraMove.put',session=session,versions=[ver('editor_document',current)],documentId=did,cameraId='camera-1',clip=clip)
+    assert receipt.status=='applied'
+    reopened=CreationProjects(LocalProjects(store.local.repository)).snapshot(pid)
+    saved=next(d for d in reopened.editorDocuments if d.id==did)
+    assert saved.data.cameras[0].moveClips[0].parameters.anchor.model_dump()==dict(x=0,y=0,z=0)
+    assert saved.data.cameras[0].moveClips[0].parameters.distance==5
+
+
+@pytest.mark.parametrize('case', ['missing-anchor','off-axis','cross-anchor','tiny-separation','wide-limit','narrow-limit','zero-distance','lens-keys','up-crossing','up-overflow','overflow','precision','unrepresentable','near-collinear-up'])
+def test_dolly_zoom_rejects_unprovable_projection_and_channel_conflicts_atomically(project,case):
+    store,pid,session=project;did=uuid4();raw=director_document(pid,did)
+    pose=dict(position=dict(x=0,y=0,z=10),target=dict(x=0,y=0,z=0),fov=90)
+    raw['data']['cameras'][0]['pose']=pose
+    assert send(store,pid,'editor.create',session=session,document=raw).status=='applied'
+    clip=camera_move(presetId='dolly-zoom',startingPose=pose,parameters=dict(anchor=dict(x=0,y=0,z=0),distance=5))
+    if case=='missing-anchor':del clip['parameters']['anchor']
+    if case=='off-axis':clip['parameters']['anchor']['x']=1
+    if case=='cross-anchor':clip['parameters']['distance']=20
+    if case=='tiny-separation':clip['parameters']['distance']=9.999999999
+    if case=='wide-limit':clip['parameters']['distance']=9.99
+    if case=='narrow-limit':clip['parameters']['distance']=-10000;clip['startingPose']={**pose,'fov':1}
+    if case=='zero-distance':clip['parameters']['distance']=0
+    if case=='overflow':clip['startingPose']={**pose,'position':dict(x=1.5e308,y=1.5e308,z=1.5e308)}
+    if case=='unrepresentable':clip['startingPose']={**pose,'position':dict(x=0,y=0,z=1e200)}
+    if case=='precision':clip['startingPose']={**pose,'position':dict(x=1e18,y=0,z=10),'target':dict(x=1e18,y=0,z=0)};clip['parameters']['anchor']=dict(x=1e18,y=0,z=0)
+    current=stored_stage(store,pid,did)
+    if case in {'lens-keys','up-crossing','up-overflow','near-collinear-up'}:
+        updated=current.model_dump(mode='json');channel='focalLength' if case=='lens-keys' else 'up'
+        updated['data']['cameras'][0]['channels'][channel]=[dict(id='a',time=0,value=90 if case=='lens-keys' else dict(x=0,y=1,z=0)),dict(id='b',time=6,value=60 if case=='lens-keys' else dict(x=0,y=-1,z=0))]
+        if case=='near-collinear-up':updated['data']['cameras'][0]['channels']['up']=[dict(id='a',time=0,value=dict(x=0,y=1,z=1e308))]
+        if case=='up-overflow':updated['data']['cameras'][0]['channels']['up']=[dict(id='a',time=0,value=dict(x=1e308,y=1,z=0)),dict(id='b',time=6,value=dict(x=-1e308,y=1,z=0))]
+        assert send(store,pid,'editor.save',session=session,versions=[ver('editor_document',current)],document=updated).status=='applied'
+        current=stored_stage(store,pid,did)
+    before=store.snapshot(pid)
+    receipt=send(store,pid,'director.cameraMove.put',session=session,versions=[ver('editor_document',current)],documentId=did,cameraId='camera-1',clip=clip)
+    assert receipt.status=='rejected'
+    assert receipt.issues[0].code in {'camera_move_geometry','camera_move_animation'}
+    assert store.snapshot(pid)==before

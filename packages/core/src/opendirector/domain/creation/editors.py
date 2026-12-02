@@ -478,7 +478,7 @@ class CameraVectorFrame(Contract):
 class CameraNumberFrame(Contract):
     id: Identifier = Field(description='Stable channel keyframe ID.')
     time: NonNegative = Field(description='Keyframe time in seconds.')
-    value: Annotated[float, Field(strict=True, gt=0)] = Field(description='Keyframed camera focal length.')
+    value: Annotated[float, Field(strict=True, gt=0)] = Field(description='Keyframed camera vertical field of view in degrees; historical channel name is focalLength, not millimetres.')
     transition: StageBezierTransition | None = Field(default=None, description='Interpolation for the outgoing segment.')
 
 
@@ -486,10 +486,11 @@ class CameraChannels(Contract):
     position: tuple[CameraVectorFrame, ...] = Field(default=(), description='Independent camera position channel.')
     target: tuple[CameraVectorFrame, ...] = Field(default=(), description='Independent camera target channel.')
     up: tuple[CameraVectorFrame, ...] = Field(default=(), description='Independent camera up-vector channel.')
-    focalLength: tuple[CameraNumberFrame, ...] = Field(default=(), description='Independent camera focal-length channel.')
+    focalLength: tuple[CameraNumberFrame, ...] = Field(default=(), description='Independent vertical field-of-view channel in degrees; historical name focalLength does not mean millimetres.')
 
 
 class CameraMoveParameters(Contract):
+    anchor: Vector3 | None = Field(default=None, exclude_if=lambda value: value is None, description="Required dolly-zoom fixed world framing anchor in metres, equal to captured starting target. Owns position, target and focalLength (vertical FOV degrees). Positive distance moves toward anchor, negative away; lens stays within 1–179 degrees throughout. No subject tracking.")
     angle: Annotated[float, Field(strict=True, ge=-180, le=180)] | None = Field(default=None, exclude_if=lambda value: value is None, description="Required signed roll angle −180–180, additive to static rig roll; positive rotates about camera backward. Required pan/tilt angle in degrees: pan .1–180, tilt .1–89. Pan left/right rotates the sightline about world Y; tilt rotates about captured horizontal camera-right. Only target is owned, evaluated relative to independently sampled position.")
     baselineUp: Vector3 | None = Field(default=None, exclude_if=lambda value: value is None, description="Required roll captured baseline up vector before static rig roll; immutable during timing edits. Roll owns up only and rotates about the effective sampled backward view axis.")
     tiltDirection: Literal["up", "down"] | None = Field(default=None, exclude_if=lambda value: value is None, description="Required tilt direction; up rotates the opening sightline toward world +Y, down toward -Y. Singular up/view paths reject.")
@@ -497,7 +498,7 @@ class CameraMoveParameters(Contract):
     center: Vector3 | None = Field(default=None, exclude_if=lambda value: value is None, description="Required fixed world-space orbit center in metres; capture starting target by default.")
     orbitDirection: Literal["clockwise", "counterclockwise"] | None = Field(default=None, exclude_if=lambda value: value is None, description="World Y rotation: clockwise moves +Z toward +X, viewed from +Y.")
     sweep: Annotated[float, Field(strict=True, ge=.1, le=360)] | None = Field(default=None, exclude_if=lambda value: value is None, description="Required orbit sweep in degrees; half-arc requires exactly 180. Position and target rotate together, preserving opening composition.")
-    distance: Annotated[float, Field(strict=True, ge=0.001, le=10000)] = Field(default=1, description='Resolved travel distance in metres.')
+    distance: Annotated[float, Field(strict=True, ge=-10000, le=10000)] = Field(default=1, description='Resolved travel in metres: dolly-zoom requires signed distance with absolute value .001–10000, positive toward anchor and negative away. Other distance presets require positive .001–10000.')
     direction: Literal['left', 'right'] | None = Field(default=None, exclude_if=lambda value: value is None, description='Lateral direction relative to the horizontal opening sightline; required for lateral moves.')
     viewingPolicy: Literal['fixed-target', 'parallel-sightline'] | None = Field(default=None, exclude_if=lambda value: value is None, description='Required for translations: hold the captured world target or translate both camera and target.')
 
@@ -509,7 +510,7 @@ class CameraMoveLinear(Contract):
 class CameraMoveClip(Contract):
     id: Identifier = Field(description='Stable movement identity, retained through edits and history.')
     name: str = Field(default='', max_length=255, description='Optional user name; otherwise use localized preset name.')
-    presetId: str = Field(description='Versioned preset ID: push-in, pull-out, lateral, rise, descend, orbit, half-arc, spiral-rise, pan-left, pan-right, tilt, roll. Unknown IDs reject on write.')
+    presetId: str = Field(description='Versioned preset ID: push-in, pull-out, lateral, rise, descend, orbit, half-arc, spiral-rise, pan-left, pan-right, tilt, roll, dolly-zoom. Unknown IDs reject on write.')
     algorithmVersion: Annotated[int, Field(strict=True, ge=1)] = Field(default=1, description='Sampling algorithm version; currently 1.')
     start: Number = Field(description='Absolute start in seconds, normalized at the application boundary.')
     duration: Number = Field(description='Complete path duration in seconds; at least one stage frame.')
