@@ -182,6 +182,8 @@ export function WorkspaceView({ rt, editingState, editSession }: {
     editStageStoryboard,
     commitNodeMotion,
     publishNodeMotionResult,
+    previewStageCameraMove,
+    applyStageCameraMove,
     composerElement,
     composerExpanded,
     composerIncoming,
@@ -3141,6 +3143,8 @@ export function WorkspaceView({ rt, editingState, editSession }: {
             }
             onAppendStoryboard={appendStageStoryboard}
             onEditStoryboard={editStageStoryboard}
+            onPreviewCameraMove={previewStageCameraMove}
+            onApplyCameraMove={applyStageCameraMove}
             onClose={closeEditor}
           />
         </Suspense>

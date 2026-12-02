@@ -2125,6 +2125,30 @@
         "title": "CameraMoveParameters",
         "type": "object"
       },
+      "CameraMoveReplacementReview": {
+        "additionalProperties": false,
+        "properties": {
+          "version": {
+            "description": "Document revision reviewed before explicitly approving replacement.",
+            "minimum": 1,
+            "title": "Version",
+            "type": "integer"
+          },
+          "basis": {
+            "description": "Exact impact basis returned by director.cameraMove.preview; includes recipe, curve transitions and affected range.",
+            "maxLength": 64,
+            "minLength": 64,
+            "title": "Basis",
+            "type": "string"
+          }
+        },
+        "required": [
+          "version",
+          "basis"
+        ],
+        "title": "CameraMoveReplacementReview",
+        "type": "object"
+      },
       "CameraNumberFrame": {
         "additionalProperties": false,
         "properties": {
@@ -4957,6 +4981,8 @@
           "code": {
             "description": "Stable error or issue code.",
             "enum": [
+              "camera_move_review_stale",
+              "camera_move_review_required",
               "camera_move_unsupported",
               "camera_move_timing",
               "camera_move_overlap",
@@ -6193,6 +6219,18 @@
           "clip": {
             "$ref": "#/$defs/CameraMoveClip",
             "description": "Complete recipe, inserted or updated by stable ID on this camera."
+          },
+          "replacementReview": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/CameraMoveReplacementReview"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Explicit approval of the exact expanded impact returned by preview. Omit to reject conflicting animation."
           },
           "applyStartingComposition": {
             "default": false,
@@ -25048,6 +25086,30 @@
         "title": "CameraMoveParameters",
         "type": "object"
       },
+      "CameraMoveReplacementReview": {
+        "additionalProperties": false,
+        "properties": {
+          "version": {
+            "description": "Document revision reviewed before explicitly approving replacement.",
+            "minimum": 1,
+            "title": "Version",
+            "type": "integer"
+          },
+          "basis": {
+            "description": "Exact impact basis returned by director.cameraMove.preview; includes recipe, curve transitions and affected range.",
+            "maxLength": 64,
+            "minLength": 64,
+            "title": "Basis",
+            "type": "string"
+          }
+        },
+        "required": [
+          "version",
+          "basis"
+        ],
+        "title": "CameraMoveReplacementReview",
+        "type": "object"
+      },
       "CameraNumberFrame": {
         "additionalProperties": false,
         "properties": {
@@ -27954,6 +28016,8 @@
           "code": {
             "description": "Stable error or issue code.",
             "enum": [
+              "camera_move_review_stale",
+              "camera_move_review_required",
               "camera_move_unsupported",
               "camera_move_timing",
               "camera_move_overlap",
@@ -29200,6 +29264,18 @@
             "$ref": "#/$defs/CameraMoveClip",
             "description": "Complete recipe, inserted or updated by stable ID on this camera."
           },
+          "replacementReview": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/CameraMoveReplacementReview"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Explicit approval of the exact expanded impact returned by preview. Omit to reject conflicting animation."
+          },
           "applyStartingComposition": {
             "default": false,
             "description": "Explicitly set the first move camera static baseline to its starting composition, including pre-move framing. Rejects animated channels and later moves; unrelated lens animation is preserved.",
@@ -29211,6 +29287,7 @@
           "documentId",
           "cameraId",
           "clip",
+          "replacementReview",
           "applyStartingComposition"
         ],
         "title": "DirectorCameraMovePut",

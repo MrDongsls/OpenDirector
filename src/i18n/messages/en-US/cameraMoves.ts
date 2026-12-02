@@ -1,12 +1,16 @@
 export const cameraMoves = {
   "cameraMove.dolly-zoom": "Dolly zoom",
   "cameraMove.anchor": "Fixed framing anchor (m)",
-  "cameraMove.dollyHint": "Owns position, target and vertical FOV. The fixed world anchor is the optical-axis starting target; changing the anchor also changes that target. Positive distance moves toward it, negative away. Coupled FOV preserves the apparent scale of the anchor plane; other depths change perspective. This is a fixed point, not subject tracking. Up and static roll remain independent.",
-  "cameraMove.dollyRange": "Signed distance: −10000 to −0.001 m or 0.001 to 10000 m. The full path must stay in front of the anchor, keep sufficient numeric separation and noncollinear up, and retain 1–179° vertical FOV. Duration and easing control both translation and lens together.",
-  "cameraMove.coupledLens": "Coupled vertical FOV: {start}° → {end}° (stored focalLength values are degrees).",
+  "cameraMove.dollyHint":
+    "Owns position, target and vertical FOV. The fixed world anchor is the optical-axis starting target; changing the anchor also changes that target. Positive distance moves toward it, negative away. Coupled FOV preserves the apparent scale of the anchor plane; other depths change perspective. This is a fixed point, not subject tracking. Up and static roll remain independent.",
+  "cameraMove.dollyRange":
+    "Signed distance: −10000 to −0.001 m or 0.001 to 10000 m. The full path must stay in front of the anchor, keep sufficient numeric separation and noncollinear up, and retain 1–179° vertical FOV. Duration and easing control both translation and lens together.",
+  "cameraMove.coupledLens":
+    "Coupled vertical FOV: {start}° → {end}° (stored focalLength values are degrees).",
 
   "cameraMove.roll": "Roll",
-  "cameraMove.rollHint": "Owns up only. Angle −180–180° rotates captured up about the effective backward view axis; positive matches static roll. Static rig roll is applied afterward: 30° dynamic + 15° static = 45° with horizontal view. Position, target and lens stay independent. Duration and easing set progress. Zero/collinear or unproven view/up paths reject, including endpoint holds; simplify independent animation if needed.",
+  "cameraMove.rollHint":
+    "Owns up only. Angle −180–180° rotates captured up about the effective backward view axis; positive matches static roll. Static rig roll is applied afterward: 30° dynamic + 15° static = 45° with horizontal view. Position, target and lens stay independent. Duration and easing set progress. Zero/collinear or unproven view/up paths reject, including endpoint holds; simplify independent animation if needed.",
   "cameraMove.pan-left": "Pan left",
   "cameraMove.pan-right": "Pan right",
   "cameraMove.tilt": "Tilt",
@@ -88,7 +92,7 @@ export const cameraMoves = {
   "cameraMove.geometry":
     "Dolly zoom requires an optical-axis fixed anchor, signed distance, separated full path and 1–179° coupled FOV. Use valid movement parameters and keep camera and target separated. Orbit needs a fixed center, nonzero horizontal radius, direction and valid sweep. Spiral rise needs positive height. Pan/tilt needs a valid angle, direction and nonvertical sightline. Rotations require a safe nonzero, noncollinear up/view path; Roll requires −180–180° and captured nonzero up. The independent view path, including endpoint hold, must be provably safe; simplify position/target animation if needed.",
   "cameraMove.animation":
-    "Channels controlled by this preset belong to the move and cannot share existing animation, including spanning interpolation and endpoint hold. Edit the move; uncontrolled position and lens channels remain editable.",
+    "Preset-controlled channel animation conflicts, including spanning interpolation and endpoint hold. Adjust the movement range, or review and explicitly approve replacement of the disclosed animation; uncontrolled channels remain editable.",
   "cameraMove.seam":
     "The starting composition must join the preceding endpoint or static baseline; resample it.",
   "cameraMove.saved": "Movement applied",
@@ -125,4 +129,30 @@ export const cameraMoves = {
   "cameraMove.snap": "Snap timing to current FPS",
   "cameraMove.stretchHint":
     "Moving preserves duration. Stretching either end maps the complete path to the new interval; other content stays in place.",
+  "cameraMove.review": "Review existing animation",
+  "cameraMove.reviewing": "Reviewing animation…",
+  "cameraMove.reviewStale":
+    "The draft or document changed. Review the impact again; your draft is preserved.",
+  "cameraMove.impact":
+    "Camera: {camera}. Reviewed revision: {version}. Channels: {channels}. Full affected range: {start}–{end} s.",
+  "cameraMove.expansion":
+    "Replacement expands to the original left bounding key and through the stage end. This preserves earlier curve samples exactly and includes the movement’s endpoint hold. It does not retime this move or Storyboard cuts.",
+  "cameraMove.adjustRange": "Adjust movement range",
+  "cameraMove.approveReplacement": "Replace animation in the disclosed range",
+  "cameraMove.replacementUnavailable":
+    "Replacement cannot preserve the remaining constraints. Adjust the range or resample the starting composition, then review again.",
+  "cameraMove.channel.position": "Position",
+  "cameraMove.channel.target": "Look-at target",
+  "cameraMove.channel.up": "Up vector",
+  "cameraMove.channel.focalLength": "Vertical field of view",
+  "cameraMove.reason.interpolation":
+    "Effective interpolation crosses or follows the proposed start, even when the clip contains no keys.",
+  "cameraMove.reason.boundary_anchor":
+    "The original left bounding key and its curve remain; replacement changes the disclosed suffix and records a new starting anchor.",
+  "cameraMove.reason.endpoint_hold":
+    "The movement holds its endpoint through the stage end and replaces later animation on these channels.",
+  "cameraMove.reason.starting_composition":
+    "An explicit opening-composition change also affects pre-roll, so the disclosed range begins at zero.",
+  "cameraMove.reviewDraftHint":
+    "Review uses saved animation. Apply includes other pending stage edits atomically; save pending camera or curve edits before reviewing if their impact basis differs.",
 } as const;

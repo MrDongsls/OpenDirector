@@ -1,3 +1,4 @@
+import type { CameraMoveRequest, CameraMovePreflight, CameraMoveReview } from "./stageCameraMoves.ts";
 import { StageCameraMoveTrack } from "./StageCameraMoveTrack.tsx";
 import { stageWithCameraMove, CAMERA_MOVE_PRESETS, isTranslationMove, isOrbitMove, isAngularMove } from "./stageCameraMoves.ts";
 import { StageCameraMoveEditor } from "./StageCameraMoveEditor.tsx";
@@ -191,6 +192,8 @@ import {
 import { stageStoryboardThumbnailSize } from "./stageStoryboardThumbnail.ts";
 
 export interface DirectorStageProps {
+  onPreviewCameraMove?: (input: CameraMoveRequest) => Promise<CameraMovePreflight>;
+  onApplyCameraMove?: (input: CameraMoveRequest) => Promise<{stage:LocalStageDocument;before:LocalStageDocument}>;
   node: CanvasNode;
   onApply: (
     stage: LocalStageDocument,
@@ -1733,6 +1736,8 @@ export function DirectorStage({
   onPrepareRender,
   onAppendStoryboard,
   onEditStoryboard,
+  onPreviewCameraMove,
+  onApplyCameraMove,
   isRegisteredAsset,
   backgroundAssets,
   resolveAssetUrl,
@@ -7986,7 +7991,18 @@ export function DirectorStage({
             mainTime={movementDraft.mainTime}
             capture={captureMovement}
             onClose={() => setMovementDraft(null)}
-            onApply={async (clip, applyStartingComposition) => {
+            onReview={onPreviewCameraMove ? (clip,applyStartingComposition) => onPreviewCameraMove({stage:stageRef.current,cameraId:movementDraft.cameraId,clip,applyStartingComposition}) : undefined}
+            onApply={async (clip, applyStartingComposition, replacementReview?: CameraMoveReview) => {
+              if(replacementReview && onApplyCameraMove) {
+                const applied=await onApplyCameraMove({stage:stageRef.current,cameraId:movementDraft.cameraId,clip,applyStartingComposition,replacementReview});
+                const next=applied.stage;
+                committedStage.current=next;
+                committedStills.current=stills;
+                installHistory(commitStageHistory({...history.current,present:applied.before},next));
+                setMovementDraft(null);
+                setAssetNotice(t("cameraMove.saved"));
+                return;
+              }
               const camera = stageRef.current.cameras.find(
                 (camera) => camera.id === movementDraft.cameraId,
               )!;

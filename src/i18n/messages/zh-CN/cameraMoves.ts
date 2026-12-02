@@ -1,12 +1,16 @@
 export const cameraMoves = {
   "cameraMove.dolly-zoom": "滑动变焦",
   "cameraMove.anchor": "固定构图锚点（米）",
-  "cameraMove.dollyHint": "控制位置、目标和垂直视场角。固定世界锚点即光轴上的起始目标；修改锚点也会修改该目标。正位移朝向锚点，负位移远离锚点。视场角联动维持锚点平面的表观尺度，其他深度的透视会改变。锚点为固定点，不跟踪主体。上方向与静态滚转保持独立。",
-  "cameraMove.dollyRange": "有符号位移：−10000 至 −0.001 米或 0.001 至 10000 米。全程须停留在锚点前，保留足够数值分离度和非共线上方向，垂直视场角保持 1–179°。时长与缓动共同控制位移及镜头。",
-  "cameraMove.coupledLens": "联动垂直视场角：{start}° → {end}°（focalLength 存储值为角度）。",
+  "cameraMove.dollyHint":
+    "控制位置、目标和垂直视场角。固定世界锚点即光轴上的起始目标；修改锚点也会修改该目标。正位移朝向锚点，负位移远离锚点。视场角联动维持锚点平面的表观尺度，其他深度的透视会改变。锚点为固定点，不跟踪主体。上方向与静态滚转保持独立。",
+  "cameraMove.dollyRange":
+    "有符号位移：−10000 至 −0.001 米或 0.001 至 10000 米。全程须停留在锚点前，保留足够数值分离度和非共线上方向，垂直视场角保持 1–179°。时长与缓动共同控制位移及镜头。",
+  "cameraMove.coupledLens":
+    "联动垂直视场角：{start}° → {end}°（focalLength 存储值为角度）。",
 
   "cameraMove.roll": "滚转",
-  "cameraMove.rollHint": "仅控制上方向通道。角度 −180–180° 绕实际视线的反方向旋转捕获的上方向，正方向与静态倾斜一致。随后叠加机位静态倾斜：水平视线下，动态 30° + 静态 15° = 45°。位置、目标与镜头保持独立，时长与缓动控制进度。拒绝零向量、共线或无法证明安全的视线与上方向路径，包括终点保持；必要时简化独立动画。",
+  "cameraMove.rollHint":
+    "仅控制上方向通道。角度 −180–180° 绕实际视线的反方向旋转捕获的上方向，正方向与静态倾斜一致。随后叠加机位静态倾斜：水平视线下，动态 30° + 静态 15° = 45°。位置、目标与镜头保持独立，时长与缓动控制进度。拒绝零向量、共线或无法证明安全的视线与上方向路径，包括终点保持；必要时简化独立动画。",
   "cameraMove.pan-left": "向左摇摄",
   "cameraMove.pan-right": "向右摇摄",
   "cameraMove.tilt": "俯仰",
@@ -87,7 +91,7 @@ export const cameraMoves = {
   "cameraMove.geometry":
     "请使用有效运镜参数，保持相机与目标全程分离；环绕需要固定中心、非零水平半径、方向及有效扫角。螺旋上升需要正高度。摇摄和俯仰需要有效角度、方向与非垂直视线；旋转全程上方向和视线不得为零或共线。滚转需要 −180–180° 转角及捕获的非零上方向；独立视线全程（含终点保持）须可证明安全，必要时简化位置和目标动画。",
   "cameraMove.animation":
-    "此预设控制的通道属于运镜，不能与现有动画共用，包括跨区间插值和终点保持。请编辑运镜；未控制的位置和镜头通道仍可编辑。",
+    "预设控制的通道已有动画，包括跨区间插值和终点保持。请调整运镜范围，或审查并明确批准替换已披露的动画；未控制的通道仍可编辑。",
   "cameraMove.seam": "起始构图必须接续前一段终点或静态基线；请重新采样。",
   "cameraMove.saved": "运镜已应用",
   "cameraMove.name": "运镜名称",
@@ -123,4 +127,30 @@ export const cameraMoves = {
   "cameraMove.snap": "按当前帧率吸附时间",
   "cameraMove.stretchHint":
     "整体移动保持时长；两端伸缩把完整路径映射到新区间，其他内容保持原位。",
+  "cameraMove.review": "审查已有动画",
+  "cameraMove.reviewing": "正在审查动画…",
+  "cameraMove.reviewStale":
+    "草稿或文档已变化。请重新审查影响范围，当前草稿已保留。",
+  "cameraMove.impact":
+    "相机：{camera}。审查版本：{version}。通道：{channels}。完整影响范围：{start}–{end} 秒。",
+  "cameraMove.expansion":
+    "替换范围扩展到原插值左边界关键帧，并持续到导演台结尾，以精确保留更早的曲线样本并涵盖运镜终点保持。不会调整运镜或分镜时间。",
+  "cameraMove.adjustRange": "修改运镜范围",
+  "cameraMove.approveReplacement": "替换已披露范围内的动画",
+  "cameraMove.replacementUnavailable":
+    "替换无法满足其余约束。请修改范围或重新采样起始构图，再审查一次。",
+  "cameraMove.channel.position": "位置",
+  "cameraMove.channel.target": "观察目标",
+  "cameraMove.channel.up": "上方向",
+  "cameraMove.channel.focalLength": "垂直视场角",
+  "cameraMove.reason.interpolation":
+    "实际插值跨越或晚于拟定起点，即使运镜区间内没有关键帧。",
+  "cameraMove.reason.boundary_anchor":
+    "保留原左边界关键帧及其曲线；替换已披露的后续范围，并记录新的起始锚点。",
+  "cameraMove.reason.endpoint_hold":
+    "运镜终点保持持续至导演台结尾，并替换这些通道的后续动画。",
+  "cameraMove.reason.starting_composition":
+    "显式修改起始构图也会影响前段，因此披露范围从零开始。",
+  "cameraMove.reviewDraftHint":
+    "审查使用已保存动画。其他待保存的导演台修改可随应用原子提交；若相机或曲线修改与审查依据不同，请先保存这些修改再审查。",
 } as const;

@@ -323,6 +323,7 @@ class CreationCanvas:
         data = before.model_dump(mode='json')
         operations = command.payload.operations if command.type == 'creation.batch' else [command]
         storyboard_evidence = []
+        approved = {}
         for index, operation in enumerate(operations):
             kind, payload = operation.type, operation.payload
             if kind == 'canvas.applyEdit':
@@ -338,6 +339,13 @@ class CreationCanvas:
                     durations.append(duration)
             else:
                 self._mutate(data, kind, payload)
+            if kind=='director.cameraMove.put' and payload.replacementReview is not None:
+                from copy import deepcopy
+                from opendirector.domain.creation.camera_moves import controlled_channels
+                document=self._get(data,'editor_document',payload.documentId)
+                camera=next(c for c in document['data']['cameras'] if c['id']==payload.cameraId)
+                recipe=next(c for c in camera['moveClips'] if c['id']==payload.clip.id)
+                approved[(str(payload.documentId),payload.cameraId,payload.clip.id)]=dict(clip=deepcopy(recipe),channels={channel:deepcopy(camera['channels'][channel]) for channel in controlled_channels(recipe)})
             if observes_storyboard:
                 blocks = storyboard_blocks(document['data']['shots'])
                 old_by_id = {block.id: block for block in old_shots}
@@ -350,6 +358,14 @@ class CreationCanvas:
                     blockId=getattr(payload, 'blockId', None), cameraId=getattr(payload, 'cameraId', None),
                     appendLimitReason='storyboard_tail' if limit else None,
                 ))
+        # Compare the transaction's original curves too: splitting erasure and
+        # recipe introduction into batch operations must not evade review.
+        from opendirector.domain.creation.camera_moves import validate_replacement_transition
+        previous_documents = {str(d.id): d.model_dump(mode='json') for d in before.editorDocuments}
+        for document in data['editorDocuments']:
+            prior = previous_documents.get(str(document['id']))
+            if prior and document['kind']=='director':
+                validate_replacement_transition(prior,document,approved)
         # Publish against the final document in this atomic batch.
         published = set()
         for operation in operations:
@@ -672,6 +688,16 @@ class CreationCanvas:
             clips = camera.get('moveClips', [])
             if kind == 'director.cameraMove.put':
                 clip = payload.clip.model_dump(mode='json')
+                from opendirector.domain.creation.camera_moves import replacement_basis, replace_animation, primitive_issue
+                from opendirector.domain.camera_move_errors import CAMERA_MOVE_MESSAGES
+                impact, basis = replacement_basis(camera, clip, document['data']['duration'], payload.applyStartingComposition)
+                if payload.replacementReview is not None:
+                    if payload.replacementReview.version != document['revision'] or payload.replacementReview.basis != basis:
+                        raise ContractError('camera_move_review_stale', CAMERA_MOVE_MESSAGES['camera_move_review_stale'][0], payload.documentId)
+                    invalid=primitive_issue(clip)
+                    if invalid:
+                        raise ContractError(invalid, CAMERA_MOVE_MESSAGES[invalid][0], payload.documentId)
+                    replace_animation(camera, clip, impact)
                 if payload.applyStartingComposition:
                     from opendirector.domain.creation.camera_moves import apply_starting_composition
                     from opendirector.domain.camera_move_errors import CAMERA_MOVE_MESSAGES
@@ -1269,12 +1295,24 @@ class CreationCanvas:
             from opendirector.domain.creation.camera_moves import apply_starting_composition
             previous_camera = deepcopy(camera)
             previous_pose = deepcopy(camera['pose'])
+            from opendirector.domain.creation.camera_moves import replacement_basis, replace_animation
+            proposed = query.clip.model_dump(mode='json')
+            impact, basis = replacement_basis(camera, proposed, stage['duration'], query.applyStartingComposition)
+            replacement_stage = deepcopy(stage)
+            replacement_camera = next(c for c in replacement_stage['cameras'] if c['id']==query.cameraId)
+            from opendirector.domain.creation.camera_moves import primitive_issue
+            replacement_primitive_issue=primitive_issue(proposed)
+            if replacement_primitive_issue is None:
+                replace_animation(replacement_camera, proposed, impact)
+            replacement_composition_issue = apply_starting_composition(replacement_camera, proposed) if query.applyStartingComposition else None
+            replacement_camera['moveClips'] = [c for c in replacement_camera.get('moveClips',[]) if c['id']!=proposed['id']] + [proposed]
+            replacement_issue = (replacement_primitive_issue,proposed["id"]) if replacement_primitive_issue else replacement_composition_issue or camera_move_issue(normalize_camera_moves(replacement_stage))
             composition_issue = apply_starting_composition(camera, query.clip.model_dump(mode='json')) if query.applyStartingComposition else None
             composition_changed = previous_camera != camera
             camera['moveClips'] = [clip for clip in camera.get('moveClips', []) if clip['id'] != query.clip.id]
             camera['moveClips'].append(query.clip.model_dump(mode='json'))
             issue = composition_issue or camera_move_issue(normalize_camera_moves(stage))
-            return dict(documentId=str(document.id), version=document.revision, canApply=issue is None,
+            return dict(impact=impact, replacement=dict(canApply=replacement_issue is None, reason=None if replacement_issue is None else replacement_issue[0], review=dict(version=document.revision,basis=basis)), documentId=str(document.id), version=document.revision, canApply=issue is None,
                         reason=None if issue is None else issue[0], affectedClipId=query.clip.id,
                         controlledChannels=controlled_channels(query.clip.model_dump(mode='json')),
                         startingComposition=dict(before=previous_pose, after=camera['pose']) if query.applyStartingComposition else None,
