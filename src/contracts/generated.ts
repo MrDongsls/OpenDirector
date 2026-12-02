@@ -200,6 +200,7 @@ export interface CameraMoveLinearInput extends ContractInput {
 }
 
 export interface CameraMoveParametersInput extends ContractInput {
+  readonly anchor?: Vector3Input | null;
   readonly angle?: number | null;
   readonly baselineUp?: Vector3Input | null;
   readonly tiltDirection?: "up" | "down" | null;
@@ -2583,6 +2584,7 @@ export interface CameraMoveLinear extends Contract {
 }
 
 export interface CameraMoveParameters extends Contract {
+  readonly anchor?: Vector3 | null;
   readonly angle?: number | null;
   readonly baselineUp?: Vector3 | null;
   readonly tiltDirection?: "up" | "down" | null;

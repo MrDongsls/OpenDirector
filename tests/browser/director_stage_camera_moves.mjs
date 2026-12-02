@@ -105,7 +105,7 @@ async function command(type, payload) {
 await command("project.create", {
   name: `Movement ${locale} ${pid.slice(0, 8)}`,
 });
-const pose = process.env.DIRECTOR_STAGE_ROLL_ONLY === "1" ? {position:{x:0,y:2,z:10},target:{x:0,y:2,z:0},fov:45,roll:Math.PI/6} : {
+const pose = process.env.DIRECTOR_STAGE_DOLLY_ONLY === "1" ? {position:{x:0,y:2,z:10},target:{x:0,y:2,z:0},fov:45} : process.env.DIRECTOR_STAGE_ROLL_ONLY === "1" ? {position:{x:0,y:2,z:10},target:{x:0,y:2,z:0},fov:45,roll:Math.PI/6} : {
   position: { x: 5, y: 3.5, z: 7 },
   target: { x: 0, y: 1, z: 0 },
   fov: 45,
@@ -156,6 +156,10 @@ await command("creation.batch", {
               },
             ],
             objects: [
+              ...(process.env.DIRECTOR_STAGE_DOLLY_ONLY === "1" ? [
+                {id:"anchor-plane",kind:"box",name:"Anchor plane",color:"#00ff00",position:{x:0,y:2,z:0},rotation:{x:0,y:0,z:0},scale:{x:1,y:2,z:.02},keyframes:[],motionClips:[]},
+                {id:"background-plane",kind:"box",name:"Background at another depth",color:"#ff00ff",position:{x:3,y:2,z:-10},rotation:{x:0,y:0,z:0},scale:{x:2,y:3,z:.02},keyframes:[],motionClips:[]}
+              ] : []),
               ...(process.env.DIRECTOR_STAGE_ROLL_ONLY === "1" ? [{id:"horizontal",kind:"box",name:"Horizontal reference",color:"#00ff00",position:{x:0,y:2,z:0},rotation:{x:0,y:0,z:0},scale:{x:5,y:.06,z:.06},keyframes:[],motionClips:[]}] : []),
               {
                 id: "person",
@@ -546,6 +550,62 @@ async function angularJourney() {
   writeFileSync(`${out}/angular-evidence.json`,JSON.stringify(evidence,null,2));
 }
 
+async function dollyJourney() {
+  const title=locale==='zh-CN'?'滑动变焦':'Dolly zoom',anchor=locale==='zh-CN'?'固定构图锚点（米）':'Fixed framing anchor (m)';
+  await page.getByLabel(L.target,{exact:true}).selectOption('camera-1');
+  await page.getByRole('button',{name:title,exact:true}).click();
+  await dialog.getByRole('button',{name:L.next,exact:true}).click();
+  for(const [axis,value] of [['X','0'],['Y','2'],['Z','0']]) assert.equal(await dialog.getByLabel(`${anchor} ${axis}`,{exact:true}).inputValue(),value);
+  assert.ok((await dialog.textContent()).includes(locale==='zh-CN'?'控制位置、目标和垂直视场角':'Owns position, target and vertical FOV'));
+  const distance=dialog.getByLabel(L.distance,{exact:true});assert.equal(await distance.getAttribute('min'),'-10000');await distance.fill('5');
+  await page.screenshot({path:`${out}/dolly-controls.png`});
+  await dialog.getByRole('button',{name:L.next,exact:true}).click();await dialog.getByLabel(L.start,{exact:true}).fill('1');
+  assert.ok((await dialog.locator('[data-dolly-lens]').textContent()).includes('79.28'));
+  const before=await state(),frames=[];
+  const dimensions=(data,width,height,channels=4)=>{
+    const bounds=(match)=>{let count=0,minX=width,minY=height,maxX=-1,maxY=-1;for(let y=0;y<height;y++)for(let x=0;x<width;x++){const i=(y*width+x)*channels;if(match(data[i],data[i+1],data[i+2])){count++;minX=Math.min(minX,x);maxX=Math.max(maxX,x);minY=Math.min(minY,y);maxY=Math.max(maxY,y);}}return {count,width:maxX-minX+1,height:maxY-minY+1};};
+    return {anchor:bounds((r,g,b)=>g>80 && g>r*1.8 && g>b*1.8),background:bounds((r,g,b)=>r>60 && b>60 && r>g*1.7 && b>g*1.7)};
+  };
+  for(const at of [1,2,3]) {
+    await dialog.getByLabel(L.time,{exact:true}).fill(String(at));await page.waitForTimeout(200);
+    const image=await dialog.locator('img[data-move-view="camera"]').evaluate(async img=>{await img.decode();const c=document.createElement('canvas');c.width=img.naturalWidth;c.height=img.naturalHeight;const ctx=c.getContext('2d');ctx.drawImage(img,0,0);return {width:c.width,height:c.height,data:Array.from(ctx.getImageData(0,0,c.width,c.height).data)};});
+    const measured=dimensions(image.data,image.width,image.height);assert.ok(measured.anchor.count>40 && measured.background.count>40,JSON.stringify(measured));frames.push({at,...measured});
+    await page.screenshot({path:`${out}/dolly-preview-${at}.png`});
+  }
+  for(const frame of frames) assert.ok(Math.abs(frame.anchor.height-frames[0].anchor.height)<=2,JSON.stringify(frames));
+  assert.ok(frames[2].background.height<frames[0].background.height*.75,JSON.stringify(frames));
+  assert.deepEqual(await state(),before,'temporary coupled previews write nothing');
+  await dialog.getByRole('button',{name:L.apply,exact:true}).click();await dialog.waitFor({state:'detached'});
+  let persisted=doc(await until(s=>doc(s).data.cameras[0].moveClips?.[0]?.presetId==='dolly-zoom'));
+  const recipe=persisted.data.cameras[0].moveClips[0];assert.deepEqual(recipe.parameters.anchor,{x:0,y:2,z:0});assert.equal(recipe.parameters.distance,5);
+  const samples=await page.evaluate(async stage=>{const {sampleStageCamera,sampleStageCameraUp}=await import('/src/canvas/stageDocument.ts');return [0,1,2,3,6].map(at=>({at,pose:sampleStageCamera(stage,'camera-1',at),up:sampleStageCameraUp(stage,'camera-1',at)}));},persisted.data);
+  assert.equal(samples[2].pose.position.z,7.5);assert.ok(Math.abs(samples[3].pose.fov-79.27854447551226)<1e-8);assert.deepEqual(samples[3].pose,samples[4].pose);
+  await page.reload();await open();await page.getByRole('button',{name:L.dynamic,exact:true}).click();
+  await page.locator(`[data-camera-move-id="${recipe.id}"]`).click();await dialog.getByRole('button',{name:L.next,exact:true}).click();
+  assert.equal(await dialog.getByLabel(`${anchor} Y`,{exact:true}).inputValue(),'2');assert.equal(await dialog.getByLabel(L.distance,{exact:true}).inputValue(),'5');
+  await dialog.getByLabel(L.distance,{exact:true}).fill('-2');await dialog.getByRole('button',{name:L.next,exact:true}).click();await dialog.getByRole('button',{name:L.apply,exact:true}).click();await dialog.waitFor({state:'detached'});
+  await until(s=>doc(s).data.cameras[0].moveClips?.[0]?.parameters.distance===-2);
+  await page.locator('.cw-stage-console').getByRole('button',{name:L.undo,exact:true}).click();await page.getByRole('button',{name:L.applyEdits,exact:true}).click();
+  persisted=doc(await until(s=>doc(s).data.cameras[0].moveClips?.[0]?.parameters.distance===5));
+  await open();await page.getByRole('button',{name:L.dynamic,exact:true}).click();
+  const response=await fetch(`${api}/api/creation-test-agent-storyboard`,{method:'POST',headers:{...headers,'X-OpenDirector-Session':browserSession},body:JSON.stringify({projectId:pid,tool:'execute_command',input:{type:'director.cameraMove.put',payload:{documentId:did,cameraId:'camera-1',clip:{...recipe,name:'Agent dolly zoom'}},expectedVersions:[{objectType:'editor_document',id:did,revision:persisted.revision}]}})});
+  assert.ok(response.ok,await response.clone().text());const receipt=await response.json();assert.equal(receipt.status,'applied',JSON.stringify(receipt));
+  const queryResponse=await fetch(`${api}/api/creation-test-agent-storyboard`,{method:'POST',headers:{...headers,'X-OpenDirector-Session':browserSession},body:JSON.stringify({projectId:pid,tool:'query',input:{type:'director.cameraMove.preview',objectId:did,cameraId:'camera-1',clip:recipe}})});
+  assert.ok(queryResponse.ok,await queryResponse.clone().text());const preview=await queryResponse.json();assert.ok(preview.canApply,JSON.stringify(preview));assert.equal(preview.coupledLens.startFov,45);assert.ok(Math.abs(preview.coupledLens.endFov-samples[3].pose.fov)<1e-8);assert.deepEqual(preview.controlledChannels,['position','target','focalLength']);assert.deepEqual(preview.preservedChannels,['up']);
+  await page.reload();await open();await page.getByRole('button',{name:L.dynamic,exact:true}).click();
+  await page.locator(`[data-camera-move-id="${recipe.id}"]`).click();await dialog.getByRole('button',{name:L.next,exact:true}).click();assert.equal(await dialog.getByLabel(L.distance,{exact:true}).inputValue(),'5');await dialog.getByRole('button',{name:L.cancel,exact:true}).click();
+  await page.getByLabel(L.preview,{exact:true}).first().selectOption('camera:camera-1');
+  for(const at of [1,3]){await page.getByLabel(L.playhead,{exact:true}).fill(String(at));await page.waitForTimeout(200);await page.screenshot({path:`${out}/dolly-live-${at}.png`});}
+  let exported;
+  if(locale==='en-US') {
+    await page.getByRole('button',{name:'Render preview MP4',exact:true}).click();const exp=page.getByRole('dialog',{name:'Export video',exact:true});await exp.getByLabel('Camera source').selectOption('camera-1');await exp.getByLabel('Frame rate').selectOption('25');await exp.getByRole('button',{name:'Export',exact:true}).click();
+    const button=page.getByRole('button',{name:'Download preview MP4',exact:true});await button.waitFor({timeout:180000});const download=page.waitForEvent('download');await button.click();const file=`${out}/dolly.mp4`;await(await download).saveAs(file);
+    exported=[];for(const at of [1,2,3]) {const data=execFileSync('ffmpeg',['-v','error','-ss',String(at),'-i',file,'-frames:v','1','-vf','scale=320:180','-f','rawvideo','-pix_fmt','rgb24','pipe:1'],{maxBuffer:1024*1024});exported.push({at,...dimensions(data,320,180,3)});}
+    for(const frame of exported) assert.ok(Math.abs(frame.anchor.height-exported[0].anchor.height)<=3,JSON.stringify(exported));assert.ok(exported[2].background.height<exported[0].background.height*.75,JSON.stringify(exported));
+  }
+  writeFileSync(`${out}/dolly-evidence.json`,JSON.stringify({recipe,samples,frames,receipt,preview,exported},null,2));
+}
+
 async function rollJourney() {
   const title=locale === "zh-CN" ? "滚转" : "Roll",angle=locale === "zh-CN" ? "视线转角（度）" : "Viewing angle (°)";
   await page.getByLabel(L.target,{exact:true}).selectOption("camera-1");
@@ -622,6 +682,9 @@ try {
   if(process.env.DIRECTOR_STAGE_REFRESH_ONLY !== "1") await open();
   if(process.env.DIRECTOR_STAGE_REFRESH_ONLY === "1") {
     await refreshJourney();
+  } else if(process.env.DIRECTOR_STAGE_DOLLY_ONLY === "1") {
+    await dollyJourney();assert.deepEqual(errors,[]);
+    writeFileSync(`${out}/evidence.json`,JSON.stringify({locale,projectId:pid,status:"passed",scope:"dolly-zoom",errors},null,2));console.log(JSON.stringify({locale,projectId:pid,status:"passed",scope:"dolly-zoom"}));
   } else if(process.env.DIRECTOR_STAGE_ROLL_ONLY === "1") {
     await rollJourney();assert.deepEqual(errors,[]);
     writeFileSync(`${out}/evidence.json`,JSON.stringify({locale,projectId:pid,status:"passed",scope:"roll",errors},null,2));

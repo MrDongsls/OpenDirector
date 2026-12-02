@@ -1,4 +1,10 @@
 export const cameraMoves = {
+  "cameraMove.dolly-zoom": "Dolly zoom",
+  "cameraMove.anchor": "Fixed framing anchor (m)",
+  "cameraMove.dollyHint": "Owns position, target and vertical FOV. The fixed world anchor is the optical-axis starting target; changing the anchor also changes that target. Positive distance moves toward it, negative away. Coupled FOV preserves the apparent scale of the anchor plane; other depths change perspective. This is a fixed point, not subject tracking. Up and static roll remain independent.",
+  "cameraMove.dollyRange": "Signed distance: −10000 to −0.001 m or 0.001 to 10000 m. The full path must stay in front of the anchor, keep sufficient numeric separation and noncollinear up, and retain 1–179° vertical FOV. Duration and easing control both translation and lens together.",
+  "cameraMove.coupledLens": "Coupled vertical FOV: {start}° → {end}° (stored focalLength values are degrees).",
+
   "cameraMove.roll": "Roll",
   "cameraMove.rollHint": "Owns up only. Angle −180–180° rotates captured up about the effective backward view axis; positive matches static roll. Static rig roll is applied afterward: 30° dynamic + 15° static = 45° with horizontal view. Position, target and lens stay independent. Duration and easing set progress. Zero/collinear or unproven view/up paths reject, including endpoint holds; simplify independent animation if needed.",
   "cameraMove.pan-left": "Pan left",
@@ -80,7 +86,7 @@ export const cameraMoves = {
     "Use finite nonnegative seconds, at least one frame, within the main timeline.",
   "cameraMove.overlap": "Camera moves on the same camera cannot overlap.",
   "cameraMove.geometry":
-    "Use valid movement parameters and keep camera and target separated. Orbit needs a fixed center, nonzero horizontal radius, direction and valid sweep. Spiral rise needs positive height. Pan/tilt needs a valid angle, direction and nonvertical sightline. Rotations require a safe nonzero, noncollinear up/view path; Roll requires −180–180° and captured nonzero up. The independent view path, including endpoint hold, must be provably safe; simplify position/target animation if needed.",
+    "Dolly zoom requires an optical-axis fixed anchor, signed distance, separated full path and 1–179° coupled FOV. Use valid movement parameters and keep camera and target separated. Orbit needs a fixed center, nonzero horizontal radius, direction and valid sweep. Spiral rise needs positive height. Pan/tilt needs a valid angle, direction and nonvertical sightline. Rotations require a safe nonzero, noncollinear up/view path; Roll requires −180–180° and captured nonzero up. The independent view path, including endpoint hold, must be provably safe; simplify position/target animation if needed.",
   "cameraMove.animation":
     "Channels controlled by this preset belong to the move and cannot share existing animation, including spanning interpolation and endpoint hold. Edit the move; uncontrolled position and lens channels remain editable.",
   "cameraMove.seam":

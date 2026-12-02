@@ -431,7 +431,7 @@ function parseCameraMoves(raw: unknown, t: Translate): CameraMoveClip[] | undefi
     if (typeof name !== "string" || name.length > 255 || !Number.isInteger(algorithmVersion))
       throw new Error(t("cameraMove.unsupported"));
     const parameters = value.parameters === undefined ? {} : value.parameters;
-    if (!record(parameters) || Object.keys(parameters).some(key => !["distance", "direction", "viewingPolicy", "center", "orbitDirection", "sweep", "height", "angle", "tiltDirection", "baselineUp"].includes(key)))
+    if (!record(parameters) || Object.keys(parameters).some(key => !["distance", "direction", "viewingPolicy", "center", "orbitDirection", "sweep", "height", "angle", "tiltDirection", "baselineUp", "anchor"].includes(key)))
       throw new Error(t("cameraMove.geometry"));
     const easing = value.easing === undefined ? { kind: "linear" } : value.easing;
     if (!record(easing) || Object.keys(easing).some(key => !["kind", "controlPoints"].includes(key)))
@@ -449,6 +449,7 @@ function parseCameraMoves(raw: unknown, t: Translate): CameraMoveClip[] | undefi
       start: value.start as number, duration: value.duration as number,
       startingPose: parseCamera(value.startingPose, t),
       parameters: {
+        ...(parameters.anchor === undefined ? {} : {anchor: parseCameraMoveVector(parameters.anchor, t)}),
         ...(parameters.center === undefined ? {} : {center: parseCameraMoveVector(parameters.center, t)}),
         ...(parameters.orbitDirection === undefined ? {} : {orbitDirection: parameters.orbitDirection as "clockwise" | "counterclockwise"}),
         ...(parameters.sweep === undefined ? {} : {sweep: parameters.sweep as number}),
@@ -1094,6 +1095,7 @@ function sameCameraMoves(a: readonly CameraMoveClip[], b: readonly CameraMoveCli
       clip.presetId === other.presetId && clip.algorithmVersion === other.algorithmVersion &&
       clip.start === other.start && clip.duration === other.duration &&
       (clip.parameters.center === undefined ? other.parameters.center === undefined : other.parameters.center !== undefined && sameVector(clip.parameters.center, other.parameters.center)) &&
+      (clip.parameters.anchor === undefined ? other.parameters.anchor === undefined : other.parameters.anchor !== undefined && sameVector(clip.parameters.anchor,other.parameters.anchor)) &&
       (clip.parameters.baselineUp === undefined ? other.parameters.baselineUp === undefined : other.parameters.baselineUp !== undefined && sameVector(clip.parameters.baselineUp,other.parameters.baselineUp)) &&
       clip.parameters.height === other.parameters.height &&
       clip.parameters.angle === other.parameters.angle &&
@@ -1276,7 +1278,7 @@ export function sampleStageCameraRigPose(c: StageCameraRig,time: number): StageC
     target: targetOwner
       ? evaluate(targetOwner, position).target
       : channelAt(c.pose.target, channels.target, time, mixVector),
-    fov: channelAt(c.pose.fov, channels.focalLength, time, lerp),
+    fov: clips.find(clip=>cameraMoveControlledChannels(clip).includes("focalLength")) ? evaluate(clips.find(clip=>cameraMoveControlledChannels(clip).includes("focalLength"))!).fov : channelAt(c.pose.fov, channels.focalLength, time, lerp),
     ...(c.pose.roll ? { roll: c.pose.roll } : {}),
   };
 }
@@ -1637,8 +1639,9 @@ export function editStageCameraAt(
   const pose = parseCamera({ ...current, ...patch }, t);
   if (sameCamera(current, pose)) return stage;
   const rig = stage.cameras.find((camera) => camera.id === id)!;
+  if (rig.moveClips?.some(clip=>cameraMoveControlledChannels(clip).includes("focalLength")) && Math.abs(current.fov-pose.fov)>1e-9) throw new Error(t("cameraMove.animation"));
   if (
-    rig.moveClips?.some(clip => cameraMoveControlledChannels(clip).filter((channel): channel is "position" | "target" => channel !== "up").some(channel => !sameVector(current[channel], pose[channel])))
+    rig.moveClips?.some(clip => cameraMoveControlledChannels(clip).filter((channel): channel is "position" | "target" => channel === "position" || channel === "target").some(channel => !sameVector(current[channel], pose[channel])))
   )
     throw new Error(t("cameraMove.animation"));
   return parseLocalStageValue(
@@ -1649,7 +1652,7 @@ export function editStageCameraAt(
           ? c
           : {
               ...c,
-              pose: { ...pose, ...Object.fromEntries((c.moveClips ?? []).flatMap(clip => cameraMoveControlledChannels(clip).filter((channel): channel is "position" | "target" => channel !== "up").map(channel => [channel, c.pose[channel]]))) },
+              pose: { ...pose, ...(c.moveClips?.some(clip=>cameraMoveControlledChannels(clip).includes("focalLength")) ? {fov:c.pose.fov} : {}), ...Object.fromEntries((c.moveClips ?? []).flatMap(clip => cameraMoveControlledChannels(clip).filter((channel): channel is "position" | "target" => channel === "position" || channel === "target").map(channel => [channel, c.pose[channel]]))) },
               channels: {
                 position: sameVector(current.position, pose.position)
                   ? cameraChannelsOf(c).position

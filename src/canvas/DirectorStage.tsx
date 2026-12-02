@@ -186,6 +186,7 @@ import {
   captureStageStoryboardThumbnail,
   copyStageViewportPixels,
   poseStagePreviewCamera,
+  setStageCameraUp,
 } from "./stageStoryboardThumbnailRender.ts";
 import { stageStoryboardThumbnailSize } from "./stageStoryboardThumbnail.ts";
 
@@ -3952,7 +3953,7 @@ export function DirectorStage({
       );
       helper.camera.position.copy(cameraPosition);
       const sampledUp=sampleStageCameraUp(stage,rig.id,time);
-      helper.camera.up.set(sampledUp.x,sampledUp.y,sampledUp.z);
+      setStageCameraUp(helper.camera,sampledUp);
       helper.camera.lookAt(viewpointPosition);
       // Group.lookAt points local +Z forward; its local roll sign is reversed.
       helper.camera.rotateZ(-(pose.roll??0));
@@ -4687,7 +4688,7 @@ export function DirectorStage({
         start,
         duration: Math.min(2, current.duration - start),
         startingPose: sampleStageCamera(current, cameraId, start),
-        parameters: { distance: 1, ...(presetId === "roll" ? {angle:30,baselineUp:sampleStageCameraUp(current,cameraId,start)} : {}), ...(isAngularMove(presetId) ? {angle:30,...(presetId === "tilt" ? {tiltDirection:"up" as const} : {})} : {}), ...(presetId === "spiral-rise" ? {height:1} : {}), ...(isOrbitMove(presetId) ? {center: structuredClone(sampleStageCamera(current,cameraId,start).target),orbitDirection: "clockwise" as const,sweep:presetId === "half-arc" ? 180 : 90} : {}), ...(isTranslationMove(presetId) ? {viewingPolicy: "fixed-target" as const, ...(presetId === "lateral" ? {direction: "right" as const} : {})} : {}) },
+        parameters: { distance: 1, ...(presetId === "dolly-zoom" ? {anchor:structuredClone(sampleStageCamera(current,cameraId,start).target)} : {}), ...(presetId === "roll" ? {angle:30,baselineUp:sampleStageCameraUp(current,cameraId,start)} : {}), ...(isAngularMove(presetId) ? {angle:30,...(presetId === "tilt" ? {tiltDirection:"up" as const} : {})} : {}), ...(presetId === "spiral-rise" ? {height:1} : {}), ...(isOrbitMove(presetId) ? {center: structuredClone(sampleStageCamera(current,cameraId,start).target),orbitDirection: "clockwise" as const,sweep:presetId === "half-arc" ? 180 : 90} : {}), ...(isTranslationMove(presetId) ? {viewingPolicy: "fixed-target" as const, ...(presetId === "lateral" ? {direction: "right" as const} : {})} : {}) },
         easing: { kind: "linear" },
       },
     });
