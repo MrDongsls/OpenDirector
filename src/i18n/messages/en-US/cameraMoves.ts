@@ -1,4 +1,6 @@
 export const cameraMoves = {
+  "cameraMove.roll": "Roll",
+  "cameraMove.rollHint": "Owns up only. Angle −180–180° rotates captured up about the effective backward view axis; positive matches static roll. Static rig roll is applied afterward: 30° dynamic + 15° static = 45° with horizontal view. Position, target and lens stay independent. Duration and easing set progress. Zero/collinear or unproven view/up paths reject, including endpoint holds; simplify independent animation if needed.",
   "cameraMove.pan-left": "Pan left",
   "cameraMove.pan-right": "Pan right",
   "cameraMove.tilt": "Tilt",
@@ -78,7 +80,7 @@ export const cameraMoves = {
     "Use finite nonnegative seconds, at least one frame, within the main timeline.",
   "cameraMove.overlap": "Camera moves on the same camera cannot overlap.",
   "cameraMove.geometry":
-    "Use valid movement parameters and keep camera and target separated. Orbit needs a fixed center, nonzero horizontal radius, direction and valid sweep. Spiral rise needs positive height. Pan/tilt needs a valid angle, direction and nonvertical sightline. Rotations require a safe nonzero, noncollinear up/view path; adjust up or the starting target.",
+    "Use valid movement parameters and keep camera and target separated. Orbit needs a fixed center, nonzero horizontal radius, direction and valid sweep. Spiral rise needs positive height. Pan/tilt needs a valid angle, direction and nonvertical sightline. Rotations require a safe nonzero, noncollinear up/view path; Roll requires −180–180° and captured nonzero up. The independent view path, including endpoint hold, must be provably safe; simplify position/target animation if needed.",
   "cameraMove.animation":
     "Channels controlled by this preset belong to the move and cannot share existing animation, including spanning interpolation and endpoint hold. Edit the move; uncontrolled position and lens channels remain editable.",
   "cameraMove.seam":

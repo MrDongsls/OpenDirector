@@ -1,5 +1,6 @@
 /** Minimal durable push/pull flow. No model service; real shared renderer and storage. */
 import assert from "node:assert/strict";
+import {execFileSync} from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 const { chromium } = await import(
   process.env.PLAYWRIGHT_MODULE ?? "playwright-core"
@@ -104,7 +105,7 @@ async function command(type, payload) {
 await command("project.create", {
   name: `Movement ${locale} ${pid.slice(0, 8)}`,
 });
-const pose = {
+const pose = process.env.DIRECTOR_STAGE_ROLL_ONLY === "1" ? {position:{x:0,y:2,z:10},target:{x:0,y:2,z:0},fov:45,roll:Math.PI/6} : {
   position: { x: 5, y: 3.5, z: 7 },
   target: { x: 0, y: 1, z: 0 },
   fov: 45,
@@ -155,6 +156,7 @@ await command("creation.batch", {
               },
             ],
             objects: [
+              ...(process.env.DIRECTOR_STAGE_ROLL_ONLY === "1" ? [{id:"horizontal",kind:"box",name:"Horizontal reference",color:"#00ff00",position:{x:0,y:2,z:0},rotation:{x:0,y:0,z:0},scale:{x:5,y:.06,z:.06},keyframes:[],motionClips:[]}] : []),
               {
                 id: "person",
                 kind: "person",
@@ -544,11 +546,86 @@ async function angularJourney() {
   writeFileSync(`${out}/angular-evidence.json`,JSON.stringify(evidence,null,2));
 }
 
+async function rollJourney() {
+  const title=locale === "zh-CN" ? "滚转" : "Roll",angle=locale === "zh-CN" ? "视线转角（度）" : "Viewing angle (°)";
+  await page.getByLabel(L.target,{exact:true}).selectOption("camera-1");
+  await page.getByRole("button",{name:title,exact:true}).click();
+  await dialog.getByRole("button",{name:L.next,exact:true}).click();
+  const input=dialog.getByLabel(angle,{exact:true});
+  assert.equal(await input.getAttribute('min'),'-180');assert.equal(await input.getAttribute('max'),'180');
+  assert.ok((await dialog.textContent()).includes(locale === 'zh-CN'?'仅控制上方向':'Owns up only'));
+  await input.fill('60');await page.screenshot({path:`${out}/roll-controls.png`});
+  await dialog.getByRole("button",{name:L.next,exact:true}).click();
+  await dialog.getByLabel(L.start,{exact:true}).fill('1');
+  const before=await state(),frames=[];
+  for(const at of [1,2,3]) {
+    await dialog.getByLabel(L.time,{exact:true}).fill(String(at));await page.waitForTimeout(200);
+    const frame=await dialog.locator('img[data-move-view="camera"]').evaluate(async img=>{
+      await img.decode();const c=document.createElement('canvas');c.width=img.naturalWidth;c.height=img.naturalHeight;
+      const ctx=c.getContext('2d');ctx.drawImage(img,0,0);const data=ctx.getImageData(0,0,c.width,c.height).data,points=[];
+      for(let y=0;y<c.height;y++)for(let x=0;x<c.width;x++){const i=(y*c.width+x)*4;if(data[i+1]>100 && data[i+1]>data[i]*1.8 && data[i+1]>data[i+2]*1.8)points.push([x,y]);}
+      const mx=points.reduce((s,p)=>s+p[0],0)/points.length,my=points.reduce((s,p)=>s+p[1],0)/points.length;
+      const xx=points.reduce((s,p)=>s+(p[0]-mx)**2,0),yy=points.reduce((s,p)=>s+(p[1]-my)**2,0),xy=points.reduce((s,p)=>s+(p[0]-mx)*(p[1]-my),0);
+      return {pixels:points.length,inclination:Math.atan2(2*xy,xx-yy)*90/Math.PI,src:img.src};
+    });
+    assert.ok(frame.pixels>80,JSON.stringify(frame));
+    const expected=30+(at-1)*30;
+    assert.ok(Math.min(Math.abs(frame.inclination-expected),Math.abs(frame.inclination+180-expected))<2,JSON.stringify({at,expected,inclination:frame.inclination}));
+    frames.push({at,pixels:frame.pixels,inclination:frame.inclination});
+    await page.screenshot({path:`${out}/roll-preview-${at}.png`});
+  }
+  assert.deepEqual(await state(),before,'preview does not persist');
+  await dialog.getByRole('button',{name:L.apply,exact:true}).click();await dialog.waitFor({state:'detached'});
+  let persisted=doc(await until(s=>doc(s).data.cameras[0].moveClips?.[0]?.presetId==='roll'));
+  const recipe=persisted.data.cameras[0].moveClips[0];assert.deepEqual(recipe.parameters.baselineUp,{x:0,y:1,z:0});
+  const samples=await page.evaluate(async stage=>{const {sampleStageCamera,sampleStageCameraUp}=await import('/src/canvas/stageDocument.ts');return [1,2,3,6].map(at=>({at,pose:sampleStageCamera(stage,'camera-1',at),up:sampleStageCameraUp(stage,'camera-1',at)}));},persisted.data);
+  assert.ok(Math.abs(samples[1].up.x+.5)<1e-8 && Math.abs(samples[1].up.y-Math.sqrt(3)/2)<1e-8);
+  assert.deepEqual(samples[2].up,samples[3].up);
+  await page.reload();await open();await page.getByRole('button',{name:L.dynamic,exact:true}).click();
+  await page.locator(`[data-camera-move-id="${recipe.id}"]`).click();await dialog.getByRole('button',{name:L.next,exact:true}).click();
+  assert.equal(await dialog.getByLabel(angle,{exact:true}).inputValue(),'60');await dialog.getByLabel(angle,{exact:true}).fill('-30');
+  await dialog.getByRole('button',{name:L.next,exact:true}).click();await dialog.getByRole('button',{name:L.apply,exact:true}).click();await dialog.waitFor({state:'detached'});
+  await until(s=>doc(s).data.cameras[0].moveClips?.[0]?.parameters.angle===-30);
+  await page.locator('.cw-stage-console').getByRole('button',{name:L.undo,exact:true}).click();
+  await page.getByRole('button',{name:L.applyEdits,exact:true}).click();
+  persisted=doc(await until(s=>doc(s).data.cameras[0].moveClips?.[0]?.parameters.angle===60));
+  await open();await page.getByRole('button',{name:L.dynamic,exact:true}).click();
+  const response=await fetch(`${api}/api/creation-test-agent-storyboard`,{method:'POST',headers:{...headers,'X-OpenDirector-Session':browserSession},body:JSON.stringify({projectId:pid,tool:'execute_command',input:{type:'director.cameraMove.put',payload:{documentId:did,cameraId:'camera-1',clip:{...recipe,name:'Agent roll'}},expectedVersions:[{objectType:'editor_document',id:did,revision:persisted.revision}]}})});
+  assert.ok(response.ok,await response.clone().text());const receipt=await response.json();assert.equal(receipt.status,'applied',JSON.stringify(receipt));
+  await page.reload();await open();await page.getByRole('button',{name:L.dynamic,exact:true}).click();
+  await page.locator(`[data-camera-move-id="${recipe.id}"]`).click();await dialog.getByRole('button',{name:L.next,exact:true}).click();
+  assert.equal(await dialog.getByLabel(angle,{exact:true}).inputValue(),'60');await dialog.getByRole('button',{name:L.cancel,exact:true}).click();
+  await page.getByLabel(L.preview,{exact:true}).first().selectOption('camera:camera-1');
+  for(const at of [2,3]) {await page.getByLabel(L.playhead,{exact:true}).fill(String(at));await page.waitForTimeout(200);await page.screenshot({path:`${out}/roll-live-${at}.png`});}
+  let exported;
+  if(locale==='en-US') {
+    await page.getByRole('button',{name:'Render preview MP4',exact:true}).click();
+    const exp=page.getByRole('dialog',{name:'Export video',exact:true});await exp.getByLabel('Camera source').selectOption('camera-1');
+    await exp.getByLabel('Frame rate').selectOption('25');await exp.getByRole('button',{name:'Export',exact:true}).click();
+    const button=page.getByRole('button',{name:'Download preview MP4',exact:true});await button.waitFor({timeout:180000});
+    const download=page.waitForEvent('download');await button.click();const file=`${out}/roll.mp4`;await(await download).saveAs(file);
+    exported=[];
+    for(const at of [2,3]) {
+      const data=execFileSync('ffmpeg',['-v','error','-ss',String(at),'-i',file,'-frames:v','1','-vf','scale=320:180','-f','rawvideo','-pix_fmt','rgb24','pipe:1'],{maxBuffer:1024*1024});
+      const points=[];for(let y=0;y<180;y++)for(let x=0;x<320;x++){const i=(y*320+x)*3;if(data[i+1]>100 && data[i+1]>data[i]*1.8 && data[i+1]>data[i+2]*1.8)points.push([x,y]);}
+      const mx=points.reduce((s,p)=>s+p[0],0)/points.length,my=points.reduce((s,p)=>s+p[1],0)/points.length;
+      const xx=points.reduce((s,p)=>s+(p[0]-mx)**2,0),yy=points.reduce((s,p)=>s+(p[1]-my)**2,0),xy=points.reduce((s,p)=>s+(p[0]-mx)*(p[1]-my),0);
+      const inclination=Math.atan2(2*xy,xx-yy)*90/Math.PI,expected=30+(at-1)*30;
+      assert.ok(points.length>30);assert.ok(Math.min(Math.abs(inclination-expected),Math.abs(inclination+180-expected))<3,JSON.stringify({at,inclination}));exported.push({at,pixels:points.length,inclination});
+    }
+  }
+  writeFileSync(`${out}/roll-evidence.json`,JSON.stringify({recipe,samples,frames,receipt,exported},null,2));
+}
+
 try {
   await page.goto(`${base}/ai-tool/ai-canvas/${pid}?creation=unified`);
   if(process.env.DIRECTOR_STAGE_REFRESH_ONLY !== "1") await open();
   if(process.env.DIRECTOR_STAGE_REFRESH_ONLY === "1") {
     await refreshJourney();
+  } else if(process.env.DIRECTOR_STAGE_ROLL_ONLY === "1") {
+    await rollJourney();assert.deepEqual(errors,[]);
+    writeFileSync(`${out}/evidence.json`,JSON.stringify({locale,projectId:pid,status:"passed",scope:"roll",errors},null,2));
+    console.log(JSON.stringify({locale,projectId:pid,status:"passed",scope:"roll"}));
   } else if(process.env.DIRECTOR_STAGE_ANGULAR_ONLY === "1") {
     await angularJourney();assert.deepEqual(errors,[]);
     writeFileSync(`${out}/evidence.json`,JSON.stringify({locale,projectId:pid,errors,status:"passed",scope:"angular"},null,2));
