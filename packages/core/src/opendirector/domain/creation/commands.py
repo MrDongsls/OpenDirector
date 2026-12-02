@@ -420,10 +420,16 @@ class DirectorStoryboardAppend(Contract):
     blockId: Identifier = Field(description='Stable identity of the new Storyboard block; it must not be in use.')
 
 
+class CameraMoveReplacementReview(Contract):
+    version: int = Field(ge=1, description="Document revision reviewed before explicitly approving replacement.")
+    basis: str = Field(min_length=64, max_length=64, description="Exact impact basis returned by director.cameraMove.preview; includes recipe, curve transitions and affected range.")
+
+
 class DirectorCameraMovePut(Contract):
     documentId: UUID = Field(description='Director Stage document to edit.')
     cameraId: Identifier = Field(description='Explicit existing destination camera; preview selection does not choose it.')
     clip: CameraMoveClip = Field(description='Complete recipe, inserted or updated by stable ID on this camera.')
+    replacementReview: CameraMoveReplacementReview | None = Field(default=None, description='Explicit approval of the exact expanded impact returned by preview. Omit to reject conflicting animation.')
     applyStartingComposition: bool = Field(default=False, description='Explicitly set the first move camera static baseline to its starting composition, including pre-move framing. Rejects animated channels and later moves; unrelated lens animation is preserved.')
 
 

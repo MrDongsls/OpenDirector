@@ -715,3 +715,26 @@ test('dolly zoom joins each owned channel independently and freezes anchor and c
   const stale=structuredClone(stage);stale.cameras[0]!.moveClips![1]!.startingPose.fov=90;
   assert.throws(()=>parseLocalStageValue(stale),'position joins cannot hide a stale FOV');
 });
+
+test("manual animation ending before a move remains admissible and sampled before its start", async () => {
+  const { cameraMoveIssue } = await import("../src/canvas/stageCameraMoves.ts");
+  const stage=createLocalStage(); const camera=stage.cameras[0]!;
+  camera.channels!.position=[{id:"a",time:0,value:{x:9,y:3.5,z:7}},{id:"b",time:.5,value:{...camera.pose.position}}];
+  const startingPose=sampleStageCamera(stage,camera.id,1);
+  camera.moveClips=[{id:"reviewed",name:"",presetId:"push-in",algorithmVersion:1,start:1,duration:2,startingPose,parameters:{distance:1},easing:{kind:"linear"}}];
+  assert.equal(cameraMoveIssue(camera,stage.duration,stage.fps),null);
+  assert.equal(sampleStageCamera(stage,camera.id,0).position.x,9);
+  assert.deepEqual(sampleStageCamera(stage,camera.id,1),startingPose);
+});
+
+test("replacement impact catches accumulated up drift while proportional up remains static", async () => {
+  const { cameraMoveIssue } = await import("../src/canvas/stageCameraMoves.ts");
+  const { sampleStageCameraUp } = await import("../src/canvas/stageDocument.ts");
+  const stage=createLocalStage(),camera=stage.cameras[0]!;
+  camera.channels!.up=Array.from({length:6},(_,i)=>({id:`up-${i}`,time:i,value:{x:i*.0000006,y:1,z:0}}));
+  camera.moveClips=[{id:"roll-drift",name:"",presetId:"roll",algorithmVersion:1,start:1,duration:2,startingPose:structuredClone(camera.pose),parameters:{distance:1,angle:30,baselineUp:sampleStageCameraUp(stage,camera.id,1)},easing:{kind:"linear"}}];
+  assert.equal(cameraMoveIssue(camera,stage.duration,stage.fps),"cameraMove.animation");
+  camera.channels!.up=[{id:"a",time:0,value:{x:0,y:2,z:0}},{id:"b",time:5,value:{x:0,y:8,z:0}}];
+  camera.moveClips[0]!.parameters.baselineUp={x:0,y:1,z:0};
+  assert.equal(cameraMoveIssue(camera,stage.duration,stage.fps),null);
+});

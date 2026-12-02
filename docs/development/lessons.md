@@ -255,6 +255,8 @@ When work exposes a consequential risk or a recurring problem, add a lesson or u
 
 - **Frozen-input follow-up:** The public accepted-export regressions in `tests/stageCameraMoves.test.ts` reproduced mutable aliases in recipe `center` and `baselineUp`: changing the editable vector after `stageExportPlan` acceptance changed its supposedly frozen samples. Starting pose and authored channel vectors already copied correctly. Parse both recipe vectors through the same validating, copying boundary, and mutate nested editable inputs after acceptance when checking snapshot isolation.
 
+- **Reviewed replacement follow-up:** The public camera-move replacement regressions in `tests/test_creation_director.py` cover distinct channel boundaries: using the earliest affected time for every channel can shorten another channel's preceding Bézier segment and change samples outside the disclosed range. Keep each channel's safe bounding key, compare dense outside samples, and disclose the union. Bind approval to the complete recipe, transitions and document revision; also check the transaction's final controlled curves so a later batch operation cannot alter an already reviewed replacement. The bilingual camera-move browser journey covers stale Apply, retained draft, explicit re-review and undo without reverting intervening Agent content.
+
 ## Finite coordinates can produce an invalid movement path
 
 - **Trigger:** Rotating a camera around a faraway world-space center.
