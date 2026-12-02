@@ -1,5 +1,5 @@
 import { StageCameraMoveTrack } from "./StageCameraMoveTrack.tsx";
-import { sampleCameraMove, stageWithCameraMove, CAMERA_MOVE_PRESETS, isTranslationMove, isOrbitMove } from "./stageCameraMoves.ts";
+import { stageWithCameraMove, CAMERA_MOVE_PRESETS, isTranslationMove, isOrbitMove, isAngularMove } from "./stageCameraMoves.ts";
 import { StageCameraMoveEditor } from "./StageCameraMoveEditor.tsx";
 import { type CameraMoveClip } from "./stageCameraMoves.ts";
 import { StagePanelHeading, StagePanelSearch } from "./DirectorStageChrome";
@@ -4687,7 +4687,7 @@ export function DirectorStage({
         start,
         duration: Math.min(2, current.duration - start),
         startingPose: sampleStageCamera(current, cameraId, start),
-        parameters: { distance: 1, ...(presetId === "spiral-rise" ? {height:1} : {}), ...(isOrbitMove(presetId) ? {center: structuredClone(sampleStageCamera(current,cameraId,start).target),orbitDirection: "clockwise" as const,sweep:presetId === "half-arc" ? 180 : 90} : {}), ...(isTranslationMove(presetId) ? {viewingPolicy: "fixed-target" as const, ...(presetId === "lateral" ? {direction: "right" as const} : {})} : {}) },
+        parameters: { distance: 1, ...(isAngularMove(presetId) ? {angle:30,...(presetId === "tilt" ? {tiltDirection:"up" as const} : {})} : {}), ...(presetId === "spiral-rise" ? {height:1} : {}), ...(isOrbitMove(presetId) ? {center: structuredClone(sampleStageCamera(current,cameraId,start).target),orbitDirection: "clockwise" as const,sweep:presetId === "half-arc" ? 180 : 90} : {}), ...(isTranslationMove(presetId) ? {viewingPolicy: "fixed-target" as const, ...(presetId === "lateral" ? {direction: "right" as const} : {})} : {}) },
         easing: { kind: "linear" },
       },
     });
@@ -4714,7 +4714,8 @@ export function DirectorStage({
       moves.find((value) => value.id === clip?.id) ?? moves.at(-1);
     if (view === "scene" && selected) {
       const points = Array.from({ length: 33 }, (_, index) => {
-        const position = sampleCameraMove(selected, index / 32).position;
+        const pose = sampleStageCamera(draft,cameraId,selected.start+selected.duration*index/32,t);
+        const position = isAngularMove(selected.presetId) ? pose.target : pose.position;
         return new THREE.Vector3(position.x, position.y, position.z);
       });
       overlays.add(
