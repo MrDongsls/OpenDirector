@@ -1,4 +1,11 @@
 export const cameraMoves = {
+  "cameraMove.reviewClearsAlignment": "Review uses saved animation and clears pending neighbor alignments; explicitly align any remaining joins after replacement.",
+  "cameraMove.seams": "Discontinuous camera joins",
+  "cameraMove.alignDisclosure": "Alignment changes only the selected recipe’s owned starting composition, roll baseline up or dolly anchor/FOV. Apply validates all joins and saves all explicitly selected recipes together as one undoable edit. Neighbors and manual curves remain unchanged unless selected here.",
+  "cameraMove.seamDetail": "{clip} · {time} s · {channel}: stored {actual}; required {expected} (tolerance 0.000001 per component).",
+  "cameraMove.align": "Align {clip} to preceding pose",
+  "cameraMove.transitionGuidance": "To keep both compositions, author a separate transition using editable camera keys. Remove the conflicting recipe or convert it to keys when conversion is available, then connect the endpoints deliberately. Moving or stretching alone never recaptures composition.",
+  "cameraMove.alignedNeighbors": "Also applying explicitly aligned recipes: {clips}. Recheck every join before Apply.",
   "cameraMove.dolly-zoom": "Dolly zoom",
   "cameraMove.anchor": "Fixed framing anchor (m)",
   "cameraMove.dollyHint":
@@ -94,7 +101,7 @@ export const cameraMoves = {
   "cameraMove.animation":
     "Preset-controlled channel animation conflicts, including spanning interpolation and endpoint hold. Adjust the movement range, or review and explicitly approve replacement of the disclosed animation; uncontrolled channels remain editable.",
   "cameraMove.seam":
-    "The starting composition must join the preceding endpoint or static baseline; resample it.",
+    "A movement join or manual resumption anchor is discontinuous. Inspect its time and channel; explicitly align the selected recipe or author a separate keyframe transition.",
   "cameraMove.saved": "Movement applied",
   "cameraMove.name": "Movement name",
   "cameraMove.placement": "Camera placement",

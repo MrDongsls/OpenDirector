@@ -1,4 +1,11 @@
 export const cameraMoves = {
+  "cameraMove.reviewClearsAlignment": "审查使用已保存的动画，并清除待应用的相邻运镜对齐；替换后请明确对齐仍不连续的接缝。",
+  "cameraMove.seams": "相机接缝不连续",
+  "cameraMove.alignDisclosure": "对齐只修改所选运镜控制的起始构图、滚转基准上方向或滑动变焦锚点／视场角。应用时重新验证全部接缝，并将明确选择的运镜一起保存为一次可撤销编辑。未选择的相邻运镜和手动曲线保持原样。",
+  "cameraMove.seamDetail": "{clip} · {time} 秒 · {channel}：存储值 {actual}；所需值 {expected}（各分量容差 0.000001）。",
+  "cameraMove.align": "将 {clip} 对齐前序姿态",
+  "cameraMove.transitionGuidance": "如需保留两种构图，请通过可编辑的相机关键帧另行创作过渡。移除冲突运镜，或在转换功能可用时转为关键帧，再明确连接两端。移动或伸缩不会重新捕获构图。",
+  "cameraMove.alignedNeighbors": "同时应用已明确对齐的运镜：{clips}。应用前会重新检查全部接缝。",
   "cameraMove.dolly-zoom": "滑动变焦",
   "cameraMove.anchor": "固定构图锚点（米）",
   "cameraMove.dollyHint":
@@ -92,7 +99,7 @@ export const cameraMoves = {
     "请使用有效运镜参数，保持相机与目标全程分离；环绕需要固定中心、非零水平半径、方向及有效扫角。螺旋上升需要正高度。摇摄和俯仰需要有效角度、方向与非垂直视线；旋转全程上方向和视线不得为零或共线。滚转需要 −180–180° 转角及捕获的非零上方向；独立视线全程（含终点保持）须可证明安全，必要时简化位置和目标动画。",
   "cameraMove.animation":
     "预设控制的通道已有动画，包括跨区间插值和终点保持。请调整运镜范围，或审查并明确批准替换已披露的动画；未控制的通道仍可编辑。",
-  "cameraMove.seam": "起始构图必须接续前一段终点或静态基线；请重新采样。",
+  "cameraMove.seam": "运镜接缝或手动动画恢复锚点不连续。请查看时间与通道，明确对齐所选运镜，或用关键帧另行创作过渡。",
   "cameraMove.saved": "运镜已应用",
   "cameraMove.name": "运镜名称",
   "cameraMove.placement": "机位放置",
