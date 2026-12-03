@@ -193,7 +193,7 @@ import { stageStoryboardThumbnailSize } from "./stageStoryboardThumbnail.ts";
 
 export interface DirectorStageProps {
   onPreviewCameraMove?: (input: CameraMoveRequest) => Promise<CameraMovePreflight>;
-  onApplyCameraMove?: (input: CameraMoveRequest) => Promise<{stage:LocalStageDocument;before:LocalStageDocument}>;
+  onApplyCameraMove?: (input: CameraMoveRequest) => Promise<{stage:LocalStageDocument;before:LocalStageDocument;commandId?:string}>;
   node: CanvasNode;
   onApply: (
     stage: LocalStageDocument,
@@ -2529,6 +2529,7 @@ export function DirectorStage({
   const edit = (
     operation: (value: LocalStageDocument) => LocalStageDocument,
   ) => {
+    if(conversionHistoryBusy)return;
     try {
       installHistory(
         commitStageHistory(history.current, operation(stageRef.current)),
@@ -2628,7 +2629,10 @@ export function DirectorStage({
       lights: current.lights.map((light) => ({ ...light, ...preset.lights[light.id] })),
     }));
   };
+  const conversionHistory = useRef<{before:LocalStageDocument;after:LocalStageDocument;commandId:string;cameraId:string;clip:CameraMoveClip}[]>([]);
+  const [conversionHistoryBusy,setConversionHistoryBusy]=useState(false);
   const navigate = (direction: "undo" | "redo") => {
+    if(conversionHistoryBusy)return;
     if (renderProgress !== null || storyboardAppendingRef.current ||
         storyboardBusyNow()) return;
     if (
@@ -2637,7 +2641,20 @@ export function DirectorStage({
       runtime.current?.scale.dragging
     )
       return;
-    installHistory(navigateStageHistory(history.current, direction), direction);
+    const navigationBasis=history.current;
+    const next=navigateStageHistory(navigationBasis,direction);
+    const conversion=conversionHistory.current.find(entry=>sameLocalStage(history.current.present,direction==='undo'?entry.after:entry.before) && sameLocalStage(next.present,direction==='undo'?entry.before:entry.after));
+    if(conversion && onApplyCameraMove){
+      setConversionHistoryBusy(true);
+      void onApplyCameraMove({stage:history.current.present,cameraId:conversion.cameraId,clip:conversion.clip,applyStartingComposition:false,history:{direction,commandId:conversion.commandId}}).then(applied=>{
+        if(history.current!==navigationBasis)throw new Error(t("canvas.workspace.error.editNotCommitted"));
+        committedStage.current=applied.stage;
+        committedStills.current=stills;
+        installHistory({...next,present:applied.stage},direction);
+      }).catch(error=>setError(error instanceof Error?error.message:String(error))).finally(()=>setConversionHistoryBusy(false));
+      return;
+    }
+    installHistory(next, direction);
   };
   const editObject = (patch: Partial<StageObject>) => {
     if (selected)
@@ -6264,7 +6281,7 @@ export function DirectorStage({
               data-icon="↶"
               title={t("editors.stage.ui.undo")}
               aria-label={t("editors.stage.ui.undo")}
-              disabled={!history.current.past.length || renderProgress !== null || storyboardAppending ||
+              disabled={conversionHistoryBusy || !history.current.past.length || renderProgress !== null || storyboardAppending ||
                 storyboardBusy}
               onClick={() => navigate("undo")}
             >
@@ -6274,7 +6291,7 @@ export function DirectorStage({
               data-icon="↷"
               title={t("editors.stage.ui.redo")}
               aria-label={t("editors.stage.ui.redo")}
-              disabled={!history.current.future.length || renderProgress !== null || storyboardAppending ||
+              disabled={conversionHistoryBusy || !history.current.future.length || renderProgress !== null || storyboardAppending ||
                 storyboardBusy}
               onClick={() => navigate("redo")}
             >
@@ -6419,7 +6436,7 @@ export function DirectorStage({
             </button>
             <button
               className="cw-domain-primary"
-              disabled={node.locked || renderProgress !== null || commit.saving || storyboardAppending || storyboardEditPending}
+              disabled={conversionHistoryBusy || node.locked || renderProgress !== null || commit.saving || storyboardAppending || storyboardEditPending}
               onClick={() => commit.apply(applyEdits)}
             >
               {t("editors.modal.apply")}
@@ -8013,6 +8030,16 @@ export function DirectorStage({
                 clip,
               ], applyStartingComposition ? clip : undefined);
             }}
+            onConvert={onApplyCameraMove && stage.cameras.some(c=>c.id===movementDraft.cameraId && c.moveClips?.some(m=>m.id===movementDraft.clip.id)) ? async () => {
+              const saved=stageRef.current.cameras.find(c=>c.id===movementDraft.cameraId)!.moveClips!.find(m=>m.id===movementDraft.clip.id)!;
+              const applied=await onApplyCameraMove({stage:stageRef.current,cameraId:movementDraft.cameraId,clip:saved,applyStartingComposition:false,convert:true});
+              if(applied.commandId)conversionHistory.current.push({before:applied.before,after:applied.stage,commandId:applied.commandId,cameraId:movementDraft.cameraId,clip:saved});
+              committedStage.current=applied.stage;
+              committedStills.current=stills;
+              installHistory(commitStageHistory({...history.current,present:applied.before},applied.stage));
+              setMovementDraft(null);
+              setAssetNotice(t("cameraMove.converted"));
+            } : undefined}
             onDelete={
               stage.cameras.some((camera) =>
                 camera.moveClips?.some(

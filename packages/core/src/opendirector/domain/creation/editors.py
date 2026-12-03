@@ -472,6 +472,8 @@ class CameraVectorFrame(Contract):
     id: Identifier = Field(description='Stable channel keyframe ID.')
     time: NonNegative = Field(description='Keyframe time in seconds.')
     value: Vector3 = Field(description='Keyframed camera vector.')
+    holdIncoming: StrictBool = Field(default=False, exclude_if=lambda v: not v, description="Hold the preceding ordinary key until this timestamp, instead of interpolating toward this key. Explicitly authored incoming step; independent of movement ownership.")
+    manualBoundary: StrictBool = Field(default=False, exclude_if=lambda v: not v, description='Explicit ordinary-key ownership boundary: earlier movement holds yield at this timestamp, including constant segments. Does not retain a movement recipe.')
     transition: StageBezierTransition | None = Field(default=None, description='Interpolation for the outgoing segment.')
 
 
@@ -479,6 +481,8 @@ class CameraNumberFrame(Contract):
     id: Identifier = Field(description='Stable channel keyframe ID.')
     time: NonNegative = Field(description='Keyframe time in seconds.')
     value: Annotated[float, Field(strict=True, gt=0)] = Field(description='Keyframed camera vertical field of view in degrees; historical channel name is focalLength, not millimetres.')
+    holdIncoming: StrictBool = Field(default=False, exclude_if=lambda v: not v, description="Hold the preceding ordinary key until this timestamp, instead of interpolating toward this key. Explicitly authored incoming step; independent of movement ownership.")
+    manualBoundary: StrictBool = Field(default=False, exclude_if=lambda v: not v, description='Explicit ordinary-key ownership boundary: earlier movement holds yield at this timestamp, including constant segments. Does not retain a movement recipe.')
     transition: StageBezierTransition | None = Field(default=None, description='Interpolation for the outgoing segment.')
 
 

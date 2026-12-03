@@ -1,8 +1,9 @@
 """Stable camera-move diagnostics and localized presentation."""
 from typing import Literal
 from opendirector.domain.language import wants_english_language
-CameraMoveIssueCode = Literal['camera_move_review_stale', 'camera_move_review_required', 'camera_move_unsupported', 'camera_move_timing', 'camera_move_overlap', 'camera_move_geometry', 'camera_move_animation', 'camera_move_lens_animation', 'camera_move_seam']
+CameraMoveIssueCode = Literal['camera_move_conversion_precision', 'camera_move_review_stale', 'camera_move_review_required', 'camera_move_unsupported', 'camera_move_timing', 'camera_move_overlap', 'camera_move_geometry', 'camera_move_animation', 'camera_move_lens_animation', 'camera_move_seam']
 CAMERA_MOVE_MESSAGES = {
+    'camera_move_conversion_precision': ('无法在精度和关键帧数量限制内转换此运镜。请缩短运动范围后重试。', 'This movement exceeds conversion precision or key-count limits. Shorten its range and retry.'),
     'camera_move_review_stale': ('替换审查已过期。草稿已保留，请重新审查完整影响范围。', 'Replacement review is stale. Your draft is preserved; review the full impact again.'),
     'camera_move_review_required': ('请先审查并明确批准替换已有动画，或调整运镜范围。', 'Review and explicitly approve replacement of existing animation, or adjust the movement range.'),
     'camera_move_unsupported': ('运镜标识或算法版本不受支持，原工程保持不变。', 'Unsupported movement identity, preset or algorithm version; the original project is preserved.'),

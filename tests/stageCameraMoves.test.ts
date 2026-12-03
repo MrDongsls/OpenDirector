@@ -869,3 +869,37 @@ test('first angular move at zero reports the same absolute-target join as admiss
   assert.equal(cameraMoveIssue(c,stage.duration,stage.fps),null);
   assert.equal(sampleStageCamera(parseLocalStageValue(stage),c.id,0).target.x,-1);
 });
+
+test('ordinary manual boundaries release earlier recipe holds without a pre-roll bridge', () => {
+  const stage=createLocalStage(); const camera=stage.cameras[0]!;
+  camera.pose={position:{x:0,y:0,z:10},target:{x:0,y:0,z:0},fov:45};
+  camera.moveClips=[{id:'earlier',name:'',presetId:'push-in',algorithmVersion:1,start:1,duration:1,startingPose:structuredClone(camera.pose),parameters:{distance:2},easing:{kind:'linear'}}];
+  camera.channels!.position=[{id:'baseline',time:0,value:{x:0,y:0,z:10}},{id:'converted-start',time:3,value:{x:0,y:0,z:8},manualBoundary:true,holdIncoming:true},{id:'edited',time:4,value:{x:2,y:0,z:7}},{id:'hold',time:6,value:{x:2,y:0,z:7}}];
+  const parsed=parseLocalStageValue(stage);
+  assert.equal(parsed.cameras[0]!.channels!.position[1]!.manualBoundary,true);
+  assert.equal(sampleStageCamera(parsed,camera.id,.5).position.z,10);
+  assert.equal(sampleStageCamera(parsed,camera.id,2.5).position.z,8);
+  assert.deepEqual(sampleStageCamera(parsed,camera.id,4).position,{x:2,y:0,z:7});
+});
+
+test('release boundaries preserve incoming interpolation unless an incoming hold is explicit', () => {
+  const stage=createLocalStage(),camera=stage.cameras[0]!;
+  camera.channels!.position=[{id:'left',time:0,value:{x:0,y:0,z:10},transition:{kind:'bezier',controlPoints:[.42,0,.58,1]}},{id:'right',time:1,value:{x:2,y:0,z:10},manualBoundary:true}];
+  const parsed=parseLocalStageValue(stage);
+  assert.ok(Math.abs(sampleStageCamera(parsed,camera.id,.5).position.x-1)<1e-10);
+  assert.ok(sampleStageCamera(parsed,camera.id,.25).position.x<.3);
+});
+
+test('ordinary boundary metadata cannot bypass an active recipe or silently resurrect a removed hold boundary', () => {
+  const stage=createLocalStage(),camera=stage.cameras[0]!;
+  camera.pose={position:{x:0,y:0,z:10},target:{x:0,y:0,z:0},fov:45};
+  camera.moveClips=[{id:'earlier',name:'',presetId:'push-in',algorithmVersion:1,start:1,duration:1,startingPose:structuredClone(camera.pose),parameters:{distance:2},easing:{kind:'linear'}}];
+  camera.channels!.position=[{id:'baseline',time:0,value:{x:0,y:0,z:10}},{id:'converted-start',time:3,value:{x:0,y:0,z:8},manualBoundary:true,holdIncoming:true},{id:'edited',time:4,value:{x:2,y:0,z:7}}];
+  const parsed=parseLocalStageValue(stage);
+  parsed.cameras[0]!.channels!.position=parsed.cameras[0]!.channels!.position.filter(k=>k.id!=='converted-start');
+  assert.throws(()=>parseLocalStageValue(parsed));
+  const active=structuredClone(stage);active.cameras[0]!.channels!.position.push({id:'mid',time:1.5,value:{x:0,y:0,z:10},manualBoundary:true,holdIncoming:true});
+  assert.throws(()=>parseLocalStageValue(active));
+  const hidden=structuredClone(stage);hidden.cameras[0]!.channels!.position=[{id:'base',time:0,value:{x:0,y:0,z:10}},{id:'step',time:1.5,value:{x:0,y:0,z:9},holdIncoming:true}];
+  assert.throws(()=>parseLocalStageValue(hidden));
+});

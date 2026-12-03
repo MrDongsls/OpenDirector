@@ -110,12 +110,16 @@ export interface StageCameraVectorFrame {
   id: string;
   time: number;
   value: Vector3Value;
+  holdIncoming?: boolean;
+  manualBoundary?: boolean;
   transition?: StageBezierTransition;
 }
 export interface StageCameraNumberFrame {
   id: string;
   time: number;
   value: number;
+  holdIncoming?: boolean;
+  manualBoundary?: boolean;
   transition?: StageBezierTransition;
 }
 export interface StageCameraChannels {
@@ -492,36 +496,44 @@ function parseCameraChannels(
     return { ...v };
   }, t, (frame) => {
     const value = transition(frame.transition);
-    return value ? { transition: value } : {};
+    if (frame.manualBoundary !== undefined && typeof frame.manualBoundary !== "boolean") throw new Error(t("editors.stage.error.invalidCamera"));
+    if (frame.holdIncoming !== undefined && typeof frame.holdIncoming !== "boolean") throw new Error(t("editors.stage.error.invalidCamera"));
+    return { ...(frame.holdIncoming ? {holdIncoming:true} : {}), ...(frame.manualBoundary ? {manualBoundary:true} : {}), ...(value ? { transition: value } : {}) };
   });
   const target = frames(raw.target, undefined, (v) => {
     if (!vector(v)) throw new Error(t("editors.stage.error.invalidCamera"));
     return { ...v };
   }, t, (frame) => {
     const value = transition(frame.transition);
-    return value ? { transition: value } : {};
+    if (frame.manualBoundary !== undefined && typeof frame.manualBoundary !== "boolean") throw new Error(t("editors.stage.error.invalidCamera"));
+    if (frame.holdIncoming !== undefined && typeof frame.holdIncoming !== "boolean") throw new Error(t("editors.stage.error.invalidCamera"));
+    return { ...(frame.holdIncoming ? {holdIncoming:true} : {}), ...(frame.manualBoundary ? {manualBoundary:true} : {}), ...(value ? { transition: value } : {}) };
   });
   const up = frames(raw.up, undefined, (v) => {
     if (!vector(v)) throw new Error(t("editors.stage.error.invalidCamera"));
     return { ...v };
   }, t, (frame) => {
     const value = transition(frame.transition);
-    return value ? { transition: value } : {};
+    if (frame.manualBoundary !== undefined && typeof frame.manualBoundary !== "boolean") throw new Error(t("editors.stage.error.invalidCamera"));
+    if (frame.holdIncoming !== undefined && typeof frame.holdIncoming !== "boolean") throw new Error(t("editors.stage.error.invalidCamera"));
+    return { ...(frame.holdIncoming ? {holdIncoming:true} : {}), ...(frame.manualBoundary ? {manualBoundary:true} : {}), ...(value ? { transition: value } : {}) };
   });
   const focalLength = frames(raw.focalLength, undefined, (v) => {
     if (!finite(v) || v <= 0) throw new Error(t("editors.stage.error.invalidCamera"));
     return v;
   }, t, (frame) => {
     const value = transition(frame.transition);
-    return value ? { transition: value } : {};
+    if (frame.manualBoundary !== undefined && typeof frame.manualBoundary !== "boolean") throw new Error(t("editors.stage.error.invalidCamera"));
+    if (frame.holdIncoming !== undefined && typeof frame.holdIncoming !== "boolean") throw new Error(t("editors.stage.error.invalidCamera"));
+    return { ...(frame.holdIncoming ? {holdIncoming:true} : {}), ...(frame.manualBoundary ? {manualBoundary:true} : {}), ...(value ? { transition: value } : {}) };
   });
   return { position, target, up, focalLength };
 }
-function channelAt<T>(base: T, frames: { time: number; value: T; transition?: StageBezierTransition }[], time: number, mix: (a: T, b: T, amount: number) => T): T {
+function channelAt<T>(base: T, frames: { time: number; value: T; transition?: StageBezierTransition; manualBoundary?: boolean; holdIncoming?: boolean }[], time: number, mix: (a: T, b: T, amount: number) => T): T {
   if (!frames.length) return base;
   const left = [...frames].reverse().find((f) => f.time <= time) ?? frames[0]!;
   const right = frames.find((f) => f.time >= time) ?? frames.at(-1)!;
-  return mix(left.value, right.value, left.time === right.time ? 0 : transitionProgress(left.transition ?? LINEAR_TRANSITION, (time - left.time) / (right.time - left.time)));
+  return mix(left.value, right.value, left.time === right.time || right.holdIncoming && time < right.time ? 0 : transitionProgress(left.transition ?? LINEAR_TRANSITION, (time - left.time) / (right.time - left.time)));
 }
 function cameraKeyframesFromChannels(
   pose: StageCamera,
@@ -1076,8 +1088,8 @@ const sameAsset = (a: AssetRef | undefined, b: AssetRef | undefined) =>
     a.fingerprint === b.fingerprint &&
     a.kind === b.kind);
 const sameFrames = <T>(
-  a: ({ id: string; time: number; value: T; keyedChannels?: StageTransformChannel[]; transition?: StageBezierTransition; transitions?: StageTransformTransitions })[],
-  b: ({ id: string; time: number; value: T; keyedChannels?: StageTransformChannel[]; transition?: StageBezierTransition; transitions?: StageTransformTransitions })[],
+  a: ({ id: string; time: number; value: T; keyedChannels?: StageTransformChannel[]; manualBoundary?: boolean; holdIncoming?: boolean; transition?: StageBezierTransition; transitions?: StageTransformTransitions })[],
+  b: ({ id: string; time: number; value: T; keyedChannels?: StageTransformChannel[]; manualBoundary?: boolean; holdIncoming?: boolean; transition?: StageBezierTransition; transitions?: StageTransformTransitions })[],
   same: (a: T, b: T) => boolean,
 ) =>
   a.length === b.length &&
@@ -1085,6 +1097,7 @@ const sameFrames = <T>(
     (f, i) =>
       f.id === b[i]!.id && f.time === b[i]!.time && same(f.value, b[i]!.value) &&
       (f.keyedChannels ?? []).join("\u0000") === (b[i]!.keyedChannels ?? []).join("\u0000") &&
+      !!f.manualBoundary === !!b[i]!.manualBoundary && !!f.holdIncoming === !!b[i]!.holdIncoming &&
       sameTransition(f.transition, b[i]!.transition) &&
       sameTransformTransitions(f.transitions, b[i]!.transitions),
   );
@@ -1212,7 +1225,7 @@ export function transitionProgress(transition: StageTransition, progress: number
   const [x1, y1, x2, y2] = transition.controlPoints;
   let low = 0;
   let high = 1;
-  for (let index = 0; index < 20; index += 1) {
+  for (let index = 0; index < 40; index += 1) {
     const midpoint = (low + high) / 2;
     if (cubic(x1, x2, midpoint) < target) low = midpoint;
     else high = midpoint;
@@ -1230,7 +1243,7 @@ const mixVector = (
 });
 function sample<T>(
   base: T,
-  frames: { time: number; value: T; transition?: StageBezierTransition }[],
+  frames: { time: number; value: T; transition?: StageBezierTransition; manualBoundary?: boolean; holdIncoming?: boolean }[],
   time: number,
   mix: (a: T, b: T, t: number) => T,
 ): T {

@@ -31,6 +31,7 @@ export function StageCameraMoveEditor({
   onClose,
   capture,
   onDelete,
+  onConvert,
   onReview,
 }: {
   stage: LocalStageDocument;
@@ -49,6 +50,7 @@ export function StageCameraMoveEditor({
   ) => Promise<CameraMovePreflight>;
   onClose: () => void;
   onDelete?: () => Promise<void>;
+  onConvert?: () => Promise<void>;
   capture: (
     stage: LocalStageDocument,
     cameraId: string,
@@ -999,6 +1001,7 @@ export function StageCameraMoveEditor({
         )}
         {issue && <p role="alert">{t(issue as never)}</p>}
         {error && <p role="alert">{error}</p>}
+        {onConvert && <section><p>{t("cameraMove.convertDisclosure")}</p><button disabled={saving} onClick={() => void perform(onConvert)}>{t("cameraMove.convert")}</button></section>}
         <footer>
           {onDelete && (
             <button disabled={saving} onClick={() => void perform(onDelete)}>

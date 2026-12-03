@@ -761,6 +761,122 @@ async function seamJourney() {
   assert.ok(renderer.realDiscontinuityPx>.1,JSON.stringify(renderer));
 }
 
+async function conversionJourney() {
+  const agent=async(tool,input)=>{
+    const response=await fetch(`${api}/api/creation-test-agent-storyboard`,{method:'POST',headers:{...headers,'X-OpenDirector-Session':browserSession},body:JSON.stringify({projectId:pid,tool,input})});
+    assert.ok(response.ok,await response.clone().text());return response.json();
+  };
+  const execute=async(type,payload,before)=>{
+    const receipt=await agent('execute_command',{type,payload,expectedVersions:[{objectType:'editor_document',id:did,revision:before.revision}]});
+    assert.equal(receipt.status,'applied',JSON.stringify(receipt));return doc(await state());
+  };
+  let initial=doc(await state());
+  const first={id:'convert-first',name:'First',presetId:'push-in',algorithmVersion:1,start:.5,duration:1,startingPose:pose,parameters:{distance:1},easing:{kind:'linear'}};
+  const joined=await page.evaluate(async clip=>(await import('/src/canvas/stageCameraMoves.ts')).sampleCameraMove(clip,1),first);
+  const second={...structuredClone(first),id:'convert-second',name:'Second',start:2,duration:1.5,startingPose:joined,easing:{kind:'bezier',controlPoints:[.42,0,.58,1]}};
+  const setup=structuredClone(initial);setup.data.cameras[0].moveClips=[first,second];
+  const before=await execute('editor.save',{document:setup},initial);
+  await page.reload();await open();await page.getByRole('button',{name:L.dynamic,exact:true}).click();
+  await page.locator('.cw-stage-camera-tree-row').getByRole('button',{name:'A',exact:true}).click();
+  await page.getByLabel(locale==='zh-CN'?'机位名称':'Camera name',{exact:true}).fill('A draft');
+  await page.locator('[data-camera-move-id="convert-second"]').click();
+  await dialog.getByRole('button',{name:L.next,exact:true}).click();await dialog.getByRole('button',{name:L.next,exact:true}).click();
+  const convertName=locale==='zh-CN'?'将已保存运镜转换为关键帧':'Convert saved movement to keyframes';
+  await page.screenshot({path:`${out}/conversion-controls.png`});
+  await dialog.getByRole('button',{name:convertName,exact:true}).click();await dialog.waitFor({state:'detached'});
+  const converted=doc(await until(s=>doc(s).revision>before.revision));
+  assert.equal(converted.revision,before.revision+1);
+  assert.equal(converted.data.cameras[0].name,'A draft');
+  assert.deepEqual(converted.data.cameras[0].moveClips,[before.data.cameras[0].moveClips[0]]);
+  assert.ok(converted.data.cameras[0].channels.position.some(k=>k.time===2 && k.manualBoundary));
+  const difference=await page.evaluate(async({a,b})=>{const {sampleStageCamera}=await import('/src/canvas/stageDocument.ts');let max=0;for(const fps of [24,25,30,50,60])for(let i=0;i<=6*fps;i++){const x=sampleStageCamera(a,'camera-1',i/fps),y=sampleStageCamera(b,'camera-1',i/fps);for(const ch of ['position','target'])for(const axis of ['x','y','z'])max=Math.max(max,Math.abs(x[ch][axis]-y[ch][axis]));}return max;},{a:before.data,b:converted.data});
+  assert.ok(difference<3e-5,difference);
+  await page.getByLabel(L.preview,{exact:true}).first().selectOption('camera:camera-1');
+  await page.getByLabel(L.playhead,{exact:true}).fill('3.5');
+  await page.locator('.cw-stage-camera-tree-row').getByRole('button',{name:'A draft',exact:true}).click();
+  const x=page.getByLabel(locale==='zh-CN'?'机位 X':'Camera X',{exact:true});await x.waitFor();
+  const previous=Number(await x.inputValue());await x.fill(String(previous+.2));await x.press('Enter');
+  await page.screenshot({path:`${out}/conversion-editable-keys.png`});
+  const edited={localX:Number(await x.inputValue()),time:3.5};
+  assert.ok(Math.abs(edited.localX-(previous+.2))<1e-6);
+  await page.locator('.cw-stage-console').getByRole('button',{name:L.undo,exact:true}).click();
+  assert.ok(Math.abs(Number(await x.inputValue())-previous)<1e-6);
+  await page.locator('.cw-stage-console').getByRole('button',{name:L.undo,exact:true}).click();
+  const undone=doc(await until(s=>doc(s).revision>converted.revision));
+  assert.deepEqual(undone.data.cameras[0].moveClips,before.data.cameras[0].moveClips);
+  await page.locator('.cw-stage-console').getByRole('button',{name:locale==='zh-CN'?'重做':'Redo',exact:true}).click();
+  const redone=doc(await until(s=>doc(s).revision>undone.revision));
+  assert.deepEqual(redone.data.cameras[0].channels,converted.data.cameras[0].channels);
+  await page.locator('.cw-stage-console').getByRole('button',{name:L.undo,exact:true}).click();
+  const restored=doc(await until(s=>doc(s).revision>redone.revision));
+  await page.getByRole('button',{name:L.applyEdits,exact:true}).click();
+  assert.deepEqual(restored.data.cameras[0].moveClips,before.data.cameras[0].moveClips);
+  assert.deepEqual(restored.data.cameras[0].channels,before.data.cameras[0].channels);
+  if(process.env.DIRECTOR_STAGE_CONVERSION_UI_ONLY==='1'){
+    writeFileSync(`${out}/conversion-ui-evidence.json`,JSON.stringify({locale,projectId:pid,before,converted,edited,undone,redone,restored,difference},null,2));
+    return;
+  }
+  // Equivalent real Agent capability, followed by every preset's frozen output samples.
+  const fixtures=[],axial={position:{x:0,y:0,z:10},target:{x:0,y:0,z:0},fov:45,roll:.12};
+  const families=[['push-in',{distance:2}],['pull-out',{distance:2}],['lateral',{distance:2,direction:'right',viewingPolicy:'parallel-sightline'}],['rise',{distance:2,viewingPolicy:'fixed-target'}],['descend',{distance:2,viewingPolicy:'parallel-sightline'}],['orbit',{center:{x:0,y:0,z:0},sweep:270,orbitDirection:'clockwise'}],['half-arc',{center:{x:0,y:0,z:0},sweep:180,orbitDirection:'counterclockwise'}],['spiral-rise',{center:{x:0,y:0,z:0},sweep:270,orbitDirection:'clockwise',height:3}],['pan-left',{angle:90}],['pan-right',{angle:90}],['tilt',{angle:45,tiltDirection:'up'}],['roll',{angle:150,baselineUp:{x:0,y:1,z:0}}],['dolly-zoom',{distance:5,anchor:{x:0,y:0,z:0}}]];
+  for(const [presetId,parameters] of families){
+    initial=doc(await state());const value=structuredClone(initial);
+    value.data.cameras[0].pose=axial;value.data.cameras[0].channels={position:[],target:[],up:[],focalLength:[]};value.data.cameras[0].keyframes=[];
+    value.data.cameras[0].moveClips=[];
+    const reset=await execute('editor.save',{document:value},initial);
+    value.revision=reset.revision;
+    value.data.cameras[0].moveClips=[{...structuredClone(second),id:'bake',presetId,parameters,startingPose:axial,start:.375,duration:2.125}];
+    const a=await execute('editor.save',{document:value},reset);
+    const b=await execute('director.cameraMove.convert',{documentId:did,cameraId:'camera-1',clipId:'bake'},a);
+    assert.ok(!b.data.cameras[0].moveClips?.length);fixtures.push({presetId,before:a.data,after:b.data});
+  }
+  const accuracy=await page.evaluate(async fixtures=>{
+    const THREE=await import('/node_modules/.vite/deps/three.js');
+    const {sampleStageCamera,sampleStageCameraUp}=await import('/src/canvas/stageDocument.ts');
+    const {poseStagePreviewCamera}=await import('/src/canvas/stageStoryboardThumbnailRender.ts');
+    const scene=new THREE.Scene();scene.background=new THREE.Color('#151923');
+    const blocks=[[-1,1,0,0xe64b4b],[1.5,1.5,-2,0x43c37c],[0,.5,2,0x498cf0]],meshes=[];
+    for(const [x,y,z,color] of blocks){const mesh=new THREE.Mesh(new THREE.BoxGeometry(1,y*2,1),new THREE.MeshBasicMaterial({color}));mesh.position.set(x,y,z);scene.add(mesh);meshes.push(mesh);}
+    const gl=new THREE.WebGLRenderer({antialias:true,preserveDrawingBuffer:true});gl.setSize(1920,1080);gl.setPixelRatio(1);
+    const cameras=[new THREE.PerspectiveCamera(),new THREE.PerspectiveCamera()];
+    const canvas=document.createElement('canvas');canvas.width=1920;canvas.height=1080;const ctx=canvas.getContext('2d',{willReadFrequently:true});
+    const render=c=>{gl.render(scene,c);ctx.drawImage(gl.domElement,0,0);return ctx.getImageData(0,0,1920,1080).data;};
+    const results=[];let image;
+    for(const f of fixtures){
+      const times=[...new Set([0,.375,.90625,1.4375,2.5,6,...[24,25,30,50,60].flatMap(fps=>Array.from({length:6*fps+1},(_,i)=>i/fps))])].sort((a,b)=>a-b);
+      const result={presetId:f.presetId,position:0,target:0,fov:0,up:0,orientationDegrees:0,maxLandmarkPx:0,changedFraction:0,rmse:0,frameCount:times.length};
+      let worstTime=1.17;
+      for(const time of times){
+        const poses=[f.before,f.after].map(s=>sampleStageCamera(s,'camera-1',time)),ups=[f.before,f.after].map(s=>sampleStageCameraUp(s,'camera-1',time));
+        for(let i=0;i<2;i++)poseStagePreviewCamera(cameras[i],poses[i],ups[i],16/9);
+        for(const ch of ['position','target'])result[ch]=Math.max(result[ch],Math.hypot(...['x','y','z'].map(a=>poses[0][ch][a]-poses[1][ch][a])));
+        result.fov=Math.max(result.fov,Math.abs(poses[0].fov-poses[1].fov));
+        const ua=new THREE.Vector3(...Object.values(ups[0])).normalize(),ub=new THREE.Vector3(...Object.values(ups[1])).normalize();result.up=Math.max(result.up,ua.distanceTo(ub));
+        result.orientationDegrees=Math.max(result.orientationDegrees,cameras[0].quaternion.angleTo(cameras[1].quaternion)*180/Math.PI);
+        // Landmarks are fixed in world space for this sample, around the accepted view's target.
+        const center=new THREE.Vector3(...Object.values(poses[0].target));
+        for(let i=0;i<meshes.length;i++)meshes[i].position.copy(new THREE.Vector3(...blocks[i].slice(0,3)).applyQuaternion(cameras[0].quaternion).add(center));
+        let shift=0;for(const m of meshes){const a=m.position.clone().project(cameras[0]),b=m.position.clone().project(cameras[1]);shift=Math.max(shift,Math.hypot((a.x-b.x)*960,(a.y-b.y)*540));}
+        if(shift>result.maxLandmarkPx){result.maxLandmarkPx=shift;worstTime=time;}
+      }
+      for(const time of [worstTime,1.17]){
+        const poses=[f.before,f.after].map(s=>sampleStageCamera(s,'camera-1',time));
+        for(let i=0;i<2;i++)poseStagePreviewCamera(cameras[i],poses[i],sampleStageCameraUp(i?f.after:f.before,'camera-1',time),16/9);
+        const center=new THREE.Vector3(...Object.values(poses[0].target));for(let i=0;i<meshes.length;i++)meshes[i].position.copy(new THREE.Vector3(...blocks[i].slice(0,3)).applyQuaternion(cameras[0].quaternion).add(center));
+        const a=render(cameras[0]);if(f.presetId==='spiral-rise'&&time===1.17)image=canvas.toDataURL('image/png');const b=render(cameras[1]);let changed=0,squares=0;
+        for(let i=0;i<a.length;i+=4){let different=false;for(let c=0;c<3;c++){const d=a[i+c]-b[i+c];squares+=d*d;different ||= d!==0;}changed+=Number(different);}
+        result.changedFraction=Math.max(result.changedFraction,changed/(1920*1080));result.rmse=Math.max(result.rmse,Math.sqrt(squares/(1920*1080*3)));
+      }
+      results.push({...result,worstTime});
+    }
+    gl.dispose();return {width:1920,height:1080,pixelRatio:1,results,image};
+  },fixtures);
+  writeFileSync(`${out}/conversion-renderer.png`,Buffer.from(accuracy.image.split(',')[1],'base64'));delete accuracy.image;
+  writeFileSync(`${out}/conversion-accuracy.json`,JSON.stringify(accuracy,null,2));
+  writeFileSync(`${out}/conversion-evidence.json`,JSON.stringify({locale,projectId:pid,before,converted,edited,restored,difference,fixtures},null,2));
+  for(const r of accuracy.results){assert.ok(r.position<3e-5 && r.target<3e-5 && r.fov<3e-5 && r.up<3e-7,JSON.stringify(r));assert.ok(r.orientationDegrees<.001 && r.maxLandmarkPx<.02 && r.changedFraction<.001 && r.rmse<1,JSON.stringify(r));}
+}
+
 async function replacementJourney() {
   const label=locale === "zh-CN" ? {review:"审查已有动画",approve:"替换已披露范围内的动画",adjust:"修改运镜范围",stale:"草稿或文档已变化"} : {review:"Review existing animation",approve:"Replace animation in the disclosed range",adjust:"Adjust movement range",stale:"The draft or document changed"};
   await page.getByRole("button",{name:L.dynamic,exact:true}).click();
@@ -836,7 +952,10 @@ async function replacementJourney() {
 try {
   await page.goto(`${base}/ai-tool/ai-canvas/${pid}?creation=unified`);
   if(process.env.DIRECTOR_STAGE_REFRESH_ONLY !== "1") await open();
-  if(process.env.DIRECTOR_STAGE_SEAMS_ONLY === "1") {
+  if(process.env.DIRECTOR_STAGE_CONVERSION_ONLY === "1") {
+    await conversionJourney();assert.deepEqual(errors,[]);
+    writeFileSync(`${out}/evidence.json`,JSON.stringify({locale,projectId:pid,status:"passed",scope:process.env.DIRECTOR_STAGE_CONVERSION_UI_ONLY==="1"?"conversion-ui":"conversion",errors},null,2));console.log(JSON.stringify({locale,projectId:pid,status:"passed",scope:process.env.DIRECTOR_STAGE_CONVERSION_UI_ONLY==="1"?"conversion-ui":"conversion"}));
+  } else if(process.env.DIRECTOR_STAGE_SEAMS_ONLY === "1") {
     await seamJourney();assert.deepEqual(errors,[]);
     writeFileSync(`${out}/evidence.json`,JSON.stringify({locale,projectId:pid,status:'passed',scope:'seams',errors},null,2));console.log(JSON.stringify({locale,projectId:pid,status:'passed',scope:'seams'}));
   } else if(process.env.DIRECTOR_STAGE_REPLACEMENT_ONLY === "1") {
