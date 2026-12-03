@@ -154,7 +154,9 @@ export class MediaPublication {
             throw Error(tNow("errors.backend.notDirectorStage"));
           document = { ...original, id: executionId, revision: 1 };
           sourceEditorId = original.id;
-          versions.push(objectVersion("editor_document", original));
+          // Accepted video publication validates its historical source; the
+          // current canvas version still protects binding and locks.
+          if (!directorPlan) versions.push(objectVersion("editor_document", original));
         } else {
           if (!source) throw Error(tNow("errors.backend.noRealMedia"));
           const tool: MediaEditData["tool"] =

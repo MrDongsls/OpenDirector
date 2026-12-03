@@ -1792,6 +1792,8 @@ export function DirectorStage({
     clip: CameraMoveClip;
     mainTime: number;
   } | null>(null);
+  const movementPreviewOpen = useRef(false);
+  movementPreviewOpen.current = movementDraft !== null;
 
   const [viewState, dispatchView] = useReducer(
     directorStageViewReducer,
@@ -3628,6 +3630,9 @@ export function DirectorStage({
      * below asks; a thumbnail pass draws the frame again itself, to put back what it
      * borrowed from the canvas. */
     const draw = () => {
+      // The modal owns its sampled dual previews. Avoid continuously drawing
+      // the covered main viewport while its GPU captures need foreground time.
+      if (movementPreviewOpen.current) return;
       // The fullscreen overlay can finish its flex/layout pass after the
       // effect's first measurement. Reconcile before drawing so the camera,
       // gizmo and pointer projection always use the same visible CSS box.
