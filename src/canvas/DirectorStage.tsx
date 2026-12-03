@@ -1,3 +1,4 @@
+import { CreationEditSupersededError, CreationPriorOperationResolvedError } from "../backend/creationClient.ts";
 import type { CameraMoveRequest, CameraMovePreflight, CameraMoveReview } from "./stageCameraMoves.ts";
 import { StageCameraMoveTrack } from "./StageCameraMoveTrack.tsx";
 import { stageWithCameraMove, CAMERA_MOVE_PRESETS, isTranslationMove, isOrbitMove, isAngularMove } from "./stageCameraMoves.ts";
@@ -1730,20 +1731,46 @@ function VectorFields({
 
 export function DirectorStage({
   node,
-  onApply,
+  onApply: deliverApply,
   onClose,
   onRender,
-  onPrepareRender,
-  onAppendStoryboard,
-  onEditStoryboard,
+  onPrepareRender: deliverPrepareRender,
+  onAppendStoryboard: deliverAppendStoryboard,
+  onEditStoryboard: deliverEditStoryboard,
   onPreviewCameraMove,
-  onApplyCameraMove,
+  onApplyCameraMove: deliverApplyCameraMove,
   isRegisteredAsset,
   backgroundAssets,
   resolveAssetUrl,
   onImportBackground,
 }: DirectorStageProps) {
   const { t } = useI18n();
+  const [movementConflict, setMovementConflict] = useState(false);
+  const movementConflictRef = useRef(false);
+  const assertMovementResolved = () => {
+    if(movementConflictRef.current)throw new Error(t("cameraMove.appliedDraftRetained"));
+  };
+  const retainMovementDraft = (): never => {
+    movementConflictRef.current=true;
+    setMovementConflict(true);
+    throw new Error(t("cameraMove.appliedDraftRetained"));
+  };
+  const observeMovementDelivery = async <T,>(perform: () => T | Promise<T>): Promise<T> => {
+    assertMovementResolved();
+    try {return await perform();}
+    catch(error) {
+      if(error instanceof CreationEditSupersededError || error instanceof CreationPriorOperationResolvedError) {
+        movementConflictRef.current=true;
+        setMovementConflict(true);
+      }
+      throw error;
+    }
+  };
+  const onApply: DirectorStageProps["onApply"] = (...args) => observeMovementDelivery(() => deliverApply(...args));
+  const onPrepareRender = deliverPrepareRender ? (...args: Parameters<NonNullable<DirectorStageProps["onPrepareRender"]>>) => observeMovementDelivery(() => deliverPrepareRender(...args)) : undefined;
+  const onAppendStoryboard = deliverAppendStoryboard ? (...args: Parameters<NonNullable<DirectorStageProps["onAppendStoryboard"]>>) => observeMovementDelivery(() => deliverAppendStoryboard(...args)) : undefined;
+  const onEditStoryboard = deliverEditStoryboard ? (...args: Parameters<NonNullable<DirectorStageProps["onEditStoryboard"]>>) => observeMovementDelivery(() => deliverEditStoryboard(...args)) : undefined;
+  const onApplyCameraMove = deliverApplyCameraMove ? (...args: Parameters<NonNullable<DirectorStageProps["onApplyCameraMove"]>>) => observeMovementDelivery(() => deliverApplyCameraMove(...args)) : undefined;
   const [historyState, setHistoryState] = useState(() =>
     createStageHistory(
       materializeStageThumbnails(
@@ -2632,7 +2659,7 @@ export function DirectorStage({
   const conversionHistory = useRef<{before:LocalStageDocument;after:LocalStageDocument;commandId:string;cameraId:string;clip:CameraMoveClip}[]>([]);
   const [conversionHistoryBusy,setConversionHistoryBusy]=useState(false);
   const navigate = (direction: "undo" | "redo") => {
-    if(conversionHistoryBusy)return;
+    if(conversionHistoryBusy || movementConflict)return;
     if (renderProgress !== null || storyboardAppendingRef.current ||
         storyboardBusyNow()) return;
     if (
@@ -2647,9 +2674,16 @@ export function DirectorStage({
     if(conversion && onApplyCameraMove){
       setConversionHistoryBusy(true);
       void onApplyCameraMove({stage:history.current.present,cameraId:conversion.cameraId,clip:conversion.clip,applyStartingComposition:false,history:{direction,commandId:conversion.commandId}}).then(applied=>{
-        if(history.current!==navigationBasis)throw new Error(t("canvas.workspace.error.editNotCommitted"));
         committedStage.current=applied.stage;
         committedStills.current=stills;
+        // A numeric gesture can preview without replacing history.current.
+        // Never install a delayed inverse over that newer local content, or
+        // treat unrelated newer server content as the expected history step.
+        if(history.current!==navigationBasis ||
+            !sameLocalStage(stageRef.current,navigationBasis.present) ||
+            !sameLocalStage(applied.before,navigationBasis.present) ||
+            !sameLocalStage(applied.stage,next.present))
+          retainMovementDraft();
         installHistory({...next,present:applied.stage},direction);
       }).catch(error=>setError(error instanceof Error?error.message:String(error))).finally(()=>setConversionHistoryBusy(false));
       return;
@@ -5609,6 +5643,35 @@ export function DirectorStage({
       }
     }
   };
+  const downloadDraft = () => {
+                // Exports carry no model bytes: an import that exists only as a
+                // browser URL would become an unopenable object, so name it.
+                const unsaved = stageRef.current.objects.filter(
+                  (object) => object.kind === "gltf" && !object.asset,
+                );
+                if (unsaved.length) {
+                  setError(
+                    t("editors.stage.ui.exportUnsavedImports", {
+                      names: unsaved.map((object) => object.name).join(", "),
+                    }),
+                  );
+                  return;
+                }
+                download(
+                  JSON.stringify(
+                    {
+                      ...stageRef.current,
+                      objects: stageRef.current.objects.map(
+                        ({ source: _source, ...object }) => object,
+                      ),
+                    },
+                    null,
+                    2,
+                  ),
+                  `${node.data.title || "director-stage"}.stage.json`,
+                  "application/json",
+                );
+  };
   const requestClose = () => {
     if (storyboardAppendingRef.current || storyboardEditPendingRef.current) return;
     if (dirty && !commit.saving) setConfirmingClose(true);
@@ -6281,7 +6344,7 @@ export function DirectorStage({
               data-icon="↶"
               title={t("editors.stage.ui.undo")}
               aria-label={t("editors.stage.ui.undo")}
-              disabled={conversionHistoryBusy || !history.current.past.length || renderProgress !== null || storyboardAppending ||
+              disabled={movementConflict || conversionHistoryBusy || !history.current.past.length || renderProgress !== null || storyboardAppending ||
                 storyboardBusy}
               onClick={() => navigate("undo")}
             >
@@ -6291,7 +6354,7 @@ export function DirectorStage({
               data-icon="↷"
               title={t("editors.stage.ui.redo")}
               aria-label={t("editors.stage.ui.redo")}
-              disabled={conversionHistoryBusy || !history.current.future.length || renderProgress !== null || storyboardAppending ||
+              disabled={movementConflict || conversionHistoryBusy || !history.current.future.length || renderProgress !== null || storyboardAppending ||
                 storyboardBusy}
               onClick={() => navigate("redo")}
             >
@@ -6311,35 +6374,7 @@ export function DirectorStage({
               title={t("editors.stage.ui.exportJson")}
               aria-label={t("editors.stage.ui.exportJson")}
               disabled={renderProgress !== null}
-              onClick={() => {
-                // Exports carry no model bytes: an import that exists only as a
-                // browser URL would become an unopenable object, so name it.
-                const unsaved = stageRef.current.objects.filter(
-                  (object) => object.kind === "gltf" && !object.asset,
-                );
-                if (unsaved.length) {
-                  setError(
-                    t("editors.stage.ui.exportUnsavedImports", {
-                      names: unsaved.map((object) => object.name).join(", "),
-                    }),
-                  );
-                  return;
-                }
-                download(
-                  JSON.stringify(
-                    {
-                      ...stageRef.current,
-                      objects: stageRef.current.objects.map(
-                        ({ source: _source, ...object }) => object,
-                      ),
-                    },
-                    null,
-                    2,
-                  ),
-                  `${node.data.title || "director-stage"}.stage.json`,
-                  "application/json",
-                );
-              }}
+              onClick={downloadDraft}
             >
               {t("editors.stage.ui.exportJson")}
             </button>
@@ -6436,7 +6471,7 @@ export function DirectorStage({
             </button>
             <button
               className="cw-domain-primary"
-              disabled={conversionHistoryBusy || node.locked || renderProgress !== null || commit.saving || storyboardAppending || storyboardEditPending}
+              disabled={movementConflict || conversionHistoryBusy || node.locked || renderProgress !== null || commit.saving || storyboardAppending || storyboardEditPending}
               onClick={() => commit.apply(applyEdits)}
             >
               {t("editors.modal.apply")}
@@ -6449,10 +6484,14 @@ export function DirectorStage({
             </button>
           </div>
         </header>
-        {(commit.error || error) && (
-          <p className="cw-stage-error" role="alert">
-            {commit.error || error}
-          </p>
+        {(movementConflict || commit.error || error) && (
+          <div className={`cw-stage-error${movementConflict ? " is-recovery" : ""}`} role="alert">
+            <p>{movementConflict ? t("cameraMove.appliedDraftRetained") : commit.error || error}</p>
+            {movementConflict && <div className="cw-stage-recovery-actions">
+              <button onClick={downloadDraft}>{t("cameraMove.downloadDraft")}</button>
+              <button onClick={requestClose}>{t("cameraMove.inspectConfirmed")}</button>
+            </div>}
+          </div>
         )}
         {rendered && (
           <div className="cw-render-status" role="status">
@@ -8011,10 +8050,12 @@ export function DirectorStage({
             onReview={onPreviewCameraMove ? (clip,applyStartingComposition) => onPreviewCameraMove({stage:stageRef.current,cameraId:movementDraft.cameraId,clip,applyStartingComposition}) : undefined}
             onApply={async (clip, applyStartingComposition, replacementReview?: CameraMoveReview, alignedNeighbors: CameraMoveClip[] = []) => {
               if(replacementReview && onApplyCameraMove) {
-                const applied=await onApplyCameraMove({stage:stageRef.current,cameraId:movementDraft.cameraId,clip,applyStartingComposition,replacementReview});
+                const basis=stageRef.current;
+                const applied=await onApplyCameraMove({stage:basis,cameraId:movementDraft.cameraId,clip,applyStartingComposition,replacementReview});
                 const next=applied.stage;
                 committedStage.current=next;
                 committedStills.current=stills;
+                if(!sameLocalStage(stageRef.current,basis))retainMovementDraft();
                 installHistory(commitStageHistory({...history.current,present:applied.before},next));
                 setMovementDraft(null);
                 setAssetNotice(t("cameraMove.saved"));
@@ -8032,10 +8073,12 @@ export function DirectorStage({
             }}
             onConvert={onApplyCameraMove && stage.cameras.some(c=>c.id===movementDraft.cameraId && c.moveClips?.some(m=>m.id===movementDraft.clip.id)) ? async () => {
               const saved=stageRef.current.cameras.find(c=>c.id===movementDraft.cameraId)!.moveClips!.find(m=>m.id===movementDraft.clip.id)!;
-              const applied=await onApplyCameraMove({stage:stageRef.current,cameraId:movementDraft.cameraId,clip:saved,applyStartingComposition:false,convert:true});
+              const basis=stageRef.current;
+              const applied=await onApplyCameraMove({stage:basis,cameraId:movementDraft.cameraId,clip:saved,applyStartingComposition:false,convert:true});
               if(applied.commandId)conversionHistory.current.push({before:applied.before,after:applied.stage,commandId:applied.commandId,cameraId:movementDraft.cameraId,clip:saved});
               committedStage.current=applied.stage;
               committedStills.current=stills;
+              if(!sameLocalStage(stageRef.current,basis))retainMovementDraft();
               installHistory(commitStageHistory({...history.current,present:applied.before},applied.stage));
               setMovementDraft(null);
               setAssetNotice(t("cameraMove.converted"));
@@ -8086,7 +8129,7 @@ export function DirectorStage({
               </button>
               <button
                 className="cw-domain-primary"
-                disabled={commit.saving}
+                disabled={movementConflict || commit.saving}
                 onClick={() => {
                   setConfirmingClose(false);
                   commit.apply(applyEdits);

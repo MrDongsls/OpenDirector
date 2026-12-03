@@ -88,6 +88,7 @@ export function StageCameraMoveEditor({
   const [playing, setPlaying] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+  const [previewError, setPreviewError] = useState("");
   const [pictures, setPictures] = useState({ scene: "", camera: "" });
   const [resampling, setResampling] = useState(false);
   const root = useRef<HTMLDivElement>(null);
@@ -165,9 +166,9 @@ export function StageCameraMoveEditor({
         scene: capture(candidate, cameraId, at, "scene"),
         camera: capture(candidate, cameraId, at, "camera"),
       });
-      setError("");
+      setPreviewError("");
     } catch {
-      setError(t("editors.stage.ui.rendererNotReady"));
+      setPreviewError(t("editors.stage.ui.rendererNotReady"));
     }
   }, [candidate, cameraId, at, capture, issue, t]);
   const sampled = sampleStage(stage, at);
@@ -246,6 +247,7 @@ export function StageCameraMoveEditor({
   const perform = async (action: () => Promise<void>) => {
     if (busy.current) return;
     busy.current = true;
+    setError("");
     setSaving(true);
     setPlaying(false);
     try {
@@ -1000,6 +1002,7 @@ export function StageCameraMoveEditor({
           </section>
         )}
         {issue && <p role="alert">{t(issue as never)}</p>}
+        {previewError && <p role="alert">{previewError}</p>}
         {error && <p role="alert">{error}</p>}
         {onConvert && <section><p>{t("cameraMove.convertDisclosure")}</p><button disabled={saving} onClick={() => void perform(onConvert)}>{t("cameraMove.convert")}</button></section>}
         <footer>
