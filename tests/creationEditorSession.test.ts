@@ -477,7 +477,19 @@ test('a confirmed editor save is retired before a later session restores the sam
     const current=client.snapshot.editorDocuments.find(doc=>doc.id===documentId)!;
     const updated={...current,revision:current.revision+1};
     client.install({...client.snapshot,eventCursor:client.snapshot.eventCursor+1,editorDocuments:client.snapshot.editorDocuments.map(doc=>doc.id===documentId?updated:doc)});
-    return {status:'applied',changed:[{objectType:'editor_document',id:documentId,revision:updated.revision}]} as CommandReceipt;
+    const commandId=args[4];
+    assert.ok(commandId);
+    const receipt: CommandReceipt = {
+      commandId,
+      projectId: client.id,
+      inputFingerprint: `sha256:${'0'.repeat(64)}`,
+      status: 'applied',
+      changed: [{objectType:'editor_document',id:documentId,revision:updated.revision}],
+      jobIds: [],
+      issues: [],
+      eventCursor: client.snapshot.eventCursor,
+    };
+    return receipt;
   };
   await session.apply({timeline});
   // Another acknowledged edit advances the basis and changes the visible draft.
