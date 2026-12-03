@@ -1,0 +1,84 @@
+# Camera movement output acceptance
+
+This record covers the production browser camera-movement workflow and its frozen video output. The implementation and reproducible fixture are delivered with this document. The comparison baseline is `521a642a`; exact source and production bundle SHA-256 values, every latency sample and output fingerprints are retained in [the measurement record](camera-moves-validation.samples.json). The patched build was measured before committing; its source/bundle fingerprints identify that tree without attributing uncommitted changes to the baseline commit.
+
+## Workload and boundaries
+
+The tracked [production journey](../../tests/browser/director_stage_camera_moves_output.mjs) creates its own isolated project. It registers a real local GLB containing a magenta panel, adds a recognizable waving performer, a translating blue sphere, and red/green spatial landmarks. Three existing rigs carry a curved spiral rise, dolly zoom and roll. The spiral combines a 90° sweep and one metre rise; after the first acceptance a later edit changes it to 120°. The next accepted pinned render fixes that 120° recipe before another edit returns it to 90°.
+
+Both English and Chinese complete the same journey: wizard cancellation without a content change, destination selection, focus restoration, keyboard preview-time adjustment, pointer scrubbing, dual-view playback advancing while playing, Apply, acknowledged editor closure, numeric duration editing, reopening, an Agent retime, two exports, historical publication, conversion to editable ordinary channels and reopening again. Public HTTP rejection of an out-of-range timing edit is readable in each locale. Each finished run has no page errors or requests for development source/test modules. Wizard and output screenshots were visually inspected in both languages.
+
+The existing renderer runs in Chromium, using the browser GPU and H.264 encoder. The client must remain open. No paid model service, background renderer, remote rendering platform, new task engine or claim of rendering after browser closure is included. This is technical output verification; creative approval remains a separate decision.
+
+## Frozen acceptance and publication
+
+Rendering snapshots the effective stage before preparation. The browser test gates encoder capability preparation after that stage is accepted, queries the accepted revision, then changes the saved spiral recipe through the actual Agent command adapter before allowing frames to render. Frame expectations come from the public sampler on that exact accepted stage, at the same absolute timestamps.
+
+A public project-command regression exposed publication requiring the old editor CAS version and comparing frozen data to the current editor. An accepted video now validates its exact source and canvas identity in the recoverable historical snapshot. Its recorded source revision and accepted cursor remain historical facts. The current canvas binding, canvas version, edit ownership, locks and asset validation still apply. The change does not substitute a newer editor revision or modify current stage content; still publication and operations without a historical video plan retain current-source checks.
+
+Public tests additionally reject forged historical content, an unrelated cursor, a locked current target and a source/binding mismatch. They check unchanged state on rejection, identical receipt replay and reopening from disk. Browser publication proves that the stored execution document matches the accepted data while the editable document retains the later recipe.
+
+## Actual media results
+
+Each locale generated and decoded **two actual 1280 × 720 MP4 files**, one Storyboard output and one pinned spiral-camera output. Independent `ffprobe`/`ffmpeg` checks found **2.400000 seconds, 25/1 FPS and 60 decoded frames** for each. Storyboard cuts occur at 0.8 and 1.6 seconds, selecting spiral, dolly zoom and roll respectively; pinned output uses the spiral throughout.
+
+Representative frame indices are `0, 5, 10, 19, 20, 25, 30, 39, 40, 45, 50, 59`, evaluated at `frame / 25` seconds, including both cut boundaries. At every timestamp, decoded red/green sphere centres and the moving blue centre are compared with independently projected public camera/up samples. The magenta registered-model pixels must additionally appear at their known physical centre in the first front-facing frame. A flat panel becomes edge-on during an orbit, so its physical visibility is not assumed at every later timestamp. The gray unloaded placeholder cannot satisfy the magenta test.
+
+The declared acceptance tolerance is **less than 3 pixels at the 320 × 180 decoded analysis raster**, including antialiasing, H.264 chroma/quantization and downsampling. It is not the much tighter unencoded conversion tolerance. Spheres are grounded primitives: their local centre is 0.6 units above their root, scaled by the fixture's object scale. This physical offset is included in the projection oracle. The maximum measured displacement was **1.143768 pixels for Storyboard** and **2.475273 pixels for pinned spiral**, identical in both locale runs, over **37 observations per video**. This bounds the stated scene, projections and encoding settings; it does not establish a universal raster bound for arbitrary geometry, scales or GPUs.
+
+The retained measurement JSON includes each MP4 SHA-256, plan, accepted cursor and source revision. In both locales Storyboard records revision 5/cursor 12 and pinned output revision 6/cursor 15, with distinct execution snapshots. Raw MP4s, PNGs, full project snapshots and failure traces were retained outside Git; regenerating them requires only the tracked fixture and ordinary local dependencies.
+
+## Responsiveness
+
+Environment: Linux x86_64, Node 25.2.1, Python 3.12.3, Chromium 159.0.8154.6 with SwiftShader, 1700 × 1100 viewport, DPR 1. Baseline and patched measurements use the same local API, registered-media scene, controls, browser options and production build mode, run serially without concurrent test/build/browser workloads. Initial loading and export completion are excluded from routine interaction statistics.
+
+Each action retains 12 sequential pairs of feedback/readiness measurements. The first two are warmups; median and P90 use nearest-rank over the remaining ten. The clock starts on the trusted browser pointer/input event. Feedback requires the wizard or changed numeric time to have rendered, observed after a paint opportunity; readiness additionally requires both current preview images decoded, no pending refresh, and the captured timestamp matching the requested time. Keyboard arrows exercise the preview slider; pointer samples click alternating 30%/70% slider positions. Numeric duration editing is separately checked against stored state.
+
+| Build / locale | Action | Feedback P90 ms | Ready median ms | Ready P90 ms |
+| --- | --- | ---: | ---: | ---: |
+| Baseline / EN | Open wizard | 211.0 | 200.7 | 211.0 |
+| Baseline / EN | Keyboard time | 208.2 | 267.9 | 279.8 |
+| Baseline / EN | Pointer scrub | 219.4 | 200.1 | 219.4 |
+| Patched / EN | Open wizard | 9.7 | 81.1 | 89.6 |
+| Patched / EN | Keyboard time | 30.5 | 102.7 | 127.9 |
+| Patched / EN | Pointer scrub | 29.1 | 108.1 | 137.7 |
+| Patched / ZH | Open wizard | 10.5 | 83.6 | 89.2 |
+| Patched / ZH | Keyboard time | 32.9 | 108.7 | 137.0 |
+| Patched / ZH | Pointer scrub | 28.9 | 107.5 | 129.0 |
+
+The original feedback budget failed. A first change that merely deferred capture still failed (open 132.7 ms and keyboard 137.9 ms P90); it was not accepted. The final change also stops continuously rendering the covered main viewport while the movement modal owns its sampled views. One bounded capture task reads the latest request, allowing controls to paint first and preventing continuous clock updates from starving previews. Cancellation clears scheduled IDs, including React StrictMode effect replay. Captions retain the last captured time while a new frame is pending. The final distributions meet the unchanged budgets: feedback P90 ≤100 ms, readiness median ≤500 ms and P90 ≤1000 ms. They describe this loaded-view fixture, not cold opens, arbitrary heavy scenes, other machines or export throughput.
+
+Earlier retained harness failures included a nonexistent CSS selector, synthetic range input rejected by the trusted-event probe, an exact label against a wrapped select, a raw Agent response bypassing HTTP localization, treating a grounded sphere root as its centre, expecting a flat panel to stay visible edge-on, and assuming an omitted optional recipe list remained `[]`. These were corrected at the test boundary; no raster/latency threshold was increased. A preceding complete English run also passed before the matched pointer/model-color extensions.
+
+## Reproduction
+
+Use local Playwright and Chromium installations as described in the [validation guide](validation.md); set `PLAYWRIGHT_MODULE` and `CHROMIUM_PATH` when they are not discoverable. `ffmpeg` and `ffprobe` must be available. Run from this repository, in separate terminals:
+
+```sh
+npm run build
+PYTHONPATH=packages/core/src:apps/api/src .venv/bin/python tests/browser/creation_server.py --port 8065 --root /tmp/opendirector-creation-camera15-reproduce
+OPENDIRECTOR_API_URL=http://127.0.0.1:8065 npm run preview -- --port 5265 --strictPort
+```
+
+Then run both locales serially, each with a separate output directory:
+
+```sh
+DIRECTOR_STAGE_LOCALE=en-US CREATION_API_URL=http://127.0.0.1:8065 CREATION_WEB_URL=http://127.0.0.1:5265 CREATION_SCREENSHOTS=/tmp/camera15-evidence-en node tests/browser/director_stage_camera_moves_output.mjs
+DIRECTOR_STAGE_LOCALE=zh-CN CREATION_API_URL=http://127.0.0.1:8065 CREATION_WEB_URL=http://127.0.0.1:5265 CREATION_SCREENSHOTS=/tmp/camera15-evidence-zh node tests/browser/director_stage_camera_moves_output.mjs
+```
+
+`DIRECTOR_STAGE_PERF_ONLY=1` records raw timings without running exports or claiming that budgets passed; use it against an independently built baseline with the same fixture. The script writes success evidence only after every output and budget assertion passes. For a comparison, pin the baseline Git revision, build it in a separate directory and record its bundle hashes, without replacing the patched build during a run.
+
+Focused verification commands:
+
+```sh
+PYTHONPATH=packages/core/src:apps/api/src .venv/bin/python -m pytest tests/test_creation_director.py tests/test_director_agent_chain.py tests/test_director_stage_assets.py tests/test_creation_media_publication.py tests/test_creation_contracts.py -q
+node --test tests/creationClient.test.ts tests/creationEditorSession.test.ts tests/saveQueue.test.ts tests/stageCameraMoves.test.ts tests/stageTimeline.test.ts tests/stageStoryboardThumbnail.test.ts tests/directorStageViewState.test.ts tests/mediaPublication.test.ts
+npm run check:i18n
+npm run check:browser-manifest
+npm run check:browser-locale
+PYTHONPATH=packages/core/src:apps/api/src .venv/bin/python scripts/generate_contracts.py --check
+npm run build
+```
+
+Final focused verification passed: **405 Python tests**, **179 TypeScript tests**, generated contracts, the production TypeScript/Vite build, i18n (3,861 matching keys; no problems), browser manifest (125 entries) and browser locale checks (115 pages/126 scripts; no problems). The build retained the existing npm configuration/chunk-size notices, and Python retained the existing Starlette/httpx deprecation warning. The post-check production bundle/source hashes match the recorded measured build. A fresh Vite development run additionally opened and cancelled twelve wizards with both decoded preview images under React StrictMode; its timing samples are development-only and are not included in the production budget claim.
