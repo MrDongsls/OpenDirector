@@ -2917,3 +2917,114 @@ def test_camera_move_lost_response_reconciles_original_receipt_after_later_edit_
     camera = stored_stage(final, pid, identity).data.cameras[0]
     assert [effective_pose(camera.model_dump(mode='json'), time) for time in (0, 1, 1.5, 2, 3, 5)] == samples
     assert final.receipt(pid, operation.commandId) == original_receipt
+
+@pytest.mark.parametrize('kind', ['director.duration.set', 'editor.save', 'director.apply'])
+def test_duration_rejection_identifies_every_out_of_bounds_move_without_partial_write(project, kind):
+    from copy import deepcopy
+    store,pid,session=project; identity=uuid4(); raw=director_document(pid,identity)
+    raw['data']['cameras'][0]['moveClips']=[camera_move('opening', start=1,duration=2)]
+    other=deepcopy(raw['data']['cameras'][0]);other['id']='camera-2'
+    other['moveClips']=[camera_move('closing',start=4,duration=1)]
+    raw['data']['cameras'].append(other)
+    assert send(store,pid,'editor.create',session=session,document=raw).status=='applied'
+    before=stored_stage(store,pid,identity)
+    proposed=before.model_dump(mode='json');proposed['data']['duration']=2
+    payload=dict(documentId=identity,duration=2) if kind=='director.duration.set' else dict(document=proposed)
+    rejected=send(store,pid,kind,session=session,versions=[ver('editor_document',before)],**payload)
+    assert rejected.status=='rejected' and rejected.issues[0].code=='camera_move_timing'
+    assert rejected.issues[0].model_dump(mode='json')['cameraMoveConflicts']==[
+        dict(cameraId='camera-1',clipId='opening'),dict(cameraId='camera-2',clipId='closing')]
+    assert stored_stage(store,pid,identity)==before
+    assert stored_stage(CreationProjects(LocalProjects(store.local.repository)),pid,identity)==before
+
+@pytest.mark.parametrize('source', ['ui', 'agent'])
+@pytest.mark.parametrize('language', ['en-US', 'zh-CN'])
+def test_related_camera_edits_share_atomic_dependencies_and_explicit_duration_companions(tmp_path, source, language):
+    from copy import deepcopy
+    from fastapi.testclient import TestClient
+    from opendirector.agent.tools import AgentTools
+    from opendirector_api.main import create_app
+    async def journey():
+        local=LocalProjects(tmp_path);store=CreationProjects(local);pid=uuid4();identity=uuid4();session=str(uuid4())
+        send(store,pid,'project.create',name='Lifecycle');store.open(pid,session)
+        raw=director_document(pid,identity)
+        raw['data']['cameras'][0]['moveClips']=[camera_move('opening',start=1,duration=2)]
+        other=deepcopy(raw['data']['cameras'][0]);other['id']='camera-2';other['name']='B'
+        other['moveClips']=[camera_move('closing',start=4,duration=1)]
+        raw['data']['cameras'].append(other)
+        raw['data']['shots']=[dict(id='a1',cameraId='camera-1',start=0,duration=1),dict(id='b',cameraId='camera-2',start=1,duration=1),dict(id='a2',cameraId='camera-1',start=2,duration=1)]
+        assert send(store,pid,'editor.create',session=session,document=raw).status=='applied'
+        http=TestClient(create_app(local),headers={'X-OpenDirector-Request':'1','X-OpenDirector-Session':session,'Accept-Language':language})
+        tools=AgentTools(store,None,None)
+        async def write(kind,**payload):
+            before=stored_stage(store,pid,identity)
+            cmd=dict(type=kind,expectedVersions=[dict(objectType='editor_document',id=str(identity),revision=before.revision)],payload=payload)
+            if source=='agent':return await tools.execute(pid,uuid4(),session,'lifecycle','execute_command',cmd,[],None)
+            response=http.post(f'/api/creation/projects/{pid}/commands',json=dict(commandId=str(uuid4()),projectId=str(pid),**cmd))
+            assert response.status_code==200,response.text
+            return response.json()
+        original=stored_stage(store,pid,identity)
+        renamed=original.model_dump(mode='json');renamed['data']['cameras'][0]['name']='Renamed'
+        assert (await write('editor.save',document=renamed))['status']=='applied'
+        saved=stored_stage(store,pid,identity)
+        assert saved.data.cameras[0].moveClips==original.data.cameras[0].moveClips
+        assert (await write('director.storyboard.reorder',documentId=str(identity),blockIds=['a2','b','a1']))['status']=='applied'
+        assert (await write('director.storyboard.resize',documentId=str(identity),blockId='b',duration=2))['status']=='applied'
+        cuts=stored_stage(store,pid,identity)
+        assert [c.moveClips for c in cuts.data.cameras]==[c.moveClips for c in original.data.cameras]
+        # Existing Storyboard minimum remains four seconds; the five-second move
+        # must reject rather than extending duration to accommodate itself.
+        rejected=await write('director.duration.set',documentId=str(identity),duration=2)
+        assert rejected['status']=='rejected'
+        assert rejected['issues'][0]['cameraMoveConflicts']==[dict(cameraId='camera-2',clipId='closing')]
+        if source=='ui':
+            assert ('keep the move' if language=='en-US' else '不得超过') in rejected['issues'][0]['message']
+            assert 'camera-2/closing' in rejected['issues'][0]['message']
+        assert stored_stage(store,pid,identity)==cuts
+        # Explicit adjustment first, then shortening, is one undoable transaction.
+        companion=await write('creation.batch',operations=[
+            dict(type='director.cameraMove.retime',payload=dict(documentId=str(identity),cameraId='camera-2',clipId='closing',edge='move',time=3,snapToFrame=False)),
+            dict(type='director.duration.set',payload=dict(documentId=str(identity),duration=2))])
+        assert companion['status']=='applied',companion
+        adjusted=stored_stage(store,pid,identity)
+        assert adjusted.data.duration==4 and adjusted.data.cameras[1].moveClips[0].start==3
+        assert (await write('history.undo',targetCommandId=companion['commandId']))['status']=='applied'
+        assert stored_stage(store,pid,identity).data==cuts.data
+        before_delete=stored_stage(store,pid,identity)
+        deletion=await write('director.camera.delete',documentId=str(identity),cameraId='camera-1')
+        assert deletion['status']=='applied'
+        after=stored_stage(store,pid,identity)
+        assert [c.id for c in after.data.cameras]==['camera-2']
+        assert [c.moveClips for c in after.data.cameras]==[before_delete.data.cameras[1].moveClips]
+        assert [(s.id,s.cameraId,s.start,s.duration) for s in after.data.shots]==[('b','camera-2',0,2)]
+        assert (await write('history.undo',targetCommandId=deletion['commandId']))['status']=='applied'
+        restored=stored_stage(store,pid,identity)
+        assert restored.data==before_delete.data
+        assert stored_stage(CreationProjects(LocalProjects(local.repository)),pid,identity)==restored
+        assert (await write('history.redo',targetCommandId=deletion['commandId']))['status']=='applied'
+        assert stored_stage(store,pid,identity).data==after.data
+    asyncio.run(journey())
+
+def test_duration_rejection_retains_many_long_conflict_identities_in_a_bounded_receipt(project):
+    from copy import deepcopy
+    from fastapi.testclient import TestClient
+    from opendirector_api.main import create_app
+    store,pid,session=project;identity=uuid4();raw=director_document(pid,identity)
+    template=raw['data']['cameras'][0];raw['data']['cameras']=[]
+    expected=[]
+    for index in range(20):
+        camera=deepcopy(template);camera['id']=f'camera-{index}-'+('c'*60)
+        clip_id=f'move-{index}-'+('m'*60)
+        camera['moveClips']=[camera_move(clip_id,start=4,duration=1)]
+        raw['data']['cameras'].append(camera);expected.append(dict(cameraId=camera['id'],clipId=clip_id))
+    raw['data']['activeCameraId']=raw['data']['cameras'][0]['id']
+    assert send(store,pid,'editor.create',session=session,document=raw).status=='applied'
+    before=stored_stage(store,pid,identity)
+    with TestClient(create_app(store.local),headers={'X-OpenDirector-Request':'1','X-OpenDirector-Session':session,'Accept-Language':'en-US'}) as http:
+        response=http.post(f'/api/creation/projects/{pid}/commands',json=dict(commandId=str(uuid4()),projectId=str(pid),type='director.duration.set',expectedVersions=[dict(objectType='editor_document',id=str(identity),revision=before.revision)],payload=dict(documentId=str(identity),duration=2)))
+        assert response.status_code==200,response.text
+        receipt=response.json();assert receipt['status']=='rejected'
+        assert receipt['issues'][0]['code']=='camera_move_timing'
+        assert receipt['issues'][0]['cameraMoveConflicts']==expected
+        assert len(receipt['issues'][0]['message'])<=500
+    assert stored_stage(store,pid,identity)==before

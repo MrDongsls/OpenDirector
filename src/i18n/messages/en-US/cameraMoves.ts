@@ -168,4 +168,8 @@ export const cameraMoves = {
     "An explicit opening-composition change also affects pre-roll, so the disclosed range begins at zero.",
   "cameraMove.reviewDraftHint":
     "Review uses saved animation. Apply includes other pending stage edits atomically; save pending camera or curve edits before reviewing if their impact basis differs.",
+  "cameraMove.visibility.all": "Fully visible in Storyboard",
+  "cameraMove.visibility.partial": "Partly visible in Storyboard",
+  "cameraMove.visibility.never": "Never visible in Storyboard",
+  "cameraMove.absoluteTimeHint": "Movement follows absolute stage time, including while another camera is selected. Cut edits do not retime it; pinned-camera output uses its own camera.",
 } as const;

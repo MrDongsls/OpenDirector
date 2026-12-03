@@ -1,7 +1,7 @@
 """Shared effective-animation admission and reviewed replacement for camera moves."""
 from math import floor, hypot, isfinite, sin, cos, pi, atan2, tan, atan
 from uuid import UUID
-from opendirector.domain.camera_move_errors import CAMERA_MOVE_MESSAGES
+from opendirector.domain.camera_move_errors import CAMERA_MOVE_MESSAGES, camera_move_conflict_message
 from opendirector.domain.creation.validation import ContractError
 
 PRESET_NAMES = {'push-in': ('推近', 'Push in'), 'pull-out': ('拉远', 'Pull out'), 'lateral': ('横移', 'Lateral'), 'rise': ('上升', 'Rise'), 'descend': ('下降', 'Descend'), 'orbit': ('环绕', 'Orbit'), 'half-arc': ('半弧', 'Half arc'), 'spiral-rise': ('螺旋上升', 'Spiral rise'), 'pan-left': ('向左摇摄','Pan left'), 'pan-right': ('向右摇摄','Pan right'), 'tilt': ('俯仰','Tilt'), 'roll': ('滚转','Roll'), 'dolly-zoom': ('滑动变焦','Dolly zoom')}
@@ -276,6 +276,18 @@ def normalize_camera_moves(stage):
     return stage
 
 def validate_camera_moves(stage, document_id):
+    # Report every affected identity at the shared document write boundary.
+    # The duration command judges the applied (Storyboard-clamped) duration.
+    conflicts = [dict(cameraId=camera['id'], clipId=clip['id'])
+                 for camera in stage['cameras'] for clip in camera.get('moveClips', ())
+                 if not all(isfinite(t) for t in (clip['start'], clip['duration']))
+                 or clip['start'] < 0 or clip['duration'] + 1e-8 < 1 / stage['fps']
+                 or clip['start'] + clip['duration'] > stage['duration'] + 1e-8]
+    if conflicts:
+        identities = (f"{item['cameraId']}/{item['clipId']}" for item in conflicts)
+        raise ContractError('camera_move_timing', camera_move_conflict_message(CAMERA_MOVE_MESSAGES['camera_move_timing'][0], identities),
+                            UUID(str(document_id)), field=f"data.cameras.moveClips.{conflicts[0]['clipId']}",
+                            camera_move_conflicts=conflicts)
     issue = camera_move_issue(stage)
     if issue:
         code, identity = issue

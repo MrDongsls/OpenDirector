@@ -1,3 +1,4 @@
+import { normalizeStoryboardTime, storyboardBlockEnd } from "./stageStoryboardRules.ts";
 import {
   sampleStageCameraRigUp,
   sampleStageCameraRigPose,
@@ -1243,4 +1244,31 @@ export function stageWithReplacement(
   }
   if (impact.channels.length) camera.keyframes = [];
   return next;
+}
+
+/** Measure only the movement interval covered by the current Storyboard output.
+ * Repeated cameras contribute each selected interval once. Earlier blocks own
+ * overlaps in legacy drafts, matching stageStoryboardBlockAt; no endpoint hold
+ * beyond the Storyboard output is counted. */
+export function cameraMoveStoryboardVisibility(
+  clip: Pick<CameraMoveClip, "start" | "duration">,
+  cameraId: string,
+  shots: readonly { cameraId: string; start: number; duration: number }[],
+): { visibility: "all" | "partial" | "never"; visibleDuration: number } {
+  const end = clip.start + clip.duration;
+  const ranges = shots.map((shot) => ({
+    cameraId: shot.cameraId,
+    start: normalizeStoryboardTime(shot.start),
+    end: storyboardBlockEnd(shot),
+  }));
+  const bounds = [...new Set([clip.start, end, ...ranges.flatMap((range) =>
+    [range.start, range.end].filter((time) => time > clip.start && time < end))])].sort((a, b) => a - b);
+  let visibleDuration = 0;
+  for (let index = 1; index < bounds.length; index++) {
+    const left = bounds[index - 1]!, right = bounds[index]!;
+    if (ranges.find((range) => range.start <= left && range.end > left)?.cameraId === cameraId)
+      visibleDuration += right - left;
+  }
+  return { visibility: visibleDuration <= 1e-8 ? "never" :
+    Math.abs(visibleDuration - clip.duration) <= 1e-8 ? "all" : "partial", visibleDuration };
 }
