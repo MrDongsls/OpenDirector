@@ -463,3 +463,44 @@ test("reopening an unplaced image resumes its prepared edit; a later independent
   assert.equal(saved.size, 0);
   assert.notEqual((await open()).itemId, original.itemId);
 });
+
+test('a confirmed editor save is retired before a later session restores the same draft value', async (t) => {
+  sessionStore(t);
+  const {client,document,item}=await fixture();
+  const session=new CreationEditorSession(client,document,item.id);
+  const timeline=structuredClone(document.nodes.find(node=>node.id===item.id)!.data.timeline!);
+  timeline.width+=2;
+  const documentId=item.binding.role==='editor'?item.binding.objectRef.id:'';
+  const calls: unknown[][]=[];
+  client.command=async(...args)=>{
+    calls.push(structuredClone(args));
+    const current=client.snapshot.editorDocuments.find(doc=>doc.id===documentId)!;
+    const updated={...current,revision:current.revision+1};
+    client.install({...client.snapshot,eventCursor:client.snapshot.eventCursor+1,editorDocuments:client.snapshot.editorDocuments.map(doc=>doc.id===documentId?updated:doc)});
+    const commandId=args[4];
+    assert.ok(commandId);
+    const receipt: CommandReceipt = {
+      commandId,
+      projectId: client.id,
+      inputFingerprint: `sha256:${'0'.repeat(64)}`,
+      status: 'applied',
+      changed: [{objectType:'editor_document',id:documentId,revision:updated.revision}],
+      jobIds: [],
+      issues: [],
+      eventCursor: client.snapshot.eventCursor,
+    };
+    return receipt;
+  };
+  await session.apply({timeline});
+  // Another acknowledged edit advances the basis and changes the visible draft.
+  const external=structuredClone(session.projection.baseline);
+  external.nodes.find(node=>node.id===item.id)!.data.timeline!.width+=8;
+  client.install({...client.snapshot,eventCursor:client.snapshot.eventCursor+1,editorDocuments:client.snapshot.editorDocuments.map(doc=>doc.id===documentId?{...doc,revision:doc.revision+1}:doc)});
+  const revision=client.snapshot.editorDocuments.find(doc=>doc.id===documentId)!.revision;
+  const reopened=new CreationEditorSession(client,external,item.id);
+  await reopened.apply({timeline});
+  assert.equal(calls.length,2);
+  assert.notEqual(calls[0]![4],calls[1]![4],'a confirmed old operation must never be replayed as a new restoration');
+  assert.equal((calls[1]![2] as {id:string;revision:number}[]).find(version=>version.id===documentId)!.revision,revision);
+  assert.equal(reopened.projection.baseline.nodes.find(node=>node.id===item.id)!.data.timeline!.width,timeline.width);
+});

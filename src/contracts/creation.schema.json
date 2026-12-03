@@ -1951,6 +1951,27 @@
         "title": "CameraMoveClip",
         "type": "object"
       },
+      "CameraMoveConflictIdentity": {
+        "additionalProperties": false,
+        "properties": {
+          "cameraId": {
+            "description": "Stable camera identity owning the invalid movement.",
+            "title": "Cameraid",
+            "type": "string"
+          },
+          "clipId": {
+            "description": "Stable invalid movement identity.",
+            "title": "Clipid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "cameraId",
+          "clipId"
+        ],
+        "title": "CameraMoveConflictIdentity",
+        "type": "object"
+      },
       "CameraMoveLinear": {
         "additionalProperties": false,
         "properties": {
@@ -5006,6 +5027,15 @@
       "ContractIssue": {
         "additionalProperties": false,
         "properties": {
+          "cameraMoveConflicts": {
+            "default": [],
+            "description": "All invalid movement identities for a timing rejection; no movement was altered.",
+            "items": {
+              "$ref": "#/$defs/CameraMoveConflictIdentity"
+            },
+            "title": "Cameramoveconflicts",
+            "type": "array"
+          },
           "code": {
             "description": "Stable error or issue code.",
             "enum": [
@@ -25059,6 +25089,27 @@
         "title": "CameraMoveClip",
         "type": "object"
       },
+      "CameraMoveConflictIdentity": {
+        "additionalProperties": false,
+        "properties": {
+          "cameraId": {
+            "description": "Stable camera identity owning the invalid movement.",
+            "title": "Cameraid",
+            "type": "string"
+          },
+          "clipId": {
+            "description": "Stable invalid movement identity.",
+            "title": "Clipid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "cameraId",
+          "clipId"
+        ],
+        "title": "CameraMoveConflictIdentity",
+        "type": "object"
+      },
       "CameraMoveLinear": {
         "additionalProperties": false,
         "properties": {
@@ -28194,6 +28245,15 @@
       "ContractIssue": {
         "additionalProperties": false,
         "properties": {
+          "cameraMoveConflicts": {
+            "default": [],
+            "description": "All invalid movement identities for a timing rejection; no movement was altered.",
+            "items": {
+              "$ref": "#/$defs/CameraMoveConflictIdentity"
+            },
+            "title": "Cameramoveconflicts",
+            "type": "array"
+          },
           "code": {
             "description": "Stable error or issue code.",
             "enum": [

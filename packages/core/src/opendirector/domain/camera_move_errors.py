@@ -17,3 +17,18 @@ CAMERA_MOVE_MESSAGES = {
 def camera_move_error_message(code, language):
     messages = CAMERA_MOVE_MESSAGES.get(code)
     return None if messages is None else messages[1 if wants_english_language(language) else 0]
+
+
+def camera_move_conflict_message(message, identities):
+    """Keep the presentation bounded; the receipt retains every identity."""
+    tokens = list(identities)
+    shown = []
+    for token in tokens:
+        candidate = message + ' [' + ', '.join([*shown, token]) + ', …]'
+        if len(candidate) > 500:
+            break
+        shown.append(token)
+    if not tokens:
+        return message
+    suffix = ', …' if len(shown) < len(tokens) else ''
+    return message + ' [' + ', '.join(shown) + suffix + ']'
