@@ -1,6 +1,14 @@
 {
   "scripts": [
     {
+      "file": "director_stage_camera_moves_output.mjs",
+      "lanes": [
+        "production"
+      ],
+      "previewSafe": true,
+      "note": "Isolated creation_server.py. Bilingual complete camera-move workflow on vite preview; actual MP4 decode at exact absolute timestamps with projected static/moving landmarks, historical acceptance after Agent edits, pinned and Storyboard output, conversion and raw routine latency samples. No in-page development imports."
+    },
+    {
       "file": "director_stage_camera_moves.mjs",
       "lanes": ["manual"],
       "note": "Bilingual saved-movement conversion: UI editable ordinary keys and undo preserving clip identity; real Agent conversion for all13presets, every24/25/30/50/60FPS timestamp and1920x1080WebGL image/landmark tolerances. Bilingual guided camera moves: controlled refresh-only Agent/autosave interleaving preserves authoritative recipe and revision; target-only pan/tilt with angular units, fixed position, start/mid/end/hold samples and actual dual renders, durable edits/reload and UI/Agent receipts; lateral/rise/descend with both target policies, measured shortcuts, shared start/mid/end sampling, durable parameter edits and reload; preserved three-step draft, explicit resampling, sampled target capture, independent dual rendered animated preview, cancellation/focus, atomic composition apply, frame-snapped body/endpoint timing, precise fractional endpoints, persisted undo/redo, no-op and Escape/pointercancel/blur releases inside/outside the lane, and reopen against isolated creation_server.py/Vite."

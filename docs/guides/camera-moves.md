@@ -114,3 +114,13 @@ Undo and redo across conversion use its original command receipt and require mat
 The movement lane and timing inspector report **Fully visible**, **Partly visible**, or **Never visible in Storyboard**. Coverage measures the movement interval against the current cut selection, including repeated uses of the same camera. It excludes time beyond the Storyboard output. Movement still runs at absolute stage time while another camera is selected; returning to that camera shows its elapsed movement. Pinned-camera output always samples the pinned camera independently of cuts.
 
 Renaming a camera changes its lane label without changing movement IDs. Deleting a camera removes its movements and dependent Storyboard blocks together; undo restores their identities. Reducing stage duration rejects out-of-bounds movements and lists every camera/movement ID. Existing Storyboard minimum-duration clamping still applies. First explicitly adjust or delete affected movements, or submit those adjustments before the duration change in one atomic batch. No path is trimmed or deleted automatically. Whole-document saves and Agent commands enforce the same rules.
+
+## Deliver a camera-move video
+
+Choose **Render preview MP4**, select a camera or **Storyboard**, choose quality and frame rate, then **Export**. A pinned camera follows that rig for the entire stage; Storyboard selects cameras at the existing cuts and ends at the last block. Both evaluate movement at absolute stage time. Download the MP4 to inspect the actual video, or use **Add preview video to canvas** to register it as a project asset.
+
+Export accepts a fixed stage revision, movement recipes, registered media references and output plan. Later clip edits do not change that accepted video's frames or execution evidence. Publishing it creates a separate rendered asset and execution snapshot; it does not replace the currently edited stage. Current canvas binding, locks, available assets and normal publication rules still apply. If the publication target changes, inspect the saved project before retrying.
+
+Keep the browser and Director Stage open until rendering finishes. This renderer uses the browser's GPU and video encoder; closing the browser does not continue rendering in the background. File creation and technical checks do not imply creative approval. Review the decoded video before delivery.
+
+The guided preview paints controls before refreshing its two images, samples the latest requested time and keeps updating during playback. While refreshing, each image's caption retains its captured time. This temporary preview does not save movement until Apply.

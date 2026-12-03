@@ -73,6 +73,17 @@ def publish_media(service, data, payload):
         if owner.kind != 'external' or owner.binding.role != 'editor' or owner.binding.objectRef.id != payload.sourceEditorId:
             raise ContractError('reference_invalid', 'The Director preview source has changed. 导演预演来源已变化。', owner.id)
         original = next(d for d in snapshot.editorDocuments if d.id == payload.sourceEditorId)
+        if payload.directorPlan is not None and payload.directorAcceptedAt is not None:
+            accepted = snapshot if payload.directorAcceptedAt == snapshot.eventCursor else next(
+                (record.snapshot for record in history if record.snapshot.eventCursor == payload.directorAcceptedAt), None)
+            # Later creative edits do not rewrite an accepted render. Check the
+            # exact source in recoverable history, while _editable above and the
+            # current binding still enforce current ownership and locks.
+            historical = next((d for d in accepted.editorDocuments if d.id == payload.sourceEditorId), None) if accepted else None
+            historical_owner = next((i for i in accepted.canvasItems if i.id == owner.id), None) if accepted else None
+            if historical is None or historical_owner != owner:
+                raise ContractError('revision_conflict', '导演预演来源与接受版本不一致。 The Director source differs from the accepted version.', owner.id)
+            original = historical
         if original.kind != 'director' or original.data != doc.data or payload.source is not None:
             raise ContractError('revision_conflict', 'The preview output does not match the confirmed stage version. 预演输出与已确认的舞台版本不一致。', owner.id)
         # Videos render the whole preview; images flow the pinned stills.
