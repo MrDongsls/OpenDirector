@@ -1,7 +1,7 @@
 /** Minimal durable push/pull flow. No model service; real shared renderer and storage. */
 import assert from "node:assert/strict";
 import {execFileSync} from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 const { chromium } = await import(
   process.env.PLAYWRIGHT_MODULE ?? "playwright-core"
 );
@@ -777,12 +777,54 @@ async function conversionJourney() {
   const setup=structuredClone(initial);setup.data.cameras[0].moveClips=[first,second];
   const before=await execute('editor.save',{document:setup},initial);
   await page.reload();await open();await page.getByRole('button',{name:L.dynamic,exact:true}).click();
+  if(process.env.DIRECTOR_STAGE_RESPONSE_RECOVERY_ONLY==='1')await page.getByLabel(L.playhead,{exact:true}).fill('3.5');
   await page.locator('.cw-stage-camera-tree-row').getByRole('button',{name:'A',exact:true}).click();
-  await page.getByLabel(locale==='zh-CN'?'机位名称':'Camera name',{exact:true}).fill('A draft');
+  if(process.env.DIRECTOR_STAGE_RESPONSE_RECOVERY_ONLY!=='1')await page.getByLabel(locale==='zh-CN'?'机位名称':'Camera name',{exact:true}).fill('A draft');
   await page.locator('[data-camera-move-id="convert-second"]').click();
   await dialog.getByRole('button',{name:L.next,exact:true}).click();await dialog.getByRole('button',{name:L.next,exact:true}).click();
   const convertName=locale==='zh-CN'?'将已保存运镜转换为关键帧':'Convert saved movement to keyframes';
   await page.screenshot({path:`${out}/conversion-controls.png`});
+  if(process.env.DIRECTOR_STAGE_RESPONSE_RECOVERY_ONLY==='1'){
+    const requests=[],receipts=[];
+    await page.route('**/creation/projects/*/commands',async route=>{
+      if(route.request().postDataJSON().type!=='director.cameraMove.convert')return route.continue();
+      requests.push(route.request().postDataJSON());
+      const response=await route.fetch();receipts.push(await response.json());
+      if(requests.length===1)return route.abort('failed');
+      await route.fulfill({response});
+    });
+    await page.route('**/creation/projects/*/receipts/*',route=>route.abort('failed'));
+    await dialog.getByRole('button',{name:convertName,exact:true}).click();
+    const hint=locale==='zh-CN'?'交付结果尚未确定':'Delivery is unresolved';
+    await dialog.getByRole('alert').filter({hasText:hint}).waitFor();
+    assert.equal(requests.length,1);
+    assert.ok((await dialog.getByRole('alert').innerText()).includes(requests[0].commandId));
+    const converted=doc(await state());assert.equal(converted.data.cameras[0].moveClips.length,1);
+    await page.screenshot({path:`${out}/delivery-unresolved.png`});
+    // The Agent commits after that exact operation, before its caller can
+    // recover the reply. Its newer content must not masquerade as our result.
+    const duration=dialog.getByLabel(locale==='zh-CN'?'时长（秒）':'Duration (s)',{exact:true});
+    await duration.fill('1.8');await duration.focus();
+    const contextBefore={playhead:await page.getByLabel(L.playhead,{exact:true}).inputValue(),selection:await page.locator('.cw-stage-camera-tree-row button[aria-selected="true"]').allTextContents(),source:await page.getByLabel(L.preview,{exact:true}).first().inputValue()};
+    const changed=structuredClone(converted);changed.data.objects[0].name='Agent after lost response';
+    const latest=await execute('editor.save',{document:changed},converted);
+    await page.evaluate(async pid=>{const {creationClient}=await import('/src/backend/creationClient.ts');await creationClient(pid).refresh();await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));},pid);
+    assert.equal(Number(await duration.inputValue()),1.8);
+    assert.ok(await duration.evaluate(input=>input===document.activeElement),'Agent refresh preserves the current draft focus');
+    assert.equal(await page.getByLabel(L.playhead,{exact:true}).inputValue(),contextBefore.playhead);
+    assert.equal(Number(contextBefore.playhead),3.5);
+    assert.deepEqual(await page.locator('.cw-stage-camera-tree-row button[aria-selected="true"]').allTextContents(),contextBefore.selection);
+    assert.equal(await page.getByLabel(L.preview,{exact:true}).first().inputValue(),contextBefore.source);
+    await dialog.getByRole('alert').filter({hasText:hint}).waitFor();
+    await dialog.getByRole('button',{name:convertName,exact:true}).click();
+    await dialog.getByRole('alert').filter({hasText:locale==='zh-CN'?'内容随后又发生变化':'content changed afterwards'}).waitFor();
+    assert.deepEqual(requests[1],requests[0],'reconcile the original operation, clip and version');
+    assert.deepEqual(receipts[1],receipts[0],'historical receipt remains stable after Agent changes');
+    assert.deepEqual(doc(await state()),latest,'recovery does not write another conversion');
+    await page.screenshot({path:`${out}/delivery-superseded.png`});
+    writeFileSync(`${out}/response-recovery-evidence.json`,JSON.stringify({locale,projectId:pid,before,converted,latest,contextBefore,requests,receipts,errors},null,2));
+    return;
+  }
   await dialog.getByRole('button',{name:convertName,exact:true}).click();await dialog.waitFor({state:'detached'});
   const converted=doc(await until(s=>doc(s).revision>before.revision));
   assert.equal(converted.revision,before.revision+1);
@@ -791,6 +833,57 @@ async function conversionJourney() {
   assert.ok(converted.data.cameras[0].channels.position.some(k=>k.time===2 && k.manualBoundary));
   const difference=await page.evaluate(async({a,b})=>{const {sampleStageCamera}=await import('/src/canvas/stageDocument.ts');let max=0;for(const fps of [24,25,30,50,60])for(let i=0;i<=6*fps;i++){const x=sampleStageCamera(a,'camera-1',i/fps),y=sampleStageCamera(b,'camera-1',i/fps);for(const ch of ['position','target'])for(const axis of ['x','y','z'])max=Math.max(max,Math.abs(x[ch][axis]-y[ch][axis]));}return max;},{a:before.data,b:converted.data});
   assert.ok(difference<3e-5,difference);
+  if(process.env.DIRECTOR_STAGE_RECOVERY_ONLY==='1'){
+    // Commit undo at the real command boundary, then withhold its HTTP response
+    // until a newer numeric drag has previewed but has not released its pointer.
+    let release, accepted;
+    const gate=new Promise(resolve=>{release=resolve;});
+    const sent=new Promise(resolve=>{accepted=resolve;});
+    await page.route('**/creation/projects/*/commands',async route=>{
+      if(route.request().postDataJSON().type!=='history.undo')return route.continue();
+      const response=await route.fetch();accepted();await gate;await route.fulfill({response});
+    });
+    await page.locator('.cw-stage-console').getByRole('button',{name:L.undo,exact:true}).click();
+    await Promise.race([sent,new Promise((_,reject)=>setTimeout(()=>reject(new Error('Undo command was not accepted at the controlled boundary')),20000))]);
+    console.log('recovery: undo response held');
+    await page.locator('.cw-stage-camera-tree-row').getByRole('button',{name:'B',exact:true}).click();
+    const label=locale==='zh-CN'?'机位 X':'Camera X';
+    const value=page.getByLabel(label,{exact:true}),start=Number(await value.inputValue());
+    const row=page.locator(`[data-stage-drag-value="${label}"]`);
+    await row.scrollIntoViewIfNeeded();const box=await row.boundingBox();
+    await page.mouse.move(box.x+10,box.y+box.height/2);await page.mouse.down();
+    await page.mouse.move(box.x+90,box.y+box.height/2,{steps:5});
+    const preview=Number(await value.inputValue());assert.ok(preview>start);
+    release();
+    await page.waitForFunction(()=>document.querySelector('.cw-stage-error') || (!document.querySelector('.cw-stage-console button[aria-label="Undo"]')?.disabled && !document.querySelector('.cw-stage-console button[aria-label="撤销"]')?.disabled));
+    const stored=doc(await state());
+    assert.deepEqual(stored.data.cameras[0].moveClips,before.data.cameras[0].moveClips);
+    assert.equal(await page.locator('[data-camera-move-id="convert-second"]').count(),0,'late undo must preserve the newer local drag instead of installing its old stage');
+    await page.mouse.up();
+    await page.locator('.cw-stage-camera-tree-row').getByRole('button',{name:'A draft',exact:true}).click();
+    await page.locator('.cw-stage-camera-tree-row').getByRole('button',{name:'B',exact:true}).click();
+    assert.equal(Number(await value.inputValue()),preview,'newer draft remains editable after response');
+    await page.getByText(locale==='zh-CN'?'操作已应用到项目；本地草稿已保留。请先下载草稿的舞台 JSON。关闭会丢弃此本地草稿；重新打开导演台可查看已确认的工程。':'Operation applied to the project; your local draft was retained. Download its stage JSON before closing. Closing discards this local draft; reopen the Director Stage to inspect the confirmed project.',{exact:true}).waitFor();
+    assert.ok(await page.getByRole('button',{name:L.applyEdits,exact:true}).isDisabled(),'conflicting draft cannot silently overwrite the confirmed project');
+    await page.screenshot({path:`${out}/recovery-draft-retained.png`});
+    const [download]=await Promise.all([
+      page.waitForEvent('download'),
+      page.getByRole('button',{name:locale==='zh-CN'?'下载保留的草稿 JSON':'Download retained draft JSON',exact:true}).click(),
+    ]);
+    await download.saveAs(`${out}/retained-draft.stage.json`);
+    const retained=JSON.parse(readFileSync(`${out}/retained-draft.stage.json`,'utf8'));
+    assert.equal(retained.cameras[0].moveClips.some(clip=>clip.id==='convert-second'),false);
+    const retainedX=await page.evaluate(async stage=>(await import('/src/canvas/stageDocument.ts')).sampleStageCamera(stage,'camera-2',0).position.x,retained);
+    assert.equal(retainedX,preview,'download contains the actual newer local draft');
+    await page.getByRole('button',{name:locale==='zh-CN'?'关闭以查看已确认工程':'Close to inspect confirmed project',exact:true}).click();
+    assert.ok(await page.getByRole('button',{name:locale==='zh-CN'?'保存并关闭':'Save and close',exact:true}).isDisabled());
+    await page.getByRole('button',{name:locale==='zh-CN'?'直接关闭':'Discard and close',exact:true}).click();
+    await open();await page.getByRole('button',{name:L.dynamic,exact:true}).click();
+    assert.equal(await page.locator('[data-camera-move-id="convert-second"]').count(),1,'explicit reopen reads confirmed project');
+    assert.deepEqual(doc(await state()),stored,'download and inspection do not mutate project');
+    writeFileSync(`${out}/recovery-evidence.json`,JSON.stringify({locale,projectId:pid,before,converted,stored,start,preview,retainedX,errors},null,2));
+    return;
+  }
   await page.getByLabel(L.preview,{exact:true}).first().selectOption('camera:camera-1');
   await page.getByLabel(L.playhead,{exact:true}).fill('3.5');
   await page.locator('.cw-stage-camera-tree-row').getByRole('button',{name:'A draft',exact:true}).click();
@@ -952,9 +1045,10 @@ async function replacementJourney() {
 try {
   await page.goto(`${base}/ai-tool/ai-canvas/${pid}?creation=unified`);
   if(process.env.DIRECTOR_STAGE_REFRESH_ONLY !== "1") await open();
-  if(process.env.DIRECTOR_STAGE_CONVERSION_ONLY === "1") {
+  if(process.env.DIRECTOR_STAGE_CONVERSION_ONLY === "1" || process.env.DIRECTOR_STAGE_RECOVERY_ONLY === "1" || process.env.DIRECTOR_STAGE_RESPONSE_RECOVERY_ONLY === "1") {
     await conversionJourney();assert.deepEqual(errors,[]);
-    writeFileSync(`${out}/evidence.json`,JSON.stringify({locale,projectId:pid,status:"passed",scope:process.env.DIRECTOR_STAGE_CONVERSION_UI_ONLY==="1"?"conversion-ui":"conversion",errors},null,2));console.log(JSON.stringify({locale,projectId:pid,status:"passed",scope:process.env.DIRECTOR_STAGE_CONVERSION_UI_ONLY==="1"?"conversion-ui":"conversion"}));
+    const scope=process.env.DIRECTOR_STAGE_RECOVERY_ONLY==="1"?"recovery-draft":process.env.DIRECTOR_STAGE_RESPONSE_RECOVERY_ONLY==="1"?"recovery-response":process.env.DIRECTOR_STAGE_CONVERSION_UI_ONLY==="1"?"conversion-ui":"conversion";
+    writeFileSync(`${out}/evidence.json`,JSON.stringify({locale,projectId:pid,status:"passed",scope,errors},null,2));console.log(JSON.stringify({locale,projectId:pid,status:"passed",scope}));
   } else if(process.env.DIRECTOR_STAGE_SEAMS_ONLY === "1") {
     await seamJourney();assert.deepEqual(errors,[]);
     writeFileSync(`${out}/evidence.json`,JSON.stringify({locale,projectId:pid,status:'passed',scope:'seams',errors},null,2));console.log(JSON.stringify({locale,projectId:pid,status:'passed',scope:'seams'}));

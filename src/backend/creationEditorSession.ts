@@ -10,6 +10,9 @@ import { ApiError } from "./api.ts";
 import {
   CreationClient,
   CreationCommandError,
+  CreationDeliveryUnknownError,
+  CreationEditSupersededError,
+  CreationPriorOperationResolvedError,
   objectVersion,
 } from "./creationClient.ts";
 import { rememberPendingPlacement } from "./pendingMediaPlacement.ts";
@@ -172,9 +175,7 @@ export class CreationEditorSession {
       if (superseded) {
         this.pending = undefined;
         this.storePending();
-        throw new Error(
-          tNow("errors.backend.editChangedAfterSave"),
-        );
+        throw new CreationEditSupersededError();
       }
       this.projection.baseline = document;
       this.projection.basis = this.projection.client.snapshot;
@@ -182,9 +183,7 @@ export class CreationEditorSession {
       this.storePending();
       this.unplaced = undefined;
       if (resolvingPrevious)
-        throw new Error(
-          tNow("errors.backend.priorEditSaved"),
-        );
+        throw new CreationPriorOperationResolvedError(receipt);
       return receipt;
     } catch (error) {
       // Only a definitive rejection releases the operation. Its version basis
@@ -200,6 +199,8 @@ export class CreationEditorSession {
         this.pending = undefined;
         this.storePending();
       }
+      if(this.pending && error instanceof ApiError)
+        throw new CreationDeliveryUnknownError(this.pending.id,error);
       throw error;
     } finally {
       this.active = false;
