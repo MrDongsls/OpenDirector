@@ -2875,3 +2875,45 @@ def test_conversion_undo_refuses_later_committed_key_changes_without_partial_res
         failed=send(store,pid,'history.undo',session=session,versions=[ver('editor_document',basis)],targetCommandId=receipt.commandId)
         assert failed.status=='rejected' and failed.issues[0].code=='revision_conflict'
         assert stored_stage(store,pid,did)==edited
+
+
+def test_camera_move_lost_response_reconciles_original_receipt_after_later_edit_and_disk_reopen(project):
+    """The accepted operation stays historical evidence, not the latest camera state."""
+    from opendirector.domain.creation.camera_moves import effective_pose
+    store, pid, session = project
+    identity = uuid4()
+    assert send(store, pid, 'editor.create', session=session,
+                document=director_document(pid, identity)).status == 'applied'
+    initial = stored_stage(store, pid, identity)
+    operation = parse_command(dict(
+        commandId=uuid4(), projectId=pid, type='director.cameraMove.put',
+        expectedVersions=[ver('editor_document', initial)],
+        payload=dict(documentId=identity, cameraId='camera-1', clip=camera_move())))
+    original_receipt = store.execute(operation, session=session)
+    accepted = stored_stage(store, pid, identity)
+    # The response is lost, and an Agent has already changed this same logical clip.
+    edited = send(store, pid, 'director.cameraMove.put', session=session,
+                  versions=[ver('editor_document', accepted)], documentId=identity,
+                  cameraId='camera-1', clip=camera_move(parameters=dict(distance=2)))
+    assert edited.status == 'applied'
+    latest = store.snapshot(pid)
+    reopened = CreationProjects(LocalProjects(store.local.repository))
+    assert reopened.receipt(pid, operation.commandId) == original_receipt
+    assert reopened.execute(operation, session=session) == original_receipt
+    assert reopened.snapshot(pid) == latest
+    camera = stored_stage(reopened, pid, identity).data.cameras[0]
+    assert [(clip.id, clip.algorithmVersion, clip.parameters.distance) for clip in camera.moveClips] == [('push-1', 1, 2)]
+    samples = [effective_pose(camera.model_dump(mode='json'), time) for time in (0, 1, 1.5, 2, 3, 5)]
+    changes = reopened.changes(pid, after=original_receipt.eventCursor)
+    assert any(event.cursor == edited.eventCursor for event in changes['events'])
+    assert send(reopened, pid, 'history.undo', session=session,
+                versions=[ver('editor_document', stored_stage(reopened, pid, identity))],
+                targetCommandId=edited.commandId).status == 'applied'
+    restored = stored_stage(reopened, pid, identity)
+    assert restored.data.cameras == accepted.data.cameras
+    assert send(reopened, pid, 'history.redo', session=session,
+                versions=[ver('editor_document', restored)], targetCommandId=edited.commandId).status == 'applied'
+    final = CreationProjects(LocalProjects(store.local.repository))
+    camera = stored_stage(final, pid, identity).data.cameras[0]
+    assert [effective_pose(camera.model_dump(mode='json'), time) for time in (0, 1, 1.5, 2, 3, 5)] == samples
+    assert final.receipt(pid, operation.commandId) == original_receipt

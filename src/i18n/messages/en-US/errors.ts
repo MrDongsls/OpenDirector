@@ -389,6 +389,7 @@ export const errors = {
     "The node was updated and this edit conflicts with the new version. Export the unsaved copy, then load the server version to review it.",
   "errors.backend.editChangedAfterSave":
     "The edit was saved, but its content changed afterwards. The draft is kept; reopen it to check the latest version.",
+  "errors.backend.deliveryUnresolved": "Delivery is unresolved for operation {operation}. Keep this draft and retry the same operation to reconcile its original receipt; do not start a replacement operation.",
   "errors.backend.priorEditSaved":
     "The previous edit save was confirmed. This draft has not been submitted; review it and apply again.",
   "errors.backend.mediaFallback": "Media",

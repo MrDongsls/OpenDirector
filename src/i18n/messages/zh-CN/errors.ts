@@ -303,6 +303,7 @@ export const errors = {
     "节点已被更新，当前修改与新版本冲突。请先导出未保存副本，再读取服务端版本核对。",
   "errors.backend.editChangedAfterSave":
     "编辑已保存，但内容随后又发生变化。草稿已保留，请重新打开以核对最新版本。",
+  "errors.backend.deliveryUnresolved": "操作 {operation} 的交付结果尚未确定。请保留草稿，重试同一操作以核对原回执，不要另起替代操作。",
   "errors.backend.priorEditSaved":
     "上一次编辑保存已确认。本次草稿尚未提交，请核对后再次应用。",
   "errors.backend.mediaFallback": "素材",
