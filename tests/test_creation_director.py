@@ -2646,3 +2646,232 @@ def test_first_zero_time_angular_preview_matches_absolute_target_admission(proje
     current=stored_stage(store,pid,identity)
     result=send(store,pid,'director.cameraMove.put',session=session,versions=[ver('editor_document',current)],documentId=identity,cameraId='camera-1',clip=chosen)
     assert result.status=='applied'
+
+
+def test_camera_move_conversion_materializes_owned_motion_and_undo_restores_recipe(project):
+    from opendirector.domain.creation.camera_moves import effective_pose
+    store,pid,session=project
+    did=uuid4()
+    raw=director_document(pid,did)
+    raw['data']['cameras'][0]['moveClips']=[camera_move()]
+    assert send(store,pid,'editor.create',session=session,document=raw).status=='applied'
+    before=stored_stage(store,pid,did)
+    original=before.data.cameras[0].model_dump(mode='json')
+    command=parse_command(dict(commandId=uuid4(),projectId=pid,type='director.cameraMove.convert',expectedVersions=[ver('editor_document',before)],payload=dict(documentId=did,cameraId='camera-1',clipId='push-1')))
+    receipt=store.execute(command,session=session)
+    assert receipt.status=='applied'
+    assert store.execute(command,session=session)==receipt
+    after=stored_stage(store,pid,did)
+    camera=after.data.cameras[0].model_dump(mode='json')
+    assert not camera.get('moveClips')
+    assert len(camera['channels']['position'])>2
+    assert camera['channels']['up']==original['channels']['up']
+    assert camera['channels']['focalLength']==original['channels']['focalLength']
+    for time in [0,.5,1,1.25,2,3,4,6]:
+        assert all(abs(effective_pose(camera,time)[ch][a]-effective_pose(original,time)[ch][a])<1e-5 for ch in ('position','target') for a in ('x','y','z'))
+    assert send(store,pid,'history.undo',session=session,versions=[ver('editor_document',after)],targetCommandId=receipt.commandId).status=='applied'
+    restored=stored_stage(store,pid,did)
+    assert restored.data.cameras==before.data.cameras
+
+
+@pytest.mark.parametrize('preset,parameters',[
+    ('push-in',dict(distance=2)),('pull-out',dict(distance=2)),
+    ('lateral',dict(distance=2,direction='right',viewingPolicy='parallel-sightline')),
+    ('rise',dict(distance=2,viewingPolicy='fixed-target')),('descend',dict(distance=2,viewingPolicy='parallel-sightline')),
+    ('orbit',dict(center=dict(x=0,y=0,z=0),sweep=270,orbitDirection='clockwise')),
+    ('half-arc',dict(center=dict(x=0,y=0,z=0),sweep=180,orbitDirection='counterclockwise')),
+    ('spiral-rise',dict(center=dict(x=0,y=0,z=0),sweep=270,orbitDirection='clockwise',height=3)),
+    ('pan-left',dict(angle=90)),('pan-right',dict(angle=90)),('tilt',dict(angle=45,tiltDirection='up')),
+    ('roll',dict(angle=150,baselineUp=dict(x=0,y=1,z=0))),
+    ('dolly-zoom',dict(distance=5,anchor=dict(x=0,y=0,z=0))),
+])
+def test_camera_move_conversion_preserves_every_supported_output_timestamp(project,preset,parameters):
+    from math import hypot
+    from opendirector.domain.creation.camera_moves import effective_pose,effective_up,controlled_channels
+    store,pid,session=project;did=uuid4()
+    raw=director_document(pid,did)
+    pose=dict(position=dict(x=0,y=0,z=10),target=dict(x=0,y=0,z=0),fov=45,roll=.12)
+    raw['data']['cameras'][0]['pose']=pose
+    move=camera_move('bake',presetId=preset,startingPose=pose,parameters=parameters,start=.375,duration=2.125,easing=dict(kind='bezier',controlPoints=[.42,0,.58,1]))
+    raw['data']['cameras'][0]['moveClips']=[move]
+    assert send(store,pid,'editor.create',session=session,document=raw).status=='applied'
+    before=stored_stage(store,pid,did);original=before.data.cameras[0].model_dump(mode='json')
+    receipt=send(store,pid,'director.cameraMove.convert',session=session,versions=[ver('editor_document',before)],documentId=did,cameraId='camera-1',clipId='bake')
+    assert receipt.status=='applied',json.dumps(receipt.model_dump(mode='json'))
+    after=stored_stage(store,pid,did);camera=after.data.cameras[0].model_dump(mode='json')
+    reopened=CreationProjects(LocalProjects(store.local.repository)).snapshot(pid).editorDocuments[0]
+    assert reopened.data.cameras==after.data.cameras
+    assert camera['pose']==original['pose'] and not camera.get('moveClips')
+    for channel in set(camera['channels'])-set(controlled_channels(move)):
+        assert camera['channels'][channel]==original['channels'][channel]
+    maxima=dict(position=0.,target=0.,up=0.,fov=0.)
+    times=sorted({t/fps for fps in (24,25,30,50,60) for t in range(6*fps+1)}|{.375,2.5,.90625})
+    for t in times:
+        a,b=effective_pose(original,t),effective_pose(camera,t)
+        for ch in ('position','target'):
+            maxima[ch]=max(maxima[ch],hypot(*(a[ch][axis]-b[ch][axis] for axis in ('x','y','z'))))
+        maxima['fov']=max(maxima['fov'],abs(a['fov']-b['fov']))
+        ua,ub=effective_up(original,t),effective_up(camera,t);na,nb=hypot(*ua.values()),hypot(*ub.values())
+        maxima['up']=max(maxima['up'],hypot(*(ua[x]/na-ub[x]/nb for x in ('x','y','z'))))
+    assert maxima['position']<3e-5 and maxima['target']<3e-5 and maxima['fov']<3e-5 and maxima['up']<3e-7,maxima
+    # Independent geometry: the orbit's linear halfway point is on the circle,
+    # not the chord between endpoints; symmetric easing has halfway progress .5.
+    if preset=='half-arc':
+        mid=effective_pose(camera,.375+2.125/2)['position']
+        assert mid['x']==pytest.approx(-10,abs=3e-5) and mid['z']==pytest.approx(0,abs=3e-5)
+    # Save raw fixtures for cross-runtime/renderer validation, outside the repo.
+    import os
+    if directory:=os.environ.get('CAMERA_CONVERSION_FIXTURES'):
+        from pathlib import Path
+        Path(directory).mkdir(parents=True,exist_ok=True)
+        Path(directory,f'{preset}.json').write_text(json.dumps(dict(before=before.data.model_dump(mode='json'),after=after.data.model_dump(mode='json'),maxima=maxima,times=times)))
+
+
+def test_converted_later_move_releases_prior_hold_preserves_preroll_and_remains_editable(project):
+    from opendirector.domain.creation.camera_moves import effective_pose,endpoint
+    store,pid,session=project;did=uuid4()
+    raw=director_document(pid,did)
+    first=camera_move('first',start=1,duration=1)
+    second=camera_move('second',start=3,duration=1,startingPose=endpoint(first))
+    raw['data']['cameras'][0]['moveClips']=[first,second]
+    assert send(store,pid,'editor.create',session=session,document=raw).status=='applied'
+    before=stored_stage(store,pid,did);original=before.data.cameras[0].model_dump(mode='json')
+    receipt=send(store,pid,'director.cameraMove.convert',session=session,versions=[ver('editor_document',before)],documentId=did,cameraId='camera-1',clipId='second')
+    assert receipt.status=='applied'
+    after=stored_stage(store,pid,did);converted=after.data.cameras[0].model_dump(mode='json')
+    assert converted['moveClips']==original['moveClips'][:1]
+    for i in range(601):
+        t=i/100
+        assert all(abs(effective_pose(original,t)[ch][a]-effective_pose(converted,t)[ch][a])<3e-5 for ch in ('position','target') for a in ('x','y','z'))
+    edited=after.model_dump(mode='json')
+    keys=edited['data']['cameras'][0]['channels']['position']
+    end=next(k for k in keys if k['time']==4)
+    end['value']['x']+=.25
+    assert send(store,pid,'editor.save',session=session,versions=[ver('editor_document',after)],document=edited).status=='applied'
+    camera=stored_stage(store,pid,did).data.cameras[0].model_dump(mode='json')
+    assert effective_pose(camera,4)['position']['x']==end['value']['x']
+    assert camera['moveClips']==original['moveClips'][:1]
+
+
+@pytest.mark.parametrize('channel',['position','target','up','focalLength'])
+def test_conversion_preserves_authentic_incoming_bezier_segment(project,channel):
+    from opendirector.domain.creation.camera_moves import sample_channel
+    store,pid,session=project;did=uuid4();raw=director_document(pid,did)
+    camera=raw['data']['cameras'][0]
+    pose=dict(position=dict(x=0,y=0,z=10),target=dict(x=0,y=0,z=0),fov=45)
+    camera['pose']=pose
+    camera['channels']=dict(position=[],target=[],up=[],focalLength=[])
+    end=45 if channel=='focalLength' else dict(x=0,y=3,z=0) if channel=='up' else pose[channel]
+    start=30 if channel=='focalLength' else dict(x=.5,y=2,z=0) if channel=='up' else {**end,'x':end['x']+1}
+    camera['channels'][channel]=[dict(id='pre',time=0,value=start,transition=dict(kind='bezier',controlPoints=[.2,.8,.7,.9])),dict(id='join',time=1,value=end)]
+    preset='roll' if channel=='up' else 'dolly-zoom' if channel=='focalLength' else 'push-in'
+    parameters=dict(angle=90,baselineUp=end) if channel=='up' else dict(distance=2,anchor=pose['target']) if channel=='focalLength' else dict(distance=2)
+    camera['moveClips']=[camera_move('bake',start=1,duration=2,startingPose=pose,presetId=preset,parameters=parameters)]
+    assert send(store,pid,'editor.create',session=session,document=raw).status=='applied'
+    before=stored_stage(store,pid,did);a=before.data.cameras[0].model_dump(mode='json')
+    receipt=send(store,pid,'director.cameraMove.convert',session=session,versions=[ver('editor_document',before)],documentId=did,cameraId='camera-1',clipId='bake')
+    assert receipt.status=='applied',receipt
+    b=stored_stage(store,pid,did).data.cameras[0].model_dump(mode='json')
+    for i in range(101):
+        t=i/100
+        x,y=sample_channel(a,channel,t),sample_channel(b,channel,t)
+        assert abs(x-y)<1e-8 if channel=='focalLength' else all(abs(x[axis]-y[axis])<1e-8 for axis in ('x','y','z'))
+
+
+@pytest.mark.parametrize('preset',['roll','dolly-zoom'])
+def test_conversion_releases_each_owned_channel_after_an_earlier_recipe_and_keeps_manual_suffix(project,preset):
+    from math import hypot
+    from opendirector.domain.creation.camera_moves import effective_pose,effective_up,endpoint,roll_up
+    store,pid,session=project;did=uuid4();raw=director_document(pid,did)
+    pose=dict(position=dict(x=0,y=0,z=10),target=dict(x=0,y=0,z=0),fov=45)
+    camera=raw['data']['cameras'][0];camera['pose']=pose
+    parameters=dict(angle=30,baselineUp=dict(x=0,y=1,z=0)) if preset=='roll' else dict(distance=1,anchor=pose['target'])
+    first=camera_move('first',presetId=preset,startingPose=pose,start=.5,duration=1,parameters=parameters)
+    second=camera_move('second',presetId=preset,startingPose=endpoint(first),start=2.5,duration=1,parameters={**parameters,**(dict(baselineUp=roll_up(first,1,pose)) if preset=='roll' else {})})
+    camera['moveClips']=[first,second];camera['channels']=dict(position=[],target=[],up=[],focalLength=[])
+    held=effective_up(camera,4) if preset=='roll' else effective_pose(camera,4)
+    if preset=='roll':
+        camera['channels']['up']=[dict(id='resume',time=4,value=held),dict(id='later',time=6,value=dict(x=-.8,y=.5,z=.1))]
+        # A varying view axis exercises roll even during its endpoint hold.
+        camera['channels']['position']=[dict(id='view0',time=0,value=pose['position']),dict(id='view6',time=6,value=dict(x=1,y=0,z=10))]
+        second['parameters']['baselineUp']=effective_up({**camera,'moveClips':[first],'channels':{**camera['channels'],'up':[]}},2.5)
+        camera['channels']['up'][0]['value']=effective_up({**camera,'channels':{**camera['channels'],'up':[]}},4)
+    else:
+        for ch in ('position','target','focalLength'):
+            value=held['fov' if ch=='focalLength' else ch]
+            later=value-5 if ch=='focalLength' else {**value,'x':value['x']+.5}
+            camera['channels'][ch]=[dict(id=f'{ch}-resume',time=4,value=value),dict(id=f'{ch}-later',time=6,value=later)]
+    for ch in ('up',) if preset=='roll' else ('position','target','focalLength'):
+        camera['channels'][ch][0].update(manualBoundary=True,holdIncoming=True)
+        camera['channels'][ch].insert(0,dict(id=f'{ch}-baseline',time=0,value=dict(x=0,y=1,z=0) if ch=='up' else pose['fov' if ch=='focalLength' else ch]))
+    created=send(store,pid,'editor.create',session=session,document=raw)
+    assert created.status=='applied',created
+    before=stored_stage(store,pid,did);a=before.data.cameras[0].model_dump(mode='json')
+    receipt=send(store,pid,'director.cameraMove.convert',session=session,versions=[ver('editor_document',before)],documentId=did,cameraId='camera-1',clipId='second')
+    assert receipt.status=='applied',receipt
+    after=stored_stage(store,pid,did);b=after.data.cameras[0].model_dump(mode='json')
+    assert b['moveClips']==a['moveClips'][:1]
+    for fps in (24,25,30,50,60):
+        for i in range(fps*6+1):
+            t=i/fps;pa,pb=effective_pose(a,t),effective_pose(b,t)
+            assert all(abs(pa[ch][x]-pb[ch][x])<3e-5 for ch in ('position','target') for x in ('x','y','z'))
+            assert abs(pa['fov']-pb['fov'])<3e-5
+            ua,ub=effective_up(a,t),effective_up(b,t);na,nb=hypot(*ua.values()),hypot(*ub.values())
+            assert hypot(*(ua[x]/na-ub[x]/nb for x in ('x','y','z')))<3e-7
+    assert send(store,pid,'history.undo',session=session,versions=[ver('editor_document',after)],targetCommandId=receipt.commandId).status=='applied'
+    assert stored_stage(store,pid,did).data.cameras==before.data.cameras
+
+
+def test_conversion_has_version_lock_replay_and_batch_rollback_guards(project):
+    store,pid,session=project;did=uuid4();item_id=uuid4();raw=director_document(pid,did)
+    raw['data']['cameras'][0]['moveClips']=[camera_move()]
+    assert send(store,pid,'creation.batch',session=session,operations=[dict(type='editor.create',payload=dict(document=raw)),dict(type='canvas.show',payload=dict(item=dict(id=item_id,projectId=pid,kind='external',title='Stage',binding=dict(role='editor',objectRef=dict(id=did,kind='director')))))]).status=='applied'
+    before=stored_stage(store,pid,did)
+    payload=dict(documentId=did,cameraId='camera-1',clipId='push-1')
+    failed=send(store,pid,'creation.batch',session=session,versions=[ver('editor_document',before)],operations=[dict(type='director.cameraMove.convert',payload=payload),dict(type='director.cameraMove.delete',payload={**payload,'clipId':'missing'})])
+    assert failed.status=='rejected' and stored_stage(store,pid,did)==before
+    command=parse_command(dict(commandId=uuid4(),projectId=pid,type='director.cameraMove.convert',expectedVersions=[ver('editor_document',before)],payload=payload))
+    with pytest.raises(ProjectError):store.execute(command,session=str(uuid4()))
+    item=next(i for i in store.snapshot(pid).canvasItems if i.id==item_id)
+    assert send(store,pid,'canvas.update',session=session,versions=[ver('canvas_item',item)],itemId=item_id,locked=True).status=='applied'
+    receipt=store.execute(command,session=session)
+    assert receipt.status=='rejected' and receipt.issues[0].code=='role_restricted'
+    assert stored_stage(store,pid,did)==before
+    item=next(i for i in store.snapshot(pid).canvasItems if i.id==item_id)
+    assert send(store,pid,'canvas.update',session=session,versions=[ver('canvas_item',item)],itemId=item_id,locked=False).status=='applied'
+    # Replaying a rejected operation retains its original receipt too.
+    assert store.execute(command,session=session)==receipt
+    applied=store.execute(command.model_copy(update={'commandId':uuid4()}),session=session)
+    assert applied.status=='applied'
+    stale=store.execute(command.model_copy(update={'commandId':uuid4()}),session=session)
+    assert stale.status=='rejected' and stale.issues[0].code=='revision_conflict'
+    changed=command.model_dump(mode='json');changed['payload']['clipId']='different'
+    with pytest.raises(ProjectError):store.execute(parse_command(changed),session=session)
+
+
+def test_conversion_precision_refusal_preserves_authoritative_project(project):
+    store,pid,session=project;did=uuid4();raw=director_document(pid,did)
+    pose=dict(position=dict(x=0,y=0,z=1e12),target=dict(x=0,y=0,z=0),fov=45)
+    raw['data']['cameras'][0].update(pose=pose,moveClips=[camera_move('huge',presetId='orbit',startingPose=pose,parameters=dict(center=pose['target'],sweep=270,orbitDirection='clockwise'),easing=dict(kind='bezier',controlPoints=[.42,0,.58,1]))])
+    assert send(store,pid,'editor.create',session=session,document=raw).status=='applied'
+    before=store.snapshot(pid);current=stored_stage(store,pid,did)
+    receipt=send(store,pid,'director.cameraMove.convert',session=session,versions=[ver('editor_document',current)],documentId=did,cameraId='camera-1',clipId='huge')
+    assert receipt.status=='rejected' and receipt.issues[0].code=='camera_move_conversion_precision'
+    assert store.snapshot(pid)==before
+
+
+def test_conversion_undo_refuses_later_committed_key_changes_without_partial_restoration(project):
+    store,pid,session=project;did=uuid4();raw=director_document(pid,did)
+    raw['data']['cameras'][0]['moveClips']=[camera_move()]
+    assert send(store,pid,'editor.create',session=session,document=raw).status=='applied'
+    before=stored_stage(store,pid,did)
+    receipt=send(store,pid,'director.cameraMove.convert',session=session,versions=[ver('editor_document',before)],documentId=did,cameraId='camera-1',clipId='push-1')
+    assert receipt.status=='applied'
+    converted=stored_stage(store,pid,did);changed=converted.model_dump(mode='json')
+    changed['data']['cameras'][0]['channels']['position'][-1]['value']['x']+=1
+    assert send(store,pid,'editor.save',session=session,versions=[ver('editor_document',converted)],document=changed).status=='applied'
+    edited=stored_stage(store,pid,did)
+    for basis in (converted,edited):
+        failed=send(store,pid,'history.undo',session=session,versions=[ver('editor_document',basis)],targetCommandId=receipt.commandId)
+        assert failed.status=='rejected' and failed.issues[0].code=='revision_conflict'
+        assert stored_stage(store,pid,did)==edited

@@ -333,6 +333,7 @@ export function useWorkspaceEditor(rt: WorkspaceRuntime, readOnly: boolean) {
       appendedBlock?: StageShot;
       stage?: LocalStageDocument;
       stageBefore?: LocalStageDocument;
+      movementCommandId?: string;
     }
   > => {
     const session: CreationEditorSession | null = editorSession.current;
@@ -380,6 +381,7 @@ export function useWorkspaceEditor(rt: WorkspaceRuntime, readOnly: boolean) {
       let durationChange: StageCutReceipt["durationChange"];
       let appendedBlock: StageShot | undefined;
       let stageBefore: LocalStageDocument | undefined;
+      let movementCommandId: string | undefined;
       if (input.type === "cameraMove") {
         const payload = {
           documentId,
@@ -401,19 +403,27 @@ export function useWorkspaceEditor(rt: WorkspaceRuntime, readOnly: boolean) {
           if(!stageBefore)throw new Error(t("canvas.workspace.error.editorRefreshFailed"));
           // Explicit review binds this version. A stale approval is never
           // silently substituted; the server rejects it before any mutation.
-          await client.command("director.cameraMove.put", payload, [
+          const receipt=await client.command(input.history ? (input.history.direction === "undo" ? "history.undo" : "history.redo") : input.convert ? "director.cameraMove.convert" : "director.cameraMove.put", input.history ? {targetCommandId:input.history.commandId} : input.convert ? {documentId,cameraId:input.cameraId,clipId:input.clip.id} : payload, [
             {
               objectType: "editor_document",
               id: documentId,
               revision: input.replacementReview?.version ?? document.revision,
             },
           ]);
+          movementCommandId=receipt.commandId;
         } else {
+          if(input.history)throw new Error(t("canvas.workspace.error.editNotCommitted"));
           stageBefore = input.stage;
-          await session.apply(
+          if(input.convert){
+            const beforeCanvas=await projection.read(client.snapshot);
+            stageBefore=(beforeCanvas.nodes.find(node=>node.id===session.itemId) ?? beforeCanvas.hiddenNodes?.find(node=>node.id===session.itemId))?.data.localStage;
+            if(!stageBefore)throw new Error(t("canvas.workspace.error.editorRefreshFailed"));
+          }
+          const receipt=await session.apply(
             { localStage: input.stage },
-            { type: "director.cameraMove.put", payload },
+            input.convert ? {type:"director.cameraMove.convert",payload:{documentId,cameraId:input.cameraId,clipId:input.clip.id}} : { type: "director.cameraMove.put", payload },
           );
+          movementCommandId=receipt.commandId;
         }
       } else if (input.type === "append") {
         const receipt = await client.command(
@@ -514,6 +524,7 @@ export function useWorkspaceEditor(rt: WorkspaceRuntime, readOnly: boolean) {
         durationChange,
         appendedBlock,
         stageBefore,
+        movementCommandId,
         stage: input.type === "cameraMove" ? (next.nodes.find(node=>node.id===session.itemId) ?? next.hiddenNodes?.find(node=>node.id===session.itemId))?.data.localStage : undefined,
       };
     } finally {
@@ -573,7 +584,7 @@ export function useWorkspaceEditor(rt: WorkspaceRuntime, readOnly: boolean) {
     const result = await applyStageEdit({ ...input, type: "cameraMove" });
     if (!result.stage)
       throw new Error(t("canvas.workspace.error.editorRefreshFailed"));
-    return { stage: result.stage, before: result.stageBefore ?? input.stage };
+    return { stage: result.stage, before: result.stageBefore ?? input.stage, commandId:result.movementCommandId };
   };
   const addLinkedOutputs = async (
     source: ResultSource,
