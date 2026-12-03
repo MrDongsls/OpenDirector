@@ -10,9 +10,9 @@ from .project import ProjectSnapshot
 
 
 class ContractError(ValueError):
-    def __init__(self, code, message, object_id=None, *, field=None, related_object_id=None):
+    def __init__(self, code, message, object_id=None, *, field=None, related_object_id=None, camera_move_conflicts=()):
         super().__init__(message)
-        self.issue = ContractIssue(code=code, message=message, objectId=object_id, field=field, relatedObjectId=related_object_id)
+        self.issue = ContractIssue(code=code, message=message, objectId=object_id, field=field, relatedObjectId=related_object_id, cameraMoveConflicts=camera_move_conflicts)
 
     @classmethod
     def from_error(cls, error: ValueError | ProjectError, object_id: UUID | None = None) -> 'ContractError':

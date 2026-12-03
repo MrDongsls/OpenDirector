@@ -6,6 +6,7 @@ import {
   type CameraMovePreflight,
   sampleCameraMove,
   cameraMoveIssue,
+  cameraMoveStoryboardVisibility,
   cameraMoveSeams,
   CAMERA_MOVE_PRESETS,
   isTranslationMove,
@@ -747,6 +748,10 @@ export function StageCameraMoveEditor({
             {draft.presetId === "dolly-zoom" && !issue && <p data-dolly-lens>{t("cameraMove.coupledLens",{start:draft.startingPose.fov.toFixed(2),end:sampleCameraMove(draft,1).fov.toFixed(2)})}</p>}
             {numeric("start", t("cameraMove.start"))}
             {numeric("duration", t("cameraMove.duration"))}
+            <p data-testid="camera-move-storyboard-visibility">
+              {t(`cameraMove.visibility.${cameraMoveStoryboardVisibility(draft, cameraId, stage.shots).visibility}`)}
+            </p>
+            <p>{t("cameraMove.absoluteTimeHint")}</p>
             {(["left", "right"] as const).map((edge) => (
               <label key={edge}>
                 {t(`cameraMove.${edge}Time`)}

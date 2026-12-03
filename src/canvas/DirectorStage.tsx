@@ -7469,6 +7469,7 @@ export function DirectorStage({
                     </div>
                     <StageCameraMoveTrack
                       camera={stage.cameras.find((camera) => camera.id === group.sourceId)!}
+                      shots={stage.shots}
                       duration={timelineDuration}
                       fps={stage.fps}
                       editable={renderProgress === null && !storyboardAppending && !storyboardEditPending}

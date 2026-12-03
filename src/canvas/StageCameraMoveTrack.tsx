@@ -5,9 +5,10 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from "react";
 import { useI18n } from "../i18n/I18nProvider.tsx";
-import type { StageCameraRig } from "./stageDocument.ts";
+import type { StageCameraRig, StageShot } from "./stageDocument.ts";
 import {
   cameraMoveIssue,
+  cameraMoveStoryboardVisibility,
   retimeCameraMove,
   type CameraMoveClip,
   type CameraMoveEdge,
@@ -17,6 +18,7 @@ import {
  * playhead remain untouched until one admitted release is committed. */
 export function StageCameraMoveTrack({
   camera,
+  shots,
   duration,
   fps,
   editable,
@@ -25,6 +27,7 @@ export function StageCameraMoveTrack({
   onError,
 }: {
   camera: StageCameraRig;
+  shots: readonly StageShot[];
   duration: number;
   fps: number;
   editable: boolean;
@@ -204,18 +207,21 @@ export function StageCameraMoveTrack({
     >
       {(camera.moveClips ?? []).map((stored) => {
         const clip = shown?.id === stored.id ? shown : stored;
+        const coverage = cameraMoveStoryboardVisibility(clip, camera.id, shots);
+        const visibility = t(`cameraMove.visibility.${coverage.visibility}`);
         return (
           <button
             key={clip.id}
             type="button"
             data-camera-move-id={clip.id}
+            data-storyboard-visibility={coverage.visibility}
             disabled={!editable || busy}
-            title={t("cameraMove.edit")}
-            aria-label={t("cameraMove.interval", {
+            title={`${t("cameraMove.edit")} · ${visibility}`}
+            aria-label={`${t("cameraMove.interval", {
               name: clip.name || t(`cameraMove.${clip.presetId}`),
               start: clip.start.toFixed(3),
               end: (clip.start + clip.duration).toFixed(3),
-            })}
+            })} · ${visibility}`}
             style={{
               position: "absolute",
               left: `${(clip.start / duration) * 100}%`,
@@ -233,7 +239,7 @@ export function StageCameraMoveTrack({
               data-move-edge="left"
             />
             {clip.name || t(`cameraMove.${clip.presetId}`)} ·{" "}
-            {clip.start.toFixed(2)}–{(clip.start + clip.duration).toFixed(2)}
+            {clip.start.toFixed(2)}–{(clip.start + clip.duration).toFixed(2)} · {visibility}
             <span
               aria-hidden="true"
               className="cw-stage-move-handle is-right"

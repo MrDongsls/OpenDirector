@@ -166,4 +166,8 @@ export const cameraMoves = {
     "显式修改起始构图也会影响前段，因此披露范围从零开始。",
   "cameraMove.reviewDraftHint":
     "审查使用已保存动画。其他待保存的导演台修改可随应用原子提交；若相机或曲线修改与审查依据不同，请先保存这些修改再审查。",
+  "cameraMove.visibility.all": "在分镜中全部可见",
+  "cameraMove.visibility.partial": "在分镜中部分可见",
+  "cameraMove.visibility.never": "在分镜中从未可见",
+  "cameraMove.absoluteTimeHint": "运镜按舞台绝对时间运行，即使当前选用其他相机。切镜编辑不会重定时运镜；固定相机输出使用所选相机。",
 } as const;
