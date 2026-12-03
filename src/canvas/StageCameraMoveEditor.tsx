@@ -90,7 +90,8 @@ export function StageCameraMoveEditor({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [previewError, setPreviewError] = useState("");
-  const [pictures, setPictures] = useState({ scene: "", camera: "" });
+  const [pictures, setPictures] = useState({ scene: "", camera: "", at: clip.start });
+  const [previewPending, setPreviewPending] = useState(true);
   const [resampling, setResampling] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const busy = useRef(false);
@@ -157,21 +158,47 @@ export function StageCameraMoveEditor({
   const distanceContract = CAMERA_MOVE_PRESETS[0]!.parameters.distance!;
   const issue = cameraMoveIssue(camera, stage.duration, stage.fps);
   const seams = cameraMoveSeams(camera);
+  const previewFrames = useRef<[number, number]>([0, 0]);
+  const previewRequest = useRef({ candidate, cameraId, at, capture, issue, t });
+  previewRequest.current = { candidate, cameraId, at, capture, issue, t };
   useEffect(() => {
     if (issue) {
-      setPictures({ scene: "", camera: "" });
+      previewFrames.current.forEach(cancelAnimationFrame);
+      previewFrames.current = [0, 0];
+      setPictures({ scene: "", camera: "", at });
+      setPreviewPending(false);
       return;
     }
-    try {
-      setPictures({
-        scene: capture(candidate, cameraId, at, "scene"),
-        camera: capture(candidate, cameraId, at, "camera"),
+    setPreviewPending(true);
+    if (previewFrames.current.some(Boolean)) return;
+    // Paint the control/dialog first, then capture the latest request. Keep
+    // this bounded task across clock/input updates: cancelling on each frame
+    // would starve captures throughout playback or continuous scrubbing.
+    previewFrames.current[0] = requestAnimationFrame(() => {
+      previewFrames.current[0] = 0;
+      previewFrames.current[1] = requestAnimationFrame(() => {
+        previewFrames.current[1] = 0;
+        const request = previewRequest.current;
+        if (request.issue) return;
+        try {
+          setPictures({
+            scene: request.capture(request.candidate, request.cameraId, request.at, "scene"),
+            camera: request.capture(request.candidate, request.cameraId, request.at, "camera"),
+            at: request.at,
+          });
+          setPreviewError("");
+        } catch {
+          setPreviewError(request.t("editors.stage.ui.rendererNotReady"));
+        } finally {
+          setPreviewPending(false);
+        }
       });
-      setPreviewError("");
-    } catch {
-      setPreviewError(t("editors.stage.ui.rendererNotReady"));
-    }
+    });
   }, [candidate, cameraId, at, capture, issue, t]);
+  useEffect(() => () => {
+    previewFrames.current.forEach(cancelAnimationFrame);
+    previewFrames.current = [0, 0];
+  }, []);
   const sampled = sampleStage(stage, at);
   const fresh = sampleStageCamera({...stage,cameras:stage.cameras.map(c=>c.id===cameraId ? {...c,moveClips:c.moveClips?.filter(m=>m.id!==draft.id && m.start<draft.start)} : c)}, cameraId, draft.start);
   const summary = (pose: CameraMoveClip["startingPose"]) =>
@@ -873,11 +900,11 @@ export function StageCameraMoveEditor({
         {compositionChanged && (
           <p role="status">{t("cameraMove.baselineDisclosure")}</p>
         )}
-        <div className="cw-stage-move-previews">
+        <div className="cw-stage-move-previews" aria-busy={previewPending} data-preview-time={pictures.at}>
           {(["scene", "camera"] as const).map((view) => (
             <figure key={view}>
               <figcaption>
-                {t(`cameraMove.${view}`)} · {at.toFixed(2)} s
+                {t(`cameraMove.${view}`)} · {pictures.at.toFixed(2)} s
               </figcaption>
               {pictures[view] && (
                 <img

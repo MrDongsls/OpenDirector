@@ -279,6 +279,37 @@ test("a director stage publication freezes the director document as its source",
   assert.deepEqual(payload.document.data, document.data);
 });
 
+
+test("accepted director video retains historical source without requiring the edited revision", async (t) => {
+  const snapshot = structuredClone(projectFixture) as ProjectSnapshot;
+  const document = snapshot.editorDocuments.find(entry => entry.kind === "director")!;
+  const item = snapshot.canvasItems.find(entry => entry.kind === "external")!;
+  const client = new CreationClient(snapshot.project.id);
+  client.install(snapshot);
+  t.mock.method(CreationProjection.prototype, "importResource", async () => ({
+    ...assetReference(snapshot.assets.find(entry => entry.kind === "video")!),
+    assetId: crypto.randomUUID(),
+  }));
+  const publication = new MediaPublication(client, snapshot, item.id);
+  client.install({...snapshot, eventCursor: snapshot.eventCursor + 1,
+    editorDocuments: snapshot.editorDocuments.map(entry => entry.id === document.id
+      ? {...entry, revision: entry.revision + 1} : entry)});
+  client.command = async (type, payload, versions) => {
+    assert.equal(type, "canvas.publishMedia");
+    assert.ok("directorAcceptedAt" in payload);
+    assert.equal(payload.directorAcceptedAt, snapshot.eventCursor);
+    assert.deepEqual(payload.document.data, document.data);
+    assert.equal(versions?.some(version => version.objectType === "editor_document"), false);
+    assert.ok(versions?.some(version => version.objectType === "canvas_item" && version.id === item.id));
+    return {commandId: crypto.randomUUID(), projectId: snapshot.project.id,
+      inputFingerprint: "sha256:" + "0".repeat(64), status: "applied", changed: [],
+      jobIds: [], issues: [], eventCursor: snapshot.eventCursor + 2};
+  };
+  await publication.publish([{...output[0], kind: "video", mimeType: "video/mp4"}], undefined,
+    {cameraSource: "camera", cameraId: "camera-1", width: 640, height: 360,
+      durationSeconds: 6, frameRate: 30});
+});
+
 test("unplaced media keeps one hidden source across lost placement and publication replies", async (t) => {
   const saved = sessionStore(t);
   const { client, snapshot, imports } = setup(t);

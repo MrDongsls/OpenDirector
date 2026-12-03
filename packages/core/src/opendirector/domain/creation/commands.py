@@ -578,7 +578,7 @@ class CommandBase(Contract):
             required = [('canvas_item', payload.groupId)]
         elif self.type == 'canvas.publishMedia':
             required = [('canvas_item', payload.itemId), *[('asset', o.asset.assetId) for o in payload.outputs]]
-            if payload.sourceEditorId:
+            if payload.sourceEditorId and not (payload.directorPlan and payload.directorAcceptedAt):
                 required.append(('editor_document', payload.sourceEditorId))
         elif self.type in {'canvas.applyEdit', 'timeline.publishRender'}:
             required = [('canvas_item', payload.itemId), ('asset', payload.asset.assetId), ('editor_document', payload.editorId)]
