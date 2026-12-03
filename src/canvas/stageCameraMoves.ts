@@ -624,10 +624,11 @@ export const CAMERA_MOVE_SEAM_TOLERANCE = 1e-6;
 
 export function cameraMoveResumeTime(camera: StageCameraRig, clip: CameraMoveClip, channel: ReturnType<typeof cameraMoveControlledChannels>[number]) {
   const keys = camera.channels?.[channel] ?? [];
-  return keys.find((left, index) => {
+  const explicit=keys.find(k=>k.manualBoundary && k.time>=clip.start+clip.duration)?.time ?? Infinity;
+  return Math.min(explicit, keys.find((left, index) => {
     const right = keys[index + 1];
     return right && left.time >= clip.start + clip.duration && (channel==='up' ? !seamValueEqual(channel,left.value,right.value,0) : (typeof left.value==='number' && typeof right.value==='number' ? left.value!==right.value : (['x','y','z'] as const).some(axis=>(left.value as StageCamera['position'])[axis] !== (right.value as StageCamera['position'])[axis])));
-  })?.time ?? Infinity;
+  })?.time ?? Infinity);
 }
 
 function seamValueEqual(channel: string, a: unknown, b: unknown, tolerance=CAMERA_MOVE_SEAM_TOLERANCE): boolean {
@@ -666,7 +667,7 @@ export function cameraMoveSeams(camera: StageCameraRig) {
     details.push(...entries.map(entry=>({...entry,alignedClip})));
     for (const channel of cameraMoveControlledChannels(clip)) {
       const resume=cameraMoveResumeTime(camera,clip,channel);
-      if (!Number.isFinite(resume) || camera.moveClips?.some(c=>c.start>clip.start && c.start<=resume && cameraMoveControlledChannels(c).includes(channel))) continue;
+      if (!Number.isFinite(resume) || camera.channels?.[channel]?.some(k=>k.time===resume && k.manualBoundary) || camera.moveClips?.some(c=>c.start>clip.start && c.start<=resume && cameraMoveControlledChannels(c).includes(channel))) continue;
       const held={...camera,channels:{...camera.channels!,[channel]:[]}};
       const expected=channel==='up' ? sampleStageCameraRigUp(held,resume) : channel==='focalLength' ? sampleStageCameraRigPose(held,resume).fov : sampleStageCameraRigPose(held,resume)[channel];
       const actual=camera.channels?.[channel]?.find(k=>k.time===resume)?.value;
@@ -746,11 +747,12 @@ export function cameraMoveIssue(
           )))
     )
       return "cameraMove.geometry";
+    if (cameraMoveControlledChannels(clip).some(ch=>camera.channels?.[ch]?.some(k=>(k.manualBoundary || k.holdIncoming) && k.time>clip.start && k.time<clip.start+clip.duration))) return "cameraMove.animation";
     if (cameraMoveImpact(camera, clip, duration).channels.length)
       return "cameraMove.animation";
     for (const channel of cameraMoveControlledChannels(clip)) {
       const resume = cameraMoveResumeTime(camera,clip,channel);
-      if (Number.isFinite(resume) && !clips.some(c=>c.start>clip.start && c.start<=resume && cameraMoveControlledChannels(c).includes(channel))) {
+      if (Number.isFinite(resume) && !camera.channels?.[channel]?.some(k=>k.time===resume && k.manualBoundary) && !clips.some(c=>c.start>clip.start && c.start<=resume && cameraMoveControlledChannels(c).includes(channel))) {
         const heldCamera = {...camera,channels:{...camera.channels!,[channel]:[]}};
         const held = channel==='up' ? sampleStageCameraRigUp(heldCamera,resume) : channel==='focalLength' ? sampleStageCameraRigPose(heldCamera,resume).fov : sampleStageCameraRigPose(heldCamera,resume)[channel];
         const key = camera.channels?.[channel]?.find(k=>k.time===resume);
@@ -1081,6 +1083,8 @@ export interface CameraMovePreflight {
   };
 }
 export type CameraMoveRequest = {
+  convert?: boolean;
+  history?: {direction: "undo" | "redo"; commandId: string};
   cameraId: string;
   clip: CameraMoveClip;
   applyStartingComposition: boolean;
@@ -1099,6 +1103,8 @@ export function cameraMoveImpact(
   for (const channel of cameraMoveControlledChannels(clip)) {
     const keys: {
       time: number;
+      manualBoundary?: boolean;
+      holdIncoming?: boolean;
       value: number | { x: number; y: number; z: number };
     }[] = camera.channels?.[channel] ?? [];
     const upAnchor=channel === "up" ? sampleStageCameraRigUp({...camera,moveClips:[]},clip.start) : undefined;
@@ -1125,7 +1131,7 @@ export function cameraMoveImpact(
     };
     const resume = cameraMoveResumeTime(camera,clip,channel);
     let mismatch = false;
-    if (Number.isFinite(resume) && !primitiveCameraMoveIssue(clip) && !camera.moveClips?.some(c=>c.id!==clip.id && c.start>clip.start && c.start<=resume && cameraMoveControlledChannels(c).includes(channel))) {
+    if (Number.isFinite(resume) && !camera.channels?.[channel]?.some(k=>k.time===resume && k.manualBoundary) && !primitiveCameraMoveIssue(clip) && !camera.moveClips?.some(c=>c.id!==clip.id && c.start>clip.start && c.start<=resume && cameraMoveControlledChannels(c).includes(channel))) {
       const held={...camera,moveClips:[...(camera.moveClips ?? []).filter(c=>c.id!==clip.id),clip],channels:{...camera.channels!,[channel]:[]}};
       const expected=channel==='up' ? sampleStageCameraRigUp(held,resume) : channel==='focalLength' ? sampleStageCameraRigPose(held,resume).fov : sampleStageCameraRigPose(held,resume)[channel];
       mismatch=!seamValueEqual(channel,expected,keys.find(k=>k.time===resume)?.value);
@@ -1133,7 +1139,7 @@ export function cameraMoveImpact(
     const affected = keys
       .slice(1)
       .flatMap((right, i) =>
-        right.time > clip.start &&
+        !right.holdIncoming && right.time > clip.start &&
         keys[i]!.time < duration &&
         (keys[i]!.time < clip.start + clip.duration || mismatch && keys[i]!.time >= resume) &&
         (channel === "up"

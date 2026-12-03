@@ -242,11 +242,13 @@ def camera_move_issue(stage):
                 (clip['presetId']=='spiral-rise' and not safe_spiral_orientation(camera,clip)) or
                 (clip['presetId']=='dolly-zoom' and not safe_dolly_orientation(camera,clip))):
                 return 'camera_move_geometry', clip['id']
+            if any((k.get('manualBoundary') or k.get('holdIncoming')) and start<k['time']<start+duration for ch in controlled_channels(clip) for k in camera['channels'][ch]):
+                return 'camera_move_animation', clip['id']
             if animation_impact(camera, clip, stage['duration'])['channels']:
                 return 'camera_move_animation', clip['id']
             for channel in controlled_channels(clip):
                 resume = manual_resume_time(camera, clip, channel)
-                if isfinite(resume) and not any(c['start']>start and c['start']<=resume and channel in controlled_channels(c) for c in camera.get('moveClips',())):
+                if isfinite(resume) and not any(k['time']==resume and k.get('manualBoundary') for k in camera['channels'][channel]) and not any(c['start']>start and c['start']<=resume and channel in controlled_channels(c) for c in camera.get('moveClips',())):
                     held_camera = {**camera, 'channels': {**camera['channels'], channel: []}}
                     held = effective_up(held_camera,resume) if channel=='up' else effective_pose(held_camera,resume)['fov' if channel=='focalLength' else channel]
                     if not values_equal(channel, held, sample_channel(camera,channel,resume)):
@@ -289,14 +291,14 @@ def sample_channel(camera, channel, time):
         return dict(x=0,y=1,z=0) if channel=='up' else camera['pose']['fov' if channel == 'focalLength' else channel]
     left = next((key for key in reversed(keys) if key['time'] <= time), keys[0])
     right = next((key for key in keys if key['time'] >= time), keys[-1])
-    progress = 0 if left['time'] == right['time'] else (time-left['time'])/(right['time']-left['time'])
+    progress = 0 if left['time'] == right['time'] or right.get('holdIncoming') and time < right['time'] else (time-left['time'])/(right['time']-left['time'])
     transition = left.get('transition')
     if 0 < progress < 1 and transition and transition['kind'] == 'bezier':
         x1, y1, x2, y2 = transition['controlPoints']
         def cubic(a, b, t):
             return 3*(1-t)*(1-t)*t*a + 3*(1-t)*t*t*b + t*t*t
         low, high = 0, 1
-        for _ in range(20):
+        for _ in range(40):
             midpoint = (low+high)/2
             if cubic(x1, x2, midpoint) < progress:
                 low = midpoint
@@ -409,7 +411,7 @@ def eased_progress(clip,time):
         x1,y1,x2,y2=transition['controlPoints']
         def cubic(a,b,t):return 3*(1-t)*(1-t)*t*a+3*(1-t)*t*t*b+t*t*t
         low,high=0,1
-        for _ in range(20):
+        for _ in range(40):
             mid=(low+high)/2
             if cubic(x1,x2,mid)<p:low=mid
             else:high=mid
@@ -499,9 +501,10 @@ SEAM_TOLERANCE = 1e-6
 
 def manual_resume_time(camera, clip, channel):
     keys = camera['channels'][channel]
-    return next((left['time'] for left, right in zip(keys, keys[1:])
+    explicit = next((k['time'] for k in keys if k['time'] >= clip['start'] + clip['duration'] and k.get('manualBoundary')), float('inf'))
+    return min(explicit, next((left['time'] for left, right in zip(keys, keys[1:])
                  if left['time'] >= clip['start'] + clip['duration']
-                 and (not values_equal(channel, left['value'], right['value'], tolerance=0) if channel=='up' else left['value']!=right['value'])), float('inf'))
+                 and (not values_equal(channel, left['value'], right['value'], tolerance=0) if channel=='up' else left['value']!=right['value'])), float('inf')))
 
 
 def seam_details(camera):
@@ -530,7 +533,7 @@ def seam_details(camera):
             aligned['parameters']['anchor'] = aligned['startingPose']['target']
         for channel in controlled_channels(clip):
             resume = manual_resume_time(camera, clip, channel)
-            if not isfinite(resume) or any(c['start']>clip['start'] and c['start']<=resume and channel in controlled_channels(c) for c in clips): continue
+            if not isfinite(resume) or any(k['time']==resume and k.get('manualBoundary') for k in camera['channels'][channel]) or any(c['start']>clip['start'] and c['start']<=resume and channel in controlled_channels(c) for c in clips): continue
             held_camera = {**camera, 'channels': {**camera['channels'], channel: []}}
             expected = effective_up(held_camera,resume) if channel=='up' else effective_pose(held_camera,resume)['fov' if channel=='focalLength' else channel]
             actual = sample_channel(camera,channel,resume)
@@ -554,12 +557,12 @@ def animation_impact(camera, clip, duration):
         anchor=sample_channel(camera,channel,clip['start']) if channel=='up' else None
         resume = manual_resume_time(camera, clip, channel)
         mismatch = False
-        if isfinite(resume) and primitive_issue(clip) is None and not any(c['id']!=clip['id'] and c['start']>clip['start'] and c['start']<=resume and channel in controlled_channels(c) for c in camera.get('moveClips',())):
+        if isfinite(resume) and not any(k['time']==resume and k.get('manualBoundary') for k in camera['channels'][channel]) and primitive_issue(clip) is None and not any(c['id']!=clip['id'] and c['start']>clip['start'] and c['start']<=resume and channel in controlled_channels(c) for c in camera.get('moveClips',())):
             held_camera = {**camera, 'moveClips': [c for c in camera.get('moveClips',()) if c['id']!=clip['id']] + [clip], 'channels': {**camera['channels'], channel: []}}
             held = effective_up(held_camera,resume) if channel=='up' else effective_pose(held_camera,resume)['fov' if channel=='focalLength' else channel]
             mismatch = not values_equal(channel,held,sample_channel(camera,channel,resume))
         affected=[(left,right) for left,right in zip(keys,keys[1:])
-                  if right['time']>clip['start'] and left['time']<duration
+                  if not right.get('holdIncoming') and right['time']>clip['start'] and left['time']<duration
                   and (left['time']<clip['start']+clip['duration'] or mismatch and left['time']>=resume)
                   and ((not values_equal(channel,left['value'],anchor) or not values_equal(channel,right['value'],anchor)) if channel=='up' else left['value']!=right['value'])]
         if affected:
@@ -635,3 +638,86 @@ def validate_replacement_transition(before, after, approved):
             impact=animation_impact(old,clip,before['data']['duration'])
             if impact['channels'] and any(old['channels'][ch]!=camera['channels'][ch] for ch in impact['channels']):
                 raise ContractError('camera_move_review_required',CAMERA_MOVE_MESSAGES['camera_move_review_required'][0],UUID(str(after['id'])))
+
+
+def convert_camera_move(camera, identity, duration):
+    """Bake effective owned channels, including their holds, into ordinary keys.
+
+    No sampled shadow or recipe survives. Explicit boundary keys release older
+    holds without interpolating a bridge through the preceding manual segment.
+    Quarter-point adaptive refinement bounds curved/eased interpolation error;
+    a 30 Hz seed prevents missing complete turns and moving-axis roll changes.
+    """
+    from copy import deepcopy
+    from uuid import uuid4
+    clip = next((c for c in camera.get('moveClips', ()) if c['id'] == identity), None)
+    if clip is None:
+        raise ContractError('missing_object', '运镜不存在。')
+    original = deepcopy(camera)
+    converted = {}
+    for channel in controlled_channels(clip):
+        start = clip['start']
+        following = [c['start'] for c in original.get('moveClips', ()) if c['start'] > start and channel in controlled_channels(c)]
+        end = min(duration, manual_resume_time(original, clip, channel), *following)
+        def value(time):
+            if channel == 'up':
+                actual=effective_up(original,time)
+                norm=hypot(*actual.values())
+                manual=sample_channel(original,channel,time)
+                magnitude=hypot(*manual.values())
+                if not isfinite(magnitude) or magnitude<=1e-6:magnitude=1
+                # Up magnitude has no orientation meaning. Retaining it keeps
+                # authentic incoming manual interpolation unchanged at joins.
+                if values_equal(channel,actual,manual,tolerance=1e-12):return deepcopy(manual)
+                return {a:actual[a]/norm*magnitude for a in ('x','y','z')}
+            return deepcopy(effective_pose(original,time)['fov' if channel == 'focalLength' else channel])
+        def error(actual,left,right,p):
+            if channel == 'focalLength':return abs(actual-(left+(right-left)*p))
+            mixed={a:left[a]+(right[a]-left[a])*p for a in ('x','y','z')}
+            if channel == 'up':
+                na,nb=hypot(*actual.values()),hypot(*mixed.values())
+                if nb<=1e-6:return float('inf')
+                return max(abs(actual[a]/na-mixed[a]/nb) for a in ('x','y','z'))
+            return max(abs(actual[a]-mixed[a]) for a in ('x','y','z'))
+        tolerance=1e-7 if channel=='up' else 1e-5
+        samples={start:value(start),end:value(end)}
+        times={start,end, min(end,start+clip['duration'])}
+        times.update(k['time'] for keys in original['channels'].values() for k in keys if start<k['time']<end)
+        times.update(t for c in original.get('moveClips',()) for t in (c['start'],c['start']+c['duration']) if start<t<end)
+        # Seeds are bounded independently of scene duration; long static holds
+        # need no dense keys. Dynamic roll can still depend on later view motion.
+        for left,right in zip(sorted(times),sorted(times)[1:]):
+            count=max(1,int(min(239,(right-left)*30))+1)
+            for i in range(count):samples[left+(right-left)*(i/count)]=value(left+(right-left)*(i/count))
+        samples.update({t:value(t) for t in times})
+        def refine(left,right,depth=0):
+            a,b=samples[left],samples[right]
+            probes=[(left+(right-left)*p,p) for p in (.25,.5,.75)]
+            values=[(time,p,value(time)) for time,p in probes]
+            if len(samples)>100000:
+                raise ContractError('camera_move_conversion_precision',CAMERA_MOVE_MESSAGES['camera_move_conversion_precision'][0])
+            if max(error(v,a,b,p) for time,p,v in values)<=tolerance:return
+            if depth>=22:
+                raise ContractError('camera_move_conversion_precision',CAMERA_MOVE_MESSAGES['camera_move_conversion_precision'][0])
+            mid,_,v=values[1];samples[mid]=v
+            refine(left,mid,depth+1);refine(mid,right,depth+1)
+        seed=sorted(samples)
+        for left,right in zip(seed,seed[1:]):refine(left,right)
+        keys=[deepcopy(k) for k in original['channels'][channel] if k['time']<start or k['time']>end]
+        # Preserve first-key backward extrapolation when the recipe was the
+        # first authored channel input; zero is an ordinary baseline anchor.
+        if start>0 and not any(k['time']<start for k in keys):
+            keys.append(dict(id=str(uuid4()),time=0,value=deepcopy(sample_channel(original,channel,0))))
+        for time,v in sorted(samples.items()):
+            existing=next((k for k in original['channels'][channel] if k['time']==time),None)
+            key=dict(id=existing['id'] if existing else str(uuid4()),time=time,value=v)
+            if time==start:
+                key['manualBoundary']=True
+                if not values_equal(channel,v,sample_channel(original,channel,start),tolerance=1e-12):key['holdIncoming']=True
+                elif existing and existing.get('holdIncoming'):key['holdIncoming']=True
+            if time==end and existing:
+                key.update({k:deepcopy(v) for k,v in existing.items() if k in {'transition'}})
+            keys.append(key)
+        converted[channel]=sorted(keys,key=lambda k:k['time'])
+    camera['channels'].update(converted)
+    camera['moveClips']=[c for c in camera['moveClips'] if c['id']!=identity]

@@ -1562,6 +1562,7 @@
                   "canvas.update": "#/$defs/CanvasUpdateCommandOperation",
                   "director.apply": "#/$defs/DirectorApplyCommandOperation",
                   "director.camera.delete": "#/$defs/DirectorCameraDeleteCommandOperation",
+                  "director.cameraMove.convert": "#/$defs/DirectorCameraMoveConvertCommandOperation",
                   "director.cameraMove.delete": "#/$defs/DirectorCameraMoveDeleteCommandOperation",
                   "director.cameraMove.put": "#/$defs/DirectorCameraMovePutCommandOperation",
                   "director.cameraMove.retime": "#/$defs/DirectorCameraMoveRetimeCommandOperation",
@@ -1654,6 +1655,9 @@
                 },
                 {
                   "$ref": "#/$defs/DirectorCameraMoveRetimeCommandOperation"
+                },
+                {
+                  "$ref": "#/$defs/DirectorCameraMoveConvertCommandOperation"
                 },
                 {
                   "$ref": "#/$defs/DirectorCameraMoveDeleteCommandOperation"
@@ -2059,6 +2063,18 @@
             "title": "Value",
             "type": "number"
           },
+          "holdIncoming": {
+            "default": false,
+            "description": "Hold the preceding ordinary key until this timestamp, instead of interpolating toward this key. Explicitly authored incoming step; independent of movement ownership.",
+            "title": "Holdincoming",
+            "type": "boolean"
+          },
+          "manualBoundary": {
+            "default": false,
+            "description": "Explicit ordinary-key ownership boundary: earlier movement holds yield at this timestamp, including constant segments. Does not retain a movement recipe.",
+            "title": "Manualboundary",
+            "type": "boolean"
+          },
           "transition": {
             "anyOf": [
               {
@@ -2166,6 +2182,18 @@
           "value": {
             "$ref": "#/$defs/Vector3",
             "description": "Keyframed camera vector."
+          },
+          "holdIncoming": {
+            "default": false,
+            "description": "Hold the preceding ordinary key until this timestamp, instead of interpolating toward this key. Explicitly authored incoming step; independent of movement ownership.",
+            "title": "Holdincoming",
+            "type": "boolean"
+          },
+          "manualBoundary": {
+            "default": false,
+            "description": "Explicit ordinary-key ownership boundary: earlier movement holds yield at this timestamp, including constant segments. Does not retain a movement recipe.",
+            "title": "Manualboundary",
+            "type": "boolean"
           },
           "transition": {
             "anyOf": [
@@ -4855,6 +4883,7 @@
           "code": {
             "description": "Stable error or issue code.",
             "enum": [
+              "camera_move_conversion_precision",
               "camera_move_review_stale",
               "camera_move_review_required",
               "camera_move_unsupported",
@@ -5218,6 +5247,7 @@
                 "creation.batch": "#/$defs/BatchCommand",
                 "director.apply": "#/$defs/DirectorApplyCommand",
                 "director.camera.delete": "#/$defs/DirectorCameraDeleteCommand",
+                "director.cameraMove.convert": "#/$defs/DirectorCameraMoveConvertCommand",
                 "director.cameraMove.delete": "#/$defs/DirectorCameraMoveDeleteCommand",
                 "director.cameraMove.put": "#/$defs/DirectorCameraMovePutCommand",
                 "director.cameraMove.retime": "#/$defs/DirectorCameraMoveRetimeCommand",
@@ -5406,6 +5436,9 @@
               },
               {
                 "$ref": "#/$defs/DirectorCameraMoveRetimeCommand"
+              },
+              {
+                "$ref": "#/$defs/DirectorCameraMoveConvertCommand"
               },
               {
                 "$ref": "#/$defs/DirectorCameraMoveDeleteCommand"
@@ -5841,6 +5874,122 @@
           "payload"
         ],
         "title": "DirectorCameraDeleteCommandOperation",
+        "type": "object"
+      },
+      "DirectorCameraMoveConvert": {
+        "additionalProperties": false,
+        "description": "Materialize only owned channels; remove recipe in the same transaction.",
+        "properties": {
+          "documentId": {
+            "description": "Director Stage document to edit.",
+            "format": "uuid",
+            "title": "Documentid",
+            "type": "string"
+          },
+          "cameraId": {
+            "description": "Owning camera.",
+            "maxLength": 100,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Cameraid",
+            "type": "string"
+          },
+          "clipId": {
+            "description": "Existing movement to remove atomically.",
+            "maxLength": 100,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Clipid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "documentId",
+          "cameraId",
+          "clipId"
+        ],
+        "title": "DirectorCameraMoveConvert",
+        "type": "object"
+      },
+      "DirectorCameraMoveConvertCommand": {
+        "additionalProperties": false,
+        "description": "Atomically convert a recipe to ordinary editable keys on owned channels, preserving sampled motion and boundary holds; undo restores the same recipe identity.",
+        "properties": {
+          "commandId": {
+            "description": "Stable command ID for idempotent replay.",
+            "format": "uuid",
+            "title": "Commandid",
+            "type": "string"
+          },
+          "projectId": {
+            "description": "Owning project ID.",
+            "format": "uuid",
+            "title": "Projectid",
+            "type": "string"
+          },
+          "type": {
+            "const": "director.cameraMove.convert",
+            "description": "Command discriminator.",
+            "title": "Type",
+            "type": "string"
+          },
+          "expectedVersions": {
+            "default": [],
+            "description": "Current versions of mutated existing objects; payload revision fields do not replace these.",
+            "items": {
+              "$ref": "#/$defs/ObjectVersion"
+            },
+            "title": "Expectedversions",
+            "type": "array"
+          },
+          "expectedPreview": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Fingerprint of the confirmed impact preview.",
+            "title": "Expectedpreview"
+          },
+          "payload": {
+            "$ref": "#/$defs/DirectorCameraMoveConvert",
+            "description": "Atomically convert a recipe to ordinary editable keys on owned channels, preserving sampled motion and boundary holds; undo restores the same recipe identity."
+          }
+        },
+        "required": [
+          "commandId",
+          "projectId",
+          "type",
+          "payload"
+        ],
+        "title": "DirectorCameraMoveConvertCommand",
+        "type": "object"
+      },
+      "DirectorCameraMoveConvertCommandOperation": {
+        "additionalProperties": false,
+        "description": "Atomically convert a recipe to ordinary editable keys on owned channels, preserving sampled motion and boundary holds; undo restores the same recipe identity.",
+        "properties": {
+          "type": {
+            "const": "director.cameraMove.convert",
+            "description": "Operation discriminator.",
+            "title": "Type",
+            "type": "string"
+          },
+          "payload": {
+            "$ref": "#/$defs/DirectorCameraMoveConvert",
+            "description": "Atomically convert a recipe to ordinary editable keys on owned channels, preserving sampled motion and boundary holds; undo restores the same recipe identity."
+          }
+        },
+        "required": [
+          "type",
+          "payload"
+        ],
+        "title": "DirectorCameraMoveConvertCommandOperation",
         "type": "object"
       },
       "DirectorCameraMoveDelete": {
@@ -20796,6 +20945,7 @@
             "creation.batch": "#/$defs/BatchCommand",
             "director.apply": "#/$defs/DirectorApplyCommand",
             "director.camera.delete": "#/$defs/DirectorCameraDeleteCommand",
+            "director.cameraMove.convert": "#/$defs/DirectorCameraMoveConvertCommand",
             "director.cameraMove.delete": "#/$defs/DirectorCameraMoveDeleteCommand",
             "director.cameraMove.put": "#/$defs/DirectorCameraMovePutCommand",
             "director.cameraMove.retime": "#/$defs/DirectorCameraMoveRetimeCommand",
@@ -20984,6 +21134,9 @@
           },
           {
             "$ref": "#/$defs/DirectorCameraMoveRetimeCommand"
+          },
+          {
+            "$ref": "#/$defs/DirectorCameraMoveConvertCommand"
           },
           {
             "$ref": "#/$defs/DirectorCameraMoveDeleteCommand"
@@ -22841,6 +22994,7 @@
                   "canvas.update": "#/$defs/CanvasUpdateCommandOperation",
                   "director.apply": "#/$defs/DirectorApplyCommandOperation",
                   "director.camera.delete": "#/$defs/DirectorCameraDeleteCommandOperation",
+                  "director.cameraMove.convert": "#/$defs/DirectorCameraMoveConvertCommandOperation",
                   "director.cameraMove.delete": "#/$defs/DirectorCameraMoveDeleteCommandOperation",
                   "director.cameraMove.put": "#/$defs/DirectorCameraMovePutCommandOperation",
                   "director.cameraMove.retime": "#/$defs/DirectorCameraMoveRetimeCommandOperation",
@@ -22933,6 +23087,9 @@
                 },
                 {
                   "$ref": "#/$defs/DirectorCameraMoveRetimeCommandOperation"
+                },
+                {
+                  "$ref": "#/$defs/DirectorCameraMoveConvertCommandOperation"
                 },
                 {
                   "$ref": "#/$defs/DirectorCameraMoveDeleteCommandOperation"
@@ -23354,6 +23511,18 @@
             "title": "Value",
             "type": "number"
           },
+          "holdIncoming": {
+            "default": false,
+            "description": "Hold the preceding ordinary key until this timestamp, instead of interpolating toward this key. Explicitly authored incoming step; independent of movement ownership.",
+            "title": "Holdincoming",
+            "type": "boolean"
+          },
+          "manualBoundary": {
+            "default": false,
+            "description": "Explicit ordinary-key ownership boundary: earlier movement holds yield at this timestamp, including constant segments. Does not retain a movement recipe.",
+            "title": "Manualboundary",
+            "type": "boolean"
+          },
           "transition": {
             "anyOf": [
               {
@@ -23465,6 +23634,18 @@
           "value": {
             "$ref": "#/$defs/Vector3",
             "description": "Keyframed camera vector."
+          },
+          "holdIncoming": {
+            "default": false,
+            "description": "Hold the preceding ordinary key until this timestamp, instead of interpolating toward this key. Explicitly authored incoming step; independent of movement ownership.",
+            "title": "Holdincoming",
+            "type": "boolean"
+          },
+          "manualBoundary": {
+            "default": false,
+            "description": "Explicit ordinary-key ownership boundary: earlier movement holds yield at this timestamp, including constant segments. Does not retain a movement recipe.",
+            "title": "Manualboundary",
+            "type": "boolean"
           },
           "transition": {
             "anyOf": [
@@ -26224,6 +26405,7 @@
           "code": {
             "description": "Stable error or issue code.",
             "enum": [
+              "camera_move_conversion_precision",
               "camera_move_review_stale",
               "camera_move_review_required",
               "camera_move_unsupported",
@@ -26589,6 +26771,7 @@
                 "creation.batch": "#/$defs/BatchCommand",
                 "director.apply": "#/$defs/DirectorApplyCommand",
                 "director.camera.delete": "#/$defs/DirectorCameraDeleteCommand",
+                "director.cameraMove.convert": "#/$defs/DirectorCameraMoveConvertCommand",
                 "director.cameraMove.delete": "#/$defs/DirectorCameraMoveDeleteCommand",
                 "director.cameraMove.put": "#/$defs/DirectorCameraMovePutCommand",
                 "director.cameraMove.retime": "#/$defs/DirectorCameraMoveRetimeCommand",
@@ -26777,6 +26960,9 @@
               },
               {
                 "$ref": "#/$defs/DirectorCameraMoveRetimeCommand"
+              },
+              {
+                "$ref": "#/$defs/DirectorCameraMoveConvertCommand"
               },
               {
                 "$ref": "#/$defs/DirectorCameraMoveDeleteCommand"
@@ -27216,6 +27402,124 @@
           "payload"
         ],
         "title": "DirectorCameraDeleteCommandOperation",
+        "type": "object"
+      },
+      "DirectorCameraMoveConvert": {
+        "additionalProperties": false,
+        "description": "Materialize only owned channels; remove recipe in the same transaction.",
+        "properties": {
+          "documentId": {
+            "description": "Director Stage document to edit.",
+            "format": "uuid",
+            "title": "Documentid",
+            "type": "string"
+          },
+          "cameraId": {
+            "description": "Owning camera.",
+            "maxLength": 100,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Cameraid",
+            "type": "string"
+          },
+          "clipId": {
+            "description": "Existing movement to remove atomically.",
+            "maxLength": 100,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Clipid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "documentId",
+          "cameraId",
+          "clipId"
+        ],
+        "title": "DirectorCameraMoveConvert",
+        "type": "object"
+      },
+      "DirectorCameraMoveConvertCommand": {
+        "additionalProperties": false,
+        "description": "Atomically convert a recipe to ordinary editable keys on owned channels, preserving sampled motion and boundary holds; undo restores the same recipe identity.",
+        "properties": {
+          "commandId": {
+            "description": "Stable command ID for idempotent replay.",
+            "format": "uuid",
+            "title": "Commandid",
+            "type": "string"
+          },
+          "projectId": {
+            "description": "Owning project ID.",
+            "format": "uuid",
+            "title": "Projectid",
+            "type": "string"
+          },
+          "type": {
+            "const": "director.cameraMove.convert",
+            "description": "Command discriminator.",
+            "title": "Type",
+            "type": "string"
+          },
+          "expectedVersions": {
+            "default": [],
+            "description": "Current versions of mutated existing objects; payload revision fields do not replace these.",
+            "items": {
+              "$ref": "#/$defs/ObjectVersion"
+            },
+            "title": "Expectedversions",
+            "type": "array"
+          },
+          "expectedPreview": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Fingerprint of the confirmed impact preview.",
+            "title": "Expectedpreview"
+          },
+          "payload": {
+            "$ref": "#/$defs/DirectorCameraMoveConvert",
+            "description": "Atomically convert a recipe to ordinary editable keys on owned channels, preserving sampled motion and boundary holds; undo restores the same recipe identity."
+          }
+        },
+        "required": [
+          "commandId",
+          "projectId",
+          "type",
+          "expectedVersions",
+          "expectedPreview",
+          "payload"
+        ],
+        "title": "DirectorCameraMoveConvertCommand",
+        "type": "object"
+      },
+      "DirectorCameraMoveConvertCommandOperation": {
+        "additionalProperties": false,
+        "description": "Atomically convert a recipe to ordinary editable keys on owned channels, preserving sampled motion and boundary holds; undo restores the same recipe identity.",
+        "properties": {
+          "type": {
+            "const": "director.cameraMove.convert",
+            "description": "Operation discriminator.",
+            "title": "Type",
+            "type": "string"
+          },
+          "payload": {
+            "$ref": "#/$defs/DirectorCameraMoveConvert",
+            "description": "Atomically convert a recipe to ordinary editable keys on owned channels, preserving sampled motion and boundary holds; undo restores the same recipe identity."
+          }
+        },
+        "required": [
+          "type",
+          "payload"
+        ],
+        "title": "DirectorCameraMoveConvertCommandOperation",
         "type": "object"
       },
       "DirectorCameraMoveDelete": {
@@ -42728,6 +43032,7 @@
             "creation.batch": "#/$defs/BatchCommand",
             "director.apply": "#/$defs/DirectorApplyCommand",
             "director.camera.delete": "#/$defs/DirectorCameraDeleteCommand",
+            "director.cameraMove.convert": "#/$defs/DirectorCameraMoveConvertCommand",
             "director.cameraMove.delete": "#/$defs/DirectorCameraMoveDeleteCommand",
             "director.cameraMove.put": "#/$defs/DirectorCameraMovePutCommand",
             "director.cameraMove.retime": "#/$defs/DirectorCameraMoveRetimeCommand",
@@ -42916,6 +43221,9 @@
           },
           {
             "$ref": "#/$defs/DirectorCameraMoveRetimeCommand"
+          },
+          {
+            "$ref": "#/$defs/DirectorCameraMoveConvertCommand"
           },
           {
             "$ref": "#/$defs/DirectorCameraMoveDeleteCommand"

@@ -669,7 +669,7 @@ class CreationCanvas:
             if obj['kind'] == 'director':
                 self._write_director(obj)
             old.update(obj)
-        elif kind in {'director.cameraMove.put', 'director.cameraMove.retime', 'director.cameraMove.delete'}:
+        elif kind in {'director.cameraMove.put', 'director.cameraMove.retime', 'director.cameraMove.delete', 'director.cameraMove.convert'}:
             document = self._get(data, 'editor_document', payload.documentId)
             if document['kind'] != 'director':
                 raise ContractError('role_restricted', '请选择导演台文档。', payload.documentId)
@@ -699,6 +699,9 @@ class CreationCanvas:
                 camera['moveClips'] = [clip if item['id'] == clip['id'] else item for item in clips]
                 if not any(item['id'] == clip['id'] for item in clips):
                     camera['moveClips'].append(clip)
+            elif kind == 'director.cameraMove.convert':
+                from opendirector.domain.creation.camera_moves import convert_camera_move
+                convert_camera_move(camera, payload.clipId, document['data']['duration'])
             elif kind == 'director.cameraMove.retime':
                 from opendirector.domain.creation.camera_moves import retime_camera_move
                 if not any(item['id'] == payload.clipId for item in clips):
