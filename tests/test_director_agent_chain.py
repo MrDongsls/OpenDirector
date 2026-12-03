@@ -311,3 +311,23 @@ def test_publish_commands_are_agent_catalog_entries():
     # Publishing commands commit standalone, like the browser client sends them.
     assert 'canvas.publishMedia' not in kinds and 'timeline.publishRender' not in kinds
     assert 'asset.import' not in set(COMMANDS) and 'canvas.applyEdit' not in set(COMMANDS)
+
+
+def test_agent_converts_camera_movement_with_shared_receipts_and_same_identity_undo(chain):
+    business,run,work,projects=chain
+    did=uuid4();raw=director_document(run.project_id,did)
+    raw['data']['duration']=6
+    recipe=dict(id='agent-bake',name='Agent move',presetId='orbit',algorithmVersion=1,start=1,duration=2,startingPose=CAMERA,parameters=dict(center=CAMERA['target'],sweep=90,orbitDirection='clockwise'),easing=dict(kind='linear'))
+    raw['data']['cameras'][0]['moveClips']=[recipe]
+    created=call(business,run,'convert-create','editor.create',dict(document=raw))
+    assert created.error is None,created
+    before=projects.snapshot(run.project_id).editorDocuments[0]
+    payload=dict(documentId=str(did),cameraId='camera-1',clipId='agent-bake')
+    receipt=call(business,run,'convert-motion','director.cameraMove.convert',payload,versions(('editor_document',before)))
+    assert receipt.error is None,receipt
+    assert call(business,run,'convert-motion','director.cameraMove.convert',payload,versions(('editor_document',before)))==receipt
+    after=projects.snapshot(run.project_id).editorDocuments[0]
+    assert not after.data.cameras[0].moveClips and len(after.data.cameras[0].channels.position)>2
+    undone=call(business,run,'convert-undo','history.undo',dict(targetCommandId=receipt.value['commandId']),versions(('editor_document',after)))
+    assert undone.error is None,undone
+    assert projects.snapshot(run.project_id).editorDocuments[0].data.cameras==before.data.cameras
