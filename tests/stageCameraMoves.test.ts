@@ -903,3 +903,45 @@ test('ordinary boundary metadata cannot bypass an active recipe or silently resu
   const hidden=structuredClone(stage);hidden.cameras[0]!.channels!.position=[{id:'base',time:0,value:{x:0,y:0,z:10}},{id:'step',time:1.5,value:{x:0,y:0,z:9},holdIncoming:true}];
   assert.throws(()=>parseLocalStageValue(hidden));
 });
+
+test("Storyboard movement visibility unions repeated camera blocks without counting overlaps twice", async () => {
+  const { cameraMoveStoryboardVisibility } = await import("../src/canvas/stageCameraMoves.ts");
+  const clip = { start: 1, duration: 4 };
+  const block = (id: string, cameraId: string, start: number, duration: number) => ({ id, cameraId, start, duration });
+  assert.deepEqual(cameraMoveStoryboardVisibility(clip, 'a', []), { visibility: 'never', visibleDuration: 0 });
+  const repeated = [block('one', 'a', 0, 2), block('other', 'b', 2, 1), block('two', 'a', 3, 3)];
+  assert.deepEqual(cameraMoveStoryboardVisibility(clip, 'a', repeated), { visibility: 'partial', visibleDuration: 3 });
+  assert.deepEqual(cameraMoveStoryboardVisibility(clip, 'a', [block('one', 'a', 0, 3), block('bridge', 'a', 1.5, 2), block('two', 'a', 3, 3)]), { visibility: 'all', visibleDuration: 4 });
+  assert.deepEqual(cameraMoveStoryboardVisibility(clip, 'a', [block('edge', 'a', 5, 1)]), { visibility: 'never', visibleDuration: 0 });
+});
+
+test('Storyboard output selects the camera at absolute move time and cut edits leave recipes intact', async () => {
+  const { sampleStagePreview, stagePreviewCameraId } = await import('../src/canvas/stageDocument.ts');
+  const stage=createLocalStage();stage.duration=6;
+  const a=stage.cameras[0]!;a.id='a';
+  a.pose={position:{x:0,y:0,z:10},target:{x:0,y:0,z:0},fov:45};
+  a.moveClips=[{id:'absolute',name:'',presetId:'push-in',algorithmVersion:1,start:1,duration:4,startingPose:structuredClone(a.pose),parameters:{distance:4},easing:{kind:'linear'}}];
+  stage.cameras.push({...structuredClone(a),id:'b',moveClips:[],pose:{...structuredClone(a.pose),position:{x:10,y:0,z:10}}});
+  stage.shots=[{id:'a1',cameraId:'a',start:0,duration:2},{id:'b1',cameraId:'b',start:2,duration:2},{id:'a2',cameraId:'a',start:4,duration:2}];
+  const recipe=structuredClone(a.moveClips);
+  assert.equal(stagePreviewCameraId(stage,{kind:'storyboard'},3),'b');
+  assert.equal(stagePreviewCameraId(stage,{kind:'camera',cameraId:'a'},3),'a');
+  assert.equal(sampleStageCamera(stage,'a',3).position.z,8,'movement runs while off camera');
+  assert.equal(sampleStagePreview(stage,{kind:'storyboard'},4).camera.position.z,7,'returning cut uses elapsed absolute time');
+  assert.equal(sampleStagePreview(stage,{kind:'camera',cameraId:'a'},3).camera.position.z,8);
+  stage.shots=[{id:'b1',cameraId:'b',start:0,duration:3},{id:'a2',cameraId:'a',start:3,duration:1},{id:'a1',cameraId:'a',start:4,duration:2}];
+  assert.deepEqual(a.moveClips,recipe);
+  assert.equal(sampleStagePreview(stage,{kind:'storyboard'},3).camera.position.z,8);
+  assert.equal(sampleStagePreview(stage,{kind:'camera',cameraId:'a'},5).camera.position.z,6);
+});
+
+
+test('legacy overlapping Storyboard coverage follows the same first owning block as output', async () => {
+  const { cameraMoveStoryboardVisibility } = await import('../src/canvas/stageCameraMoves.ts');
+  const { stageStoryboardBlockAt } = await import('../src/canvas/stageDocument.ts');
+  const stage=createLocalStage();
+  stage.shots=[{id:'front',cameraId:'b',start:2,duration:1},{id:'under',cameraId:'a',start:1,duration:4}];
+  assert.equal(stageStoryboardBlockAt(stage,2.5)?.cameraId,'b');
+  assert.deepEqual(cameraMoveStoryboardVisibility({start:1,duration:4},'a',stage.shots),{visibility:'partial',visibleDuration:3});
+  assert.deepEqual(cameraMoveStoryboardVisibility({start:1,duration:4},'b',stage.shots),{visibility:'partial',visibleDuration:1});
+});

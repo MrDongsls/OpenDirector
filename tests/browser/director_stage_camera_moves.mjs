@@ -253,6 +253,8 @@ await page.addInitScript(({value,refreshOnly}) => {
 let browserSession;
 page.on("request", request => {browserSession=request.headers()["x-opendirector-session"] ?? browserSession;});
 const errors = [];
+const commandTrace=[];
+page.on("response",async response=>{if(response.url().endsWith("/commands")){try{commandTrace.push({request:response.request().postDataJSON(),receipt:await response.json()});}catch{}}});
 page.on("pageerror", (e) => errors.push(e.message));
 const out =
   process.env.CREATION_SCREENSHOTS ??
@@ -280,6 +282,112 @@ const dialog = page.getByRole("dialog", {name:L.dialog,exact:true});
       },
       { stage: document.data, at },
     );
+async function lifecycleJourney() {
+  const agent=async(tool,input)=>{
+    const response=await fetch(`${api}/api/creation-test-agent-storyboard`,{method:'POST',headers:{...headers,'X-OpenDirector-Session':browserSession},body:JSON.stringify({projectId:pid,tool,input})});
+    assert.ok(response.ok,await response.clone().text());return response.json();
+  };
+  const write=async(type,payload)=>{
+    const current=doc(await state());
+    return agent('execute_command',{type,expectedVersions:[{objectType:'editor_document',id:did,revision:current.revision}],payload});
+  };
+  const assertRestored=async(before,after)=>{
+    for (const field of ['duration','shots','activeCameraId','cameraSource']) assert.deepEqual(after.data[field],before.data[field]);
+    const effective=await page.evaluate(async({before,after})=>{
+      const {parseLocalStageValue,sampleStageCamera}=await import('/src/canvas/stageDocument.ts');
+      return [before,after].map(raw=>{const stage=parseLocalStageValue({format:"opendirector-local-stage",version:2,...raw});return stage.cameras.map(camera=>({id:camera.id,name:camera.name,pose:camera.pose,channels:camera.channels,moveClips:camera.moveClips,samples:[0,1,2,3,4,5,6].map(at=>sampleStageCamera(stage,camera.id,at))}));});
+    },{before:before.data,after:after.data});
+    assert.deepEqual(effective[1],effective[0]);
+  };
+  const visibility=locale==='zh-CN'?{all:'在分镜中全部可见',partial:'在分镜中部分可见',never:'在分镜中从未可见'}:{all:'Fully visible in Storyboard',partial:'Partly visible in Storyboard',never:'Never visible in Storyboard'};
+  const original=doc(await state());
+  const move={id:'absolute-move',name:'Absolute',presetId:'push-in',algorithmVersion:1,start:1,duration:4,startingPose:{...pose,roll:0},parameters:{distance:4},easing:{kind:'linear'}};
+  const setup=structuredClone(original);setup.data.cameras[0].moveClips=[move];
+  setup.data.cameras[1].pose.position.x=12;
+  setup.data.shots=[{id:'a1',cameraId:'camera-1',start:0,duration:2},{id:'b1',cameraId:'camera-2',start:2,duration:2},{id:'a2',cameraId:'camera-1',start:4,duration:2}];
+  assert.equal((await write('editor.save',{document:setup})).status,'applied');
+  if(process.env.DIRECTOR_STAGE_LIFECYCLE_DELETE_ONLY==='1') {
+    await page.reload();await open();
+    const beforeDelete=doc(await state());
+    await page.locator('.cw-stage-camera-tree-row').getByRole('button',{name:'A',exact:true}).click();
+    await page.getByRole('button',{name:locale==='zh-CN'?'删除当前机位':'Delete current camera',exact:true}).click();
+    const deleted=doc(await until(s=>doc(s).data.cameras.length===1));
+    await page.locator('.cw-stage-console').getByRole('button',{name:L.undo,exact:true}).click();
+    await page.getByRole('button',{name:L.applyEdits,exact:true}).click();
+    await page.locator('.cw-stage-console').waitFor({state:'detached'});
+    const restored=doc(await until(s=>doc(s).revision>deleted.revision&&doc(s).data.cameras.length===2));
+    await assertRestored(beforeDelete,restored);
+    writeFileSync(`${out}/delete-evidence.json`,JSON.stringify({beforeDelete,deleted,restored,commandTrace},null,2));return;
+  }
+  await page.reload();await open();await page.getByRole('button',{name:L.dynamic,exact:true}).click();
+  const interval=()=>page.locator('[data-camera-move-id="absolute-move"]');
+  await interval().waitFor();assert.equal(await interval().getAttribute('data-storyboard-visibility'),'partial');
+  assert.match(await interval().getAttribute('aria-label'),new RegExp(visibility.partial));
+  await interval().click();await dialog.getByRole('button',{name:L.next,exact:true}).click();await dialog.getByRole('button',{name:L.next,exact:true}).click();
+  assert.equal(await dialog.getByTestId('camera-move-storyboard-visibility').innerText(),visibility.partial);
+  await page.screenshot({path:`${out}/visibility-partial.png`});
+  await dialog.getByRole('button',{name:L.cancel,exact:true}).click();
+  await page.locator('.cw-stage-camera-tree-row').getByRole('button',{name:'A',exact:true}).click();
+  const cameraName=page.getByLabel(locale==='zh-CN'?'机位名称':'Camera name',{exact:true});
+  await cameraName.fill('Renamed A');await cameraName.press('Tab');
+  await page.getByRole('button',{name:L.applyEdits,exact:true}).click();
+    await page.locator('.cw-stage-console').waitFor({state:'detached'});
+  const renamed=doc(await until(s=>doc(s).data.cameras[0].name==='Renamed A'));
+  assert.deepEqual(renamed.data.cameras[0].moveClips,[move]);
+  await open();await page.getByRole('button',{name:L.dynamic,exact:true}).click();
+  assert.match(await page.locator('[data-track-group-kind="camera"][data-source-id="camera-1"]').innerText(),/Renamed A/);
+  // The cut track ends at six seconds, so temporarily shorten it explicitly
+  // before requesting a four-second stage; the movement still ends at five.
+  assert.equal((await write('director.storyboard.resize',{documentId:did,blockId:'a2',duration:.5})).status,'applied');
+  await page.reload();await open();await page.getByRole('button',{name:L.dynamic,exact:true}).click();
+  const before=doc(await state());
+  const duration=page.getByLabel(locale==='zh-CN'?'舞台总时长':'Stage duration',{exact:true});
+  await duration.fill('4');await duration.press('Tab');
+  await page.getByText('camera-1/absolute-move',{exact:false}).first().waitFor();
+  assert.deepEqual(doc(await state()),before);
+  await page.screenshot({path:`${out}/duration-rejected.png`});
+  const samples=await page.evaluate(async stage=>{
+    const {sampleStageCamera,sampleStagePreview}=await import('/src/canvas/stageDocument.ts');
+    return {offCamera:sampleStageCamera(stage,'camera-1',3),storyboard:sampleStagePreview(stage,{kind:'storyboard'},3),pinned:sampleStagePreview(stage,{kind:'camera',cameraId:'camera-1'},3),returnCut:sampleStagePreview(stage,{kind:'storyboard'},4)};
+  },before.data);
+  assert.equal(samples.storyboard.cameraId,'camera-2');assert.equal(samples.pinned.cameraId,'camera-1');
+  const midway=await page.evaluate(async move=>{const{sampleCameraMove}=await import('/src/canvas/stageCameraMoves.ts');return sampleCameraMove(move,.5);},move);
+  for (const field of ['position','target','fov']) {
+    assert.deepEqual(samples.offCamera[field],midway[field]);
+    assert.deepEqual(samples.pinned.camera[field],midway[field]);
+  }
+  // Change only cuts through the same Agent business boundary; movement keeps
+  // its absolute identity and the UI recalculates both remaining categories.
+  const coverages=[];
+  for(const kind of ['all','never']){
+    const next=doc(await state());next.data.shots=[{id:`${kind}-cut`,cameraId:kind==='all'?'camera-1':'camera-2',start:0,duration:6}];
+    assert.equal((await write('editor.save',{document:next})).status,'applied');
+    await page.reload();await open();await page.getByRole('button',{name:L.dynamic,exact:true}).click();
+    await interval().waitFor();assert.equal(await interval().getAttribute('data-storyboard-visibility'),kind);
+    assert.match(await interval().getAttribute('aria-label'),new RegExp(visibility[kind]));
+    assert.deepEqual(doc(await state()).data.cameras[0].moveClips,[move]);
+    await page.screenshot({path:`${out}/visibility-${kind}.png`});coverages.push(kind);
+  }
+  // Restore repeated-camera cuts, then delete the named camera through UI.
+  const next=doc(await state());next.data.shots=setup.data.shots;
+  assert.equal((await write('editor.save',{document:next})).status,'applied');
+  await page.reload();await open();
+  const beforeDelete=doc(await state());
+  await page.locator('.cw-stage-camera-tree-row').getByRole('button',{name:'Renamed A',exact:true}).click();
+  await page.getByRole('button',{name:locale==='zh-CN'?'删除当前机位':'Delete current camera',exact:true}).click();
+  const deleted=doc(await until(s=>doc(s).data.cameras.length===1));
+  assert.deepEqual(deleted.data.cameras.map(c=>c.id),['camera-2']);
+  assert.deepEqual(deleted.data.shots.map(s=>s.id),['b1']);
+  await page.locator('.cw-stage-console').getByRole('button',{name:L.undo,exact:true}).click();
+  await page.getByRole('button',{name:L.applyEdits,exact:true}).click();
+    await page.locator('.cw-stage-console').waitFor({state:'detached'});
+  const restored=doc(await until(s=>doc(s).revision>deleted.revision&&doc(s).data.cameras.length===2));
+  await assertRestored(beforeDelete,restored);
+  await page.reload();await open();
+  assert.deepEqual(doc(await state()).data,restored.data);
+  writeFileSync(`${out}/lifecycle-evidence.json`,JSON.stringify({locale,projectId:pid,original,renamed,before,samples,coverages,beforeDelete,deleted,restored},null,2));
+}
+
 async function translationJourney() {
   const translations = [];
   const policyLabel = locale === "zh-CN" ? "视线策略" : "Viewing policy";
@@ -1045,7 +1153,10 @@ async function replacementJourney() {
 try {
   await page.goto(`${base}/ai-tool/ai-canvas/${pid}?creation=unified`);
   if(process.env.DIRECTOR_STAGE_REFRESH_ONLY !== "1") await open();
-  if(process.env.DIRECTOR_STAGE_CONVERSION_ONLY === "1" || process.env.DIRECTOR_STAGE_RECOVERY_ONLY === "1" || process.env.DIRECTOR_STAGE_RESPONSE_RECOVERY_ONLY === "1") {
+  if(process.env.DIRECTOR_STAGE_LIFECYCLE_ONLY === "1") {
+    await lifecycleJourney();assert.deepEqual(errors,[]);
+    writeFileSync(`${out}/evidence.json`,JSON.stringify({locale,projectId:pid,status:"passed",scope:"storyboard-lifecycle",errors},null,2));console.log(JSON.stringify({locale,projectId:pid,status:"passed",scope:"storyboard-lifecycle"}));
+  } else if(process.env.DIRECTOR_STAGE_CONVERSION_ONLY === "1" || process.env.DIRECTOR_STAGE_RECOVERY_ONLY === "1" || process.env.DIRECTOR_STAGE_RESPONSE_RECOVERY_ONLY === "1") {
     await conversionJourney();assert.deepEqual(errors,[]);
     const scope=process.env.DIRECTOR_STAGE_RECOVERY_ONLY==="1"?"recovery-draft":process.env.DIRECTOR_STAGE_RESPONSE_RECOVERY_ONLY==="1"?"recovery-response":process.env.DIRECTOR_STAGE_CONVERSION_UI_ONLY==="1"?"conversion-ui":"conversion";
     writeFileSync(`${out}/evidence.json`,JSON.stringify({locale,projectId:pid,status:"passed",scope,errors},null,2));console.log(JSON.stringify({locale,projectId:pid,status:"passed",scope}));
@@ -1598,6 +1709,7 @@ try {
   );
   }
 } catch (error) {
+  writeFileSync(`${out}/failure-commands.json`,JSON.stringify(commandTrace,null,2));
   writeFileSync(`${out}/failure-timing.json`,JSON.stringify((await page.evaluate(()=>window.__angularAutosave?.details()).catch(error=>({diagnosticError:String(error)})))??null,null,2));
   writeFileSync(`${out}/failure.txt`, `${error.stack ?? error}\n${await page.locator("body").innerText().catch(() => "Page unavailable")}`);
   await page.screenshot({ path: `${out}/failure.png` }).catch(() => {});

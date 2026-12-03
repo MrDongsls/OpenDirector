@@ -11,7 +11,7 @@ from fastapi import Request
 
 from opendirector.domain.language import wants_english_language
 from opendirector.domain.storyboard_errors import storyboard_error_message
-from opendirector.domain.camera_move_errors import camera_move_error_message
+from opendirector.domain.camera_move_errors import camera_move_error_message, camera_move_conflict_message
 from opendirector.domain.timeline_errors import timeline_error_message
 from opendirector.domain.url_import import url_import_message
 
@@ -306,6 +306,8 @@ def localized_error(
 
 def localized_receipt(request: Request, receipt: CommandReceipt) -> CommandReceipt:
     return receipt.model_copy(update={'issues': tuple(
-        issue.model_copy(update={'message': localized_error(request, chinese=issue.message, status=422, code=issue.code)})
+        issue.model_copy(update={'message': camera_move_conflict_message(
+            localized_error(request, chinese=issue.message, status=422, code=issue.code),
+            (f'{item.cameraId}/{item.clipId}' for item in issue.cameraMoveConflicts))})
         for issue in receipt.issues
     )})

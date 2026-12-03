@@ -768,7 +768,15 @@ IssueCode = Literal[CameraMoveIssueCode, TimelineIssueCode, StoryboardIssueCode,
                     'voice_name_taken', 'voice_provider_quota']
 
 
+class CameraMoveConflictIdentity(Contract):
+    cameraId: str = Field(description='Stable camera identity owning the invalid movement.')
+    clipId: str = Field(description='Stable invalid movement identity.')
+
+
 class ContractIssue(Contract):
+    cameraMoveConflicts: tuple[CameraMoveConflictIdentity, ...] = Field(default=(),
+        exclude_if=lambda value: not value,
+        description='All invalid movement identities for a timing rejection; no movement was altered.')
     code: IssueCode = Field(description='Stable error or issue code.')
     message: str = Field(min_length=1, max_length=500, description='Human-readable issue description.')
     objectId: UUID | None = Field(default=None, description='Target business object ID.')
