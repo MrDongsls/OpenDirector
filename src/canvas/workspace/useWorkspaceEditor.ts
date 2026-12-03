@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef } from "react";
 
 import { currentAsset, objectVersion } from "../../backend/creationClient";
-import { creationClient } from "../../backend/creationClient.ts";
+import { creationClient, CreationEditSupersededError } from "../../backend/creationClient.ts";
 import { json, request } from "../../backend/api.ts";
 import { creationPath } from "../../backend/creationClient.ts";
 import type {
@@ -26,7 +26,7 @@ import {
   resolveProjectEditorItem,
   type ProjectEditorTarget,
 } from "../assistantResultEditors.ts";
-import type { CanvasItem, ProjectSnapshot } from "../../contracts/generated.ts";
+import type { CanvasItem, CommandReceipt, ProjectSnapshot } from "../../contracts/generated.ts";
 import { lockedNodeIds } from "../hierarchy";
 import {
   assertStageStoryboard,
@@ -343,6 +343,7 @@ export function useWorkspaceEditor(rt: WorkspaceRuntime, readOnly: boolean) {
       let appendedBlock: StageShot | undefined;
       let stageBefore: LocalStageDocument | undefined;
       let movementCommandId: string | undefined;
+      let movementReceipt: CommandReceipt | undefined;
       if (input.type === "cameraMove") {
         const payload = {
           documentId,
@@ -372,6 +373,7 @@ export function useWorkspaceEditor(rt: WorkspaceRuntime, readOnly: boolean) {
             },
           ]);
           movementCommandId=receipt.commandId;
+          movementReceipt=receipt;
         } else {
           if(input.history)throw new Error(t("canvas.workspace.error.editNotCommitted"));
           stageBefore = input.stage;
@@ -385,6 +387,7 @@ export function useWorkspaceEditor(rt: WorkspaceRuntime, readOnly: boolean) {
             input.convert ? {type:"director.cameraMove.convert",payload:{documentId,cameraId:input.cameraId,clipId:input.clip.id}} : { type: "director.cameraMove.put", payload },
           );
           movementCommandId=receipt.commandId;
+          movementReceipt=receipt;
         }
       } else if (input.type === "append") {
         const receipt = await client.command(
@@ -449,13 +452,17 @@ export function useWorkspaceEditor(rt: WorkspaceRuntime, readOnly: boolean) {
         }
       }
       const snapshot = client.snapshot;
-      // Follow the acknowledged version before any subsequent editor save.
-      projection.basis = snapshot;
       const stored = snapshot.editorDocuments.find(
         (doc) => doc.id === documentId,
       );
       if (stored?.kind !== "director")
         throw new Error(t("canvas.workspace.error.editorRefreshFailed"));
+      // A replayed receipt describes its original commit. A later Agent edit
+      // is authoritative current content, never this operation's undo baseline.
+      if(movementReceipt?.changed.some(version => version.objectType === "editor_document" && version.id === documentId && version.revision !== stored.revision))
+        throw new CreationEditSupersededError();
+      // Follow only the acknowledged version before subsequent editor saves.
+      projection.basis = snapshot;
       // The canvas is re-read from the refreshed snapshot, as after any editor save.
       const workspace = workspaceProjection(projectId);
       let next: CanvasDocument;
