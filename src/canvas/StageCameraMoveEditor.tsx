@@ -1,3 +1,4 @@
+import { StageCameraMoveGeometry, type CameraMovePicture } from "./StageCameraMoveGeometry.tsx";
 import type { MessageKey } from "../i18n/types.ts";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useI18n } from "../i18n/I18nProvider.tsx";
@@ -23,6 +24,8 @@ import {
   sampleStageCamera,
   sampleStageCameraUp,
   type LocalStageDocument,
+  type StageCamera,
+  type Vector3Value,
 } from "./stageDocument.ts";
 
 export function StageCameraMoveEditor({
@@ -59,7 +62,8 @@ export function StageCameraMoveEditor({
     cameraId: string,
     time: number,
     view?: "scene" | "camera",
-  ) => string;
+    sceneCamera?: StageCamera,
+  ) => CameraMovePicture;
 }) {
   const { t } = useI18n();
   const [draft, setDraft] = useState(() => structuredClone(clip));
@@ -92,6 +96,12 @@ export function StageCameraMoveEditor({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [previewError, setPreviewError] = useState("");
+  const sceneCamera = useRef<StageCamera | undefined>(undefined);
+  const [framingVersion, setFramingVersion] = useState(0);
+  const refitScene = useRef(false);
+  const [geometryEndpoint, setGeometryEndpoint] = useState<"position" | "target">("position");
+  const [geometryDragging, setGeometryDragging] = useState(false);
+  const gestureFeedback = useRef<{compositionChanged: boolean; issue: ReturnType<typeof cameraMoveIssue>}>({compositionChanged: false, issue: null});
   const [pictures, setPictures] = useState({ scene: "", camera: "", at: clip.start });
   const [previewPending, setPreviewPending] = useState(true);
   const [resampling, setResampling] = useState(false);
@@ -173,14 +183,17 @@ export function StageCameraMoveEditor({
   );
   const issue = cameraMoveIssue(camera, stage.duration, stage.fps);
   const seams = cameraMoveSeams(camera);
+  // Validation and pictures continue updating, but disclosures must not move
+  // the pointer surface underneath an active world-space translation.
+  const feedbackComposition = geometryDragging ? gestureFeedback.current.compositionChanged : compositionChanged;
+  const feedbackIssue = geometryDragging ? gestureFeedback.current.issue : issue;
   const previewFrames = useRef<[number, number]>([0, 0]);
-  const previewRequest = useRef({ candidate, cameraId, at, capture, issue, t });
-  previewRequest.current = { candidate, cameraId, at, capture, issue, t };
+  const previewRequest = useRef({ candidate, stage, cameraId, at, capture, issue, t, autoFit: step !== 0 });
+  previewRequest.current = { candidate, stage, cameraId, at, capture, issue, t, autoFit: step !== 0 };
   useEffect(() => {
-    if (issue) {
+    if (issue && pictures.scene && !refitScene.current) {
       previewFrames.current.forEach(cancelAnimationFrame);
       previewFrames.current = [0, 0];
-      setPictures({ scene: "", camera: "", at });
       setPreviewPending(false);
       return;
     }
@@ -194,11 +207,14 @@ export function StageCameraMoveEditor({
       previewFrames.current[1] = requestAnimationFrame(() => {
         previewFrames.current[1] = 0;
         const request = previewRequest.current;
-        if (request.issue) return;
         try {
+          const previewStage = request.issue ? request.stage : request.candidate;
+          const scene = request.capture(previewStage, request.cameraId, request.at, "scene", request.autoFit || refitScene.current ? undefined : sceneCamera.current);
+          refitScene.current = false;
+          if (JSON.stringify(sceneCamera.current) !== JSON.stringify(scene.camera)) sceneCamera.current = scene.camera;
           setPictures({
-            scene: request.capture(request.candidate, request.cameraId, request.at, "scene"),
-            camera: request.capture(request.candidate, request.cameraId, request.at, "camera"),
+            scene: scene.image,
+            camera: request.capture(previewStage, request.cameraId, request.at, "camera").image,
             at: request.at,
           });
           setPreviewError("");
@@ -209,7 +225,7 @@ export function StageCameraMoveEditor({
         }
       });
     });
-  }, [candidate, cameraId, at, capture, issue, t]);
+  }, [candidate, cameraId, at, capture, issue, t, step, framingVersion]);
   useEffect(() => () => {
     previewFrames.current.forEach(cancelAnimationFrame);
     previewFrames.current = [0, 0];
@@ -248,43 +264,23 @@ export function StageCameraMoveEditor({
     setAlignmentOnly(false);
     setDraft(update);
   };
+  const editEndpoint = (field: "position" | "target", value: Vector3Value) => {
+    setPlaying(false);
+    setAt(draft.start);
+    editComposition(draft => ({
+      ...draft,
+      ...(draft.presetId === "dolly-zoom" && field === "target" ? {parameters: {...draft.parameters, anchor: value}} : {}),
+      startingPose: {...draft.startingPose, [field]: value},
+    }));
+  };
   const vector = (field: "position" | "target", label: string) => (
     <fieldset>
       <legend>{label}</legend>
-      {(["x", "y", "z"] as const).map((axis) => (
-        <label key={axis}>
-          {axis.toUpperCase()}
-          <input
-            aria-label={`${label} ${axis.toUpperCase()}`}
-            type="number"
-            step="0.1"
-            value={draft.startingPose[field][axis]}
-            onChange={(event) =>
-              editComposition((draft) => ({
-                ...draft,
-                ...(draft.presetId === "dolly-zoom" && field === "target"
-                  ? {
-                      parameters: {
-                        ...draft.parameters,
-                        anchor: {
-                          ...draft.startingPose.target,
-                          [axis]: Number(event.target.value),
-                        },
-                      },
-                    }
-                  : {}),
-                startingPose: {
-                  ...draft.startingPose,
-                  [field]: {
-                    ...draft.startingPose[field],
-                    [axis]: Number(event.target.value),
-                  },
-                },
-              }))
-            }
-          />
-        </label>
-      ))}
+      {(["x", "y", "z"] as const).map(axis => <label key={axis}>
+        {axis.toUpperCase()}
+        <input aria-label={`${label} ${axis.toUpperCase()}`} type="number" step="0.1" value={draft.startingPose[field][axis]}
+          onChange={event => editEndpoint(field, {...draft.startingPose[field], [axis]: Number(event.target.value)})}/>
+      </label>)}
     </fieldset>
   );
   const perform = async (action: () => Promise<void>) => {
@@ -841,16 +837,27 @@ export function StageCameraMoveEditor({
             )}
           </section>
         )}
-        {compositionChanged && (
+        {feedbackComposition && (
           <p role="status">{t("cameraMove.baselineDisclosure")}</p>
         )}
+        {feedbackIssue && <p>{t("cameraMove.geometryStale")}</p>}
         <div className="cw-stage-move-previews" aria-busy={previewPending} data-preview-time={pictures.at}>
           {(["scene", "camera"] as const).map((view) => (
             <figure key={view}>
               <figcaption>
                 {t(`cameraMove.${view}`)} · {pictures.at.toFixed(2)} s
               </figcaption>
-              {pictures[view] && (
+              {view === "scene" && step === 0 && pictures.scene && sceneCamera.current ? (
+                <StageCameraMoveGeometry image={pictures.scene} viewCamera={sceneCamera.current}
+                  pose={draft.startingPose} disabled={saving}
+                  endpoint={geometryEndpoint} onSelectEndpoint={setGeometryEndpoint}
+                  onDragChange={dragging => {
+                    if (dragging) gestureFeedback.current = {compositionChanged, issue};
+                    setGeometryDragging(dragging);
+                  }}
+                  onFit={() => {refitScene.current = true; setFramingVersion(version => version + 1);}}
+                  onEdit={editEndpoint} onGesture={() => {setPlaying(false); setAt(draft.start);}}/>
+              ) : pictures[view] && (
                 <img
                   data-move-view={view}
                   src={pictures[view]}
@@ -977,7 +984,7 @@ export function StageCameraMoveEditor({
             )}
           </section>
         )}
-        {issue && <p role="alert">{t(issue as never)}</p>}
+        {feedbackIssue && <p role="alert">{t(feedbackIssue as never)}</p>}
         {previewError && <p role="alert">{previewError}</p>}
         {error && <p role="alert">{error}</p>}
         {onConvert && <section><p>{t("cameraMove.convertDisclosure")}</p><button disabled={saving} onClick={() => void perform(onConvert)}>{t("cameraMove.convert")}</button></section>}

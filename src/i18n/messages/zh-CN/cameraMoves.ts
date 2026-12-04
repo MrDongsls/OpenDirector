@@ -1,4 +1,12 @@
 export const cameraMoves = {
+  "cameraMove.geometryFit": "适配场景",
+  "cameraMove.geometryStale": "草稿无效。画面保留上次有效场景；请使用控制修正草稿后再预览或应用。",
+  "cameraMove.geometryControls": "草稿相机几何控制",
+  "cameraMove.geometryEndpoint": "草稿几何端点",
+  "cameraMove.geometryCamera": "移动草稿相机",
+  "cameraMove.geometryTarget": "移动草稿目标",
+  "cameraMove.geometryHint": "选择相机或目标，再拖动世界 X/Y/Z 轴箭头。聚焦视图后，左右键调整 X、上下键调整 Y、Page Up/Down 调整 Z（0.1 米；按住 Shift：0.01 米）。调整会返回运镜起点，应用前仅保留在草稿中；数值字段编辑相同端点。",
+
   "cameraMove.unit.m": "米",
   "cameraMove.unit.deg": "度",
   "cameraMove.parameterRange": "允许范围：{min}–{max} {unit}。",

@@ -4070,3 +4070,8 @@
 .cw-stage-move-handle.is-right { right: 0; }
 .cw-stage-move-lane[data-invalid="true"] button { border-color: #ff8888; }
 .cw-stage-move-issue { position: absolute; bottom: 100%; background: #28202d; color: #ffbbbb; padding: 4px; z-index: 3; }
+
+.cw-stage-move-geometry { position: relative; width: 100%; aspect-ratio: 16 / 9; }
+.cw-stage-move-geometry canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; }
+.cw-stage-move-previews .cw-stage-move-geometry img { display: block; width: 100%; height: 100%; }
+.cw-stage-move-geometry canvas:focus-visible { outline: 2px solid #bda0ff; outline-offset: -2px; }
