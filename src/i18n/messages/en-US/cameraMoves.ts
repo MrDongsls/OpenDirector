@@ -103,7 +103,7 @@ export const cameraMoves = {
     "Use finite nonnegative seconds, at least one frame, within the main timeline.",
   "cameraMove.overlap": "Camera moves on the same camera cannot overlap.",
   "cameraMove.geometry":
-    "Dolly zoom requires an optical-axis fixed anchor, signed distance, separated full path and 1–179° coupled FOV. Use valid movement parameters and keep camera and target separated. Orbit needs a fixed center, nonzero horizontal radius, direction and valid sweep. Spiral rise needs positive height. Pan/tilt needs a valid angle, direction and nonvertical sightline. Rotations require a safe nonzero, noncollinear up/view path; Roll requires −180–180° and captured nonzero up. The independent view path, including endpoint hold, must be provably safe; simplify position/target animation if needed.",
+    "Dolly zoom requires an optical-axis fixed anchor, signed distance, separated full path and 1–179° coupled FOV. Use valid movement parameters and keep camera and target separated. Orbit needs a fixed center, nonzero horizontal radius, direction and valid sweep. Spiral rise needs positive height. Pan/tilt needs a valid angle, direction and nonvertical sightline. Every movement requires a safe nonzero, noncollinear up/view path; Roll requires −180–180° and captured nonzero up. The independent view path, including endpoint hold, must be provably safe; simplify position/target animation if needed.",
   "cameraMove.animation":
     "Preset-controlled channel animation conflicts, including spanning interpolation and endpoint hold. Adjust the movement range, or review and explicitly approve replacement of the disclosed animation; uncontrolled channels remain editable.",
   "cameraMove.seam":
