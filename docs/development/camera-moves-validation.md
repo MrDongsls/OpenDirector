@@ -82,3 +82,25 @@ npm run build
 ```
 
 Final focused verification passed: **405 Python tests**, **179 TypeScript tests**, generated contracts, the production TypeScript/Vite build, i18n (3,861 matching keys; no problems), browser manifest (125 entries) and browser locale checks (115 pages/126 scripts; no problems). The build retained the existing npm configuration/chunk-size notices, and Python retained the existing Starlette/httpx deprecation warning. The post-check production bundle/source hashes match the recorded measured build. A fresh Vite development run additionally opened and cancelled twelve wizards with both decoded preview images under React StrictMode; its timing samples are development-only and are not included in the production budget claim.
+
+## Preset catalog contract
+
+The Python domain catalog owns preset metadata. Regenerate its checked-in JSON
+and preset ID type using `python scripts/generate_camera_move_presets.py` after
+changing metadata. `python scripts/generate_contracts.py --check` includes these
+artifacts in the existing contract drift gate. The public
+`director.cameraMove.presets` query test compares the actual query result with
+the browser artifact, including bilingual names and descriptions.
+
+With the isolated creation API and Vite running, set `CREATION_API_URL` and
+`CREATION_WEB_URL`, then run:
+
+```sh
+DIRECTOR_STAGE_CATALOG_ONLY=1 DIRECTOR_STAGE_LOCALE=en-US node tests/browser/director_stage_camera_moves.mjs
+DIRECTOR_STAGE_CATALOG_ONLY=1 DIRECTOR_STAGE_LOCALE=zh-CN node tests/browser/director_stage_camera_moves.mjs
+```
+
+This checks every preset's initial numeric values, bounds and enum options
+through the real editor, then edits spiral height, applies the recipe, inspects
+the authoritative project query and reopens its saved UI. Geometry sampling
+remains runtime-specific; this contract does not replace path admission checks.
