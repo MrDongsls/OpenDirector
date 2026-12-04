@@ -108,3 +108,59 @@ full-document save and atomic rejection. Frontend regressions in
 `tests/stageCameraMoves.test.ts` cover shared validation, parsing, sampling and
 export acceptance. Their analytic and convex-cone proofs cover the complete
 path and held endpoint; selected output frames are supplementary evidence.
+
+
+## Ordinary camera up rendering / 普通相机上方向渲染
+
+Ordinary camera keys remain readable and editable when their authored up is zero
+or interpolation passes through zero. Rendering uses world +Y for zero or
+non-finite sampled up, independently of the preceding frame; it does not rewrite
+keys or promise continuous roll across opposed directions. Finite nonzero up is
+normalized after scaling, preserving the direction of huge and tiny components.
+The viewport, split previews, camera helpers, Storyboard thumbnails, stills and
+video output share this posing boundary.
+
+普通相机关键帧的上方向为零或插值经过零点时，工程仍可打开并继续编辑。
+渲染对零向量或非有限采样值使用世界 +Y 回退，且不依赖上一帧；此行为不会改写
+关键帧，也不保证相反方向之间的滚转连续。有限非零向量先缩放再归一化，以保留
+巨大或极小分量的方向。视口、分屏预览、机位辅助、分镜缩略图、静帧与视频共用
+这一摆位边界。
+
+The regression below uses an isolated fixture API and Vite development or preview
+server configured as above. It saves an ordinary camera edit, opens disk storage
+in a separate Python process, reloads both languages, then decodes and checks all
+72 frames of an actual 24 fps Storyboard MP4, including the exact opposed-key
+midpoint and huge authored up. It retains `storyboard.mp4`, decoded landmarks and
+screenshots in `CREATION_SCREENSHOTS` (default `/tmp/director-camera-up-rendering`).
+
+以下回归使用上述隔离 API 与 Vite 开发或预览服务：保存普通机位编辑，使用独立
+Python 进程从磁盘打开工程，重载中英文界面，再解码检查真实 24 fps 分镜 MP4
+的全部 72 帧，包括相反关键帧的零点及巨大上方向向量。视频、解码标记与截图
+保存在 `CREATION_SCREENSHOTS`（默认 `/tmp/director-camera-up-rendering`）。
+
+```sh
+node --test tests/stageCameraUpRendering.test.ts tests/stageCameraMoves.test.ts
+PYTHON=.venv/bin/python CREATION_API_URL=http://127.0.0.1:8065 CREATION_WEB_URL=http://127.0.0.1:5265 node tests/browser/director_stage_camera_up_rendering.mjs
+```
+
+## Preset catalog contract
+
+The Python domain catalog owns preset metadata. Regenerate its checked-in JSON
+and preset ID type using `python scripts/generate_camera_move_presets.py` after
+changing metadata. `python scripts/generate_contracts.py --check` includes these
+artifacts in the existing contract drift gate. The public
+`director.cameraMove.presets` query test compares the actual query result with
+the browser artifact, including bilingual names and descriptions.
+
+With the isolated creation API and Vite running, set `CREATION_API_URL` and
+`CREATION_WEB_URL`, then run:
+
+```sh
+DIRECTOR_STAGE_CATALOG_ONLY=1 DIRECTOR_STAGE_LOCALE=en-US node tests/browser/director_stage_camera_moves.mjs
+DIRECTOR_STAGE_CATALOG_ONLY=1 DIRECTOR_STAGE_LOCALE=zh-CN node tests/browser/director_stage_camera_moves.mjs
+```
+
+This checks every preset's initial numeric values, bounds and enum options
+through the real editor, then edits spiral height, applies the recipe, inspects
+the authoritative project query and reopens its saved UI. Geometry sampling
+remains runtime-specific; this contract does not replace path admission checks.

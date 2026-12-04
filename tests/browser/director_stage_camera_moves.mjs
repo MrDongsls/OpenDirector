@@ -507,7 +507,7 @@ async function translationJourney() {
 async function orbitJourney(spiralOnly=false) {
   const evidence=[];
   const centerLabel=locale === "zh-CN" ? "固定世界中心（米）" : "Fixed world center (m)";
-  const sweepLabel=locale === "zh-CN" ? "扫角（°）" : "Sweep (°)";
+  const sweepLabel=locale === "zh-CN" ? "扫角（度）" : "Sweep (°)";
   const directionLabel=locale === "zh-CN" ? "环绕方向" : "Orbit direction";
   for (const [presetId,title] of (spiralOnly ? [["spiral-rise", locale === "zh-CN" ? "螺旋上升" : "Spiral rise"]] : [["orbit",locale === "zh-CN" ? "环绕" : "Orbit"],["half-arc",locale === "zh-CN" ? "半弧" : "Half arc"]])) {
     await page.getByLabel(L.target,{exact:true}).selectOption("camera-1");
@@ -1196,12 +1196,61 @@ async function replacementJourney() {
   writeFileSync(`${out}/replacement-evidence.json`,JSON.stringify({locale,projectId:pid,original,saved,deleted,restored,reviewed,accepted,final,outside,applyElapsedMs},null,2));
 }
 
+async function catalogJourney() {
+  const catalog = JSON.parse(readFileSync(new URL('../../src/contracts/cameraMovePresets.json', import.meta.url)));
+  await page.getByLabel(L.target, {exact:true}).selectOption('camera-1');
+  await page.getByRole('button', {name:L.push, exact:true}).click();
+  await dialog.getByRole('button', {name:L.next, exact:true}).click();
+  const path = dialog.getByRole('combobox', {name:locale==='zh-CN'?'运动路径':'Movement path',exact:true});
+  assert.deepEqual(await path.locator('option').evaluateAll(options=>options.map(o=>o.value)), catalog.map(p=>p.id));
+  assert.deepEqual(await path.locator('option').allTextContents(), catalog.map(p=>p.names[locale]));
+  for (const preset of catalog) {
+    await path.selectOption(preset.id);
+    for (const [key, contract] of Object.entries(preset.parameters)) {
+      if (contract.type==='number') {
+        const labels = {distance:L.distance, angle:locale==='zh-CN'?'视线转角（度）':'Viewing angle (°)', sweep:locale==='zh-CN'?'扫角（度）':'Sweep (°)', height:locale==='zh-CN'?'高度变化（米）':'Height change (m)'};
+        const input = dialog.getByLabel(labels[key], {exact:true});
+        assert.equal(await input.inputValue(), String(contract.default));
+        assert.equal(await input.getAttribute('min'), String(contract.min));
+        assert.equal(await input.getAttribute('max'), String(contract.max));
+        assert.equal(await dialog.locator(`[data-camera-move-range="${key}"]`).count(), 1);
+        const rangeText=await dialog.locator(`[data-camera-move-range="${key}"]`).innerText();
+        assert.ok(rangeText.includes(`${contract.min}–${contract.max}`));
+        assert.ok(rangeText.includes(contract.unit==='m' ? (locale==='zh-CN'?'米':'m') : (locale==='zh-CN'?'度':'°')));
+      } else if (contract.enum) {
+        const labels={direction:locale==='zh-CN'?'横移方向':'Lateral direction',tiltDirection:locale==='zh-CN'?'俯仰方向':'Tilt direction',orbitDirection:locale==='zh-CN'?'环绕方向':'Orbit direction',viewingPolicy:locale==='zh-CN'?'视线策略':'Viewing policy'};
+        const select=dialog.getByLabel(labels[key], {exact:true});
+        assert.equal(await select.inputValue(), contract.default);
+        assert.deepEqual(await select.locator('option').evaluateAll(options=>options.map(o=>o.value)), contract.enum);
+      }
+    }
+  }
+  await path.selectOption('spiral-rise');
+  await dialog.getByLabel(locale==='zh-CN'?'高度变化（米）':'Height change (m)',{exact:true}).fill('2.5');
+  await dialog.getByRole('button',{name:L.next,exact:true}).click();
+  await dialog.getByRole('button',{name:L.apply,exact:true}).click();
+  await dialog.waitFor({state:'detached'});
+  const saved=await until(s=>doc(s).data.cameras[0].moveClips?.[0]?.parameters.height===2.5);
+  const clip=doc(saved).data.cameras[0].moveClips[0];
+  await page.reload(); await open();
+  await page.getByRole('button',{name:L.dynamic,exact:true}).click();
+  await page.locator(`[data-camera-move-id="${clip.id}"]`).click();
+  await dialog.getByRole('button',{name:L.next,exact:true}).click();
+  assert.equal(await dialog.getByLabel(locale==='zh-CN'?'高度变化（米）':'Height change (m)',{exact:true}).inputValue(),'2.5');
+  assert.equal(await path.inputValue(),'spiral-rise');
+  assert.deepEqual(errors,[]);
+  await page.screenshot({path:`${out}/catalog-reopened.png`});
+  writeFileSync(`${out}/catalog-evidence.json`,JSON.stringify({locale,projectId:pid,clip,catalogCount:catalog.length,errors},null,2));
+}
 try {
   await page.goto(`${base}/ai-tool/ai-canvas/${pid}?creation=unified`);
   if(process.env.DIRECTOR_STAGE_REFRESH_ONLY !== "1") await open();
   if(process.env.DIRECTOR_STAGE_ORIENTATION_ONLY === "1") {
     await orientationJourney();assert.deepEqual(errors,[]);
     writeFileSync(`${out}/evidence.json`,JSON.stringify({locale,projectId:pid,status:"passed",scope:"orientation",errors},null,2));console.log(JSON.stringify({locale,projectId:pid,status:"passed",scope:"orientation"}));
+  } else if(process.env.DIRECTOR_STAGE_CATALOG_ONLY === "1") {
+    await catalogJourney();
+    console.log(JSON.stringify({locale,projectId:pid,scope:"catalog",status:"passed"}));
   } else if(process.env.DIRECTOR_STAGE_LIFECYCLE_ONLY === "1") {
     await lifecycleJourney();assert.deepEqual(errors,[]);
     writeFileSync(`${out}/evidence.json`,JSON.stringify({locale,projectId:pid,status:"passed",scope:"storyboard-lifecycle",errors},null,2));console.log(JSON.stringify({locale,projectId:pid,status:"passed",scope:"storyboard-lifecycle"}));

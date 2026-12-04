@@ -1,3 +1,4 @@
+import type { MessageKey } from "../i18n/types.ts";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useI18n } from "../i18n/I18nProvider.tsx";
 import {
@@ -9,6 +10,7 @@ import {
   cameraMoveStoryboardVisibility,
   cameraMoveSeams,
   CAMERA_MOVE_PRESETS,
+  cameraMoveDefaultParameters,
   isTranslationMove,
   isOrbitMove,
   isAngularMove,
@@ -155,7 +157,20 @@ export function StageCameraMoveEditor({
   const animatedLens = lensKeys.some(
     (key) => Math.abs(key.value - lensKeys[0]!.value) > 1e-6,
   );
-  const distanceContract = CAMERA_MOVE_PRESETS[0]!.parameters.distance!;
+  const presetContract = CAMERA_MOVE_PRESETS.find(p => p.id === draft.presetId)!;
+  const parameterContracts = presetContract.parameters;
+  const distanceContract = parameterContracts.distance;
+  const unit = (key: keyof CameraMoveClip["parameters"]) => {
+    const value = parameterContracts[key]?.unit;
+    return value ? t(`cameraMove.unit.${value}` as MessageKey) : "";
+  };
+  const parameterLabel = (key: "angle" | "distance" | "height" | "sweep" | "center" | "anchor") =>
+    t(`cameraMove.${key}`, { unit: unit(key) });
+  const range = (key: "angle" | "distance" | "height" | "sweep") => (
+    <p data-camera-move-range={key}>
+      {t("cameraMove.parameterRange", {min: parameterContracts[key]!.min!, max: parameterContracts[key]!.max!, unit: unit(key)})}
+    </p>
+  );
   const issue = cameraMoveIssue(camera, stage.duration, stage.fps);
   const seams = cameraMoveSeams(camera);
   const previewFrames = useRef<[number, number]>([0, 0]);
@@ -433,75 +448,12 @@ export function StageCameraMoveEditor({
                   setDraft((draft) => ({
                     ...draft,
                     presetId: event.target.value as CameraMoveClip["presetId"],
-                    parameters: {
-                      distance: Math.abs(draft.parameters.distance),
-                      ...(event.target.value === "dolly-zoom" ? {anchor:structuredClone(draft.startingPose.target)} : {}),
-                      ...(event.target.value === "roll"
-                        ? {
-                            angle: 30,
-                            baselineUp: sampleStageCameraUp(
-                              {
-                                ...stage,
-                                cameras: stage.cameras.map((c) =>
-                                  c.id === cameraId
-                                    ? {
-                                        ...c,
-                                        moveClips: c.moveClips?.filter(
-                                          (m) => m.id !== draft.id,
-                                        ),
-                                      }
-                                    : c,
-                                ),
-                              },
-                              cameraId,
-                              draft.start,
-                            ),
-                          }
-                        : {}),
-                      ...(isAngularMove(
-                        event.target.value as CameraMoveClip["presetId"],
-                      )
-                        ? {
-                            angle: 30,
-                            ...(event.target.value === "tilt"
-                              ? { tiltDirection: "up" as const }
-                              : {}),
-                          }
-                        : {}),
-                      ...(event.target.value === "spiral-rise"
-                        ? { height: draft.parameters.height ?? 1 }
-                        : {}),
-                      ...(isOrbitMove(
-                        event.target.value as CameraMoveClip["presetId"],
-                      )
-                        ? {
-                            center: structuredClone(
-                              draft.parameters.center ??
-                                draft.startingPose.target,
-                            ),
-                            orbitDirection:
-                              draft.parameters.orbitDirection ?? "clockwise",
-                            sweep:
-                              event.target.value === "half-arc"
-                                ? 180
-                                : (draft.parameters.sweep ?? 90),
-                          }
-                        : {}),
-                      ...(isTranslationMove(
-                        event.target.value as CameraMoveClip["presetId"],
-                      )
-                        ? {
-                            viewingPolicy:
-                              draft.parameters.viewingPolicy ?? "fixed-target",
-                            ...(event.target.value === "lateral"
-                              ? {
-                                  direction:
-                                    draft.parameters.direction ?? "right",
-                                }
-                              : {}),
-                          }
-                        : {}),
-                    },
+                    algorithmVersion: CAMERA_MOVE_PRESETS.find(p => p.id === event.target.value)!.algorithmVersion,
+                    parameters: cameraMoveDefaultParameters(
+                      event.target.value as CameraMoveClip["presetId"],
+                      draft.startingPose,
+                      sampleStageCameraUp({...stage, cameras: stage.cameras.map(c => c.id === cameraId ? {...c, moveClips: c.moveClips?.filter(m => m.id !== draft.id)} : c)}, cameraId, draft.start),
+                    ),
                   }))
                 }
               >
@@ -530,12 +482,7 @@ export function StageCameraMoveEditor({
                     }))
                   }
                 >
-                  <option value="fixed-target">
-                    {t("cameraMove.fixed-target")}
-                  </option>
-                  <option value="parallel-sightline">
-                    {t("cameraMove.parallel-sightline")}
-                  </option>
+{parameterContracts.viewingPolicy!.enum!.map(value => <option key={value} value={value}>{t(`cameraMove.${value}` as MessageKey)}</option>)}
                 </select>
               </label>
             )}
@@ -555,8 +502,7 @@ export function StageCameraMoveEditor({
                     }))
                   }
                 >
-                  <option value="left">{t("cameraMove.left")}</option>
-                  <option value="right">{t("cameraMove.right")}</option>
+{parameterContracts.direction!.enum!.map(value => <option key={value} value={value}>{t(`cameraMove.${value}` as MessageKey)}</option>)}
                 </select>
               </label>
             )}
@@ -566,12 +512,12 @@ export function StageCameraMoveEditor({
             {isAngularMove(draft.presetId) || draft.presetId === "roll" ? (
               <>
                 <label>
-                  {t("cameraMove.angle")}
+                  {parameterLabel("angle")}
                   <input
-                    aria-label={t("cameraMove.angle")}
+                    aria-label={parameterLabel("angle")}
                     type="number"
-                    min={draft.presetId === "roll" ? -180 : 0.1}
-                    max={draft.presetId === "tilt" ? 89 : 180}
+                    min={parameterContracts.angle!.min}
+                    max={parameterContracts.angle!.max}
                     step=".1"
                     value={draft.parameters.angle}
                     onChange={(event) =>
@@ -601,17 +547,19 @@ export function StageCameraMoveEditor({
                         }))
                       }
                     >
-                      <option value="up">{t("cameraMove.up")}</option>
-                      <option value="down">{t("cameraMove.down")}</option>
+{parameterContracts.tiltDirection!.enum!.map(value => <option key={value} value={value}>{t(`cameraMove.${value}` as MessageKey)}</option>)}
                     </select>
                   </label>
                 )}
                 {draft.presetId === "roll" ? (
-                  <p>{t("cameraMove.rollHint")}</p>
+                  <>
+                    <p>{t("cameraMove.rollHint", {min: parameterContracts.angle!.min!, max: parameterContracts.angle!.max!, unit: unit("angle")})}</p>
+                    {range("angle")}
+                  </>
                 ) : (
                   <>
                     <p>{t("cameraMove.angularHint")}</p>
-                    <p>{t("cameraMove.angularRange")}</p>
+                    {range("angle")}
                     <p>{t("cameraMove.angularUp")}</p>
                   </>
                 )}
@@ -619,12 +567,12 @@ export function StageCameraMoveEditor({
             ) : isOrbitMove(draft.presetId) ? (
               <>
                 <fieldset>
-                  <legend>{t("cameraMove.center")}</legend>
+                  <legend>{parameterLabel("center")}</legend>
                   {(["x", "y", "z"] as const).map((axis) => (
                     <label key={axis}>
                       {axis.toUpperCase()}
                       <input
-                        aria-label={`${t("cameraMove.center")} ${axis.toUpperCase()}`}
+                        aria-label={`${parameterLabel("center")} ${axis.toUpperCase()}`}
                         type="number"
                         step=".1"
                         value={draft.parameters.center?.[axis] ?? 0}
@@ -661,22 +609,17 @@ export function StageCameraMoveEditor({
                       }))
                     }
                   >
-                    <option value="clockwise">
-                      {t("cameraMove.clockwise")}
-                    </option>
-                    <option value="counterclockwise">
-                      {t("cameraMove.counterclockwise")}
-                    </option>
+{parameterContracts.orbitDirection!.enum!.map(value => <option key={value} value={value}>{t(`cameraMove.${value}` as MessageKey)}</option>)}
                   </select>
                 </label>
                 <label>
-                  {t("cameraMove.sweep")}
+                  {parameterLabel("sweep")}
                   <input
                     type="number"
-                    min={draft.presetId === "half-arc" ? 180 : 0.1}
-                    max={draft.presetId === "half-arc" ? 180 : 360}
+                    min={parameterContracts.sweep!.min}
+                    max={parameterContracts.sweep!.max}
                     step=".1"
-                    disabled={draft.presetId === "half-arc"}
+                    disabled={parameterContracts.sweep!.min === parameterContracts.sweep!.max}
                     value={draft.parameters.sweep}
                     onChange={(event) =>
                       setDraft((draft) => ({
@@ -692,12 +635,12 @@ export function StageCameraMoveEditor({
                 {draft.presetId === "spiral-rise" && (
                   <>
                     <label>
-                      {t("cameraMove.height")}
+                      {parameterLabel("height")}
                       <input
-                        aria-label={t("cameraMove.height")}
+                        aria-label={parameterLabel("height")}
                         type="number"
-                        min="0.001"
-                        max="10000"
+                        min={parameterContracts.height!.min}
+                        max={parameterContracts.height!.max}
                         step=".1"
                         value={draft.parameters.height}
                         onChange={(event) =>
@@ -712,19 +655,19 @@ export function StageCameraMoveEditor({
                       />
                     </label>
                     <p>{t("cameraMove.spiralHint")}</p>
-                    <p>{t("cameraMove.heightRange")}</p>
+                    {range("height")}
                     <p>{t("cameraMove.orientationHint")}</p>
                   </>
                 )}
                 <p>{t("cameraMove.orbitHint")}</p>
-                <p>{t("cameraMove.sweepRange")}</p>
+                {range("sweep")}
               </>
             ) : (
               <>
                 {" "}
                 {draft.presetId === "dolly-zoom" && <>
-                  <fieldset><legend>{t("cameraMove.anchor")}</legend>
-                    {(["x","y","z"] as const).map(axis=><label key={axis}>{axis.toUpperCase()}<input aria-label={`${t("cameraMove.anchor")} ${axis.toUpperCase()}`} type="number" step=".1" value={draft.parameters.anchor?.[axis] ?? 0} onChange={event=>setDraft(draft=>{
+                  <fieldset><legend>{parameterLabel("anchor")}</legend>
+                    {(["x","y","z"] as const).map(axis=><label key={axis}>{axis.toUpperCase()}<input aria-label={`${parameterLabel("anchor")} ${axis.toUpperCase()}`} type="number" step=".1" value={draft.parameters.anchor?.[axis] ?? 0} onChange={event=>setDraft(draft=>{
                       const anchor={...draft.parameters.anchor!,[axis]:Number(event.target.value)};
                       return {...draft,parameters:{...draft.parameters,anchor},startingPose:{...draft.startingPose,target:{...anchor}}};
                     })}/></label>)}
@@ -732,11 +675,11 @@ export function StageCameraMoveEditor({
                   <p>{t("cameraMove.dollyHint")}</p>
                 </>}
                 <label>
-                  {t("cameraMove.distance")}
+                  {parameterLabel("distance")}
                   <input
                     type="number"
-                    min={draft.presetId === "dolly-zoom" ? -10000 : distanceContract.min}
-                    max={distanceContract.max}
+                    min={distanceContract!.min}
+                    max={distanceContract!.max}
                     step="0.1"
                     value={draft.parameters.distance}
                     onChange={(event) =>
@@ -750,9 +693,10 @@ export function StageCameraMoveEditor({
                     }
                   />
                 </label>
-                <p>{t(draft.presetId === "dolly-zoom" ? "cameraMove.dollyRange" : "cameraMove.distanceRange")}</p>
+                {range("distance")}
+                {draft.presetId === "dolly-zoom" && <p>{t("cameraMove.dollyRange", {min: distanceContract!.min!, max: distanceContract!.max!, minMagnitude: distanceContract!.minMagnitude!, unit: unit("distance")})}</p>}
                 <div role="group" aria-label={t("cameraMove.amplitude")}>
-                  {distanceContract.shortcuts.map((distance) => (
+                  {distanceContract!.shortcuts!.map((distance) => (
                     <button
                       key={distance}
                       onClick={() =>
@@ -762,7 +706,7 @@ export function StageCameraMoveEditor({
                         }))
                       }
                     >
-                      {distance} m
+                      {distance} {unit("distance")}
                     </button>
                   ))}
                 </div>

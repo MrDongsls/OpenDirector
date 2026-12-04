@@ -3121,3 +3121,19 @@ def test_orbit_animated_up_magnitude_cannot_conceal_near_collinearity(project,pr
     rejected=send(store,pid,'director.cameraMove.put',session=session,versions=[ver('editor_document',current)],documentId=identity,cameraId='camera-1',clip=clip)
     assert rejected.status=='rejected' and rejected.issues[0].code=='camera_move_geometry'
     assert store.snapshot(pid)==before
+
+
+def test_ui_camera_move_contract_matches_public_agent_catalog(project):
+    """Generated UI metadata must expose the same choices as agent queries."""
+    from pathlib import Path
+    from opendirector.application.creation_canvas import CreationCanvas
+    from opendirector.domain.creation.commands import Query
+    from pydantic import TypeAdapter
+    store, pid, _ = project
+    query = TypeAdapter(Query).validate_python(dict(
+        queryId=uuid4(), projectId=pid, type='director.cameraMove.presets'))
+    catalog = CreationCanvas(store).query_snapshot(query)
+    contract = Path(__file__).resolve().parents[1] / 'src/contracts/cameraMovePresets.json'
+    assert json.loads(contract.read_text()) == list(catalog)
+    dolly = next(p for p in catalog if p['id'] == 'dolly-zoom')
+    assert dolly['parameters']['distance']['minMagnitude'] == .001

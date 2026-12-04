@@ -18,10 +18,21 @@ export interface StageStoryboardThumbnailViewport {
 const NEAR = 0.05;
 const FAR = 1000;
 
-/** Normalize authored up without THREE.Vector3's squared-norm overflow. */
+/** Normalize only the rendered up, preserving authored keys. Zero (including an
+ * opposed-key midpoint) or overflowed sampled up uses world +Y, independent of
+ * the previous render.
+ * Scale first so finite large or subnormal components keep their direction. */
 export function setStageCameraUp(camera: THREE.Object3D, up: Vector3Value) {
-  const length=Math.hypot(up.x,up.y,up.z);
-  camera.up.set(up.x/length,up.y/length,up.z/length);
+  const scale = Math.max(Math.abs(up.x), Math.abs(up.y), Math.abs(up.z));
+  if (scale === 0 || !Number.isFinite(scale)) {
+    camera.up.set(0, 1, 0);
+    return;
+  }
+  const x = up.x / scale,
+    y = up.y / scale,
+    z = up.z / scale;
+  const length = Math.hypot(x, y, z);
+  camera.up.set(x / length, y / length, z / length);
 }
 
 /** Pose a camera as a sample has it, the way the viewport's preview cameras are

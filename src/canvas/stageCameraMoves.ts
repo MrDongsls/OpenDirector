@@ -1,3 +1,5 @@
+import cameraMovePresets from "../contracts/cameraMovePresets.json" with { type: "json" };
+import type { CameraMovePresetId } from "../contracts/cameraMovePresetIds.ts";
 import { normalizeStoryboardTime, storyboardBlockEnd } from "./stageStoryboardRules.ts";
 import {
   sampleStageCameraRigUp,
@@ -12,20 +14,7 @@ import type {
 export interface CameraMoveClip {
   id: string;
   name: string;
-  presetId:
-    | "push-in"
-    | "pull-out"
-    | "lateral"
-    | "rise"
-    | "descend"
-    | "orbit"
-    | "half-arc"
-    | "spiral-rise"
-    | "pan-left"
-    | "pan-right"
-    | "tilt"
-    | "roll"
-    | "dolly-zoom";
+  presetId: CameraMovePresetId;
   algorithmVersion: 1;
   start: number;
   duration: number;
@@ -45,134 +34,43 @@ export interface CameraMoveClip {
   };
   easing: StageTransition;
 }
-export const CAMERA_MOVE_PRESETS = (
-  [
-    "push-in",
-    "pull-out",
-    "lateral",
-    "rise",
-    "descend",
-    "orbit",
-    "half-arc",
-    "spiral-rise",
-    "pan-left",
-    "pan-right",
-    "tilt",
-    "roll",
-    "dolly-zoom",
-  ] as const
-).map((id) => ({
-  id,
-  algorithmVersion: 1 as const,
-  controlledChannels:
-    id === "dolly-zoom" ? (["position", "target", "focalLength"] as const) : id === "roll"
-      ? (["up"] as const)
-      : isAngularMove(id)
-        ? (["target"] as const)
-        : (["position", "target"] as const),
-  parameters: {
-    ...(id === "dolly-zoom" ? { anchor: {type: "vector3", required: true, unit: "m", default: "starting-target"} } : {}),
-    ...(isAngularMove(id) || id === "roll"
-      ? {
-          angle: {
-            type: "number",
-            required: true,
-            min: id === "roll" ? -180 : 0.1,
-            max: id === "tilt" ? 89 : 180,
-            default: 30,
-            unit: "deg",
-          },
-          ...(id === "tilt"
-            ? {
-                tiltDirection: {
-                  type: "string",
-                  required: true,
-                  enum: ["up", "down"],
-                  default: "up",
-                },
-              }
-            : {}),
-        }
-      : {}),
-    ...(isOrbitMove(id)
-      ? {
-          center: {
-            type: "vector3",
-            required: true,
-            unit: "m",
-            default: "starting-target",
-          },
-          orbitDirection: {
-            type: "string",
-            required: true,
-            enum: ["clockwise", "counterclockwise"],
-            default: "clockwise",
-          },
-          sweep: {
-            type: "number",
-            required: true,
-            min: id === "half-arc" ? 180 : 0.1,
-            max: id === "half-arc" ? 180 : 360,
-            default: id === "half-arc" ? 180 : 90,
-            unit: "deg",
-          },
-        }
-      : {}),
-    ...(id === "spiral-rise"
-      ? {
-          height: {
-            type: "number",
-            required: true,
-            min: 0.001,
-            max: 10000,
-            default: 1,
-            unit: "m",
-          },
-        }
-      : {}),
-    ...(id === "roll"
-      ? {
-          baselineUp: {
-            type: "vector3",
-            required: true,
-            default: "sampled-up",
-          },
-        }
-      : {}),
-    ...(!isOrbitMove(id) && !isAngularMove(id) && id !== "roll"
-      ? {
-          distance: {
-            type: "number",
-            default: 1,
-            min: id === "dolly-zoom" ? -10000 : 0.001,
-            max: 10000,
-            unit: "m",
-            shortcuts: [0.5, 1, 2],
-          },
-        }
-      : {}),
-    ...(isTranslationMove(id)
-      ? {
-          viewingPolicy: {
-            type: "string",
-            enum: ["fixed-target", "parallel-sightline"],
-            default: "fixed-target",
-            required: true,
-          },
-        }
-      : {}),
-    ...(id === "lateral"
-      ? {
-          direction: {
-            type: "string",
-            enum: ["left", "right"],
-            default: "right",
-            required: true,
-          },
-        }
-      : {}),
-  },
-}));
+export interface CameraMoveParameterContract {
+  type: string;
+  required?: boolean;
+  min?: number;
+  max?: number;
+  minMagnitude?: number;
+  default: number | string;
+  unit?: string;
+  enum?: string[];
+  shortcuts?: number[];
+}
+export const CAMERA_MOVE_PRESETS = cameraMovePresets as {
+  id: CameraMovePresetId;
+  algorithmVersion: 1;
+  nameKey: string;
+  names: Record<string, string>;
+  controlledChannels: ("position" | "target" | "up" | "focalLength")[];
+  parameters: Partial<Record<keyof CameraMoveClip["parameters"], CameraMoveParameterContract>>;
+}[];
+
+/** Resolve catalog defaults against the captured composition, without changing IDs. */
+export function cameraMoveDefaultParameters(
+  presetId: CameraMovePresetId,
+  startingPose: StageCamera,
+  sampledUp = { x: 0, y: 1, z: 0 },
+): CameraMoveClip["parameters"] {
+  const preset = CAMERA_MOVE_PRESETS.find(p => p.id === presetId)!;
+  const parameters: Record<string, unknown> = {};
+  for (const [key, contract] of Object.entries(preset.parameters)) {
+    parameters[key] = contract.default === "starting-target"
+      ? structuredClone(startingPose.target)
+      : contract.default === "sampled-up" ? structuredClone(sampledUp) : contract.default;
+  }
+  // The persisted recipe shape retains distance even for paths that do not use it.
+  parameters.distance ??= CAMERA_MOVE_PRESETS.find(p => p.parameters.distance)!.parameters.distance!.default;
+  return parameters as CameraMoveClip["parameters"];
+}
 export function cameraMoveControlledChannels(
   clip: CameraMoveClip,
 ): readonly ("position" | "target" | "up" | "focalLength")[] {
@@ -601,73 +499,44 @@ function safeLinearOrientation(camera: StageCameraRig, clip: CameraMoveClip) {
   );
 }
 
-function primitiveCameraMoveIssue(clip:CameraMoveClip) {
-    const distance = clip.parameters?.distance;
-    const p = clip.startingPose;
-    if (
-      !p ||
-      ![
-        p.position?.x,
-        p.position?.y,
-        p.position?.z,
-        p.target?.x,
-        p.target?.y,
-        p.target?.z,
-        p.fov,
-        distance,
-      ].every(Number.isFinite) ||
-      (isOrbitMove(clip.presetId) &&
-        (!clip.parameters.center ||
-          ![
-            clip.parameters.center.x,
-            clip.parameters.center.y,
-            clip.parameters.center.z,
-            clip.parameters.sweep,
-          ].every(Number.isFinite) ||
-          !["clockwise", "counterclockwise"].includes(
-            clip.parameters.orbitDirection ?? "",
-          ) ||
-          clip.parameters.sweep! < 0.1 ||
-          clip.parameters.sweep! > 360 ||
-          (clip.presetId === "half-arc" && clip.parameters.sweep !== 180))) ||
-      (clip.presetId === "spiral-rise" &&
-        (!Number.isFinite(clip.parameters.height) ||
-          clip.parameters.height! < 0.001 ||
-          clip.parameters.height! > 10000)) ||
-      (isAngularMove(clip.presetId) &&
-        (!Number.isFinite(clip.parameters.angle) ||
-          clip.parameters.angle! < 0.1 ||
-          clip.parameters.angle! > (clip.presetId === "tilt" ? 89 : 180) ||
-          (clip.presetId === "tilt" &&
-            !["up", "down"].includes(clip.parameters.tiltDirection ?? "")))) ||
-      (clip.parameters.angle !== undefined &&
-        (!Number.isFinite(clip.parameters.angle) ||
-          clip.parameters.angle < (clip.presetId === "roll" ? -180 : 0.1) ||
-          clip.parameters.angle > 180)) ||
-      (clip.parameters.tiltDirection !== undefined &&
-        !["up", "down"].includes(clip.parameters.tiltDirection)) ||
-      (clip.presetId === "dolly-zoom" ? Math.abs(distance) < 0.001 : distance < 0.001) ||
-      distance < -10000 ||
-      distance > 10000 ||
-      (isTranslationMove(clip.presetId) &&
-        !["fixed-target", "parallel-sightline"].includes(
-          clip.parameters.viewingPolicy ?? "",
-        )) ||
-      (clip.presetId === "lateral" &&
-        !["left", "right"].includes(clip.parameters.direction ?? "")) ||
-      (clip.parameters.direction !== undefined &&
-        !["left", "right"].includes(clip.parameters.direction)) ||
-      (clip.parameters.viewingPolicy !== undefined &&
-        !["fixed-target", "parallel-sightline"].includes(
-          clip.parameters.viewingPolicy,
-        )) ||
-      p.fov <= 0 ||
-      p.fov >= 180
-    )
-      return "cameraMove.geometry";
-    if(clip.presetId === "dolly-zoom" && !validDollyGeometry(clip)) return "cameraMove.geometry";
-    if(clip.presetId === "roll" && (!clip.parameters.baselineUp || ![clip.parameters.baselineUp.x,clip.parameters.baselineUp.y,clip.parameters.baselineUp.z,clip.parameters.angle].every(Number.isFinite) || Math.hypot(clip.parameters.baselineUp.x,clip.parameters.baselineUp.y,clip.parameters.baselineUp.z)<=1e-6)) return "cameraMove.geometry";
-    return null;
+function primitiveCameraMoveIssue(clip: CameraMoveClip) {
+  const preset = CAMERA_MOVE_PRESETS.find(p => p.id === clip.presetId && p.algorithmVersion === clip.algorithmVersion);
+  if (!preset) return "cameraMove.unsupported";
+  if (!clip.parameters) return "cameraMove.geometry";
+  // Validate active required fields and any optional fields retained in the
+  // persisted shape against the same contract the editor uses.
+  const keys = new Set([...Object.keys(preset.parameters), ...Object.keys(clip.parameters)]);
+  for (const name of keys) {
+    const key = name as keyof CameraMoveClip["parameters"];
+    const active = preset.parameters[key];
+    const contract = active ?? CAMERA_MOVE_PRESETS.find(p => p.parameters[key])?.parameters[key];
+    if (!contract) continue;
+    const value = clip.parameters[key];
+    if (value === undefined && !active?.required) continue;
+    if (contract.type === "number") {
+      if (typeof value !== "number" || !Number.isFinite(value) ||
+          (contract.min !== undefined && value < contract.min) ||
+          (contract.max !== undefined && value > contract.max) ||
+          (contract.minMagnitude !== undefined && Math.abs(value) < contract.minMagnitude))
+        return "cameraMove.geometry";
+    } else if (contract.enum) {
+      if (typeof value !== "string" || !contract.enum.includes(value)) return "cameraMove.geometry";
+    } else if (contract.type === "vector3") {
+      if (!value || typeof value !== "object" || ![value.x, value.y, value.z].every(Number.isFinite))
+        return "cameraMove.geometry";
+    }
+  }
+  const distanceContract = preset.parameters.distance ?? CAMERA_MOVE_PRESETS.find(p => p.parameters.distance)!.parameters.distance!;
+  const distance = clip.parameters.distance;
+  if (!Number.isFinite(distance) || distance < distanceContract.min! || distance > distanceContract.max!)
+    return "cameraMove.geometry";
+  const p = clip.startingPose;
+  if (!p || ![p.position?.x, p.position?.y, p.position?.z, p.target?.x, p.target?.y, p.target?.z, p.fov].every(Number.isFinite) || p.fov <= 0 || p.fov >= 180)
+    return "cameraMove.geometry";
+  if (clip.presetId === "dolly-zoom" && !validDollyGeometry(clip)) return "cameraMove.geometry";
+  if (clip.presetId === "roll" && Math.hypot(clip.parameters.baselineUp!.x, clip.parameters.baselineUp!.y, clip.parameters.baselineUp!.z) <= 1e-6)
+    return "cameraMove.geometry";
+  return null;
 }
 
 export const CAMERA_MOVE_SEAM_TOLERANCE = 1e-6;
@@ -741,8 +610,7 @@ export function cameraMoveIssue(
   for (const clip of clips) {
     if (
       !clip ||
-      !CAMERA_MOVE_PRESETS.some((p) => p.id === clip.presetId) ||
-      clip.algorithmVersion !== 1
+      !CAMERA_MOVE_PRESETS.some((p) => p.id === clip.presetId && p.algorithmVersion === clip.algorithmVersion)
     )
       return "cameraMove.unsupported";
     const issue = primitiveCameraMoveIssue(clip);
@@ -754,8 +622,7 @@ export function cameraMoveIssue(
       !clip ||
       !clip.id?.trim() ||
       ids.has(clip.id) ||
-      !CAMERA_MOVE_PRESETS.some((preset) => preset.id === clip.presetId) ||
-      clip.algorithmVersion !== 1
+      !CAMERA_MOVE_PRESETS.some((preset) => preset.id === clip.presetId && preset.algorithmVersion === clip.algorithmVersion)
     )
       return "cameraMove.unsupported";
     ids.add(clip.id);
