@@ -1,6 +1,14 @@
 {
   "scripts": [
     {
+      "file": "director_stage_camera_up_rendering.mjs",
+      "lanes": [
+        "production"
+      ],
+      "previewSafe": true,
+      "note": "Isolated creation_server.py. Ordinary zero/opposed/huge up remains editable after UI save, independent disk reopening, reload, actual 24fps Storyboard MP4 decoded landmarks and publication. No in-page development imports."
+    },
+    {
       "file": "director_stage_camera_moves_output.mjs",
       "lanes": [
         "production"

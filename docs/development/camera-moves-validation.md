@@ -82,3 +82,36 @@ npm run build
 ```
 
 Final focused verification passed: **405 Python tests**, **179 TypeScript tests**, generated contracts, the production TypeScript/Vite build, i18n (3,861 matching keys; no problems), browser manifest (125 entries) and browser locale checks (115 pages/126 scripts; no problems). The build retained the existing npm configuration/chunk-size notices, and Python retained the existing Starlette/httpx deprecation warning. The post-check production bundle/source hashes match the recorded measured build. A fresh Vite development run additionally opened and cancelled twelve wizards with both decoded preview images under React StrictMode; its timing samples are development-only and are not included in the production budget claim.
+
+## Ordinary camera up rendering / 普通相机上方向渲染
+
+Ordinary camera keys remain readable and editable when their authored up is zero
+or interpolation passes through zero. Rendering uses world +Y for zero or
+non-finite sampled up, independently of the preceding frame; it does not rewrite
+keys or promise continuous roll across opposed directions. Finite nonzero up is
+normalized after scaling, preserving the direction of huge and tiny components.
+The viewport, split previews, camera helpers, Storyboard thumbnails, stills and
+video output share this posing boundary.
+
+普通相机关键帧的上方向为零或插值经过零点时，工程仍可打开并继续编辑。
+渲染对零向量或非有限采样值使用世界 +Y 回退，且不依赖上一帧；此行为不会改写
+关键帧，也不保证相反方向之间的滚转连续。有限非零向量先缩放再归一化，以保留
+巨大或极小分量的方向。视口、分屏预览、机位辅助、分镜缩略图、静帧与视频共用
+这一摆位边界。
+
+The regression below uses an isolated fixture API and Vite development or preview
+server configured as above. It saves an ordinary camera edit, opens disk storage
+in a separate Python process, reloads both languages, then decodes and checks all
+72 frames of an actual 24 fps Storyboard MP4, including the exact opposed-key
+midpoint and huge authored up. It retains `storyboard.mp4`, decoded landmarks and
+screenshots in `CREATION_SCREENSHOTS` (default `/tmp/director-camera-up-rendering`).
+
+以下回归使用上述隔离 API 与 Vite 开发或预览服务：保存普通机位编辑，使用独立
+Python 进程从磁盘打开工程，重载中英文界面，再解码检查真实 24 fps 分镜 MP4
+的全部 72 帧，包括相反关键帧的零点及巨大上方向向量。视频、解码标记与截图
+保存在 `CREATION_SCREENSHOTS`（默认 `/tmp/director-camera-up-rendering`）。
+
+```sh
+node --test tests/stageCameraUpRendering.test.ts tests/stageCameraMoves.test.ts
+PYTHON=.venv/bin/python CREATION_API_URL=http://127.0.0.1:8065 CREATION_WEB_URL=http://127.0.0.1:5265 node tests/browser/director_stage_camera_up_rendering.mjs
+```
