@@ -3028,3 +3028,19 @@ def test_duration_rejection_retains_many_long_conflict_identities_in_a_bounded_r
         assert receipt['issues'][0]['cameraMoveConflicts']==expected
         assert len(receipt['issues'][0]['message'])<=500
     assert stored_stage(store,pid,identity)==before
+
+
+def test_ui_camera_move_contract_matches_public_agent_catalog(project):
+    """Generated UI metadata must expose the same choices as agent queries."""
+    from pathlib import Path
+    from opendirector.application.creation_canvas import CreationCanvas
+    from opendirector.domain.creation.commands import Query
+    from pydantic import TypeAdapter
+    store, pid, _ = project
+    query = TypeAdapter(Query).validate_python(dict(
+        queryId=uuid4(), projectId=pid, type='director.cameraMove.presets'))
+    catalog = CreationCanvas(store).query_snapshot(query)
+    contract = Path(__file__).resolve().parents[1] / 'src/contracts/cameraMovePresets.json'
+    assert json.loads(contract.read_text()) == list(catalog)
+    dolly = next(p for p in catalog if p['id'] == 'dolly-zoom')
+    assert dolly['parameters']['distance']['minMagnitude'] == .001
