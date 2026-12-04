@@ -115,3 +115,25 @@ Python 进程从磁盘打开工程，重载中英文界面，再解码检查真�
 node --test tests/stageCameraUpRendering.test.ts tests/stageCameraMoves.test.ts
 PYTHON=.venv/bin/python CREATION_API_URL=http://127.0.0.1:8065 CREATION_WEB_URL=http://127.0.0.1:5265 node tests/browser/director_stage_camera_up_rendering.mjs
 ```
+
+## Preset catalog contract
+
+The Python domain catalog owns preset metadata. Regenerate its checked-in JSON
+and preset ID type using `python scripts/generate_camera_move_presets.py` after
+changing metadata. `python scripts/generate_contracts.py --check` includes these
+artifacts in the existing contract drift gate. The public
+`director.cameraMove.presets` query test compares the actual query result with
+the browser artifact, including bilingual names and descriptions.
+
+With the isolated creation API and Vite running, set `CREATION_API_URL` and
+`CREATION_WEB_URL`, then run:
+
+```sh
+DIRECTOR_STAGE_CATALOG_ONLY=1 DIRECTOR_STAGE_LOCALE=en-US node tests/browser/director_stage_camera_moves.mjs
+DIRECTOR_STAGE_CATALOG_ONLY=1 DIRECTOR_STAGE_LOCALE=zh-CN node tests/browser/director_stage_camera_moves.mjs
+```
+
+This checks every preset's initial numeric values, bounds and enum options
+through the real editor, then edits spiral height, applies the recipe, inspects
+the authoritative project query and reopens its saved UI. Geometry sampling
+remains runtime-specific; this contract does not replace path admission checks.
