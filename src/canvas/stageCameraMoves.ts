@@ -544,12 +544,61 @@ function safeSpiralOrientation(camera: StageCameraRig, clip: CameraMoveClip) {
         Math.abs(a * Math.cos(angle) + b * Math.sin(angle) + c) < 1 - 1e-12,
     );
   }
-  const sign = Math.sign(up[0]!.y);
-  const minY = Math.min(...up.map((value) => value.y * sign));
+  const norms = up.map((v) => Math.hypot(v.x, v.y, v.z));
+  if (norms.some((n) => !Number.isFinite(n) || n <= 1e-6)) return false;
+  // Positive key scaling preserves the interpolation cone, not its magnitude.
+  const directions = up.map((v, i) => ({
+    x: v.x / norms[i]!,
+    y: v.y / norms[i]!,
+    z: v.z / norms[i]!,
+  }));
+  const sign = Math.sign(directions[0]!.y);
+  const minY = Math.min(...directions.map((value) => value.y * sign));
   const maxHorizontal = Math.max(
-    ...up.map((value) => Math.hypot(value.x, value.z)),
+    ...directions.map((value) => Math.hypot(value.x, value.z)),
   );
   return minY > 1e-6 && horizontal * minY > vertical * maxHorizontal + 1e-6;
+}
+
+/** The gaze segment / up-key hull has a bilinear cross-product hull. A
+ * separating plane excludes zero across the complete path and endpoint hold.
+ * With static up, use the exact nearest point on the cross-product segment.
+ * Animated up uses the same witness conservatively; ambiguous hulls reject. */
+function safeLinearOrientation(camera: StageCameraRig, clip: CameraMoveClip) {
+  const axes = ["x", "y", "z"] as const;
+  const poses = [clip.startingPose, sampleCameraMove(clip, 1)];
+  let gazes = poses.map((p) => axes.map((a) => p.target[a] - p.position[a]));
+  let ups = camera.channels?.up?.length
+    ? camera.channels.up.map((k) => axes.map((a) => k.value[a]))
+    : [[0, 1, 0]];
+  const lengths = [...gazes, ...ups].map((v) => Math.hypot(...v));
+  if (lengths.some((n) => !Number.isFinite(n) || n <= 1e-6)) return false;
+  gazes = gazes.map((g, i) => g.map((v) => v / lengths[i]!));
+  ups = ups.map((u, i) => u.map((v) => v / lengths[i + 2]!));
+  const cross = (a: number[], b: number[]) => [
+    a[1]! * b[2]! - a[2]! * b[1]!,
+    a[2]! * b[0]! - a[0]! * b[2]!,
+    a[0]! * b[1]! - a[1]! * b[0]!,
+  ];
+  const first = cross(gazes[0]!, ups[0]!),
+    last = cross(gazes[1]!, ups[0]!);
+  const delta = last.map((v, i) => v - first[i]!);
+  const squared = delta.reduce((n, v) => n + v * v, 0);
+  const nearest = squared
+    ? Math.max(
+        0,
+        Math.min(1, -first.reduce((n, v, i) => n + v * delta[i]!, 0) / squared),
+      )
+    : 0;
+  let witness = first.map((v, i) => v + nearest * delta[i]!);
+  const norm = Math.hypot(...witness);
+  if (norm <= 1e-6) return false;
+  witness = witness.map((v) => v / norm);
+  return gazes.every((g) =>
+    ups.every(
+      (u) => cross(g, u).reduce((n, v, i) => n + v * witness[i]!, 0) > 1e-6,
+    ),
+  );
 }
 
 function primitiveCameraMoveIssue(clip:CameraMoveClip) {
@@ -733,9 +782,10 @@ export function cameraMoveIssue(
         : isAngularMove(clip.presetId)
           ? !safeAngularGeometry(camera, clip)
           : !validMoveGeometry(clip)) ||
-      (clip.presetId === "spiral-rise" &&
+      (isOrbitMove(clip.presetId) &&
         !safeSpiralOrientation(camera, clip)) ||
-      (clip.presetId === "dolly-zoom" && !safeDollyOrientation(camera, clip))
+      (clip.presetId === "dolly-zoom" && !safeDollyOrientation(camera, clip)) ||
+      ((isTranslationMove(clip.presetId) || clip.presetId === "push-in" || clip.presetId === "pull-out") && !safeLinearOrientation(camera, clip))
     )
       return "cameraMove.geometry";
     if (

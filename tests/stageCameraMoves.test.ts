@@ -270,6 +270,7 @@ test("translation admission rejects ambiguous lateral axes, missing policies and
   camera.moveClips=[{id:"cross",name:"",presetId:"rise",algorithmVersion:1,start:1,duration:2,startingPose:camera.pose,parameters:{distance:2,viewingPolicy:"fixed-target"},easing:{kind:"linear"}}];
   assert.throws(()=>parseLocalStageValue(stage));
   camera.moveClips[0]!.parameters.viewingPolicy="parallel-sightline";
+  camera.channels!.up=[{id:"up",time:0,value:{x:1,y:0,z:0}}];
   assert.equal(sampleStageCamera(parseLocalStageValue(stage),camera.id,3).target.y,3);
   camera.moveClips[0]!.presetId="lateral";camera.moveClips[0]!.parameters.direction="right";
   assert.throws(()=>parseLocalStageValue(stage));
@@ -944,4 +945,213 @@ test('legacy overlapping Storyboard coverage follows the same first owning block
   assert.equal(stageStoryboardBlockAt(stage,2.5)?.cameraId,'b');
   assert.deepEqual(cameraMoveStoryboardVisibility({start:1,duration:4},'a',stage.shots),{visibility:'partial',visibleDuration:3});
   assert.deepEqual(cameraMoveStoryboardVisibility({start:1,duration:4},'b',stage.shots),{visibility:'partial',visibleDuration:1});
+});
+
+test("orbit and half arc reject an interior up singularity before sampling or export", async () => {
+  const { cameraMoveIssue } = await import("../src/canvas/stageCameraMoves.ts");
+  const { stageExportPlan } = await import("../src/canvas/stageStoryboard.ts");
+  for (const presetId of ["orbit", "half-arc"] as const) {
+    const stage = createLocalStage(),
+      camera = stage.cameras[0]!;
+    camera.pose = {
+      position: { x: 0, y: 2, z: 10 },
+      target: { x: 0, y: 2, z: 0 },
+      fov: 45,
+    };
+    camera.channels!.up = [{ id: "up", time: 0, value: { x: 1, y: 0, z: 0 } }];
+    camera.moveClips = [
+      {
+        id: "arc",
+        name: "",
+        presetId,
+        algorithmVersion: 1,
+        start: 1,
+        duration: 2,
+        startingPose: structuredClone(camera.pose),
+        parameters: {
+          distance: 1,
+          center: { x: 0, y: 0, z: 0 },
+          orbitDirection: "clockwise",
+          sweep: 180,
+        },
+        easing: { kind: "linear" },
+      },
+    ];
+    assert.equal(
+      cameraMoveIssue(camera, stage.duration, stage.fps),
+      "cameraMove.geometry",
+    );
+    assert.throws(() => parseLocalStageValue(stage));
+    assert.throws(() => stageExportPlan(stage, camera.id));
+    // Adding vertical view separation keeps horizontal up valid throughout the arc.
+    camera.pose.target.y = 1;
+    camera.moveClips[0]!.startingPose = structuredClone(camera.pose);
+    const parsed = parseLocalStageValue(stage);
+    assert.equal(sampleStageCamera(parsed, camera.id, 2).target.y, 1);
+  }
+});
+
+test("straight movement admission proves fixed-target paths and independent up through endpoint holds", async () => {
+  const { cameraMoveIssue } = await import("../src/canvas/stageCameraMoves.ts");
+  for (const [presetId, position, up, parameters] of [
+    [
+      "rise",
+      { x: 0, y: -1, z: 1 },
+      { x: 0, y: 0, z: 1 },
+      { distance: 2, viewingPolicy: "fixed-target" },
+    ],
+    [
+      "descend",
+      { x: 0, y: 1, z: 1 },
+      { x: 0, y: 0, z: 1 },
+      { distance: 2, viewingPolicy: "fixed-target" },
+    ],
+    [
+      "lateral",
+      { x: 0, y: 0, z: 1 },
+      { x: 1, y: 0, z: 1 },
+      { distance: 2, viewingPolicy: "fixed-target", direction: "right" },
+    ],
+  ] as const) {
+    const stage = createLocalStage(),
+      camera = stage.cameras[0]!;
+    camera.pose = {
+      position: { ...position },
+      target: { x: 0, y: 0, z: 0 },
+      fov: 45,
+    };
+    camera.channels!.up = [{ id: "up", time: 0, value: { ...up } }];
+    camera.moveClips = [
+      {
+        id: "line",
+        name: "",
+        presetId,
+        algorithmVersion: 1,
+        start: 1,
+        duration: 2,
+        startingPose: structuredClone(camera.pose),
+        parameters: { ...parameters },
+        easing: { kind: "linear" },
+      },
+    ];
+    assert.equal(
+      cameraMoveIssue(camera, stage.duration, stage.fps),
+      "cameraMove.geometry",
+    );
+    assert.throws(() => parseLocalStageValue(stage));
+    camera.channels!.up = [{ id: "up", time: 0, value: { x: 0, y: 1, z: 0 } }];
+    assert.doesNotThrow(() => parseLocalStageValue(stage));
+  }
+  for (const presetId of [
+    "push-in",
+    "pull-out",
+    "lateral",
+    "rise",
+    "descend",
+  ] as const) {
+    const stage = createLocalStage(),
+      camera = stage.cameras[0]!;
+    camera.pose = {
+      position: { x: 0, y: 0, z: 10 },
+      target: { x: 0, y: 0, z: 0 },
+      fov: 45,
+    };
+    camera.moveClips = [
+      {
+        id: "line",
+        name: "",
+        presetId,
+        algorithmVersion: 1,
+        start: 1,
+        duration: 2,
+        startingPose: structuredClone(camera.pose),
+        parameters: {
+          distance: 1,
+          viewingPolicy: "parallel-sightline",
+          direction: "right",
+        },
+        easing: { kind: "linear" },
+      },
+    ];
+    for (const times of [
+      [1, 3],
+      [4, 6],
+    ]) {
+      camera.channels!.up = [
+        { id: "a", time: times[0]!, value: { x: 0, y: 1, z: 1 } },
+        { id: "b", time: times[1]!, value: { x: 0, y: -1, z: 1 } },
+      ];
+      assert.throws(() => parseLocalStageValue(stage));
+    }
+    camera.channels!.up = [
+      { id: "a", time: 0, value: { x: 0, y: 1, z: 0 } },
+      { id: "b", time: 6, value: { x: 0.5, y: 1, z: 0 } },
+    ];
+    const parsed = parseLocalStageValue(stage);
+    assert.equal(sampleStageCamera(parsed, camera.id, 6).target.z, 0);
+  }
+});
+
+test("straight movement preserves equivalent positive up scales", () => {
+  const stage = createLocalStage(),
+    camera = stage.cameras[0]!;
+  camera.pose = {
+    position: { x: 0, y: 0, z: 10 },
+    target: { x: 0, y: 0, z: 0 },
+    fov: 45,
+  };
+  camera.moveClips = [
+    {
+      id: "line",
+      name: "",
+      presetId: "push-in",
+      algorithmVersion: 1,
+      start: 1,
+      duration: 2,
+      startingPose: structuredClone(camera.pose),
+      parameters: { distance: 1 },
+      easing: { kind: "linear" },
+    },
+  ];
+  camera.channels!.up = [
+    { id: "a", time: 0, value: { x: 0, y: 1, z: 0 } },
+    { id: "b", time: 6, value: { x: 0, y: 1e308, z: 0 } },
+  ];
+  assert.doesNotThrow(() => parseLocalStageValue(stage));
+});
+
+test("orbit orientation uses relative up direction rather than animated vector magnitude", () => {
+  for (const presetId of ["orbit", "half-arc", "spiral-rise"] as const) {
+    const stage = createLocalStage(),
+      camera = stage.cameras[0]!;
+    camera.pose = {
+      position: { x: 0, y: 0, z: 10 },
+      target: { x: 0, y: 0, z: 0 },
+      fov: 45,
+    };
+    camera.moveClips = [
+      {
+        id: "arc",
+        name: "",
+        presetId,
+        algorithmVersion: 1,
+        start: 1,
+        duration: 2,
+        startingPose: structuredClone(camera.pose),
+        parameters: {
+          distance: 1,
+          center: { x: 0, y: 0, z: 0 },
+          orbitDirection: "clockwise",
+          sweep: 180,
+          height: 1,
+        },
+        easing: { kind: "linear" },
+      },
+    ];
+    camera.channels!.up = [
+      { id: "a", time: 0, value: { x: 0, y: 1, z: 1e308 } },
+      { id: "b", time: 6, value: { x: 0, y: 2, z: 1e308 } },
+    ];
+    assert.throws(() => parseLocalStageValue(stage));
+  }
 });
