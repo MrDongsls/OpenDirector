@@ -83,6 +83,33 @@ npm run build
 
 Final focused verification passed: **405 Python tests**, **179 TypeScript tests**, generated contracts, the production TypeScript/Vite build, i18n (3,861 matching keys; no problems), browser manifest (125 entries) and browser locale checks (115 pages/126 scripts; no problems). The build retained the existing npm configuration/chunk-size notices, and Python retained the existing Starlette/httpx deprecation warning. The post-check production bundle/source hashes match the recorded measured build. A fresh Vite development run additionally opened and cancelled twelve wizards with both decoded preview images under React StrictMode; its timing samples are development-only and are not included in the production budget claim.
 
+## Whole-path orientation regression
+
+The existing camera-movement browser fixture also has a focused, production-safe
+orientation mode. It starts with horizontal up and a horizontal sightline: a
+180° half arc has valid endpoints but an invalid midpoint. Both locales require
+a readable rejection, disabled Apply and unchanged authoritative state after
+preview and cancellation. An elevated target then makes the complete sweep
+provably safe; the fixture checks two changing real preview images, one Apply
+revision and the persisted recipe/up after reopening. This mode does not render
+a video or measure latency; use the production output journey above for those.
+
+Run against the isolated API and Vite dev or production preview described above,
+using a separate output directory per locale:
+
+```sh
+DIRECTOR_STAGE_ORIENTATION_ONLY=1 DIRECTOR_STAGE_LOCALE=en-US CREATION_SCREENSHOTS=/tmp/camera-orientation-en node tests/browser/director_stage_camera_moves.mjs
+DIRECTOR_STAGE_ORIENTATION_ONLY=1 DIRECTOR_STAGE_LOCALE=zh-CN CREATION_SCREENSHOTS=/tmp/camera-orientation-zh node tests/browser/director_stage_camera_moves.mjs
+```
+
+Set `CREATION_API_URL` and `CREATION_WEB_URL` to those servers. Public backend
+regressions in `tests/test_creation_director.py` cover preview, command, Agent,
+full-document save and atomic rejection. Frontend regressions in
+`tests/stageCameraMoves.test.ts` cover shared validation, parsing, sampling and
+export acceptance. Their analytic and convex-cone proofs cover the complete
+path and held endpoint; selected output frames are supplementary evidence.
+
+
 ## Ordinary camera up rendering / 普通相机上方向渲染
 
 Ordinary camera keys remain readable and editable when their authored up is zero

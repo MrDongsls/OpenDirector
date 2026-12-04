@@ -178,10 +178,49 @@ def safe_spiral_orientation(camera, clip):
         critical = atan2(b,a)
         angles.extend(critical+k*pi for k in range(-3,4) if min(0,sweep) <= critical+k*pi <= max(0,sweep))
         return all(abs(a*cos(angle)+b*sin(angle)+c) < 1-1e-12 for angle in angles)
-    sign = 1 if up[0]['y'] > 0 else -1 if up[0]['y'] < 0 else 0
-    minimum = min(value['y']*sign for value in up)
-    maximum = max(hypot(value['x'], value['z']) for value in up)
+    norms = [hypot(*value.values()) for value in up]
+    if any(not isfinite(n) or n <= 1e-6 for n in norms):
+        return False
+    # Positive key scaling preserves the interpolation cone, not its magnitude.
+    directions = [{axis: value[axis]/norm for axis in ('x', 'y', 'z')} for value, norm in zip(up, norms)]
+    sign = 1 if directions[0]['y'] > 0 else -1 if directions[0]['y'] < 0 else 0
+    minimum = min(value['y']*sign for value in directions)
+    maximum = max(hypot(value['x'], value['z']) for value in directions)
     return minimum > 1e-6 and horizontal*minimum > vertical*maximum + 1e-6
+
+def safe_linear_orientation(camera, clip):
+    """Separate the whole bilinear view/up hull from zero, including endpoint holds.
+
+    A straight recipe's gaze is a segment. Up interpolation stays in its key
+    hull (easing is bounded), so every cross product is a convex combination
+    of the endpoint/key cross products. A separating plane proves the complete
+    path, without checking selected times. For static up the witness is the
+    exact nearest point of the cross-product segment.
+    """
+    axes = ('x', 'y', 'z')
+    poses = (clip['startingPose'], endpoint(clip))
+    gazes = [[pose['target'][a]-pose['position'][a] for a in axes] for pose in poses]
+    ups = [[key['value'][a] for a in axes] for key in camera['channels']['up']] or [[0, 1, 0]]
+    lengths = [hypot(*v) for v in gazes + ups]
+    if any(not isfinite(n) or n <= 1e-6 for n in lengths):
+        return False
+    # Positive scaling preserves the generated cone, while removing magnitude
+    # from orientation tolerances. The raw interpolator is checked separately.
+    gazes = [[v/lengths[i] for v in gaze] for i, gaze in enumerate(gazes)]
+    ups = [[v/lengths[i+2] for v in up] for i, up in enumerate(ups)]
+    def cross(a, b):
+        return [a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0]]
+    first, last = (cross(gaze, ups[0]) for gaze in gazes)
+    delta = [b-a for a, b in zip(first, last)]
+    squared = sum(v*v for v in delta)
+    nearest = max(0, min(1, -sum(a*b for a, b in zip(first, delta))/squared)) if squared else 0
+    witness = [a+nearest*b for a, b in zip(first, delta)]
+    norm = hypot(*witness)
+    if norm <= 1e-6:
+        return False
+    witness = [v/norm for v in witness]
+    return all(sum(a*b for a, b in zip(witness, cross(gaze, up))) > 1e-6 for gaze in gazes for up in ups)
+
 
 def primitive_issue(clip):
     """Validate every recipe before another recipe can inspect its derived path.
@@ -239,8 +278,9 @@ def camera_move_issue(stage):
             if (not isfinite(length) or length <= 1e-6 or
                 (clip['presetId'] in TRANSLATIONS and clip['parameters'].get('viewingPolicy') not in {'fixed-target','parallel-sightline'}) or
                 (clip['presetId']=='lateral' and clip['parameters'].get('direction') not in {'left','right'}) or (not safe_roll_geometry(camera,clip) if clip['presetId']=='roll' else not safe_angular_geometry(camera,clip) if clip['presetId'] in ANGULAR else not valid_geometry(clip)) or
-                (clip['presetId']=='spiral-rise' and not safe_spiral_orientation(camera,clip)) or
-                (clip['presetId']=='dolly-zoom' and not safe_dolly_orientation(camera,clip))):
+                (clip['presetId'] in ORBITS and not safe_spiral_orientation(camera,clip)) or
+                (clip['presetId']=='dolly-zoom' and not safe_dolly_orientation(camera,clip)) or
+                (clip['presetId'] in TRANSLATIONS | {'push-in', 'pull-out'} and not safe_linear_orientation(camera,clip))):
                 return 'camera_move_geometry', clip['id']
             if any((k.get('manualBoundary') or k.get('holdIncoming')) and start<k['time']<start+duration for ch in controlled_channels(clip) for k in camera['channels'][ch]):
                 return 'camera_move_animation', clip['id']

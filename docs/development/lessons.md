@@ -267,6 +267,8 @@ When work exposes a consequential risk or a recurring problem, add a lesson or u
 
 - **Interpolation and renderer follow-up:** The Dolly Zoom public command/sampler regressions in `tests/test_creation_director.py` and `tests/stageCameraMoves.test.ts` admitted up keys from `{x:1e308,y:1,z:0}` to `{x:-1e308,y:1,z:0}`: both norms were finite, but the shared right-minus-left interpolation overflowed. The renderer seam also reproduced a non-unit quaternion for constant up `{x:1e308,y:1,z:0}` because THREE normalizes using squared components. Check adjacent differences for all sampled vector channels before geometric proofs, normalize valid up with a robust norm at the shared posing boundary, and compare huge/unit-vector orientation. A large raw up magnitude must not conceal near-collinearity; prove relative orientation over the interpolation hull.
 
+- **Orientation follow-up:** `test_orbit_orientation_rejects_interior_collinearity_in_preview_put_and_save` and `test_straight_fixed_target_rejects_interior_orientation_without_partial_write` in `tests/test_creation_director.py` reproduced valid endpoints surrounding an up/view singularity. Apply complete-sweep proofs to every orbit family and prove straight sightline/up hull separation, including independent up animation during endpoint holds. Key magnitudes do not establish orientation: normalize cone generators while retaining raw interpolation overflow checks. Preserve explicit roll, and exercise the wizard's rejected and valid boundary in both languages with `DIRECTOR_STAGE_ORIENTATION_ONLY=1`.
+
 ## Camera conversion boundaries and history are business facts
 
 - **Trigger:** Converting a later camera movement while keeping an earlier recipe, or restoring a converted recipe through local undo.
