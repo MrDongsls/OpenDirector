@@ -164,3 +164,80 @@ This checks every preset's initial numeric values, bounds and enum options
 through the real editor, then edits spiral height, applies the recipe, inspects
 the authoritative project query and reopens its saved UI. Geometry sampling
 remains runtime-specific; this contract does not replace path admission checks.
+
+## Temporary draft geometry / 临时草稿几何控制
+
+The public browser journey uses real THREE world-axis handles, shared rendered
+scene/camera pictures, keyboard and numeric alternatives, and authoritative
+project queries. Run against the isolated creation API and Vite development or
+production preview server. No provider or remote model is involved.
+
+该公共浏览器流程使用真实 THREE 世界轴手柄、共享场景与机位渲染图、键盘与
+数值替代操作，并查询权威工程状态；针对隔离 API 和 Vite 开发或生产预览服务
+运行，不调用远程模型。
+
+```sh
+DIRECTOR_STAGE_GEOMETRY_ONLY=1 DIRECTOR_STAGE_GEOMETRY_OUTPUT=1 DIRECTOR_STAGE_LOCALE=en-US node tests/browser/director_stage_camera_moves.mjs
+DIRECTOR_STAGE_GEOMETRY_ONLY=1 DIRECTOR_STAGE_GEOMETRY_OUTPUT=1 DIRECTOR_STAGE_LOCALE=zh-CN node tests/browser/director_stage_camera_moves.mjs
+# Invalid initial movement from a rolled source camera, with real handle correction.
+DIRECTOR_STAGE_GEOMETRY_ONLY=1 DIRECTOR_STAGE_GEOMETRY_ROLLED_INVALID=1 node tests/browser/director_stage_camera_moves.mjs
+# Separate production timing run; first two actions of each kind are warmups.
+DIRECTOR_STAGE_GEOMETRY_ONLY=1 DIRECTOR_STAGE_GEOMETRY_PERF=1 node tests/browser/director_stage_camera_moves.mjs
+```
+
+The rolled-source variant also starts with a 30° rolled camera only 0.5 m from
+its target, rejects the default 1 m push-in, and corrects it with two actual
+camera-handle drags. A director scene framing is used even without an existing
+movement; overlay and picture use the shared poseStagePreviewCamera contract.
+
+滚转来源变体从滚转 30°、距离目标仅 0.5 米的相机开始，拒绝默认 1 米推近，
+再用两次真实相机手柄拖动修正。即使没有现有运镜，场景仍使用导演取景；手柄
+与图片共用 poseStagePreviewCamera 姿态契约。
+
+The fixture checks actual camera and target drags, pointer-cancel/blur rollback,
+keyboard world-axis edits, backward retention, invalid geometry correction,
+independent playback time, one logical Apply receipt, newer focus preservation,
+cancel/Escape/close without a project edit, independent disk reopening, twelve
+repeated geometry opens, and a 24 fps MP4 from the saved geometry edit. Its
+moving-cube landmarks are decoded at exact frame timestamps and compared with
+an independent literal push-in projection. This unit cube is ground-anchored:
+its physical centre is 0.5 m above its authored origin. The 5 px centroid bound
+at 320 × 180 accounts for the projected cube's finite extent and video encoding;
+it is a separate workload from the existing 3 px sphere-landmark output check.
+Artifacts
+include the actual recipe, before/after document queries, command receipts and
+bilingual screenshots. Asset imports preparing Apply thumbnails are recorded
+separately from its single logical project batch. Timing starts at trusted
+pointer/key events; first feedback requires a changed draft field after paint,
+and readiness requires changed, decoded dual views with no capture pending.
+Raw samples and nearest-rank percentiles are retained in geometry-performance.json.
+
+该夹具检查相机与目标真实拖动、指针取消/失焦回退、世界轴键盘调整、后退保留、
+非法几何修正、独立播放时钟、单次正式应用、新焦点保留、取消/Escape/关闭不改
+工程，以及保存重开。证据包含实际运镜配方、前后文档查询、操作回执与双语截图。
+应用前缩略图准备的素材导入与单次逻辑工程批操作分别记录。计时从真实指针或
+键盘事件开始，首反馈要求绘制后的草稿字段已变化，就绪要求双图已更新解码且
+没有待处理捕获；geometry-performance.json 保留原始样本和最近秩百分位数。
+
+Production draft geometry measurement (2026-12-04): headless Chromium 159,
+SwiftShader, 1700 × 1100, DPR 1. Each action kind has twelve raw samples with
+two warmups excluded from nearest-rank percentiles. The complete raw samples,
+host, source and production bundle hashes are retained in
+[camera-move-geometry.samples.json](camera-move-geometry.samples.json).
+
+| Action | Feedback P90 | Ready median | Ready P90 |
+| --- | ---: | ---: | ---: |
+| World-X handle drag | 30.90 ms | 126.80 ms | 129.80 ms |
+| Keyboard X nudge | 25.40 ms | 114.00 ms | 126.00 ms |
+
+Both kinds satisfy the 100 / 500 / 1000 ms routine interaction budgets. These
+are new geometry actions with no corresponding control in the archived
+baseline; they establish absolute responsiveness, not a before/after speedup.
+They do not replace the integrated output/performance acceptance run.
+
+生产草稿几何测量（2026-12-04）：无头 Chromium 159、SwiftShader、1700 × 1100、
+DPR 1。每类十二个原始样本，排除前两个预热后计算最近秩百分位数；上述 JSON
+保留全部样本、主机、源码和生产包哈希。世界 X 轴拖动的首反馈 P90 / 就绪中位数 /
+就绪 P90 为 30.90 / 126.80 / 129.80 毫秒；键盘 X 调整为 25.40 / 114.00 /
+126.00 毫秒，均满足 100 / 500 / 1000 毫秒预算。归档基线没有该几何控制，
+这些数值只证明绝对响应时间，不代表前后加速；集成后的输出与性能验收仍需单独运行。

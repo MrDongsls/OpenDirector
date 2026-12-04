@@ -1,3 +1,4 @@
+import { removeStageCenterHandle } from "./stageGeometryControls.ts";
 import { CreationEditSupersededError, CreationPriorOperationResolvedError } from "../backend/creationClient.ts";
 import type { CameraMoveRequest, CameraMovePreflight, CameraMoveReview } from "./stageCameraMoves.ts";
 import { StageCameraMoveTrack } from "./StageCameraMoveTrack.tsx";
@@ -19,7 +20,6 @@ import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import {
   TransformControls,
-  TransformControlsGizmo,
 } from "three/addons/controls/TransformControls.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { clone as cloneSkinnedObject } from "three/addons/utils/SkeletonUtils.js";
@@ -1092,25 +1092,6 @@ function hideDirectorOnlyLayers(runtime: StageRuntime): () => void {
       layer.visible = visible;
     });
   };
-}
-/** Removes the translate gizmo's center view-plane handle. Unlike the plane
- * quads (showXY/showYZ/showXZ hide their visuals and pickers together), the
- * controls offer no toggle for the center: the "XYZ" picker mesh must be
- * dropped from the group itself so only the axis arrows stay grabbable, and
- * its visible octahedron marker goes with it so nothing dead-looking remains.
- * Only the translate handle groups are iterated; the rotate groups have no
- * exact-"XYZ" child anyway, and the scale groups never show on this
- * fixed-mode instance. */
-function removeCenterHandle(controls: TransformControls) {
-  const gizmo = controls.getHelper().children.find(
-    (child): child is TransformControlsGizmo =>
-      child instanceof TransformControlsGizmo,
-  );
-  if (!gizmo) return;
-  const { gizmo: handles, picker } = gizmo;
-  for (const group of [handles.translate, picker.translate])
-    for (const child of [...group.children])
-      if (child.name === "XYZ") group.remove(child);
 }
 function setDirectorView(runtime: StageRuntime, value: StageCamera) {
   runtime.camera.position.set(
@@ -3018,7 +2999,7 @@ export function DirectorStage({
     translate.showXY = false;
     translate.showYZ = false;
     translate.showXZ = false;
-    removeCenterHandle(translate);
+    removeStageCenterHandle(translate);
     scene.add(translate.getHelper());
     const rotate = new TransformControls(camera, renderer.domElement);
     rotate.setMode("rotate");
@@ -4759,6 +4740,7 @@ export function DirectorStage({
     cameraId: string,
     time: number,
     view: "scene" | "camera" = "camera",
+    sceneCamera?: StageCamera,
   ) => {
     const current = runtime.current;
     if (!current) throw new Error(t("editors.stage.ui.rendererNotReady"));
@@ -4774,38 +4756,43 @@ export function DirectorStage({
     const moves = camera.moveClips ?? [];
     const selected =
       moves.find((value) => value.id === clip?.id) ?? moves.at(-1);
-    if (view === "scene" && selected) {
-      const points = Array.from({ length: 33 }, (_, index) => {
+    if (view === "scene") {
+      const points = selected ? Array.from({ length: 33 }, (_, index) => {
         const pose = sampleStageCamera(draft,cameraId,selected.start+selected.duration*index/32,t);
         const position = isAngularMove(selected.presetId) ? pose.target : pose.position;
         return new THREE.Vector3(position.x, position.y, position.z);
-      });
-      overlays.add(
-        new THREE.Line(
-          new THREE.BufferGeometry().setFromPoints(points),
-          new THREE.LineBasicMaterial({ color: 0xbda0ff, depthTest: false }),
-        ),
-      );
-      for (const position of [points[0]!, points.at(-1)!]) {
-        const marker = new THREE.Mesh(
-          new THREE.SphereGeometry(0.12, 12, 8),
-          new THREE.MeshBasicMaterial({ color: 0xbda0ff, depthTest: false }),
+      }) : [sample.camera.position, sample.camera.target].map(position => new THREE.Vector3(position.x, position.y, position.z));
+      if (selected) {
+        overlays.add(
+          new THREE.Line(
+            new THREE.BufferGeometry().setFromPoints(points),
+            new THREE.LineBasicMaterial({ color: 0xbda0ff, depthTest: false }),
+          ),
         );
-        marker.position.copy(position);
-        overlays.add(marker);
-      }
-      if(selected.presetId === "roll") {
-        const markerCamera=new THREE.PerspectiveCamera();
-        const markerPoints:THREE.Vector3[]=[];
-        for(let i=0;i<=8;i++) {
-          const at=selected.start+selected.duration*i/8;
-          const pose=sampleStageCamera(draft,cameraId,at,t);
-          poseStagePreviewCamera(markerCamera,pose,sampleStageCameraUp(draft,cameraId,at),1);
-          const origin=new THREE.Vector3(pose.position.x,pose.position.y,pose.position.z);
-          markerPoints.push(origin,origin.clone().add(new THREE.Vector3(0,1,0).applyQuaternion(markerCamera.quaternion)));
+        for (const position of [points[0]!, points.at(-1)!]) {
+          const marker = new THREE.Mesh(
+            new THREE.SphereGeometry(0.12, 12, 8),
+            new THREE.MeshBasicMaterial({ color: 0xbda0ff, depthTest: false }),
+          );
+          marker.position.copy(position);
+          overlays.add(marker);
         }
-        overlays.add(new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(markerPoints),new THREE.LineBasicMaterial({color:0xbda0ff,depthTest:false})));
+        if(selected.presetId === "roll") {
+          const markerCamera=new THREE.PerspectiveCamera();
+          const markerPoints:THREE.Vector3[]=[];
+          for(let i=0;i<=8;i++) {
+            const at=selected.start+selected.duration*i/8;
+            const pose=sampleStageCamera(draft,cameraId,at,t);
+            poseStagePreviewCamera(markerCamera,pose,sampleStageCameraUp(draft,cameraId,at),1);
+            const origin=new THREE.Vector3(pose.position.x,pose.position.y,pose.position.z);
+            markerPoints.push(origin,origin.clone().add(new THREE.Vector3(0,1,0).applyQuaternion(markerCamera.quaternion)));
+          }
+          overlays.add(new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(markerPoints),new THREE.LineBasicMaterial({color:0xbda0ff,depthTest:false})));
+        }
       }
+      // Even an initially invalid movement needs a director view of its
+      // endpoints: the source rig's own view would put its body at the eye.
+      const viewTarget = selected?.startingPose.target ?? sample.camera.target;
       const bounds = new THREE.Box3().setFromPoints([
         ...points,
         ...draft.objects
@@ -4817,9 +4804,9 @@ export function DirectorStage({
             (position) => new THREE.Vector3(position.x, position.y, position.z),
           ),
         new THREE.Vector3(
-          selected.startingPose.target.x,
-          selected.startingPose.target.y,
-          selected.startingPose.target.z,
+          viewTarget.x,
+          viewTarget.y,
+          viewTarget.z,
         ),
       ]);
       const center = bounds.getCenter(new THREE.Vector3());
@@ -4837,6 +4824,7 @@ export function DirectorStage({
         fov: 45,
       };
     }
+    if (view === "scene" && sceneCamera) sample.camera = sceneCamera;
     const thumbnailSize = stageStoryboardThumbnailSize(
       view === "scene" ? "16:9" : (camera.aspectRatio ?? draft.aspectRatio),
     );
@@ -4846,7 +4834,7 @@ export function DirectorStage({
       current.renderer.domElement.height / thumbnailSize.height,
     );
     try {
-      return captureStageStoryboardThumbnail(
+      const image = captureStageStoryboardThumbnail(
         {
           renderer: current.renderer,
           scene: current.scene,
@@ -4873,6 +4861,7 @@ export function DirectorStage({
           height: Math.floor(thumbnailSize.height * scale),
         },
       );
+      return { image, camera: sample.camera };
     } finally {
       overlays.traverse((object) => {
         if (object instanceof THREE.Mesh || object instanceof THREE.Line) {
