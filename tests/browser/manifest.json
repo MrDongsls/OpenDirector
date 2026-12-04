@@ -14,7 +14,7 @@
         "production"
       ],
       "previewSafe": true,
-      "note": "Isolated creation_server.py. Bilingual complete camera-move workflow on vite preview; actual MP4 decode at exact absolute timestamps with projected static/moving landmarks, historical acceptance after Agent edits, pinned and Storyboard output, conversion and raw routine latency samples. No in-page development imports."
+      "note": "Isolated creation_server.py. Bilingual complete workflow on vite preview: live Agent/shared preset metadata, real temporary camera/target geometry plus numeric edits, identical orientation rejection, cancel, one Apply, observed project refresh with same-recipe Agent conflict and retained draft, independent Python disk reopen, exact-time 3px sphere/GLB MP4 landmarks, frozen acceptance after Agent edits, pinned and Storyboard output, conversion samples, comparable open/numeric/scrub plus separate actual geometry latency. PERF_ONLY=1 omits geometry/exports for comparable archived baseline. No in-page development imports."
     },
     {
       "file": "director_stage_camera_moves.mjs",
