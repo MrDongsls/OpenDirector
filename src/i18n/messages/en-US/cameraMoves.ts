@@ -1,4 +1,7 @@
 export const cameraMoves = {
+  "cameraMove.unit.m": "m",
+  "cameraMove.unit.deg": "°",
+  "cameraMove.parameterRange": "Allowed range: {min}–{max} {unit}.",
   "cameraMove.reviewClearsAlignment": "Review uses saved animation and clears pending neighbor alignments; explicitly align any remaining joins after replacement.",
   "cameraMove.seams": "Discontinuous camera joins",
   "cameraMove.alignDisclosure": "Alignment changes only the selected recipe’s owned starting composition, roll baseline up or dolly anchor/FOV. Apply validates all joins and saves all explicitly selected recipes together as one undoable edit. Neighbors and manual curves remain unchanged unless selected here.",
@@ -7,48 +10,43 @@ export const cameraMoves = {
   "cameraMove.transitionGuidance": "To keep both compositions, author a separate transition using editable camera keys. Remove the conflicting recipe or convert it to keys when conversion is available, then connect the endpoints deliberately. Moving or stretching alone never recaptures composition.",
   "cameraMove.alignedNeighbors": "Also applying explicitly aligned recipes: {clips}. Recheck every join before Apply.",
   "cameraMove.dolly-zoom": "Dolly zoom",
-  "cameraMove.anchor": "Fixed framing anchor (m)",
+  "cameraMove.anchor": "Fixed framing anchor ({unit})",
   "cameraMove.dollyHint":
     "Owns position, target and vertical FOV. The fixed world anchor is the optical-axis starting target; changing the anchor also changes that target. Positive distance moves toward it, negative away. Coupled FOV preserves the apparent scale of the anchor plane; other depths change perspective. This is a fixed point, not subject tracking. Up and static roll remain independent.",
   "cameraMove.dollyRange":
-    "Signed distance: −10000 to −0.001 m or 0.001 to 10000 m. The full path must stay in front of the anchor, keep sufficient numeric separation and noncollinear up, and retain 1–179° vertical FOV. Duration and easing control both translation and lens together.",
+    "Signed distance: {min} to −{minMagnitude} {unit} or {minMagnitude} to {max} {unit}. The full path must stay in front of the anchor, keep sufficient numeric separation and noncollinear up, and retain 1–179° vertical FOV. Duration and easing control both translation and lens together.",
   "cameraMove.coupledLens":
     "Coupled vertical FOV: {start}° → {end}° (stored focalLength values are degrees).",
 
   "cameraMove.roll": "Roll",
   "cameraMove.rollHint":
-    "Owns up only. Angle −180–180° rotates captured up about the effective backward view axis; positive matches static roll. Static rig roll is applied afterward: 30° dynamic + 15° static = 45° with horizontal view. Position, target and lens stay independent. Duration and easing set progress. Zero/collinear or unproven view/up paths reject, including endpoint holds; simplify independent animation if needed.",
+    "Owns up only. Angle {min}–{max}{unit} rotates captured up about the effective backward view axis; positive matches static roll. Static rig roll is applied afterward: 30° dynamic + 15° static = 45° with horizontal view. Position, target and lens stay independent. Duration and easing set progress. Zero/collinear or unproven view/up paths reject, including endpoint holds; simplify independent animation if needed.",
   "cameraMove.pan-left": "Pan left",
   "cameraMove.pan-right": "Pan right",
   "cameraMove.tilt": "Tilt",
-  "cameraMove.angle": "Viewing angle (°)",
+  "cameraMove.angle": "Viewing angle ({unit})",
   "cameraMove.tiltDirection": "Tilt direction",
   "cameraMove.up": "Up",
   "cameraMove.down": "Down",
   "cameraMove.angularHint":
     "Owns target only. Pan left/right turns around world Y relative to the opening sightline; tilt turns up/down about its captured horizontal right axis. Position and lens remain independent: position edits translate the rotated target offset too. No subject tracking.",
-  "cameraMove.angularRange":
-    "Pan: 0.1–180°. Tilt: 0.1–89°. Duration and easing set angular progress. A vertical opening sightline is invalid.",
   "cameraMove.angularUp":
     "The full rotation must avoid zero or collinear up/view vectors. Animated up is checked conservatively using its key-value cone; adjust up keys or the opening target if rejected.",
 
   "cameraMove.orientationHint":
     "Static up vectors are checked over the full sweep. Animated up is admitted conservatively: keep a common vertical sign and enough vertical component relative to the viewing elevation. Zero, collinear or unproven orientation paths reject; adjust the up channel or starting target.",
   "cameraMove.spiral-rise": "Spiral rise",
-  "cameraMove.height": "Height change (m)",
-  "cameraMove.heightRange":
-    "Allowed height: 0.001–10000 m. Sweep and height are independent; duration and easing apply to both.",
+  "cameraMove.height": "Height change ({unit})",
   "cameraMove.spiralHint":
     "Spiral rise rotates and raises both camera and captured target equally along world Y. The world center stays fixed. No subject tracking.",
 
   "cameraMove.orbitDirection": "Orbit direction",
   "cameraMove.orbit": "Orbit",
   "cameraMove.half-arc": "Half arc",
-  "cameraMove.center": "Fixed world center (m)",
+  "cameraMove.center": "Fixed world center ({unit})",
   "cameraMove.clockwise": "Clockwise",
   "cameraMove.counterclockwise": "Counterclockwise",
-  "cameraMove.sweep": "Sweep (°)",
-  "cameraMove.sweepRange": "Orbit/spiral rise: 0.1–360°. Half arc: fixed 180°.",
+  "cameraMove.sweep": "Sweep ({unit})",
   "cameraMove.orbitHint":
     "Rotate camera and starting target together around world Y. The center is captured once; changing the target does not change it. Clockwise moves +Z toward +X viewed from +Y. An offset target keeps its opening composition; lens and up remain independent.",
 
@@ -63,8 +61,6 @@ export const cameraMoves = {
   "cameraMove.right": "Right",
   "cameraMove.translationHint":
     "Lateral movement follows the opening horizontal sightline’s right or left; rise and descend follow world Y. Fixed target holds the captured world point. Parallel sightline translates camera and target equally. Both own position and target; lens and up remain independent.",
-  "cameraMove.distanceRange":
-    "Allowed distance: 0.001–10000 m. Duration sets speed; easing sets progress.",
   "cameraMove.amplitude": "Travel distance shortcuts",
 
   "cameraMove.push-in": "Push in",
@@ -72,7 +68,7 @@ export const cameraMoves = {
   "cameraMove.title": "Camera movement",
   "cameraMove.choose": "Choose destination camera",
   "cameraMove.target": "Destination camera",
-  "cameraMove.distance": "Travel distance (m)",
+  "cameraMove.distance": "Travel distance ({unit})",
   "cameraMove.start": "Start (s)",
   "cameraMove.duration": "Duration (s)",
   "cameraMove.preview": "Temporary preview",
