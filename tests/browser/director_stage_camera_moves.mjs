@@ -1,5 +1,6 @@
 /** Minimal durable push/pull flow. No model service; real shared renderer and storage. */
 import assert from "node:assert/strict";
+import {pythonExecutable} from "./host.mjs";
 import {execFileSync} from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 const { chromium } = await import(
@@ -105,7 +106,7 @@ async function command(type, payload) {
 await command("project.create", {
   name: `Movement ${locale} ${pid.slice(0, 8)}`,
 });
-const pose = process.env.DIRECTOR_STAGE_ORIENTATION_ONLY === "1" ? {position:{x:0,y:2,z:10},target:{x:0,y:2,z:0},fov:45} : process.env.DIRECTOR_STAGE_DOLLY_ONLY === "1" ? {position:{x:0,y:2,z:10},target:{x:0,y:2,z:0},fov:45} : process.env.DIRECTOR_STAGE_ROLL_ONLY === "1" ? {position:{x:0,y:2,z:10},target:{x:0,y:2,z:0},fov:45,roll:Math.PI/6} : {
+const pose = process.env.DIRECTOR_STAGE_GEOMETRY_ROLLED_INVALID === "1" ? {position:{x:5,y:3.5,z:7},target:{x:5,y:3.5,z:6.5},fov:45,roll:Math.PI/6} : process.env.DIRECTOR_STAGE_ORIENTATION_ONLY === "1" ? {position:{x:0,y:2,z:10},target:{x:0,y:2,z:0},fov:45} : process.env.DIRECTOR_STAGE_DOLLY_ONLY === "1" ? {position:{x:0,y:2,z:10},target:{x:0,y:2,z:0},fov:45} : process.env.DIRECTOR_STAGE_ROLL_ONLY === "1" ? {position:{x:0,y:2,z:10},target:{x:0,y:2,z:0},fov:45,roll:Math.PI/6} : {
   position: { x: 5, y: 3.5, z: 7 },
   target: { x: 0, y: 1, z: 0 },
   fov: 45,
@@ -236,7 +237,7 @@ const browser = await chromium.launch({
 const page = await browser.newPage({
   locale,
   viewport: { width: 1700, height: 1100 },
-  deviceScaleFactor: 2,
+  deviceScaleFactor: process.env.DIRECTOR_STAGE_GEOMETRY_PERF === "1" ? 1 : 2,
 });
 page.setDefaultTimeout(20000);
 await page.addInitScript(({value,refreshOnly}) => {
@@ -1242,12 +1243,283 @@ async function catalogJourney() {
   await page.screenshot({path:`${out}/catalog-reopened.png`});
   writeFileSync(`${out}/catalog-evidence.json`,JSON.stringify({locale,projectId:pid,clip,catalogCount:catalog.length,errors},null,2));
 }
+async function geometryJourney() {
+  await page.getByRole("button",{name:L.dynamic,exact:true}).click();
+  await page.getByLabel(L.target,{exact:true}).selectOption("camera-1");
+  await page.getByRole("button", {name:L.push,exact:true}).click();
+  const surface = dialog.locator("[data-move-geometry] canvas");
+  await surface.waitFor();
+  const THREE = await import("three");
+  // Fixed initial scene framing of this public fixture: bounds include the
+  // captured camera path, subject placements/keys and the captured target.
+  const radius = Math.hypot(6.2, 3.5, 7) * .9;
+  const director = new THREE.PerspectiveCamera(45, 16/9, .05, 1000);
+  director.position.set(1.9+radius, 1.75+radius*.8, 3.5+radius);
+  director.lookAt(1.9,1.75,3.5); director.updateMatrixWorld();
+  const values = async field => Object.fromEntries(await Promise.all(["x","y","z"].map(async axis => [axis, Number(await dialog.getByLabel(`${field === "position" ? L.position : L.lookAt} ${axis.toUpperCase()}`,{exact:true}).inputValue())])));
+  const drag = async (field, {cancel, pixels=25, steps=5} = {}) => {
+    await surface.scrollIntoViewIfNeeded();
+    const box=await surface.boundingBox(), point=await values(field);
+    const project=p=>{const v=new THREE.Vector3(p.x,p.y,p.z).project(director);return {x:box.x+(v.x+1)*box.width/2,y:box.y+(1-v.y)*box.height/2};};
+    const origin=project(point), ahead=project({...point,x:point.x+1});
+    const delta={x:ahead.x-origin.x,y:ahead.y-origin.y}, length=Math.hypot(delta.x,delta.y);
+    const from={x:origin.x+delta.x/length*box.height*.09,y:origin.y+delta.y/length*box.height*.09};
+    await page.mouse.move(from.x,from.y); await page.mouse.down();
+    await page.mouse.move(from.x+delta.x/length*pixels,from.y+delta.y/length*pixels,{steps});
+    if (cancel) {
+      assert.notDeepEqual(await values(field),point,"gesture changed draft before cancellation");
+      if(cancel === "pointercancel") await surface.dispatchEvent("pointercancel",{pointerId:1});
+      else if(cancel === "focus") await dialog.getByRole('button',{name:L.next,exact:true}).focus();
+      else await page.evaluate(()=>window.dispatchEvent(new Event("blur")));
+    }
+    const duringBox=await surface.boundingBox();
+    await page.mouse.up();
+    const after=await values(field);
+    if(cancel) {assert.deepEqual(after,point,`${cancel} restores draft geometry`); return after;}
+    assert.deepEqual(duringBox,box,'geometry surface stays fixed during the held gesture');
+    assert.ok(after.x > point.x+.1, `real ${field} X handle drag: ${JSON.stringify({point,after,from,box,duringBox})}`);
+    assert.ok(Math.abs(after.y-point.y)<1e-8 && Math.abs(after.z-point.z)<1e-8);
+    return after;
+  };
+  if (process.env.DIRECTOR_STAGE_GEOMETRY_ROLLED_INVALID === "1") {
+    const before=doc(await state());
+    await dialog.getByRole('alert').waitFor();
+    const first=await drag('position');
+    const second=await drag('position');
+    await dialog.getByRole('alert').waitFor({state:'detached'});
+    assert.deepEqual(doc(await state()),before,'invalid rolled-source correction stays temporary');
+    await page.screenshot({path:`${out}/rolled-source-corrected.png`});
+    await dialog.getByRole('button',{name:L.cancel,exact:true}).click();
+    assert.deepEqual(doc(await state()),before);
+    assert.equal(before.data.cameras[0].pose.roll,Math.PI/6);
+    writeFileSync(`${out}/rolled-source-evidence.json`,JSON.stringify({locale,projectId:pid,before,first,second,errors},null,2));
+    console.log(JSON.stringify({locale,projectId:pid,status:'passed',scope:'rolled-initial-geometry'}));
+    return;
+  }
+  if (process.env.DIRECTOR_STAGE_GEOMETRY_PERF === "1") {
+    const samples=[];
+    for (const kind of ["geometry-pointer","geometry-keyboard"]) {
+      for(let index=0;index<12;index++) {
+        await surface.scrollIntoViewIfNeeded();
+        await surface.focus();
+        await page.evaluate(({kind,label})=>{
+          const input=document.querySelector(`input[aria-label="${label} X"]`);
+          const previous=input.value;
+          const previews=document.querySelector('.cw-stage-move-previews');
+          const old=[...previews.querySelectorAll('img')].map(i=>i.src).join();
+          window.__geometryLatency=null;
+          const type=kind==='geometry-pointer'?'pointerdown':'keydown';
+          const start=event=>{
+            if(!event.isTrusted || (type==='keydown' && event.key!=='ArrowRight'))return;
+            removeEventListener(type,start,true);
+            const began=performance.now(); let feedback;
+            const poll=()=>requestAnimationFrame(()=>requestAnimationFrame(()=>{
+              const now=performance.now();
+              if(input.value!==previous)feedback??=now;
+              const images=[...previews.querySelectorAll('img')];
+              if(feedback!==undefined && previews.getAttribute('aria-busy')!=='true' && images.length===2 && images.every(i=>i.complete&&i.naturalWidth>0) && images.map(i=>i.src).join()!==old)
+                window.__geometryLatency={feedbackMs:feedback-began,readyMs:now-began};
+              else poll();
+            }));
+            poll();
+          };
+          addEventListener(type,start,true);
+        },{kind,label:L.position});
+        if(kind==='geometry-pointer') await drag('position',{pixels:10,steps:1});
+        else await surface.press('ArrowRight');
+        await page.waitForFunction(()=>window.__geometryLatency);
+        samples.push({kind,index,...await page.evaluate(()=>window.__geometryLatency)});
+      }
+    }
+    const summary=Object.fromEntries(['geometry-pointer','geometry-keyboard'].map(kind=>{
+      const raw=samples.filter(s=>s.kind===kind).slice(2);
+      const q=(key,p)=>raw.map(s=>s[key]).sort((a,b)=>a-b)[Math.ceil(raw.length*p)-1];
+      return [kind,{raw,feedbackP90:q('feedbackMs',.9),readyMedian:q('readyMs',.5),readyP90:q('readyMs',.9)}];
+    }));
+    const os=await import('node:os');
+    const renderer=await surface.evaluate(canvas=>{
+      const gl=canvas.getContext('webgl2'),extension=gl?.getExtension('WEBGL_debug_renderer_info');
+      return extension ? gl.getParameter(extension.UNMASKED_RENDERER_WEBGL) : null;
+    });
+    writeFileSync(`${out}/geometry-performance.json`,JSON.stringify({measuredAt:new Date().toISOString(),projectId:pid,locale,browser:browser.version(),viewport:page.viewportSize(),dpr:await page.evaluate(()=>devicePixelRatio),host:{platform:os.platform(),release:os.release(),cpu:os.cpus()[0].model,logicalCpus:os.cpus().length,load:os.loadavg(),freeMemory:os.freemem()},renderer,samples,summary},null,2));
+    for(const result of Object.values(summary)) {
+      assert.ok(result.feedbackP90<=100,`geometry feedback P90 ${result.feedbackP90} ms`);
+      assert.ok(result.readyMedian<=500,`geometry ready median ${result.readyMedian} ms`);
+      assert.ok(result.readyP90<=1000,`geometry ready P90 ${result.readyP90} ms`);
+    }
+    console.log(JSON.stringify({locale,summary}));
+    return;
+  }
+  console.log('Geometry: cancellations');
+  await drag('position',{cancel:'pointercancel'});
+  await drag('position',{cancel:'blur'});
+  await drag('position',{cancel:'focus'});
+  const unchanged = doc(await state());
+  const editingContext=()=>page.evaluate(()=>({
+    selected:[...document.querySelectorAll('.cw-stage-tree-row button[aria-selected="true"], .cw-stage-camera-tree-row button[aria-selected="true"]')].map(e=>e.textContent),
+    director:document.querySelector('.cw-stage-viewreadout')?.textContent,
+  }));
+  const originalContext=await editingContext();
+  const undo=page.locator('.cw-stage-console').getByRole('button',{name:L.undo,exact:true});
+  const undoDisabled=await undo.isDisabled();
+  const mainTime = await page.getByLabel(L.playhead,{exact:true}).inputValue();
+  const initialCameraImage = await dialog.locator('[data-move-view="camera"]').getAttribute('src');
+  const cameraAfter = await drag("position");
+  const cameraLabel = locale === "zh-CN" ? "移动草稿相机" : "Move draft camera";
+  const targetLabel = locale === "zh-CN" ? "移动草稿目标" : "Move draft target";
+  await dialog.getByRole("button",{name:targetLabel,exact:true}).click();
+  const targetAfter = await drag("target");
+  await surface.focus();
+  await surface.press("ArrowUp");
+  await surface.press("Shift+PageDown");
+  const keyboardTarget = await values("target");
+  await dialog.getByRole('button',{name:locale==='zh-CN'?'适配场景':'Fit scene',exact:true}).click();
+  await surface.waitFor();
+  assert.deepEqual(await values('target'),keyboardTarget,'Fit scene changes only the view');
+  assert.ok(Math.abs(keyboardTarget.y-targetAfter.y-.1)<1e-8);
+  assert.ok(Math.abs(keyboardTarget.z-targetAfter.z+.01)<1e-8);
+  await dialog.getByRole("button",{name:L.next,exact:true}).click();
+  await dialog.getByRole("button",{name:L.back,exact:true}).click();
+  assert.deepEqual(await values("target"), keyboardTarget);
+  assert.deepEqual(await values("position"), cameraAfter);
+  // Invalid geometry remains correctable through the mounted world-space control.
+  for(const axis of ["x","y","z"]) await dialog.getByLabel(`${L.lookAt} ${axis.toUpperCase()}`,{exact:true}).fill(String(cameraAfter[axis]));
+  await dialog.getByRole("alert").waitFor();
+  await surface.waitFor();
+  await surface.focus(); await surface.press("ArrowRight");
+  for(const axis of ["x","y","z"]) await dialog.getByLabel(`${L.lookAt} ${axis.toUpperCase()}`,{exact:true}).fill(String(keyboardTarget[axis]));
+  await dialog.getByRole("alert").waitFor({state:"detached"});
+  await page.waitForFunction(image=>document.querySelector('[data-move-view="camera"]')?.src !== image,initialCameraImage);
+  assert.deepEqual(doc(await state()), unchanged, "draft pointer and keyboard edits create no saved state or undo entry");
+  assert.equal(await undo.isDisabled(),undoDisabled,'draft creates no local undo entry');
+  assert.deepEqual(await editingContext(),originalContext,'draft preserves selection and director view');
+  assert.equal(await page.getByLabel(L.playhead,{exact:true}).inputValue(),mainTime);
+  await page.screenshot({path:`${out}/geometry-draft.png`});
+  await dialog.getByRole("button",{name:L.next,exact:true}).click();
+  await dialog.getByRole("button",{name:L.next,exact:true}).click();
+  await dialog.getByRole("button",{name:L.play,exact:true}).click();
+  await page.waitForFunction(()=>Number(document.querySelector('[data-preview-time]')?.getAttribute('data-preview-time'))>.2);
+  await dialog.getByRole("button",{name:L.pause,exact:true}).click();
+  assert.equal(await page.getByLabel(L.playhead,{exact:true}).inputValue(),mainTime);
+  console.log("Geometry: apply");
+  const beforeApply=commandTrace.length;
+  let release, reached;
+  const holding=new Promise(resolve=>{release=resolve;});
+  const received=new Promise(resolve=>{reached=resolve;});
+  await page.route('**/commands',async route=>{
+    if(route.request().postDataJSON().type!=='creation.batch') return route.continue();
+    const response=await route.fetch(); reached(); await holding; await route.fulfill({response});
+  });
+  await dialog.getByRole("button",{name:L.apply,exact:true}).click();
+  await Promise.race([received,page.waitForTimeout(30000).then(()=>{throw new Error('Apply did not reach its project batch: '+JSON.stringify(commandTrace.slice(beforeApply)));})]);
+  await page.getByLabel(L.playhead,{exact:true}).focus();
+  release();
+  await dialog.waitFor({state:"detached"});
+  await page.unroute('**/commands');
+  assert.equal(await page.getByLabel(L.playhead,{exact:true}).evaluate(element=>element===document.activeElement),true,'Apply preserves newer external focus');
+  const saved=doc(await until(s=>doc(s).data.cameras[0].moveClips?.length===1));
+  const recipe=saved.data.cameras[0].moveClips[0];
+  assert.deepEqual(recipe.startingPose.position,cameraAfter);
+  assert.deepEqual(recipe.startingPose.target,keyboardTarget);
+  assert.equal(saved.data.cameras[0].id,"camera-1");
+  assert.equal(await page.getByLabel(L.playhead,{exact:true}).inputValue(),mainTime);
+  assert.deepEqual(await editingContext(),originalContext,'Apply preserves selection and director view');
+  const applied=commandTrace.slice(beforeApply).filter(entry=>entry.receipt.status==='applied' && entry.request.type === 'creation.batch');
+  assert.equal(applied.length,1,"one Apply receipt for the complete draft");
+  console.log("Geometry: saved cancellation exits");
+  for (const exit of ["cancel","Escape","close"]) {
+    await page.locator(`[data-camera-move-id="${recipe.id}"]`).click();
+    await dialog.locator('[data-move-geometry] canvas').waitFor();
+    await dialog.getByRole('button',{name:cameraLabel,exact:true}).click();
+    await surface.focus(); await surface.press('ArrowRight');
+    if(exit==='Escape') await surface.press('Escape');
+    else await dialog.getByRole('button',{name:exit==='close'?L.close:L.cancel,exact:true}).click();
+    await dialog.waitFor({state:'detached'});
+    assert.deepEqual(doc(await state()),saved,`${exit} leaves the formal recipe and undo state intact`);
+  }
+  const health=await call('/api/creation-test-health');
+  const disk=JSON.parse(execFileSync(pythonExecutable(),['-c',`
+import sys
+from pathlib import Path
+from opendirector.infrastructure.local_projects import LocalProjects
+from opendirector.infrastructure.creation_projects import CreationProjects
+store = CreationProjects(LocalProjects(Path(sys.argv[1])))
+print(store.snapshot(sys.argv[2]).model_dump_json(by_alias=True))
+`,health.root,pid],{encoding:'utf8',env:{...process.env,PYTHONPATH:['packages/core/src','apps/api/src'].join(process.platform==='win32'?';':':')}}));
+  assert.deepEqual(doc(disk),saved,'independent process reopens the saved draft recipe');
+  console.log("Geometry: reload");
+  await page.reload(); await open();
+  await page.getByRole('button',{name:L.dynamic,exact:true}).click();
+  await page.locator(`[data-camera-move-id="${recipe.id}"]`).click();
+  await surface.waitFor();
+  assert.deepEqual(await values('position'),cameraAfter);
+  assert.deepEqual(await values('target'),keyboardTarget);
+  await page.screenshot({path:`${out}/geometry-reopened.png`});
+  await dialog.getByRole('button',{name:L.cancel,exact:true}).click();
+  console.log('Geometry: repeated opens');
+  for(let index=0;index<12;index++) {
+    await page.locator(`[data-camera-move-id="${recipe.id}"]`).click();
+    await surface.waitFor();
+    await dialog.getByRole('button',{name:L.cancel,exact:true}).click();
+  }
+  assert.deepEqual(doc(await state()),saved,'repeated geometry opens keep project state unchanged');
+  await page.getByLabel(L.target,{exact:true}).selectOption('camera-1');
+  await page.getByRole('button',{name:L.push,exact:true}).click();
+  await surface.waitFor();
+  await dialog.getByRole('alert').waitFor();
+  await surface.focus(); await surface.press('ArrowRight');
+  await dialog.getByRole('button',{name:L.cancel,exact:true}).click();
+  assert.deepEqual(doc(await state()),saved,'initially invalid overlapping draft stays editable without saving');
+  let output;
+  if(process.env.DIRECTOR_STAGE_GEOMETRY_OUTPUT === '1') {
+    console.log('Geometry: output');
+    await page.getByRole('button',{name:locale==='zh-CN'?'合成预演 MP4':'Render preview MP4',exact:true}).click();
+    const exporter=page.getByRole('dialog',{name:locale==='zh-CN'?'导出视频':'Export video',exact:true});
+    await exporter.getByLabel(locale==='zh-CN'?'机位来源':'Camera source').selectOption('camera-1');
+    await exporter.getByLabel(locale==='zh-CN'?'帧率':'Frame rate').selectOption('24');
+    await exporter.getByRole('button',{name:locale==='zh-CN'?'导出':'Export',exact:true}).click();
+    const download=page.getByRole('button',{name:locale==='zh-CN'?'下载预演 MP4':'Download preview MP4',exact:true});
+    await download.waitFor({timeout:180000});
+    const pending=page.waitForEvent('download'); await download.click();
+    const path=`${out}/draft-geometry.mp4`; await (await pending).saveAs(path);
+    const {probeMp4}=await import('./director_stage_fixture.mjs');
+    const probe=probeMp4(path); assert.equal(Number(probe.stream.nb_read_frames),144); assert.equal(probe.stream.r_frame_rate,'24/1');
+    const rgb=execFileSync('ffmpeg',['-v','error','-i',path,'-vf','scale=320:180','-fps_mode','passthrough','-pix_fmt','rgb24','-f','rawvideo','-'],{maxBuffer:32*1024*1024});
+    const observations=[];
+    for(const frame of [0,12,24,36,47,60,143]) {
+      const at=frame/24,pixels=rgb.subarray(frame*320*180*3,(frame+1)*320*180*3);
+      let x=0,y=0,count=0;
+      for(let i=0;i<pixels.length;i+=3)if(pixels[i]>70 && pixels[i]>pixels[i+1]*1.25 && pixels[i+1]>pixels[i+2]*1.15){x+=(i/3)%320;y+=Math.floor(i/3/320);count++;}
+      assert.ok(count>10,`output cube visible at ${at}`);
+      const opening=recipe.startingPose;
+      const start=new THREE.Vector3(opening.position.x,opening.position.y,opening.position.z);
+      const target=new THREE.Vector3(opening.target.x,opening.target.y,opening.target.z);
+      const position=start.clone().add(target.clone().sub(start).normalize().multiplyScalar(recipe.parameters.distance*Math.min(1,at/recipe.duration)));
+      const camera=new THREE.PerspectiveCamera(opening.fov,16/9,.05,1000);camera.position.copy(position);camera.lookAt(target);camera.updateMatrixWorld();
+      // The fixture is a unit cube placed by its ground contact (y=1);
+      // its physical center is half a metre above that authored origin.
+      const point=new THREE.Vector3(Math.min(at,4),1.5,0).project(camera);
+      const expected={x:(point.x+1)*160,y:(1-point.y)*90},actual={x:x/count,y:y/count};
+      const error=Math.hypot(expected.x-actual.x,expected.y-actual.y);
+      observations.push({frame,at,expected,actual,count,error});
+      writeFileSync(`${out}/geometry-output-landmarks.json`,JSON.stringify(observations,null,2));
+      assert.ok(error<5,`draft output landmark displacement ${error}`);
+    }
+    execFileSync('ffmpeg',['-y','-v','error','-i',path,'-frames:v','1',`${out}/draft-output-first.png`]);
+    output={path,probe,observations};
+  }
+  writeFileSync(`${out}/geometry-evidence.json`,JSON.stringify({locale,projectId:pid,recipe,unchanged,saved,disk,commandTrace,output,errors},null,2));
+  console.log(JSON.stringify({locale,projectId:pid,status:'passed',scope:'geometry'}));
+}
 try {
   await page.goto(`${base}/ai-tool/ai-canvas/${pid}?creation=unified`);
   if(process.env.DIRECTOR_STAGE_REFRESH_ONLY !== "1") await open();
   if(process.env.DIRECTOR_STAGE_ORIENTATION_ONLY === "1") {
     await orientationJourney();assert.deepEqual(errors,[]);
     writeFileSync(`${out}/evidence.json`,JSON.stringify({locale,projectId:pid,status:"passed",scope:"orientation",errors},null,2));console.log(JSON.stringify({locale,projectId:pid,status:"passed",scope:"orientation"}));
+  } else if(process.env.DIRECTOR_STAGE_GEOMETRY_ONLY === "1") {
+    await geometryJourney();
+    assert.deepEqual(errors, []);
   } else if(process.env.DIRECTOR_STAGE_CATALOG_ONLY === "1") {
     await catalogJourney();
     console.log(JSON.stringify({locale,projectId:pid,scope:"catalog",status:"passed"}));

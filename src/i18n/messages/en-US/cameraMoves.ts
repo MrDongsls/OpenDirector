@@ -1,4 +1,12 @@
 export const cameraMoves = {
+  "cameraMove.geometryFit": "Fit scene",
+  "cameraMove.geometryStale": "The draft is invalid. The pictures retain the last valid scene; use the controls to correct the draft before previewing or applying.",
+  "cameraMove.geometryControls": "Draft camera geometry",
+  "cameraMove.geometryEndpoint": "Draft geometry endpoint",
+  "cameraMove.geometryCamera": "Move draft camera",
+  "cameraMove.geometryTarget": "Move draft target",
+  "cameraMove.geometryHint": "Select camera or target, then drag a world X/Y/Z arrow. Focus the view and use Left/Right for X, Up/Down for Y, Page Up/Down for Z (0.1 m; Shift: 0.01 m). Edits return to the movement start and stay temporary until Apply. Numeric fields edit the same endpoints.",
+
   "cameraMove.unit.m": "m",
   "cameraMove.unit.deg": "°",
   "cameraMove.parameterRange": "Allowed range: {min}–{max} {unit}.",
