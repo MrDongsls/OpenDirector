@@ -57,6 +57,8 @@ Agent preflight uses the same `director.cameraMove.preview` query. `impact` cont
 The wizard preserves its draft when review expires or Apply fails. Review uses saved animation. Other stage edits can commit atomically with replacement; save pending camera/curve edits before reviewing if they differ from the saved impact basis. Replacing animation, recording manual boundaries and saving the recipe form one undoable edit. Deleting the resulting clip exposes its new manual baseline and does not restore erased animation; undo the original replacement to restore the earlier curve. Ordinary document saves and atomic batches enforce the same review requirement when erasing animation while introducing or changing a clip.
 
 
+Ordinary camera up keys can still be opened and edited when they contain a zero vector or interpolate through zero. The renderer uses world **+Y** for zero or nonfinite sampled up, without changing the authored keys. Finite nonzero vectors are normalized with scaling, including very large or small values. Opposed directions can change orientation abruptly around their zero midpoint; this fallback does not approve an unsafe movement recipe. Movement admission still proves the complete path against its up channel.
+
 ## Joins, explicit alignment and manual resumption
 
 Adjacent moves own half-open intervals: the right move owns the shared timestamp. The final endpoint remains sampleable, including with Bezier easing; a completed move holds each owned channel until later authored motion takes ownership. Moving or stretching retains the stored starting composition.

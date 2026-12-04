@@ -1,5 +1,8 @@
 # Camera movement output acceptance
 
+Earlier implementation evidence is preserved below; the latest combined review is
+recorded under [Review integration acceptance](#review-integration-acceptance--2026-12-04).
+
 This record covers the production browser camera-movement workflow and its frozen video output. The implementation and reproducible fixture are delivered with this document. The comparison baseline is `521a642a`; exact source and production bundle SHA-256 values, every latency sample and output fingerprints are retained in [the measurement record](camera-moves-validation.samples.json). The patched build was measured before committing; its source/bundle fingerprints identify that tree without attributing uncommitted changes to the baseline commit.
 
 ## Workload and boundaries
@@ -241,3 +244,169 @@ DPR 1。每类十二个原始样本，排除前两个预热后计算最近秩百
 就绪 P90 为 30.90 / 126.80 / 129.80 毫秒；键盘 X 调整为 25.40 / 114.00 /
 126.00 毫秒，均满足 100 / 500 / 1000 毫秒预算。归档基线没有该几何控制，
 这些数值只证明绝对响应时间，不代表前后加速；集成后的输出与性能验收仍需单独运行。
+
+## Review integration acceptance — 2026-12-04
+
+This section records the combined orientation, ordinary-up rendering, shared
+catalog and temporary geometry changes. Earlier sections and their original
+samples remain historical evidence. The `reviewIntegration` record in
+[camera-moves-validation.samples.json](camera-moves-validation.samples.json)
+contains the new raw samples, project identities, environment, exact source and
+production bundle hashes, accepted recipes, media fingerprints and output
+summaries. The final runtime was built from integrated base
+`44c5f9b504beeb6e7c2ef24b409f2b78e499cdce`; the expanded browser harness is
+identified separately by SHA256. The independently built comparison baseline is
+`1f478ff74a1f4c69bc179d4205e50d0c859080cb`.
+
+The default production output journey now combines these capabilities in one
+project per locale. It compares actual preset options, translated names,
+spiral defaults and bounds with the live Agent catalog; drags real camera and
+target world-X handles; changes numeric target height; and checks new decoded
+scene and camera previews. Identical vertical, up-collinear geometry is rejected
+by the UI, Agent preview and Agent put without changing the saved document.
+Cancel preserves the formal document and main playhead. Reopening and explicitly
+applying the geometry-derived values produces one logical movement batch;
+thumbnail asset preparation and the later stage-close save are distinct.
+
+While that saved recipe is open, an Agent changes the same clip and camera name.
+The journey waits for the browser's real project-projection response containing
+the newer document, observes that the mounted editor retains its original
+basis, and verifies that Apply still sends that original revision. The explicit
+`revision_conflict` preserves both the Agent's persisted edit and the user's
+geometry draft. Close/reopen reads the confirmed recipe; it does not save the
+stale parent editor to dismiss it. This exercised the existing protection and
+did not require a separate UI conflict exception.
+
+A fresh Python process/store independently reopens both the saved recipe and
+converted keys from disk. Conversion compares positions, targets, FOV and up at
+all 25 fps output timestamps, the endpoint, and an independent fractional time;
+the declared 0.00003 m / 0.00003° / 0.0000003 vector bounds remain unchanged.
+The original curved path, dolly zoom, roll and accepted-input publication
+scenario is retained. Each render is accepted before a later Agent recipe edit;
+published provenance and its execution document must equal the frozen source.
+
+| Locale | Strategy | Accepted editor revision | Decoded frames | Maximum landmark error |
+| --- | --- | ---: | ---: | ---: |
+| en-US | Storyboard | 6 | 60 | 1.16082 px |
+| en-US | Pinned spiral | 7 | 60 | 1.87928 px |
+| zh-CN | Storyboard | 6 | 60 | 1.16082 px |
+| zh-CN | Pinned spiral | 7 | 60 | 1.87928 px |
+
+All four real H.264 MP4s are 1280 × 720, 25 fps and 2.4 seconds. At the same
+absolute `frame / 25` times, 37 physical sphere/panel landmark comparisons per
+video cover twelve frames, including both sides of the 0.8 / 1.6 second cuts.
+The unchanged bound is **3 px at 320 × 180** after decoding. The registered GLB
+bytes retain fingerprint
+`sha256:672727744b8734a5ede57c3f9ae169126089e86830c4d6d22e2713d6cba3482f`.
+Storyboard accepts the geometry-edited 75° spiral, then dolly and 70° roll;
+pinned output accepts its subsequently edited 120° spiral. The flat panel is
+checked front-facing at frame zero; the spheres remain checked throughout.
+These checks establish representative technical motion, not creative approval.
+
+The complementary ordinary-up journey ran against the same final production
+bundle. It preserves authored zero, opposed and huge up keys through an ordinary
+edit, independent disk reopening and Chinese/English reloads. A real 3 second,
+24 fps, 72-frame Storyboard MP4 is decoded at every frame, including the exact
+opposed-up midpoint. Zero/nonfinite sampled up uses world +Y without rewriting
+keys; the nonfinite case is tested at the public Node renderer boundary because
+project JSON cannot persist nonfinite numbers. No fallback camera was added to
+the curved/dolly/roll comparison scene.
+
+### Serial production responsiveness
+
+The archived baseline and final builds ran serially on one browser with no
+competing team build/test/browser workloads, from 14:34–14:39 UTC. Both use the
+same 1700 × 1100, DPR 1, Chromium 159/SwiftShader environment and fixture on an
+Intel i7-14650HX WSL2 host. Each kind retains twelve raw trials; the first two are
+warmups and the remaining ten use nearest-rank percentiles. Comparable open,
+keyboard preview scrub and pointer preview scrub measurements happen before the
+added geometry edits. Geometry is an additional final-only workload; the
+baseline has no corresponding control. No speedup is inferred from that added
+workload or from normal variation between the other samples.
+
+| Build / locale | Action | Feedback P90 | Ready median | Ready P90 |
+| --- | --- | ---: | ---: | ---: |
+| Baseline en-US | Open | 13.0 ms | 78.1 ms | 98.5 ms |
+| Baseline en-US | Keyboard scrub | 32.7 ms | 131.8 ms | 147.9 ms |
+| Baseline en-US | Pointer scrub | 29.0 ms | 112.6 ms | 129.4 ms |
+| Baseline zh-CN | Open | 14.6 ms | 83.9 ms | 95.9 ms |
+| Baseline zh-CN | Keyboard scrub | 32.5 ms | 110.7 ms | 132.8 ms |
+| Baseline zh-CN | Pointer scrub | 28.9 ms | 112.1 ms | 126.9 ms |
+| Final en-US | Open | 12.2 ms | 84.7 ms | 89.3 ms |
+| Final en-US | Keyboard scrub | 31.7 ms | 109.7 ms | 132.1 ms |
+| Final en-US | Pointer scrub | 29.2 ms | 105.2 ms | 124.3 ms |
+| Final en-US | Geometry drag | 65.0 ms | 181.3 ms | 190.7 ms |
+| Final zh-CN | Open | 12.4 ms | 81.8 ms | 89.1 ms |
+| Final zh-CN | Keyboard scrub | 31.6 ms | 130.4 ms | 136.0 ms |
+| Final zh-CN | Pointer scrub | 29.6 ms | 106.4 ms | 125.0 ms |
+| Final zh-CN | Geometry drag | 64.8 ms | 181.8 ms | 197.5 ms |
+
+All final workloads pass the unchanged feedback P90 ≤ 100 ms, ready median
+≤ 500 ms and ready P90 ≤ 1,000 ms budgets. Geometry timers start on a trusted
+pointerdown; first feedback requires a changed endpoint field after paint, and
+readiness requires both new decoded pictures with no pending capture. Endpoint
+values and trial identities are retained. The generic scrub output check is
+not used as geometry feedback.
+
+### Reproduce the integrated review
+
+Use the existing reproduction prerequisites, then start the isolated API and
+production preview (the fixture root must be directly under system temporary
+storage):
+
+```sh
+npm run build
+PYTHONPATH=packages/core/src:apps/api/src .venv/bin/python tests/browser/creation_server.py --port 8076 --root /tmp/opendirector-creation-camera-review05
+OPENDIRECTOR_API_URL=http://127.0.0.1:8076 npm run preview -- --port 5276 --strictPort
+```
+
+Run sequentially with distinct evidence directories; set `PLAYWRIGHT_MODULE`
+and `CHROMIUM_PATH` for the installed browser. The established tracked
+Playwright/Chromium headless-shell workflow was used after the preferred
+agent-browser CLI stalled in earlier stage inspection.
+
+```sh
+DIRECTOR_STAGE_LOCALE=en-US CREATION_API_URL=http://127.0.0.1:8076 CREATION_WEB_URL=http://127.0.0.1:5276 CREATION_SCREENSHOTS=/tmp/camera-review05-en node tests/browser/director_stage_camera_moves_output.mjs
+DIRECTOR_STAGE_LOCALE=zh-CN CREATION_API_URL=http://127.0.0.1:8076 CREATION_WEB_URL=http://127.0.0.1:5276 CREATION_SCREENSHOTS=/tmp/camera-review05-zh node tests/browser/director_stage_camera_moves_output.mjs
+PYTHON=.venv/bin/python CREATION_API_URL=http://127.0.0.1:8076 CREATION_WEB_URL=http://127.0.0.1:5276 CREATION_SCREENSHOTS=/tmp/camera-review05-up node tests/browser/director_stage_camera_up_rendering.mjs
+```
+
+Build the comparison revision separately and serve it on another port. Run this
+checkout's output script with `DIRECTOR_STAGE_PERF_ONLY=1` against that preview
+in each locale. This omits geometry, publishing and exports, preserves the same
+common input sequence and records raw metrics without claiming output acceptance.
+Do not replace either build while measuring. The earlier failed schema/selector
+and stale-editor dismissal attempts, plus an informal overlapping-check run,
+remain separate raw artifact directories; their timings are excluded here.
+
+Focused shared verification passed: **422 Python tests**, **187 Node tests**
+(including ordinary-up rendering), generated contracts, production build,
+i18n (3,867 keys, zero problems), browser manifest (126 entries) and browser
+locale checks (116 pages / 127 scripts, zero problems). Existing npm/chunk-size
+notices and the Starlette/httpx deprecation warning remain. Final bilingual
+geometry screenshots were visually inspected; translated controls fit and user
+fixture names retain their authored values.
+
+本节是审查补全后的联合验收，前文与旧样本保留为历史记录。中英文各在同一工程中
+完成真实相机／目标几何拖动、数值编辑、目录对照、相同非法姿态拒绝、取消、单次
+正式应用、同一配方的 Agent 并发编辑冲突、冻结导出版本、转换和独立磁盘重开。
+四个真实视频各 60 帧，最大标记误差为 1.87928 像素，未放宽 320 × 180 下的
+3 像素边界。最终所有交互均满足 100 / 500 / 1000 毫秒预算；新增几何操作没有
+旧版对应项，不宣称前后加速。另一个普通上方向流程在同一生产包下逐帧解码检查
+72 帧视频，保留原始关键帧及零点 +Y 回退。全部渲染使用现有浏览器参与模式，
+不调用付费模型、不提供关闭浏览器后的后台渲染，也不代替创意验收。
+
+Supplementary final regressions used the same isolated API and a Vite development
+server on port 5278 for the existing source-module seams. Orientation and the
+full thirteen-preset catalog passed in both languages; reviewed replacement,
+held local-input recovery and later-Agent-response recovery passed in English.
+Their `DIRECTOR_STAGE_ORIENTATION_ONLY`, `DIRECTOR_STAGE_CATALOG_ONLY`,
+`DIRECTOR_STAGE_REPLACEMENT_ONLY`, `DIRECTOR_STAGE_RECOVERY_ONLY` and
+`DIRECTOR_STAGE_RESPONSE_RECOVERY_ONLY` flags select the reproducible journeys
+in `tests/browser/director_stage_camera_moves.mjs`. Set the selected flag to `1`,
+`DIRECTOR_STAGE_LOCALE`, both server URLs and a distinct `CREATION_SCREENSHOTS`
+directory. These development runs add no production latency claim. One
+replacement attempt was interrupted by an unexplained clean SIGTERM of the
+isolated API after all production runs had completed; its connection-refused
+artifacts were retained, and a fresh project passed after restarting that API.
+The focused run identities and outcomes are retained in `reviewIntegration`.
