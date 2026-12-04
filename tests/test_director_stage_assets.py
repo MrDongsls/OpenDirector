@@ -407,6 +407,68 @@ def test_director_publish_accepts_storyboard_shortened_videos(tmp_path):
     assert original.data.shots == frozen.data.shots == accepted.editorDocuments[0].data.shots
 
 
+
+def test_accepted_director_render_publishes_original_recipe_after_later_edit(tmp_path):
+    projects, send, pid, item_id, document, video = director_publish_project(tmp_path, seconds=2, storyboard=True)
+    pose = document['data']['cameras'][0]['pose']
+    clip = dict(id='frozen-orbit', name='Accepted arc', presetId='orbit', algorithmVersion=1,
+                start=0, duration=2, startingPose=pose,
+                parameters=dict(center=pose['target'], sweep=60, orbitDirection='clockwise'),
+                easing=dict(kind='linear'))
+    document['data']['cameras'][0]['moveClips'] = [clip]
+    assert send('editor.save', document=document,
+                versions=[dict(objectType='editor_document', id=document['id'], revision=1)]).status == 'applied'
+    accepted = projects.snapshot(pid)
+    frozen = next(d for d in accepted.editorDocuments if str(d.id) == str(document['id']))
+    payload = director_publish_payload(pid, item_id, frozen.model_dump(mode='json'), [video])
+    changed = frozen.model_dump(mode='json')
+    changed['data']['cameras'][0]['moveClips'][0]['parameters']['sweep'] = 120
+    assert send('editor.save', document=changed,
+                versions=[dict(objectType='editor_document', id=frozen.id, revision=frozen.revision)]).status == 'applied'
+    versions = [dict(objectType='canvas_item', id=item_id, revision=1),
+                dict(objectType='asset', id=video.id, revision=video.revision)]
+    receipt = send('canvas.publishMedia', **payload, directorAcceptedAt=accepted.eventCursor, versions=versions)
+    assert receipt.status == 'applied', receipt
+    reopened = CreationProjects(LocalProjects(projects.local.repository)).snapshot(pid)
+    output = next(a for a in reopened.assets if a.id == video.id)
+    evidence = output.provenance.directorRender
+    assert evidence.sourceEditorRevision == frozen.revision
+    assert evidence.acceptedProjectCursor == accepted.eventCursor
+    execution = next(d for d in reopened.editorDocuments if d.id == output.provenance.editorDocumentId)
+    current = next(d for d in reopened.editorDocuments if d.id == frozen.id)
+    assert execution.data == frozen.data
+    assert current.data.cameras[0].moveClips[0].parameters.sweep == 120
+    assert send('canvas.publishMedia', command_id=receipt.commandId, **payload,
+                directorAcceptedAt=accepted.eventCursor, versions=versions) == receipt
+
+
+@pytest.mark.parametrize('tamper', ['recipe', 'cursor', 'lock', 'binding'])
+def test_accepted_render_rejects_forged_basis_and_current_target_changes(tmp_path, tamper):
+    projects, send, pid, item_id, document, video = director_publish_project(tmp_path, seconds=2, storyboard=True)
+    accepted = projects.snapshot(pid)
+    payload = director_publish_payload(pid, item_id, document, [video])
+    cursor = accepted.eventCursor
+    if tamper == 'recipe':
+        payload['document']['data'] = dict(payload['document']['data'], background='#abcdef')
+    elif tamper == 'cursor':
+        cursor = 1
+    elif tamper == 'lock':
+        assert send('canvas.update', itemId=item_id, locked=True,
+                    versions=[dict(objectType='canvas_item', id=item_id, revision=1)]).status == 'applied'
+    else:
+        replacement = dict(document, id=uuid4())
+        assert send('editor.create', document=replacement).status == 'applied'
+        # Forge a different existing source identity: the unchanged current
+        # target binding must reject the mismatch.
+        payload['sourceEditorId'] = replacement['id']
+    before = projects.snapshot(pid)
+    owner = next(i for i in before.canvasItems if i.id == item_id)
+    result = send('canvas.publishMedia', **payload, directorAcceptedAt=cursor,
+                  versions=[dict(objectType='canvas_item', id=item_id, revision=owner.revision),
+                            dict(objectType='asset', id=video.id, revision=video.revision)])
+    assert result.status == 'rejected'
+    assert projects.snapshot(pid) == before
+
 def test_director_publish_rejects_videos_longer_than_the_stage(tmp_path):
     projects, send, pid, item_id, document, video = director_publish_project(tmp_path, seconds=7)
     receipt = send('canvas.publishMedia', **director_publish_payload(pid, item_id, document, [video]),

@@ -1,5 +1,6 @@
 """PEP 517/660 backend: build web and native resources for both pip install modes."""
 import os
+import platform
 import json
 from pathlib import Path
 import shutil
@@ -22,10 +23,21 @@ def prepare_resources():
     if bundled.exists():
         shutil.rmtree(bundled)
     shutil.copytree(ROOT / 'dist', bundled / 'web')
+    for required_rel in ('assets/motion-templates/three.min.js', 'assets/motion-templates/LICENSE'):
+        target = bundled / 'web' / required_rel
+        if not target.is_file() or target.stat().st_size == 0:
+            raise RuntimeError(f'Missing required bundled Motion Studio asset: {required_rel}')
     shutil.copytree(ROOT / 'packages/agent/skills', bundled / 'skills')
+    motion_skills_dir = ROOT / 'packages/agent/motion-skills'
+    if motion_skills_dir.is_dir():
+        shutil.copytree(motion_skills_dir, bundled / 'motion-skills')
     npm_package = ROOT / 'node_modules/opencode-ai'
     metadata = json.loads((npm_package / 'package.json').read_text())
-    executable = npm_package / metadata['bin']['opencode']
+    if os.name == 'nt':
+        arch = {'AMD64': 'x64', 'ARM64': 'arm64'}[platform.machine().upper()]
+        executable = npm_package.parent / f'opencode-windows-{arch}' / 'bin/opencode.exe'
+    else:
+        executable = npm_package / metadata['bin']['opencode']
     subprocess.run([str(executable), '--version'], check=True, cwd=ROOT)
     (bundled / 'bin').mkdir()
     shutil.copy2(executable.resolve(), bundled / 'bin' / ('opencode.exe' if os.name == 'nt' else 'opencode'))

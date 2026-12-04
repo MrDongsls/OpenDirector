@@ -3,6 +3,7 @@ import { canSourceReference } from "./connectionPolicy.ts";
 import { assetDisplayName } from "./assetNames.ts";
 import { tNow } from "../i18n/messages.ts";
 import type { MessageKey } from "../i18n/types.ts";
+import { parseAssetSource } from "../backend/assetSource.ts";
 
 export const REFERENCE_CATEGORIES = [
   { id: "all", label: "errors.stats.all" },
@@ -20,6 +21,7 @@ export interface MentionOption {
   title: string;
   detail: string;
   thumbnail?: string;
+  videoPreview?: string;
   disabledReason?: string | null;
 }
 export interface MentionRange {
@@ -83,7 +85,9 @@ export function nodeMentionOptions(
   return nodes.flatMap((node) => {
     const category = REFERENCE_CATEGORIES.find((item) => item.id === node.type);
     if (!category || !canSourceReference(node)) return [];
-    const image = node.type === "subject" ? node.data.subject?.main : undefined;
+    const main = node.type === "subject" ? node.data.subject?.main : undefined;
+    const video =
+      node.type === "video" ? node.data.src : main?.kind === "video" ? main.src : undefined;
     return [
       {
         id: node.id,
@@ -93,11 +97,46 @@ export function nodeMentionOptions(
         thumbnail:
           node.type === "image"
             ? node.data.src
-            : image?.kind === "image"
-              ? image.src
+            : main?.kind === "image"
+              ? main.src
               : undefined,
+        videoPreview: parseAssetSource(video) ? video : undefined,
         disabledReason: issue(node),
       },
     ];
   });
+}
+
+const CARET_NAVIGATION_KEYS = new Set([
+  "ArrowLeft",
+  "ArrowRight",
+  "ArrowUp",
+  "ArrowDown",
+  "Home",
+  "End",
+  "PageUp",
+  "PageDown",
+]);
+
+/** Keys that move the caret without inserting text. */
+export function isCaretNavigationKey(key: string, composing = false) {
+  return !composing && CARET_NAVIGATION_KEYS.has(key);
+}
+
+/** After Escape dismisses a mention, keep the picker closed until the caret
+ * has left that mention. A later return to the same mention reopens it.
+ * `leftSinceDismiss` is set when a navigation key is pressed, so a coalesced
+ * selectionchange that never reports the outside caret still reopens. */
+export function mentionDismissAfterEvent(
+  dismissedStart: number | null,
+  leftSinceDismiss: boolean,
+  mentionStart: number | null,
+): { dismissedStart: number | null; leftSinceDismiss: boolean; open: boolean } {
+  if (mentionStart === null) {
+    return { dismissedStart: null, leftSinceDismiss: false, open: false };
+  }
+  if (dismissedStart !== mentionStart || leftSinceDismiss) {
+    return { dismissedStart: null, leftSinceDismiss: false, open: true };
+  }
+  return { dismissedStart, leftSinceDismiss: false, open: false };
 }

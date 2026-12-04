@@ -1,19 +1,51 @@
 """Video recipes over local media steps and video-model capabilities."""
 import math
+from pathlib import PurePath
 
 from PIL import Image, ImageChops, ImageFilter
 
 from opendirector.application.tool_context import Output, Source, ToolContext, ToolInputError
 from opendirector.domain.capabilities import EditMask, Tracks
 from opendirector.domain.projects import ProjectError
+from opendirector.media import blockout
 from opendirector.media import processing as media
 from opendirector.media.async_work import blocking
+from opendirector.media.structure_reference import write_structure_reference
 
 
 def _source_video(ctx: ToolContext) -> Source:
     if not ctx.sources or ctx.sources[0].kind != 'video':
         raise ProjectError('请提供视频素材。', 422)
     return ctx.sources[0]
+
+
+def redraw_intervals(duration, low, high, window=None):
+    """Plan every model call before acceptance; execution uses the same intervals."""
+    if duration < low:
+        raise ProjectError(f'视频至少需要 {low:g} 秒。', 422)
+    if window:
+        start, end = window
+        if end - start > high:
+            raise ProjectError(f'一次最多重绘 {high:g} 秒，请缩短区间。', 422)
+        length = min(duration, max(low, min(high, end - start + 2)))
+        first = min(max(0.0, (start + end - length) / 2), duration - length)
+        return [(first, first + length)]
+    count = math.ceil(duration / high)
+    return [(duration * index / count, duration * (index + 1) / count) for index in range(count)]
+
+
+def reshoot_window(parameters):
+    values = []
+    for key in ('startMs', 'endMs'):
+        value = parameters.get(key, 0)
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+            raise ProjectError(f'参数 {key} 无效。', 422)
+        if value < 0:
+            raise ProjectError(f'参数 {key} 超出范围。', 422)
+        values.append(value / 1000)
+    if values[1] - values[0] < 0.5:
+        raise ProjectError('重拍区间至少 0.5 秒。', 422)
+    return tuple(values)
 
 async def _redraw_pieces(ctx: ToolContext, source: Source, prompt: str, picture, sound, *, window=None):
     """Redraw a clip within the model's per-request length: the whole clip in even pieces, or only
@@ -23,18 +55,8 @@ async def _redraw_pieces(ctx: ToolContext, source: Source, prompt: str, picture,
         path = work.write('source.mp4', source.data)
         info = await blocking(media.video_info, path)
         duration = info['duration']
-        if duration < low:
-            raise ProjectError(f'视频至少需要 {low:g} 秒。', 422)
-        if window:
-            start, end = window
-            if end - start > high:
-                raise ProjectError(f'一次最多重绘 {high:g} 秒，请缩短区间。', 422)
-            length = min(duration, max(low, min(high, end - start + 2)))
-            first = min(max(0.0, (start + end - length) / 2), duration - length)
-            pieces = [(first, first + length)]
-        else:
-            count = math.ceil(duration / high)
-            pieces = [(duration * index / count, duration * (index + 1) / count) for index in range(count)]
+        pieces = (ctx.video_execution['pieces'] if ctx.video_execution is not None
+                  else redraw_intervals(duration, low, high, window))
         done = []
         for index, (first, last) in enumerate(pieces):
             await ctx.progress(f'正在重绘（{index + 1}/{len(pieces)}）' if len(pieces) > 1 else '正在重绘')
@@ -74,10 +96,7 @@ async def partial_reshoot(ctx: ToolContext):
     prompt = ctx.text('prompt')
     if not prompt:
         raise ProjectError('请描述重拍片段的内容。', 422)
-    start = ctx.number('startMs', 0, 0) / 1000
-    end = ctx.number('endMs', 0, 0) / 1000
-    if end - start < 0.5:
-        raise ProjectError('重拍区间至少 0.5 秒。', 422)
+    start, end = reshoot_window(ctx.parameters)
     # Only the chosen stretch is redrawn, picture and sound; the rest of the clip stays the source.
     window = EditMask(1.0, None, start, end)
     prompt = await ctx.video_prompt(prompt, 'Keep the people, setting, lighting and camera continuous with the surrounding footage.')
@@ -97,7 +116,7 @@ def _write_mattes(tracks: Tracks, folder):
 
 async def video_matting(ctx: ToolContext):
     source = _source_video(ctx)
-    background = ctx.choice('background', ('black', 'green', 'transparent'), 'green')
+    background = ctx.choice('background', ('black', 'green', 'transparent', 'mask'), 'green')
     pairs = await ctx.concepts(ctx.text('prompt'), ('人物',))
     with media.Workspace() as work:
         raw = work.write('source', source.data)
@@ -116,9 +135,85 @@ async def video_matting(ctx: ToolContext):
                                  code='tool_no_video_match', label=label)
         await ctx.progress('正在合成抠像视频')
         await blocking(_write_mattes, tracks, work.path / 'mattes')
+        if background == 'mask':
+            # White where the tracked objects are, black elsewhere: an input for 遮罩合成 and other masked steps.
+            data = await blocking(media.encode_frames, str(work.path / 'mattes' / '%05d.png'), info['fps'], work.path / 'mask.mp4')
+            return [Output('video', data, 'mp4', '视频遮罩')]
         data, suffix = await blocking(media.matte, clip, str(work.path / 'mattes' / '%05d.png'), info['fps'],
                                                work.path / 'matted', background=background)
     return [Output('video', data, suffix, '视频抠像')]
+
+COMPOSITE_MAX_FRAMES = 2048
+
+def _grow(mask: Image.Image) -> Image.Image:
+    """The mask thresholded and grown by about four pixels, so hair and loose clothing edges stay inside."""
+    return mask.point(lambda value: 255 if value > 127 else 0).filter(ImageFilter.GaussianBlur(3)).point(
+        lambda value: 255 if value > 16 else 0)
+
+def composite_frames(content: list, masks: list, folder, *, stretch: bool) -> int:
+    """content inside the mask (white in masks), black elsewhere; returns the frame count.
+
+    With stretch, brightness inside the mask is spread over 50..255 from its own 1st..99.5th percentile,
+    so a person's depth uses the full control range and stays distinct from the black background.
+    """
+    count = min(len(content), len(masks))
+    if not count:
+        raise ProjectError('视频中没有可合成的画面。', 422)
+    curve = list(range(256))
+    if stretch:
+        histogram = [0] * 256
+        for index in range(0, count, max(1, count // 48)):
+            picture = Image.open(content[index]).convert('L')
+            mask = _grow(Image.open(masks[index]).convert('L').resize(picture.size))
+            histogram = [a + b for a, b in zip(histogram, picture.histogram(mask))]
+        total = sum(histogram)
+        if not total:
+            raise ProjectError('遮罩视频中没有白色区域，请检查遮罩。', 422)
+        def percentile(share):
+            running = 0
+            for value, number in enumerate(histogram):
+                running += number
+                if running >= share * total:
+                    return value
+            return 255
+        low, high = percentile(0.01), percentile(0.995)
+        span = max(high - low, 1)
+        curve = [round(50 + 205 * min(max((value - low) / span, 0.0), 1.0)) for value in range(256)]
+    folder.mkdir()
+    for index in range(count):
+        picture = Image.open(content[index]).convert('RGB')
+        frame = Image.new('RGB', picture.size, 0)
+        frame.paste(picture.point(curve * 3), mask=_grow(Image.open(masks[index]).convert('L').resize(picture.size)))
+        frame.save(folder / f'{index:05d}.png', compress_level=1)
+    return count
+
+async def mask_composite(ctx: ToolContext):
+    if len(ctx.sources) != 2 or any(source.kind != 'video' for source in ctx.sources):
+        raise ProjectError('遮罩合成需要两个视频：先选内容视频（例如深度视频），再选遮罩视频。', 422)
+    stretch = ctx.parameters.get('stretch', True)
+    if not isinstance(stretch, bool):
+        raise ProjectError('参数 stretch 无效。', 422)
+    content, mask = ctx.sources
+    with media.Workspace() as work:
+        raw = work.write('content', content.data)
+        info = await blocking(media.video_info, raw)
+        if info['duration'] * info['fps'] > COMPOSITE_MAX_FRAMES:
+            raise ProjectError(f'遮罩合成单次最多处理 {COMPOSITE_MAX_FRAMES} 帧，请先裁剪视频。', 422)
+        mask_raw = work.write('mask', mask.data)
+        mask_info = await blocking(media.video_info, mask_raw)
+        # Frames are paired by index, so the mask must share the content's timeline
+        # (e.g. both made from the same source clip); otherwise the mask drifts silently.
+        if abs(mask_info['fps'] - info['fps']) > 0.01:
+            raise ProjectError('遮罩视频与内容视频的帧率不一致，请使用由同一段视频生成的遮罩。', 422)
+        await ctx.progress('正在读取画面和遮罩')
+        frames = await blocking(media.frames_of, raw, work.path / 'content-frames')
+        mattes = await blocking(media.frames_of, mask_raw, work.path / 'mask-frames', gray=True)
+        if abs(len(frames) - len(mattes)) > 1:
+            raise ProjectError('遮罩视频与内容视频的帧数不一致，请使用由同一段视频生成的遮罩。', 422)
+        await ctx.progress('正在合成')
+        await blocking(composite_frames, frames, mattes, work.path / 'composite', stretch=stretch)
+        data = await blocking(media.encode_frames, str(work.path / 'composite' / '%05d.png'), info['fps'], work.path / 'composite.mp4')
+    return [Output('video', data, 'mp4', '遮罩合成')]
 
 DEPTH_MAX_SECONDS = 30
 
@@ -149,6 +244,116 @@ async def depth_capture(ctx: ToolContext):
         await ctx.progress('正在估计每一帧的深度')
         data = await ctx.depth(clip.read_bytes())
     return [Output('video', data, 'mp4', f'深度动作捕捉 {resolution}')]
+
+STRUCTURE_REFERENCE_CRF = 20
+
+STRUCTURE_REFERENCE_MAX_MEGABITS = 8
+
+STRUCTURE_REFERENCE_FRAMES = f'结构参考单次最多处理 {DEPTH_MAX_FRAMES} 帧，请先裁剪视频或降低帧率。'
+
+STRUCTURE_REFERENCE_MISALIGNED = '跟踪或深度结果的帧数与视频不一致，无法逐帧对齐，请重试。'
+
+async def structure_reference(ctx: ToolContext):
+    source = _source_video(ctx)
+    resolution = ctx.choice('resolution', tuple(DEPTH_SHORT_EDGES), '480P')
+    with media.Workspace() as work:
+        raw = work.write('source', source.data)
+        info = await blocking(media.video_info, raw)
+        if not 0 < info['duration'] <= DEPTH_MAX_SECONDS + 0.05:
+            raise ProjectError(f'结构参考需要不超过 {DEPTH_MAX_SECONDS} 秒的素材，请先裁剪视频。', 422, code='tool_structure_reference_duration')
+        if info['duration'] * info['fps'] > DEPTH_MAX_FRAMES:
+            raise ProjectError(STRUCTURE_REFERENCE_FRAMES, 422, code='tool_structure_reference_frames')
+        await ctx.progress('正在整理视频')
+        width, height = _depth_size(info['width'], info['height'], DEPTH_SHORT_EDGES[resolution])
+        clip = await blocking(media.constant_rate_picture, raw, work.path / 'clip.mp4', width=width, height=height, fps=info['fps'])
+        count = await blocking(media.frame_count, clip)
+        if count > DEPTH_MAX_FRAMES:
+            raise ProjectError(STRUCTURE_REFERENCE_FRAMES, 422, code='tool_structure_reference_frames')
+        named = await ctx.concepts(ctx.text('prompt'), ())
+        pairs = named or await ctx.concepts('', ('人物',))
+        label = '、'.join(label for _, label in pairs)
+        await ctx.progress(f'正在识别并跟踪「{label}」')
+        tracks = await ctx.track(clip.read_bytes(), tuple(concept for concept, _ in pairs))
+        if len(tracks.frames) != count:
+            raise ProjectError(STRUCTURE_REFERENCE_MISALIGNED, 502, code='tool_structure_reference_misaligned')
+        if named and not any(tracks.frames):
+            raise ToolInputError(f'视频中没有识别到「{label}」，请换一种描述后重试。', code='tool_no_video_match', label=label)
+        await ctx.progress('正在估计每一帧的深度')
+        depth = work.write('depth.mp4', await ctx.depth(clip.read_bytes()))
+        await ctx.progress('正在渲染结构参考')
+        frames = await blocking(media.frames_of, depth, work.path / 'depth-frames', gray=True)
+        if len(frames) != count:
+            raise ProjectError(STRUCTURE_REFERENCE_MISALIGNED, 502, code='tool_structure_reference_misaligned')
+        await blocking(write_structure_reference, frames, tracks, work.path / 'reference')
+        data = await blocking(media.encode_frames, str(work.path / 'reference' / '%05d.png'), info['fps'], work.path / 'reference.mp4',
+                              crf=STRUCTURE_REFERENCE_CRF, max_megabits=STRUCTURE_REFERENCE_MAX_MEGABITS)
+    return [Output('video', data, 'mp4', f'结构参考 {resolution}')]
+
+BLOCKOUT_SHORT_EDGE = 720
+
+BLOCKOUT_CRF = 20
+
+BLOCKOUT_MAX_MEGABITS = 8
+
+BLOCKOUT_MAX_PEOPLE_FRAMES = 8192
+
+BLOCKOUT_BODIES_PER_REQUEST = 256
+
+BLOCKOUT_FRAMES = f'视频脱模单次最多处理 {DEPTH_MAX_FRAMES} 帧，请先裁剪视频或降低帧率。'
+
+BLOCKOUT_MISALIGNED = '跟踪结果与视频的帧数或画面尺寸不一致，无法逐帧对齐。请将视频重新导出为恒定帧率的 H.264 MP4 后再处理。'
+
+async def video_blockout(ctx: ToolContext):
+    source = _source_video(ctx)
+    with media.Workspace() as work:
+        raw = work.write('source', source.data)
+        info = await blocking(media.video_info, raw)
+        if not 0 < info['duration'] <= DEPTH_MAX_SECONDS + 0.05:
+            raise ProjectError(f'视频脱模需要不超过 {DEPTH_MAX_SECONDS} 秒的素材，请先裁剪视频。', 422, code='tool_blockout_duration')
+        times = await blocking(media.frame_times, raw)
+        rate, regular = media.nominal_rate(times, info['fps'])
+        if info['duration'] * rate > DEPTH_MAX_FRAMES:
+            raise ProjectError(BLOCKOUT_FRAMES, 422, code='tool_blockout_frames')
+        await ctx.progress('正在整理视频')
+        width, height = _depth_size(info['width'], info['height'], BLOCKOUT_SHORT_EDGE)
+        path = await blocking(media.constant_rate_picture, raw, work.path / 'clip.mp4', width=width, height=height, fps=rate,
+                              regular=regular)
+        clip, frames = path.read_bytes(), await blocking(media.frame_count, path)
+        if frames > DEPTH_MAX_FRAMES:
+            raise ProjectError(BLOCKOUT_FRAMES, 422, code='tool_blockout_frames')
+        source_frames = len(times)
+        shown = list(range(source_frames)) if regular else await blocking(media.source_frame_map, raw, fps=rate)
+        if len(shown) != frames:
+            raise ProjectError(BLOCKOUT_MISALIGNED, 502, code='tool_blockout_misaligned')
+        await ctx.progress('正在跟踪人物')
+        tracks = await blocking(blockout.people_tracks, await ctx.track(clip, ('person',)))
+        if sum(len(people) for people in tracks.frames) > BLOCKOUT_MAX_PEOPLE_FRAMES:
+            raise ProjectError(f'视频脱模单次最多处理 {BLOCKOUT_MAX_PEOPLE_FRAMES} 个人物帧（每帧每人计一次），请缩短视频或换用人物更少的镜头。',
+                               422, code='tool_blockout_people')
+        if (tracks.width, tracks.height) != (width, height) or len(tracks.frames) != frames:
+            raise ProjectError(BLOCKOUT_MISALIGNED, 502, code='tool_blockout_misaligned')
+        await ctx.progress('正在估计相机和场景')
+        camera = await ctx.camera(clip, frames)
+        render = await blocking(blockout.BlockoutRender, tracks, camera, work.path / 'frames', fps=rate, source_frames=source_frames,
+                                shown=shown)
+        camera, intrinsics = render.capture, render.intrinsics
+        await ctx.progress('正在重建三维人体')
+        for part in blockout.body_chunks(tracks, camera.frame_indices, BLOCKOUT_BODIES_PER_REQUEST):
+            if any(tracks.frames[frame] for frame in part):
+                await blocking(render.measure, await ctx.bodies(clip, blockout.only_frames(tracks, part), intrinsics))
+        await blocking(render.settle)
+        await ctx.progress('正在渲染白模')
+        for part in blockout.body_chunks(tracks, range(frames), BLOCKOUT_BODIES_PER_REQUEST):
+            bodies = (await ctx.bodies(clip, blockout.only_frames(tracks, part), intrinsics)
+                      if any(tracks.frames[frame] for frame in part) else None)
+            await blocking(render.draw, bodies, part)
+            del bodies
+        layout = await blocking(render.layout)
+        size = (info['width'] - info['width'] % 2, info['height'] - info['height'] % 2)
+        data = await blocking(media.encode_frames, str(work.path / 'frames' / '%05d.png'), rate, work.path / 'blockout.mp4',
+                              crf=BLOCKOUT_CRF, max_megabits=BLOCKOUT_MAX_MEGABITS, size=size)
+    stem = PurePath(source.name).stem
+    return [Output('video', data, 'mp4', f'{stem}-blockout'), Output('file', layout, 'json', f'{stem}-blockout-layout')]
 
 async def video_edit(ctx: ToolContext):
     source = _source_video(ctx)

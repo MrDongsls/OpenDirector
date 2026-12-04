@@ -12,6 +12,9 @@ from opendirector.domain.projects import ProjectError
 from opendirector.infrastructure.model_configs import ModelConfigs
 
 
+pytestmark = pytest.mark.cpu
+
+
 class Store:
     def __init__(self, existing=None):
         self.existing = existing
@@ -160,6 +163,17 @@ def test_agent_test_keeps_provider_payload_rules_and_times_out(tmp_path):
         asyncio.run(asyncio.wait_for(ModelCatalog(ModelConfigs(tmp_path), Silent()).test_agent(
             'https://models.example/v1', 'demo', 'typed', timeout=0.05), timeout=1))
     assert caught.value.status == 504
+
+
+@pytest.mark.parametrize('region', ['cn', 'io'])
+@pytest.mark.parametrize('model_id', ['MiniMax-M4', 'MiniMax-M3.1-Flash'])
+def test_agent_connection_test_limits_minimax_thinking(tmp_path, region, model_id):
+    tester = Scripted([{'type': 'thinking'}, {'type': 'delta', 'text': 'OK'}])
+    asyncio.run(ModelCatalog(ModelConfigs(tmp_path), tester).test_agent(
+        f'https://api.minimax.{region}/v1', model_id, 'fixture-key'))
+    _, payload = tester.calls[0]
+    assert payload['reasoning_effort'] == 'low'
+    assert payload['max_tokens'] == 1024
 
 
 def test_capability_preset_does_not_probe_or_require_a_key(monkeypatch):

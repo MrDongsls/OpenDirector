@@ -7,7 +7,7 @@ import pytest
 from capabilities import requires_posix
 
 from opendirector.agent.context import RunContext
-from opendirector.agent.gateway import ToolGateway
+from opendirector.agent.gateway import ToolGateway, ToolResult
 from opendirector.agent.tools import AgentTools
 from opendirector.domain.projects import ProjectError
 from opendirector.infrastructure.creation_projects import CreationProjects
@@ -15,9 +15,30 @@ from opendirector.infrastructure.local_projects import LocalProjects
 from opendirector.infrastructure.model_configs import ModelConfigs
 
 
+pytestmark = pytest.mark.cpu
+
+
 @pytest.fixture
 def anyio_backend():
     return 'asyncio'
+
+
+def test_tool_events_preserve_concrete_capability_error_codes():
+    text = '最多支持 4 张图片，当前为 5 张。'
+    result = ToolResult(value={'error': text, 'code': 'image_input_count'}, error=text)
+    assert result.event('image.edit')['code'] == 'image_input_count'
+    receipt = ToolResult(value={'status': 'rejected', 'issues': [
+        {'code': 'capability_unavailable', 'message': '该模型不支持文字回复。'}]}, error='该模型不支持文字回复。')
+    assert receipt.event('generation.submit')['code'] == 'capability_unavailable'
+    assert receipt.event('generation.submit')['error'] == '该模型不支持文字回复。'
+
+
+def test_tool_event_preserves_nested_import_receipt_issue():
+    result = ToolResult(value={'status': 'rejected', 'receipt': {'issues': [
+        {'code': 'timeline_font_coverage', 'message': 'Missing glyphs'}]}}, error='Missing glyphs')
+    assert result.event('timeline.import_package')['code'] == 'timeline_font_coverage'
+    result.value['receipt']['issues'].append({'code': 'timeline_asset_missing', 'message': 'Missing asset'})
+    assert 'code' not in result.event('timeline.import_package')
 
 
 @pytest.fixture
@@ -43,11 +64,85 @@ async def test_concurrent_replay_executes_once_and_conflicting_input_is_rejected
     await entered.wait()
     replay = asyncio.create_task(gateway.call('same-id', 'read_project', {}))
     conflict = await gateway.call('same-id', 'read', {'path': 'different'})
-    assert conflict.error == '工具调用标识被用于不同输入。'
+    assert conflict.error and conflict.error.startswith('工具调用标识被用于不同输入。')
+    assert conflict.value['code'] == 'command_conflict'
+    assert conflict.event('read')['code'] == 'command_conflict'
+    assert 'call ID' in conflict.value['guidance']
+    assert 'commandId from the original tool result' in conflict.value['guidance']
     release.set()
     left, right = await asyncio.gather(first, replay)
     assert left.value == right.value == {'status': 'applied', 'commandId': 'same-id', 'modelSelections': {}}
     assert effects == ['same-id']
+    await gateway.close()
+
+
+@pytest.mark.anyio
+async def test_non_uuid_native_write_conflict_guides_receipt_lookup_by_original_command_id(tmp_path):
+    from opendirector.domain.creation.commands import parse_command
+    projects = CreationProjects(LocalProjects(tmp_path))
+    project_id = uuid4()
+    session = str(uuid4())
+    projects.execute(parse_command(dict(commandId=uuid4(), projectId=project_id, type='project.create', payload={'name': 'Native T2'})), source='ui')
+    projects.open(project_id, session)
+    business = AgentTools(projects, None, ModelConfigs(tmp_path))
+    run = RunContext(runtime='codex', project_id=project_id, turn_id=uuid4(), session=session,
+        directory=tmp_path, config=None, messages=[], selected_skills=[])
+    gateway = ToolGateway(business, run)
+
+    call_id = 'native-call-write-1'
+    first_args = {'type': 'asset.writeText', 'payload': {'name': 'draft.md', 'text': 'v1'}}
+    first = await gateway.call(call_id, 'execute_command', first_args)
+    assert first.error is None and first.value['status'] == 'applied'
+
+    changed_args = {'type': 'asset.writeText', 'payload': {'name': 'draft.md', 'text': 'v2'}}
+    conflict = await gateway.call(call_id, 'execute_command', changed_args)
+    assert conflict.error and conflict.value['code'] == 'command_conflict'
+    assert 'receiptCommand' not in conflict.value
+    assert 'commandId from the original tool result' in conflict.value['guidance']
+
+    looked_up = await gateway.call('native-lookup-1', 'query', {'type': 'receipt.get', 'objectId': first.value['commandId']})
+    assert looked_up.error is None and looked_up.value == first.value
+    assert len(projects.snapshot(project_id).assets) == 1
+    await gateway.close()
+
+
+@pytest.mark.anyio
+async def test_cli_call_id_conflict_guides_receipt_lookup_without_duplicate_writes(tmp_path):
+    from opendirector.domain.creation.commands import parse_command
+    projects = CreationProjects(LocalProjects(tmp_path))
+    project_id = uuid4()
+    session = str(uuid4())
+    projects.execute(parse_command(dict(commandId=uuid4(), projectId=project_id, type='project.create', payload={'name': 'T2'})), source='ui')
+    projects.open(project_id, session)
+    business = AgentTools(projects, None, ModelConfigs(tmp_path))
+    run = RunContext(runtime='codex', project_id=project_id, turn_id=uuid4(), session=session,
+        directory=tmp_path, config=None, messages=[], selected_skills=[])
+    gateway = ToolGateway(business, run)
+
+    operation_id = uuid4()
+    call_id = f'cli:{operation_id}'
+    first_args = {'type': 'asset.writeText', 'payload': {'name': 'original.md', 'text': 'hello'}}
+    first = await gateway.call(call_id, 'execute_command', first_args)
+    assert first.error is None and first.value['status'] == 'applied'
+
+    replay = await gateway.call(call_id, 'execute_command', first_args)
+    assert replay.error is None and replay.value == first.value
+
+    changed_args = {'type': 'asset.writeText', 'payload': {'name': 'modified.md', 'text': 'changed'}}
+    conflict = await gateway.call(call_id, 'execute_command', changed_args)
+    assert conflict.error and conflict.value['code'] == 'command_conflict'
+    assert conflict.event('opendirector asset write-text')['code'] == 'command_conflict'
+    assert conflict.value['receiptCommand'] == f'opendirector receipt show {operation_id}'
+    assert f'opendirector receipt show {operation_id}' in conflict.value['guidance']
+
+    by_op = await gateway.call('lookup-op', 'query', {'type': 'receipt.get', 'objectId': str(operation_id)})
+    assert by_op.error is None and by_op.value == first.value
+    by_command = await gateway.call('lookup-cmd', 'query', {'type': 'receipt.get', 'objectId': first.value['commandId']})
+    assert by_command.error is None and by_command.value == first.value
+
+    missing = await gateway.call('lookup-missing', 'query', {'type': 'receipt.get', 'objectId': str(uuid4())})
+    assert missing.error and missing.value['code'] == 'missing_receipt'
+    assert len(projects.snapshot(project_id).assets) == 1
     await gateway.close()
 
 
@@ -242,6 +337,30 @@ async def test_batch_schema_and_rejection_preserve_agent_scope(gateway):
 
 
 @pytest.mark.anyio
+async def test_agent_batch_returns_persisted_canvas_placement(gateway):
+    from opendirector.domain.creation.commands import parse_command
+
+    run = gateway.run
+    gateway.business.projects.execute(parse_command(dict(type='project.create', projectId=run.project_id,
+        commandId=uuid4(), payload={'name': 'Canvas placement'})))
+    gateway.business.projects.open(run.project_id, run.session)
+    parent_id, item_id = str(uuid4()), str(uuid4())
+    project_id = str(run.project_id)
+    placed = await gateway.call('place', 'execute_command', {'type': 'creation.batch', 'payload': {'operations': [
+        {'type': 'canvas.show', 'payload': {'item': {
+            'id': parent_id, 'projectId': project_id, 'kind': 'group', 'position': {'x': 1600, 'y': 620}}}},
+        {'type': 'canvas.show', 'payload': {'positionSpace': 'canvas', 'item': {
+            'id': item_id, 'projectId': project_id, 'kind': 'text', 'binding': {'role': 'empty'},
+            'parentId': parent_id, 'position': {'x': 1650, 'y': 700}}}},
+    ]}})
+    assert not placed.error, placed
+    assert placed.value['canvasPlacements'] == [{
+        'itemId': item_id, 'parentId': parent_id, 'position': {'x': 50, 'y': 80},
+        'canvasPosition': {'x': 1650, 'y': 700},
+    }]
+
+
+@pytest.mark.anyio
 async def test_batch_hide_is_atomic_and_replayable(gateway):
     from opendirector.domain.creation.commands import parse_command
     run = gateway.run
@@ -303,6 +422,16 @@ async def test_missing_versions_identify_target(gateway, kind, payload, object_t
     identity = payload.get('specId', payload.get('itemId'))
     assert f'{object_type}:{identity}' in result.error
     assert 'expectedVersions' in result.error
+    assert result.value['code'] == 'version_required'
+
+
+@pytest.mark.anyio
+async def test_submit_names_every_missing_version_with_its_code(gateway):
+    spec_id, item_id = uuid4(), uuid4()
+    result = await gateway.call('submit', 'execute_command', {'type': 'generation.submit',
+        'payload': {'specId': str(spec_id), 'expectedSpecRevision': 2, 'originItemId': str(item_id)}})
+    assert result.value['code'] == 'version_required'
+    assert f'generation_spec:{spec_id}:2' in result.error and f'canvas_item:{item_id}:REVISION' in result.error
 
 
 @pytest.mark.anyio
@@ -319,6 +448,42 @@ async def test_model_preferences_do_not_add_a_business_veto(gateway):
             'kind': 'image', 'purpose': 'generation', 'modelConfigId': alternative}}})
     assert not result.error, result
     assert str(projects.snapshot(run.project_id).generationSpecs[0].modelConfigId) == alternative
+
+
+@pytest.mark.anyio
+async def test_close_cancels_a_pending_job_status_wait(gateway, monkeypatch):
+    """Stopping a turn must not wait out the poll window the turn asked for."""
+    entered = asyncio.Event()
+    cancelled = asyncio.Event()
+
+    async def execute(*args):
+        entered.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            cancelled.set()
+
+    monkeypatch.setattr(gateway.business, 'execute', execute)
+    waiter = asyncio.create_task(gateway.call('poll', 'query', {'type': 'job.status', 'waitSeconds': 300}))
+    await entered.wait()
+    await asyncio.wait_for(gateway.close(), timeout=1)
+    assert cancelled.is_set()
+    with pytest.raises(asyncio.CancelledError):
+        await waiter
+
+
+@pytest.mark.anyio
+async def test_a_query_argument_shape_that_is_not_read_only_stays_a_tool_error(gateway):
+    """The read-only check runs before validation, so it must answer, not raise."""
+    from opendirector.agent.gateway import _read_only
+
+    for arguments in ({'type': ['job.status']}, ['job.status'], None, {'objectId': str(uuid4())}):
+        assert not _read_only('query', arguments)
+    assert _read_only('query', {'type': 'job.status'})
+    assert not _read_only('execute_command', {'type': 'job.status'})
+    for arguments in ({'type': ['job.status']}, ['job.status']):
+        result = await gateway.call('poll', 'query', arguments)
+        assert result.error
 
 
 @pytest.mark.anyio
@@ -357,3 +522,25 @@ async def test_default_runtime_accepts_cli_command_without_help_state(gateway, m
     arguments = {'type': 'canvas.show', 'payload': {}}
     assert not (await gateway.call('first', 'execute_command', arguments)).error
     assert calls == ['execute_command']
+
+
+@pytest.mark.anyio
+async def test_read_only_query_answers_while_a_write_holds_the_execution_slot(gateway, monkeypatch):
+    entered, release = asyncio.Event(), asyncio.Event()
+    async def execute(*args):
+        if args[4] == 'query':
+            return {'jobs': [], 'terminal': True}
+        entered.set()
+        await release.wait()
+        return {'status': 'accepted'}
+    monkeypatch.setattr(gateway.business, 'execute', execute)
+    write = asyncio.create_task(gateway.call('submit', 'execute_command', {'type': 'generation.submit', 'payload': {}}))
+    await entered.wait()
+    queued = asyncio.create_task(gateway.call('submit-again', 'execute_command', {'type': 'generation.submit', 'payload': {}}))
+    await asyncio.sleep(0.05)
+    assert not queued.done()
+    answer = await asyncio.wait_for(gateway.call('poll', 'query', {'type': 'job.status'}), 1)
+    assert answer.value['terminal'] is True
+    release.set()
+    await asyncio.gather(write, queued)
+    await gateway.close()

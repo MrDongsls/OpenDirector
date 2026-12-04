@@ -106,6 +106,25 @@
   --stage-feedback-text: #f2cccc;
   pointer-events: none;
 }
+.cw-stage-error.is-recovery {
+  pointer-events: auto;
+}
+.cw-stage-recovery-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.cw-stage-recovery-actions button {
+  padding: 5px 10px;
+  border: 1px solid var(--stage-border-strong);
+  border-radius: 6px;
+  background: var(--stage-surface);
+  color: var(--stage-text);
+}
+.cw-stage-recovery-actions button:focus-visible {
+  outline: 2px solid var(--stage-control-focus);
+  outline-offset: 2px;
+}
 /* Render status sits outside the disabled panels fieldset so the cancel
  * control stays live while a render is in flight. */
 .cw-stage-console .cw-render-status {
@@ -909,13 +928,15 @@
   outline: 9999px solid #050509b8;
   border: 1px solid #6b4fa0;
 }
-/* Frame drawn around the scissored camera-preview pass. */
+/* Frame drawn around the scissored camera-preview pass. It has the shape of what the
+ * preview shows: the element carries --stage-pip-aspect, and falls back to the stage's
+ * aspect where that is not set. */
 .cw-stage-pipframe {
   position: absolute;
   right: 12px;
   top: 64px;
   width: min(320px, 25%);
-  aspect-ratio: var(--stage-aspect, 1.7778);
+  aspect-ratio: var(--stage-pip-aspect, var(--stage-aspect, 1.7778));
   z-index: 6;
   pointer-events: none;
   border: 1px solid #6b4fa0;
@@ -1765,18 +1786,6 @@
   border-color: #707070;
   background: #292929;
 }
-.cw-stage-camera-list {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-.cw-stage-camera-list .cw-stage-camera-row {
-  display: flex;
-  gap: 4px;
-}
-.cw-stage-camera-list .cw-stage-camera-row > button:first-child {
-  flex: 1;
-}
 .cw-stage-import-button {
   width: 100%;
   margin-top: 2px;
@@ -1839,6 +1848,10 @@
 }
 .cw-stage-viewinfo span {
   font-variant-numeric: tabular-nums;
+}
+.cw-stage-viewinfo strong {
+  color: #e5e5e5;
+  font-weight: 600;
 }
 .cw-stage-viewinfo button {
   pointer-events: auto;
@@ -2143,13 +2156,15 @@
 .cw-stage-console .cw-stage-pipframe {
   --stage-pip-min-x: calc(var(--stage-left-width) + 12px);
   --stage-pip-min-y: calc(var(--stage-topbar-height) + 12px);
+  /* The frame is sized by the aspect of what it shows, so a tall camera stays inside
+   * the viewport's height just as a wide one does. */
   --stage-pip-width: min(
     264px,
     calc(100vw - var(--stage-left-width) - var(--stage-right-width) - 28px),
-    calc((100dvh - var(--stage-pip-min-y) - var(--stage-pip-bottom, 0px) - 12px) * var(--stage-aspect))
+    calc((100dvh - var(--stage-pip-min-y) - var(--stage-pip-bottom, 0px) - 12px) * var(--stage-pip-aspect, var(--stage-aspect)))
   );
   --stage-pip-max-x: calc(100% - var(--stage-right-width) - 16px - var(--stage-pip-width));
-  --stage-pip-max-y: calc(100% - var(--stage-pip-bottom, 0px) - 12px - var(--stage-pip-width) / var(--stage-aspect));
+  --stage-pip-max-y: calc(100% - var(--stage-pip-bottom, 0px) - 12px - var(--stage-pip-width) / var(--stage-pip-aspect, var(--stage-aspect)));
   left: clamp(var(--stage-pip-min-x), var(--stage-pip-x, var(--stage-pip-max-x)), var(--stage-pip-max-x));
   right: auto;
   top: clamp(var(--stage-pip-min-y), var(--stage-pip-y, calc(var(--stage-topbar-height) + 16px)), var(--stage-pip-max-y));
@@ -2217,14 +2232,39 @@
   background: radial-gradient(circle, currentColor 0.75px, transparent 1px) 0 0 / 4px 4px;
 }
 .cw-stage-pip-toggle span {
-  width: 6px;
-  height: 6px;
-  border-top: 1px solid currentColor;
-  border-left: 1px solid currentColor;
-  transform: translateY(1px) rotate(45deg);
+  width: 5px;
+  height: 5px;
+  border-top: 1.5px solid currentColor;
+  border-left: 1.5px solid currentColor;
+  transform: translateY(0.5px) rotate(45deg);
 }
 .cw-stage-pip-toggle[aria-expanded="false"] span {
-  transform: translateY(-1px) rotate(225deg);
+  transform: translateY(-0.5px) rotate(225deg);
+}
+/* The preview-source selector sits in the open frame's control bar, beside the handle
+ * and before the toggle. It is sized by its options but gives way before it could reach
+ * either button, and a long camera name is cut instead of widening the frame. Like the
+ * buttons it takes the pointer itself; the frame around it does not. */
+.cw-stage-console .cw-stage-pip-controls select {
+  min-width: 0;
+  max-width: calc(100% - 22px - 22px - 12px);
+  /* As high as the buttons beside it: the console gives every select a taller
+   * minimum, and a higher bar would move the toggle when the frame collapses. */
+  height: 22px;
+  min-height: 22px;
+  margin-right: auto;
+  margin-left: 5px;
+  padding: 0 18px 0 6px;
+  border: 1px solid var(--stage-border);
+  border-radius: 5px;
+  background-color: var(--stage-feedback-surface);
+  color: var(--stage-text);
+  font-size: var(--stage-type-control);
+  text-overflow: ellipsis;
+  pointer-events: auto;
+}
+.cw-stage-console .cw-stage-pip-controls select:focus {
+  border-color: var(--stage-border-strong);
 }
 .cw-stage-console .cw-stage-viewinfo {
   right: calc(var(--stage-right-width) + 12px);
@@ -2373,10 +2413,12 @@
   flex: none;
   color: #a8a8a8;
 }
+/* The tree's and the timeline's chevrons share one geometry: a corner turned
+ * to point at what follows, as the inspector's sections do. */
 .cw-stage-tree-chevron::before,
 .cw-stage-track-group-chevron::before {
-  width: 6px;
-  height: 6px;
+  width: 4.5px;
+  height: 4.5px;
   border-right: 1.5px solid currentColor;
   border-bottom: 1.5px solid currentColor;
   content: "";
@@ -2389,6 +2431,32 @@
 .cw-stage-console .cw-stage-tree-row {
   min-height: 28px;
   padding-left: 18px;
+}
+.cw-stage-console .cw-stage-tree-row-child {
+  padding-left: 34px;
+}
+.cw-stage-console .cw-stage-camera-tree-row {
+  padding-left: 18px;
+}
+.cw-stage-console .cw-stage-camera-tree-row-child {
+  margin-left: 16px;
+  padding-left: 18px;
+  border-left: 1px solid #343434;
+}
+.cw-stage-console .cw-stage-tree-row > button:first-child .cw-stage-tree-icon {
+  display: inline-flex;
+  width: 16px;
+  height: 16px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 0;
+  color: #8ea6ff;
+  font-size: 13px;
+  line-height: 1;
+}
+.cw-stage-console .cw-stage-camera-tree-row-child > button:first-child {
+  color: var(--stage-text-muted);
+  font-size: 11px;
 }
 .cw-stage-console .cw-stage-tree-row > button:first-child {
   min-height: 26px;
@@ -2470,7 +2538,9 @@
   min-height: 26px;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  /* No gap between the label and the number's room: a long number starts at
+   * the label's edge, as it did when the input lay over the whole row. */
+  gap: 0;
   box-sizing: border-box;
   padding: 0 5px;
   border: 1px solid #303030;
@@ -2500,14 +2570,16 @@
   pointer-events: none;
   white-space: nowrap;
 }
+/* The number owns the room between the label and the unit. It starts
+ * after the label and never runs under it; a value wider than the room is
+ * cut at its end, so it keeps its sign and leading digits. */
 .cw-stage-drag-value-number {
-  position: absolute;
-  inset: 0;
+  position: relative;
   z-index: 2;
   display: block;
-  width: auto;
+  flex: 1 1 0;
   min-width: 0;
-  min-height: 0;
+  align-self: stretch;
   pointer-events: none;
 }
 .cw-stage-console .cw-stage-drag-value input[type="number"] {
@@ -2520,7 +2592,7 @@
   height: 100%;
   box-sizing: border-box;
   margin: 0;
-  padding: 0 5px !important;
+  padding: 0 5px 0 0 !important;
   border: 0 !important;
   outline: none !important;
   outline-offset: 0;
@@ -2532,6 +2604,35 @@
   text-align: right;
   cursor: ew-resize;
   pointer-events: auto;
+}
+/* A unit stands a little closer to its number than the row's edge does, and
+   the row gives up some of its own padding so the number keeps its room. */
+.cw-stage-console .cw-stage-drag-value[data-has-unit] {
+  gap: 2px;
+  padding: 0 3px;
+}
+.cw-stage-console .cw-stage-drag-value[data-has-unit][data-value-align="end"] input[type="number"] {
+  padding: 0 2px 0 0 !important;
+}
+/* The three-across rows start the number after the axis letter, as a column. */
+.cw-stage-console .cw-stage-drag-value[data-value-align="start"] input[type="number"] {
+  padding: 0 0 0 3px !important;
+  text-align: left;
+}
+/* A unit after its number: plain text, dimmer and a size smaller than the
+ * value, so the number stays what the eye reads first. */
+.cw-stage-unit {
+  position: relative;
+  z-index: 3;
+  flex: 0 0 auto;
+  padding-left: 3px;
+  color: #8c8c8c;
+  font-size: 9px;
+  font-weight: 400;
+  line-height: 1;
+  white-space: nowrap;
+  pointer-events: none;
+  user-select: none;
 }
 .cw-stage-console .cw-stage-drag-value input[type="number"]:focus,
 .cw-stage-console .cw-stage-drag-value input[type="number"]:focus-visible {
@@ -3824,3 +3925,153 @@
 .cw-stage-console select optgroup > option {
   font-size: 1em;
 }
+.cw-stage-move-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 100;
+  background: #0009;
+  display: grid;
+  place-items: center;
+}
+.cw-stage-move-editor {
+  width: min(760px, 90%);
+  max-height: 90%;
+  overflow: auto;
+  background: var(--surface, #202025);
+  color: inherit;
+  padding: 24px;
+  border: 1px solid #ffffff30;
+  border-radius: 12px;
+  box-shadow: 0 16px 60px #0008;
+}
+.cw-stage-move-editor label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 10px 0;
+}
+.cw-stage-move-editor input,
+.cw-stage-move-editor select {
+  background: #ffffff0a;
+  color: inherit;
+  border: 1px solid #ffffff30;
+  border-radius: 5px;
+  padding: 6px;
+  min-width: 0;
+}
+.cw-stage-move-editor button {
+  padding: 7px 12px;
+  border: 1px solid #ffffff30;
+  background: #ffffff0a;
+  border-radius: 6px;
+  color: inherit;
+  cursor: pointer;
+}
+.cw-stage-move-editor button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.cw-stage-move-editor nav,
+.cw-stage-move-editor footer {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+  margin: 12px 0;
+}
+.cw-stage-move-editor nav button[aria-current] {
+  border-color: #bda0ff;
+}
+.cw-stage-move-editor fieldset {
+  display: flex;
+  gap: 12px;
+  border: 1px solid #ffffff20;
+}
+.cw-stage-move-editor fieldset input {
+  width: 90px;
+}
+.cw-stage-move-previews {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+.cw-stage-move-previews figure {
+  margin: 0;
+  min-width: 0;
+  background: #101015;
+  border-radius: 6px;
+  overflow: hidden;
+}
+.cw-stage-move-previews figcaption {
+  padding: 8px;
+}
+.cw-stage-move-previews svg {
+  height: 180px;
+  width: 100%;
+}
+.cw-stage-move-previews img {
+  width: 100%;
+  height: 180px;
+  object-fit: contain;
+}
+.cw-stage-move-lane {
+  position: relative;
+}
+.cw-stage-move-lane button {
+  height: 19px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  background: #6d5099;
+  color: white;
+  border: 1px solid #bda0ff;
+  border-radius: 3px;
+  font: inherit;
+  cursor: pointer;
+}
+.cw-stage-move-editor header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.cw-stage-move-editor nav {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.cw-stage-move-editor fieldset label {
+  margin: 0;
+}
+.cw-stage-move-editor p {
+  font-size: 12px;
+  line-height: 1.5;
+}
+.cw-stage-move-editor [role="region"] {
+  padding: 12px;
+  background: #ffffff08;
+  border: 1px solid #bda0ff60;
+  border-radius: 6px;
+}
+.cw-stage-move-editor button:focus-visible,
+.cw-stage-move-editor input:focus-visible,
+.cw-stage-move-editor select:focus-visible {
+  outline: 2px solid #bda0ff;
+  outline-offset: 2px;
+}
+@media (max-width: 600px) {
+  .cw-stage-move-editor { padding: 12px; }
+  .cw-stage-move-editor fieldset { flex-wrap: wrap; }
+  .cw-stage-move-previews { grid-template-columns: 1fr; }
+}
+.cw-stage-move-lane { touch-action: none; user-select: none; }
+.cw-stage-move-lane button { cursor: grab; padding: 0 9px; }
+.cw-stage-move-handle { position: absolute; top: 0; bottom: 0; width: 8px; background: #c4a5ff66; cursor: ew-resize; }
+.cw-stage-move-handle.is-left { left: 0; }
+.cw-stage-move-handle.is-right { right: 0; }
+.cw-stage-move-lane[data-invalid="true"] button { border-color: #ff8888; }
+.cw-stage-move-issue { position: absolute; bottom: 100%; background: #28202d; color: #ffbbbb; padding: 4px; z-index: 3; }
+
+.cw-stage-move-geometry { position: relative; width: 100%; aspect-ratio: 16 / 9; }
+.cw-stage-move-geometry canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; }
+.cw-stage-move-previews .cw-stage-move-geometry img { display: block; width: 100%; height: 100%; }
+.cw-stage-move-geometry canvas:focus-visible { outline: 2px solid #bda0ff; outline-offset: -2px; }

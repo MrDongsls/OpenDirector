@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { errorMessage } from "../../backend/api.ts";
 
 import {
@@ -14,7 +14,7 @@ import {
   backUpLibrarySubject,
   copyLibrarySubjects,
 } from "../../backend/subjectLibrary.ts";
-import { importWorkspaceDocument, workspaceProjection } from "../../backend/workspace";
+import { importWorkspaceDocument, prefetchWorkspaceProjects, workspaceProjection } from "../../backend/workspace";
 import { downloadFile, downloadFilename } from "../assets";
 import { referenceIssueText, referenceIssue } from "../connectionPolicy";
 
@@ -29,16 +29,25 @@ import {
 } from "../library/libraryClient";
 import { type SubjectImportChoice } from "../library/SubjectImportDialog";
 import { applyCommand, createNode, type CanvasCommand, type CanvasNode, type CanvasResource, type Point } from "../model";
-import { copySelection, cutSelection, deleteSelection, groupSelection, pasteFragment, ungroupSelection, type CanvasFragment } from "../operations";
+import { copySelection, cutSelection, deleteSelection, groupDescendants, groupSelection, pasteFragment, ungroupSelection, type CanvasFragment } from "../operations";
+import { createZip } from "../zipArchive";
 
 import { buildCanvasArchive, readCanvasArchive } from "../canvasArchive.ts";
 import {
   captureClipboardMedia,
   transferClipboardMedia,
-  type ClipboardMedia,
+  type RegisterMedia,
 } from "../clipboardMedia.ts";
 import { resourceNodeData } from "../projectAssets";
 import { persistCurrentDocument } from "../projectManagement";
+import {
+  isCanvasClipboard,
+  markCanvasClipboard,
+  readSharedCanvasClipboard,
+  sharedCanvasClipboardId,
+  writeSharedCanvasClipboard,
+  type SharedCanvasClipboard,
+} from "../sharedCanvasClipboard.ts";
 import { measureSubjectNodeHeight } from "../subjectLayoutMeasurement.ts";
 import {
   librarySubjectCommand,
@@ -48,18 +57,20 @@ import {
 } from "../subjectLibraryImport.ts";
 import { subjectWithResource, type SubjectMediaSlot } from "../subjectMedia.ts";
 import { importedNodeIds, uploadPickerPlan, uploadTargetUnchanged } from "./entryPoints.ts";
+import { importLinkedVideo } from "./linkImport.ts";
 
 import { assertUpload } from "../uploadPolicy.ts";
 import { prefetchLibrary } from "../library/libraryPrefetch";
 import type { WorkspaceRuntime } from "./runtimeTypes.ts";
+import { parseAssetSource } from "../../backend/assetSource.ts";
 
-export function useWorkspaceTransfer(rt: WorkspaceRuntime) {
+export function useWorkspaceTransfer(rt: WorkspaceRuntime, readOnly: boolean) {
   const {
     center,
     change,
     clipboard,
-    clipboardMedia,
     command,
+    commitCanvasCommand,
     doc,
     editing,
     fileInput,
@@ -68,6 +79,7 @@ export function useWorkspaceTransfer(rt: WorkspaceRuntime) {
     importAbort,
     lockedIds,
     notify,
+    panel,
     pasteCount,
     pasting,
     persist,
@@ -93,12 +105,14 @@ export function useWorkspaceTransfer(rt: WorkspaceRuntime) {
     uploadSource,
     uploadTarget,
   } = rt;
+  const receivedClipboard = useRef<SharedCanvasClipboard | null>(null);
 
   useEffect(() => {
-    // Warm the library and the project selector after this canvas settles, so
-    // both open from cache; switching projects warms the next one the same way.
-    if (ready) prefetchLibrary(doc.id);
-  }, [ready, doc.id]);
+    if (ready) prefetchWorkspaceProjects();
+  }, [ready]);
+  useEffect(() => {
+    if (ready && panel === "assets") prefetchLibrary(doc.id);
+  }, [ready, panel, doc.id]);
 
   /** Copies a picked resource onto the current canvas as independent nodes. */
   const importCanvasResource = async (resource: CanvasResource) => {
@@ -118,6 +132,29 @@ export function useWorkspaceTransfer(rt: WorkspaceRuntime) {
     referenceTarget.current = null;
     setPanel(null);
     notify(t("canvas.workspace.toast.resourceCopied"));
+  };
+
+  const importUrl = async (url: string, point?: Point, signal?: AbortSignal) => {
+    const documentId = historyRef.current.present.id;
+    const outcome = await importLinkedVideo(signal, {
+      register: () => creationClient(documentId).importUrl(url, crypto.randomUUID(), signal),
+      resolve: (ref) => workspaceProjection(documentId).resource(ref),
+      sameDocument: () => historyRef.current.present.id === documentId,
+      place: (resource) => {
+        const where = point ?? center();
+        const node = createNode(
+          resource.kind,
+          { x: where.x - 176, y: where.y - 130 },
+          resourceNodeData(resource),
+        );
+        command({ type: "add-nodes", nodes: [node] });
+        setSelected([node.id]);
+      },
+    });
+    const title = outcome.resource.title;
+    if (outcome.status === "switched") notify(t("canvas.workspace.toast.importCancelledSwitched"));
+    else if (outcome.status === "cancelled") notify(t("canvas.linkImport.cancelledRegistered", { title }));
+    else notify(t("canvas.linkImport.done", { title }));
   };
 
   const insertLibraryItems = async (items: LibraryItem[]) => {
@@ -449,18 +486,23 @@ export function useWorkspaceTransfer(rt: WorkspaceRuntime) {
       },
     });
   };
-  const copy = () => {
-    clipboard.current = copySelection(
-      historyRef.current.present,
-      selectedRef.current,
-    );
-    clipboardMedia.current = captureMedia(clipboard.current);
+  const rememberClipboard = (fragment: CanvasFragment, message: string) => {
+    const entry = { id: crypto.randomUUID(), fragment, media: captureMedia(fragment) };
+    clipboard.current = entry;
     pasteCount.current = 0;
-    notify(
-      t("canvas.workspace.toast.copied", {
-        count: clipboard.current.nodes.length,
-      }),
+    if (entry.media.blobs.size) notify(t("canvas.workspace.toast.preparingClipboard"));
+    void writeSharedCanvasClipboard(entry).then(
+      (written) => { if (written && clipboard.current === entry) notify(message); },
+      () => {
+        if (clipboard.current === entry) notify(t("canvas.workspace.toast.clipboardLocalOnly"));
+      },
     );
+    markCanvasClipboard(entry.id);
+  };
+  const copy = () => {
+    const fragment = copySelection(historyRef.current.present, selectedRef.current);
+    if (!fragment.nodes.length) return;
+    rememberClipboard(fragment, t("canvas.workspace.toast.copied", { count: fragment.nodes.length }));
   };
   const cut = () => {
     const movable = selectedRef.current.filter((id) => !lockedIds.has(id));
@@ -474,75 +516,80 @@ export function useWorkspaceTransfer(rt: WorkspaceRuntime) {
       return;
     }
     const fragment = result.fragment;
+    rememberClipboard(fragment, t("canvas.workspace.toast.cut", { count: fragment.nodes.length }));
     change(() => result.document);
-    clipboard.current = fragment;
-    clipboardMedia.current = captureMedia(fragment);
-    pasteCount.current = 0;
     setSelected([]);
     setMenu(null);
-    notify(
-      t("canvas.workspace.toast.cut", { count: fragment.nodes.length }),
-    );
   };
   const paste = (duplicate = false) => {
+    if (readOnly || !ready || switchPending.current) return;
     const before = historyRef.current.present;
-    const fragment = duplicate
-      ? copySelection(before, selectedRef.current)
-      : clipboard.current;
-    if (!fragment?.nodes.length) return;
-    const media = clipboardMedia.current;
-    if (!duplicate && media && media.projectId !== before.id) {
-      void pasteFromProject(fragment, media);
+    if (duplicate) {
+      const fragment = copySelection(before, selectedRef.current);
+      if (fragment.nodes.length) insertFragment(fragment, 40, "duplicate");
       return;
     }
-    insertFragment(fragment, 40 * (duplicate ? 1 : ++pasteCount.current));
+    const id = sharedCanvasClipboardId();
+    const local = clipboard.current;
+    if (local?.media.projectId === before.id && (!id || local.id === id)) {
+      insertFragment(local.fragment, 40 * ++pasteCount.current);
+      return;
+    }
+    void pasteClipboard(id, before.id);
   };
-  const pasteFromProject = async (
-    fragment: CanvasFragment,
-    media: ClipboardMedia,
-  ) => {
-    if (pasting.current) return;
-    pasting.current = true;
-    const projectId = historyRef.current.present.id;
+  const pasteClipboard = async (id: string | null, projectId: string) => {
     try {
-      const transferred = await transferClipboardMedia(
-        fragment,
-        media,
-        projectId,
-        async (blob, title, kind, source) => {
-          const client = creationClient(projectId);
-          const upload = () =>
-            client.importBlob(blob, withMediaSuffix(title, blob.type), kind);
-          // Saved media is copied on the server. Unsaved media, or a source
-          // that changed or is gone, is uploaded from the bytes captured at copy.
-          const ref = source
-            ? await client.copyAsset(source).catch(upload)
-            : await upload();
-          // The page already holds these bytes; reading them back is not needed.
-          return {
-            assetId: ref.assetId,
-            src: await client.adoptMedia(ref.assetId, blob),
-          };
-        },
-      );
-      if (historyRef.current.present.id !== projectId) return;
-      insertFragment(transferred, 40 * ++pasteCount.current);
+      let entry = clipboard.current;
+      if (id && entry?.id !== id) {
+        const received = receivedClipboard.current;
+        if (received && received.id === id) {
+          entry = received;
+        } else {
+          entry = await readSharedCanvasClipboard(id);
+          if (sharedCanvasClipboardId() !== id) return;
+          receivedClipboard.current = entry;
+          pasteCount.current = 0;
+        }
+      }
+      if (switchPending.current || historyRef.current.present.id !== projectId) return;
+      if (!entry || pasting.current) return;
+      pasting.current = true;
+      const { fragment, media } = entry;
+      try {
+        const prepared = await transferClipboardMedia(fragment, media, projectId, registerClipboardMedia(projectId));
+        if (switchPending.current || historyRef.current.present.id !== projectId) return;
+        insertFragment(prepared, 40 * ++pasteCount.current);
+      } finally {
+        pasting.current = false;
+      }
     } catch (error) {
       notify(
         t("canvas.workspace.toast.crossCanvasPasteFailed", {
           error: errorMessage(error),
         }),
       );
-    } finally {
-      pasting.current = false;
     }
   };
-  const insertFragment = (fragment: CanvasFragment, distance: number) => {
+  const registerClipboardMedia = (projectId: string): RegisterMedia => async (blob, title, kind, source) => {
+    const client = creationClient(projectId);
+    if (source?.projectId === projectId && client.snapshot.assets.some((asset) => (
+      asset.id === source.assetId && asset.fingerprint === source.fingerprint
+    ))) {
+      return { assetId: source.assetId, src: await client.adoptMedia(source.assetId, blob) };
+    }
+    const upload = () => client.importBlob(blob, withMediaSuffix(title, blob.type), kind);
+    const ref = source && source.projectId !== projectId
+      ? await client.copyAsset(source).catch(upload)
+      : await upload();
+    return { assetId: ref.assetId, src: await client.adoptMedia(ref.assetId, blob) };
+  };
+  const insertFragment = (
+    fragment: CanvasFragment,
+    distance: number,
+    mode: "paste" | "duplicate" = "paste",
+  ) => {
     const before = historyRef.current.present;
-    const result = pasteFragment(before, fragment, {
-      x: distance,
-      y: distance,
-    });
+    const result = pasteFragment(before, fragment, { x: distance, y: distance }, mode);
     change(() => result.document);
     // Keep each paste in its own durable undo step, even inside the autosave debounce.
     void persist(before, false);
@@ -565,7 +612,7 @@ export function useWorkspaceTransfer(rt: WorkspaceRuntime) {
     try {
       if (node.data.src)
         downloadFile(
-          ["image/heic", "image/heif"].includes(node.data.mimeType ?? "")
+          ["image/heic", "image/heif"].includes(node.data.mimeType ?? "") || parseAssetSource(node.data.src)
             ? await creationClient(historyRef.current.present.id).originalMedia(node.data.src, node.data.mimeType)
             : node.data.src,
           downloadFilename(node.data.title, node.data.mimeType),
@@ -582,6 +629,65 @@ export function useWorkspaceTransfer(rt: WorkspaceRuntime) {
       notify(error instanceof Error ? error.message : t("canvas.workspace.toast.downloadFailed"));
     }
   };
+  /** Downloads every asset and text in a group, as one ZIP when there are several. */
+  const downloadGroup = async (group: CanvasNode) => {
+    const document = historyRef.current.present;
+    const members = groupDescendants(document.nodes, group.id).filter(
+      (node) =>
+        (node.data.src && node.data.assetState !== "missing") ||
+        (node.type === "text" && node.data.text),
+    );
+    if (!members.length) {
+      notify(t("canvas.workspace.toast.noDownloadableAsset"));
+      return;
+    }
+    if (members.length === 1) {
+      await downloadNode(members[0]!);
+      return;
+    }
+    try {
+      const used = new Set<string>();
+      const entries = await Promise.all(
+        members.map(async (node) => {
+          let blob: Blob;
+          if (node.data.src) {
+            const source = ["image/heic", "image/heif"].includes(node.data.mimeType ?? "") || parseAssetSource(node.data.src)
+              ? await creationClient(document.id).originalMedia(node.data.src, node.data.mimeType)
+              : node.data.src;
+            if (source instanceof Blob) blob = source;
+            else {
+              const response = await fetch(source);
+              if (!response.ok) throw new Error(t("canvas.workspace.toast.downloadFailed"));
+              blob = await response.blob();
+            }
+          } else
+            blob = new Blob([node.data.text ?? ""], { type: "text/plain;charset=utf-8" });
+          return { node, blob };
+        }),
+      );
+      const zipEntries = await Promise.all(
+        entries.map(async ({ node, blob }) => {
+          const name = downloadFilename(
+            node.data.title,
+            node.data.src ? node.data.mimeType : "text/plain",
+          ).replace(/[\\/]/g, "_");
+          const dot = name.lastIndexOf(".");
+          const [stem, extension] = dot > 0 ? [name.slice(0, dot), name.slice(dot)] : [name, ""];
+          // Names differing only in case collide when extracted on macOS or Windows.
+          let path = name;
+          for (let index = 2; used.has(path.toLowerCase()); index++) path = `${stem} (${index})${extension}`;
+          used.add(path.toLowerCase());
+          return { path, data: new Uint8Array(await blob.arrayBuffer()) };
+        }),
+      );
+      downloadFile(
+        await createZip(zipEntries),
+        `${(group.data.title || t("canvas.workspace.kind.group")).replace(/[\\/]/g, "_")}.zip`,
+      );
+    } catch (error) {
+      notify(error instanceof Error ? error.message : t("canvas.workspace.toast.downloadFailed"));
+    }
+  };
   const exportDocument = async () => {
     try {
       const document = historyRef.current.present;
@@ -593,19 +699,28 @@ export function useWorkspaceTransfer(rt: WorkspaceRuntime) {
       notify(errorMessage(error));
     }
   };
+  /** Reads an archive and lands it as a new project. Throws so callers can classify. */
+  const importCanvasArchive = async (archive: Blob) => {
+    const contents = await readCanvasArchive(archive);
+    const switched = await switchDocument(
+      () => importWorkspaceDocument(contents.document),
+      true,
+      true,
+    );
+    return {
+      title: contents.document.title,
+      assets: contents.assets,
+      switched,
+    };
+  };
   const importDocument = async (file: File) => {
     try {
-      const contents = await readCanvasArchive(file);
-      const switched = await switchDocument(
-        () => importWorkspaceDocument(contents.document),
-        true,
-        true,
-      );
-      if (switched)
+      const result = await importCanvasArchive(file);
+      if (result.switched)
         notify(
           t("canvas.workspace.toast.archiveImported", {
-            title: contents.document.title,
-            count: contents.assets,
+            title: result.title,
+            count: result.assets,
           }),
         );
     } catch (error) {
@@ -654,12 +769,12 @@ export function useWorkspaceTransfer(rt: WorkspaceRuntime) {
     }
     fileInput.current?.click();
   };
-  const importFiles = async (files: File[], point?: Point) => {
-    const target = uploadTarget.current;
+  const importFiles = async (files: File[], point?: Point, waitForSave = false) => {
+    const target = waitForSave ? null : uploadTarget.current;
     const expected = target ? uploadSource.current : null;
     uploadSource.current = null;
     uploadTarget.current = null;
-    let refTarget = referenceTarget.current;
+    let refTarget = waitForSave ? null : referenceTarget.current;
     const importDocumentId = historyRef.current.present.id;
     referenceTarget.current = null;
     const controller = new AbortController();
@@ -797,7 +912,11 @@ export function useWorkspaceTransfer(rt: WorkspaceRuntime) {
           )
         : { commands: [], issue: "" };
       commands.push(...linked.commands);
-      if (commands.length) command({ type: "batch", commands });
+      if (commands.length) {
+        const batch: CanvasCommand = { type: "batch", commands };
+        if (waitForSave) await commitCanvasCommand(batch, t("canvas.workspace.error.importUnsaved"));
+        else command(batch);
+      }
       setSelected(
         importedNodeIds({
           targetId: target,
@@ -822,8 +941,11 @@ export function useWorkspaceTransfer(rt: WorkspaceRuntime) {
         : t("canvas.workspace.toast.importedAssetsSaved", {
             count: successes.length,
           });
+      if (waitForSave && !commands.length) throw new Error(importSummary);
       notify(`${importSummary}${linked.issue}`);
+      return commands.length > 0;
     } catch (error) {
+      if (waitForSave) throw error;
       if (!controller.signal.aborted)
         notify(error instanceof Error ? error.message : t("canvas.workspace.toast.assetImportFailed"));
     } finally {
@@ -832,7 +954,7 @@ export function useWorkspaceTransfer(rt: WorkspaceRuntime) {
   };
   useEffect(() => {
     const onPaste = (event: ClipboardEvent) => {
-      if (event.defaultPrevented || !ready || switchPending.current) return;
+      if (readOnly || !rt.canvasVisible || event.defaultPrevented || !ready || switchPending.current) return;
       const target = event.target;
       if (!(target instanceof HTMLElement)) return;
       if (
@@ -853,6 +975,8 @@ export function useWorkspaceTransfer(rt: WorkspaceRuntime) {
         event.preventDefault();
         uploadTarget.current = null;
         void importFiles([...event.clipboardData.files]);
+      } else if (isCanvasClipboard(event.clipboardData)) {
+        void paste();
       }
     };
     window.addEventListener("paste", onPaste);
@@ -872,13 +996,15 @@ export function useWorkspaceTransfer(rt: WorkspaceRuntime) {
   rt.copy = copy;
   rt.cut = cut;
   rt.paste = paste;
-  rt.pasteFromProject = pasteFromProject;
   rt.insertFragment = insertFragment;
   rt.group = group;
   rt.ungroup = ungroup;
   rt.downloadNode = downloadNode;
+  rt.downloadGroup = downloadGroup;
   rt.exportDocument = exportDocument;
   rt.importDocument = importDocument;
+  rt.importCanvasArchive = importCanvasArchive;
   rt.openFilePicker = openFilePicker;
   rt.importFiles = importFiles;
+  rt.importUrl = importUrl;
 }

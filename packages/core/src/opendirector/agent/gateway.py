@@ -1,16 +1,23 @@
 """One turn's tool admission, replay and receipts, independent of transport."""
 import asyncio
+from contextlib import nullcontext
 from copy import deepcopy
 from dataclasses import dataclass
 import json
 from pathlib import Path
+from typing import Annotated
+from uuid import UUID
 
-from pydantic import JsonValue, TypeAdapter, ValidationError
+from pydantic import Field, JsonValue, TypeAdapter, ValidationError
 
 from opendirector.agent.context import AgentEvent, RunContext
 from opendirector.agent.tools import AgentTools, tools
 from opendirector.domain.projects import ProjectError
 from opendirector.domain.creation.commands import COMMAND_MODELS
+from opendirector.domain.creation.contract_messages import CONTRACT_MESSAGES
+from opendirector.domain.rule_facts import MAX_REFERENCES
+
+REFERENCE_IDS = TypeAdapter(Annotated[list[UUID], Field(min_length=1, max_length=MAX_REFERENCES)])
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -19,9 +26,68 @@ class ToolResult:
     error: str | None = None
 
     def event(self, name: str) -> AgentEvent:
+        code = self.value.get('code') if isinstance(self.value, dict) else None
+        if code is None and isinstance(self.value, dict):
+            issues = self.value.get('issues')
+            if issues is None and isinstance(self.value.get('receipt'), dict):
+                issues = self.value['receipt'].get('issues')
+            if isinstance(issues, list) and len(issues) == 1 and isinstance(issues[0], dict):
+                code = issues[0].get('code')
         return {'type': 'tool', 'name': name,
                 'status': 'failed' if self.error else 'complete',
-                **({'error': self.error} if self.error else {})}
+                **({'error': self.error} if self.error else {}),
+                **({'code': code} if self.error and isinstance(code, str) else {})}
+
+
+# Reads are answered from immutable snapshots, so a wait cannot block unrelated
+# work; writes still hold the turn's single execution slot.
+READ_ONLY_QUERIES = frozenset({'job.status', 'job.get', 'object.get', 'canvas.status', 'receipt.get'})
+# Queries that wait for a business state. Closing a turn cancels them; a read
+# that has not been answered is worth nothing once the turn is over.
+WAITING_QUERIES = frozenset({'job.status', 'canvas.status'})
+
+COMMAND_CONFLICT_ZH = (
+    '工具调用标识被用于不同输入。修改输入后请省略 --operation-id 或使用新的操作标识；'
+    '如需确认原操作是否已提交，请查询原操作回执。'
+)
+
+
+def _command_conflict(call_id: str) -> ToolResult:
+    receipt_command = None
+    if call_id.startswith('cli:'):
+        raw = call_id.removeprefix('cli:')
+        try:
+            receipt_command = f'opendirector receipt show {UUID(raw)}'
+        except ValueError:
+            receipt_command = None
+    guidance = (
+        f'Reuse an operation ID only for identical retries. Omit --operation-id or pass a new UUID for changed input, '
+        f'or run `{receipt_command}` to inspect the original operation receipt.'
+        if receipt_command else
+        'Reuse a call ID only for identical retries. Use a new call ID for changed input, '
+        'or query receipt.get with the commandId from the original tool result to inspect its receipt.'
+    )
+    value: dict[str, JsonValue] = {
+        'error': COMMAND_CONFLICT_ZH,
+        'code': 'command_conflict',
+        'callId': call_id,
+        'guidance': guidance,
+        **({'receiptCommand': receipt_command} if receipt_command else {}),
+    }
+    return ToolResult(value=value, error=COMMAND_CONFLICT_ZH)
+
+
+def _read_only(name, arguments) -> bool:
+    """Whether this call may skip the execution lock.
+
+    Arguments are validated inside the call itself, so an argument shape that
+    is not a mapping or whose type is not a string is simply not read-only.
+    Raising here would leave the tool result contract.
+    """
+    if name != 'query' or not isinstance(arguments, dict):
+        return False
+    kind = arguments.get('type')
+    return isinstance(kind, str) and kind in READ_ONLY_QUERIES
 
 
 class ToolGateway:
@@ -45,7 +111,7 @@ class ToolGateway:
             previous = self.calls.get(call_id)
             if previous is not None:
                 if previous[0] != identity:
-                    return ToolResult(value={'error': '工具调用标识被用于不同输入。'}, error='工具调用标识被用于不同输入。')
+                    return _command_conflict(call_id)
                 task = previous[1]
             else:
                 task = asyncio.create_task(self.execute(call_id, name, deepcopy(arguments)))
@@ -54,7 +120,7 @@ class ToolGateway:
         return await asyncio.shield(task)
 
     async def execute(self, call_id: str, name: str, arguments: dict[str, JsonValue]) -> ToolResult:
-        async with self.execution_lock:
+        async with (nullcontext() if _read_only(name, arguments) else self.execution_lock):
             try:
                 if self.closed:
                     raise ProjectError('本轮工具入口已关闭。', 409)
@@ -67,9 +133,26 @@ class ToolGateway:
                 value = await self.business.execute(self.run.project_id, self.run.turn_id, self.run.session,
                     call_id, name, arguments, self.roots, self.run.config,
                     self.run.runtime if self.run.config is None else None,
-                    self.execution_directory)
+                    self.execution_directory, **({'runtime_model': self.run.runtime_model, 'thinking': self.run.thinking}
+                        if name == 'prompt_optimize' else {}))
+                if name in {'execute_command', 'timeline_package_import'} and isinstance(value, dict):
+                    receipt = value.get('receipt') if name == 'timeline_package_import' else value
+                    if receipt and receipt.get('status') == 'applied':
+                        for changed in receipt['changed']:
+                            if changed['objectType'] == 'editor_document':
+                                self.run.edited_documents[changed['id']] = changed['revision']
                 if name == 'read_project':
                     value['modelSelections'] = dict(self.model_selections)
+                    references = self.run.turn_references
+                    if 'referenceIds' in arguments:
+                        ids = REFERENCE_IDS.validate_python(arguments['referenceIds'])
+                        known = {ref.id: ref for ref in (*self.run.earlier_references, *references)}
+                        unknown = next((identity for identity in ids if identity not in known), None)
+                        if unknown is not None:
+                            raise ProjectError(f'聊天引用 {unknown} 不属于当前对话。', 409, code='reference_invalid')
+                        references = tuple(known[identity] for identity in dict.fromkeys(ids))
+                    if references:
+                        value['turnReferences'] = [ref.observation() for ref in references]
                 error = None
                 if isinstance(value, dict):
                     if value.get('status') == 'rejected':
@@ -78,25 +161,27 @@ class ToolGateway:
                         error = str(value['error'])
                 return ToolResult(value={**value, 'error': error} if error else value, error=error)
             except ValidationError as failure:
-                messages = []
+                messages, codes = [], []
                 for issue in failure.errors(include_input=False, include_url=False):
                     location = issue['loc']
                     if location and location[0] in COMMAND_MODELS:
                         location = location[1:]
                     path = '.'.join(str(part) for part in location)
                     messages.append(f"{path or 'command'}: {issue['msg']}")
+                    if issue['type'] in CONTRACT_MESSAGES:
+                        codes.append(issue['type'])
                 error = '; '.join(messages)
-                return ToolResult(value={'error': error}, error=error)
+                return ToolResult(value={'error': error, **({'code': codes[0]} if codes else {})}, error=error)
             except (ProjectError, ValueError, KeyError, OSError, UnicodeError) as failure:
-                value = {'error': str(failure)}
+                details = {'error': str(failure)}
                 if isinstance(failure, ProjectError):
-                    value['code'] = failure.code
-                return ToolResult(value=value, error=str(failure))
+                    details['code'] = failure.code
+                return ToolResult(value=details, error=str(failure))
 
     async def close(self) -> None:
         self.closed = True
         for identity, task in self.calls.values():
             name, arguments = json.loads(identity)
-            if name == 'query' and arguments.get('type') == 'canvas.status':
+            if name == 'query' and isinstance(arguments, dict) and arguments.get('type') in WAITING_QUERIES:
                 task.cancel()
         await asyncio.gather(*(task for _, task in self.calls.values()), return_exceptions=True)

@@ -10,7 +10,7 @@ import pytest
 import yaml
 
 
-pytestmark = pytest.mark.ready
+pytestmark = [pytest.mark.cpu, pytest.mark.ready]
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / 'scripts/ci/select_checks.py'
 spec = importlib.util.spec_from_file_location('check_scope', SCRIPT)
@@ -69,6 +69,24 @@ def test_only_allowlisted_nonempty_documentation_can_skip(repository, names, doc
     assert int(decision['changed-files']) == len(names)
 
 
+@pytest.mark.parametrize('name,run_desktop', [
+    ('src/canvas/WelcomeScreen.tsx', 'true'),
+    ('apps/desktop/scripts/smoke-window.mjs', 'true'),
+    ('packages/core/src/opendirector/installation.py', 'true'),
+    ('tests/fixtures/timeline-text/audio-b.wav', 'true'),
+    ('.github/workflows/desktop-installers.yml', 'true'),
+    ('docs/development/desktop.md', 'false'),
+    ('tests/browser/first_run.mjs', 'false'),
+])
+@pytest.mark.parametrize('event', ['pull_request', 'merge_group', 'push'])
+def test_desktop_check_follows_packaged_inputs(repository, name, run_desktop, event):
+    repo, base = repository
+    commit(repo, name)
+    commit(repo, 'docs/latest.md')
+    decision = scope.select(event, base, head=git(repo, 'rev-parse', 'HEAD'), repository=repo)
+    assert decision['run-desktop'] == run_desktop
+
+
 def test_whole_pr_not_only_last_commit(repository):
     repo, base = repository
     commit(repo, 'src/app.py')
@@ -104,7 +122,7 @@ def test_merge_base_excludes_unrelated_base_branch_changes(repository):
     assert scope.select('pull_request', updated_base, repository=repo)['run-heavy'] == 'false'
 
 
-@pytest.mark.parametrize('event', ['push', 'workflow_dispatch', 'schedule', 'merge_group', None])
+@pytest.mark.parametrize('event', ['push', 'workflow_dispatch', 'schedule', None])
 def test_other_events_always_keep_full_bar(repository, event):
     repo, base = repository
     commit(repo, 'docs/guide.md')
@@ -119,12 +137,15 @@ def test_missing_or_invalid_comparison_falls_back_to_full(repository, base):
     commit(repo, 'docs/guide.md')
     decision = scope.select('pull_request', base, repository=repo)
     assert decision['run-heavy'] == 'true'
+    assert decision['run-desktop'] == 'true'
     assert decision['scope-reason'] == 'comparison_unavailable'
 
 
 def test_empty_diff_does_not_authorize_skip(repository):
     repo, base = repository
-    assert scope.select('pull_request', base, repository=repo)['scope-reason'] == 'empty_diff'
+    decision = scope.select('pull_request', base, repository=repo)
+    assert decision['scope-reason'] == 'empty_diff'
+    assert decision['run-desktop'] == 'true'
 
 
 @pytest.mark.parametrize('failure', [OSError('git unavailable'), subprocess.TimeoutExpired('git', 30)])
@@ -143,18 +164,20 @@ def test_unparseable_diff_keeps_full_checks(repository, monkeypatch, output):
     assert scope.select('pull_request', base, repository=repo)['run-heavy'] == 'true'
 
 
-def test_real_selector_outputs_drive_real_aggregate(repository, tmp_path):
+@pytest.mark.parametrize('event', ['pull_request', 'merge_group'])
+def test_real_selector_outputs_drive_real_aggregate(repository, tmp_path, event):
     repo, base = repository
     commit(repo, 'docs/guide.md')
     output, summary = tmp_path / 'outputs', tmp_path / 'summary'
-    env = {**os.environ, 'GITHUB_EVENT_NAME': 'pull_request', 'PR_BASE_SHA': base,
+    env = {**os.environ, 'GITHUB_EVENT_NAME': event, 'PR_BASE_SHA': base,
+           'MERGE_GROUP_BASE_SHA': base, 'GITHUB_SHA': git(repo, 'rev-parse', 'HEAD'),
            'GITHUB_OUTPUT': str(output), 'GITHUB_STEP_SUMMARY': str(summary), 'PYTHONIOENCODING': 'utf-8'}
     selected = subprocess.run([sys.executable, str(SCRIPT)], cwd=repo, env=env,
                               capture_output=True, text=True, encoding='utf-8', check=True)
     decision = dict(line.split('=', 1) for line in output.read_text(encoding='utf-8').splitlines())
     assert decision == json.loads(selected.stdout)
     results = {'static': {'result': 'success', 'outputs': decision},
-               **{lane: {'result': 'skipped'} for lane in ['python', 'frontend', 'browser']}}
+               **{lane: {'result': 'skipped'} for lane in ['python', 'python-native', 'frontend', 'browser', 'desktop']}}
     aggregated = subprocess.run([sys.executable, str(ROOT / 'scripts/ci/summarize_checks.py')],
         env={**env, 'CHECK_RESULTS': json.dumps(results), 'STATIC_ENABLED': 'true'},
         capture_output=True, text=True, encoding='utf-8')
@@ -162,14 +185,142 @@ def test_real_selector_outputs_drive_real_aggregate(repository, tmp_path):
     assert 'Documentation-only PR' in summary.read_text(encoding='utf-8')
 
 
+@pytest.mark.parametrize('earlier,latest,heavy,plugin', [
+    ('src/app.py', 'docs/latest.md', 'true', 'false'),
+    ('plugins/deepseek-harness/index.js', 'docs/latest.md', 'true', 'true'),
+    ('docs/earlier.md', 'docs/latest.md', 'false', 'false'),
+    ('docs/earlier.md', 'plugins/deepseek-harness/index.js', 'true', 'true'),
+])
+def test_queue_range_includes_preceding_prs(repository, earlier, latest, heavy, plugin):
+    repo, base = repository
+    commit(repo, earlier)
+    commit(repo, latest)
+    head = git(repo, 'rev-parse', 'HEAD')
+    decision = scope.select('merge_group', base, head=head, repository=repo)
+    assert decision['run-heavy'] == heavy
+    assert decision['changed-files'] == '2'
+    assert scope.select_dsh('merge_group', base, head=head, repository=repo)['run-dsh'] == plugin
+
+
+@pytest.mark.parametrize('invalid', ['missing_base', 'missing_head', 'wrong_head', 'diverged_base'])
+def test_unproven_queue_range_runs_both_suites(repository, invalid):
+    repo, base = repository
+    if invalid == 'diverged_base':
+        git(repo, 'checkout', '-qb', 'other')
+        commit(repo, 'src/other.py')
+        other = git(repo, 'rev-parse', 'HEAD')
+        git(repo, 'checkout', '-q', base)
+        base = other
+    commit(repo, 'docs/guide.md')
+    head = git(repo, 'rev-parse', 'HEAD')
+    if invalid == 'missing_base':
+        base = None
+    elif invalid == 'missing_head':
+        head = None
+    elif invalid == 'wrong_head':
+        head = base
+    assert scope.select('merge_group', base, head=head, repository=repo)['run-heavy'] == 'true'
+    assert scope.select_dsh('merge_group', base, head=head, repository=repo)['run-dsh'] == 'true'
+
+
+@pytest.mark.parametrize('name,relevant', [
+    ('plugins/deepseek-harness/test/example.mjs', True),
+    ('.github/workflows/dsh-plugin.yml', True), ('.nvmrc', True),
+    ('scripts/ci/select_checks.py', True), ('docs/guide.md', False), ('src/app.py', False),
+])
+@pytest.mark.parametrize('event', ['pull_request', 'push', 'merge_group'])
+def test_plugin_paths_use_the_full_range(repository, name, relevant, event):
+    repo, base = repository
+    commit(repo, name)
+    result = scope.select_dsh(event, base, head=git(repo, 'rev-parse', 'HEAD'), repository=repo)
+    assert result['run-dsh'] == ('true' if relevant else 'false')
+
+
+def test_plugin_rename_out_of_scope_still_runs_tests(repository):
+    repo, base = repository
+    commit(repo, 'plugins/deepseek-harness/guide.md')
+    base = git(repo, 'rev-parse', 'HEAD')
+    (repo / 'docs').mkdir()
+    git(repo, 'mv', 'plugins/deepseek-harness/guide.md', 'docs/guide.md')
+    git(repo, 'commit', '-qm', 'move plugin input out of scope')
+    result = scope.select_dsh('merge_group', base, head=git(repo, 'rev-parse', 'HEAD'), repository=repo)
+    assert result['run-dsh'] == 'true'
+    assert result['changed-files'] == '2'
+
+
+@pytest.mark.parametrize('base_kind', ['missing', 'empty'])
+@pytest.mark.parametrize('event', ['pull_request', 'merge_group'])
+def test_plugin_cannot_skip_without_nonempty_proven_diff(repository, base_kind, event):
+    repo, base = repository
+    head = git(repo, 'rev-parse', 'HEAD')
+    result = scope.select_dsh(event, base if base_kind == 'empty' else None, head=head, repository=repo)
+    assert result['run-dsh'] == 'true'
+
+
+@pytest.mark.parametrize('event', ['pull_request', 'merge_group', 'push'])
+@pytest.mark.parametrize('name,relevant', [('docs/guide.md', 'false'), ('.nvmrc', 'true')])
+def test_actual_plugin_command_reports_scope(repository, tmp_path, event, name, relevant):
+    repo, base = repository
+    commit(repo, name)
+    output, summary = tmp_path / 'outputs', tmp_path / 'summary'
+    env = {**os.environ, 'GITHUB_EVENT_NAME': event, 'PR_BASE_SHA': base,
+           'MERGE_GROUP_BASE_SHA': base, 'PUSH_BASE_SHA': base,
+           'GITHUB_SHA': git(repo, 'rev-parse', 'HEAD'), 'GITHUB_OUTPUT': str(output),
+           'GITHUB_STEP_SUMMARY': str(summary), 'PYTHONIOENCODING': 'utf-8'}
+    result = subprocess.run([sys.executable, str(SCRIPT), '--dsh'], cwd=repo, env=env,
+                            capture_output=True, text=True, encoding='utf-8', timeout=30)
+    assert result.returncode == 0, result.stderr
+    decision = dict(line.split('=', 1) for line in output.read_text(encoding='utf-8').splitlines())
+    assert decision == json.loads(result.stdout)
+    assert decision['run-dsh'] == relevant
+    assert decision['changed-files'] == '1'
+    assert 'Plugin' in summary.read_text(encoding='utf-8') or 'plugin' in summary.read_text(encoding='utf-8')
+
+
+def test_all_queue_workflows_report_without_event_path_filters():
+    for name in ['ci', 'codeql', 'dsh-plugin']:
+        workflow = yaml.safe_load((ROOT / f'.github/workflows/{name}.yml').read_text(encoding='utf-8'))
+        events = workflow[True]
+        assert events['merge_group'] == {'types': ['checks_requested'], 'branches': ['main']}
+        assert events['pull_request'] is None
+        assert 'github.run_id' in workflow['concurrency']['group']
+        assert workflow['concurrency']['cancel-in-progress'] == "${{ github.event_name == 'pull_request' }}"
+    release = yaml.safe_load((ROOT / '.github/workflows/release-checks.yml').read_text(encoding='utf-8'))
+    assert release[True]['workflow_call']['inputs']['python-mark-expression']['default'] == ''
+    static = release['jobs']['static']['steps']
+    assert "github.event_name == 'merge_group'" in static[0]['with']['fetch-depth']
+    gate = next(step for step in static if step.get('name') == 'Check static configuration')
+    assert gate['env']['MERGE_GROUP_BASE_SHA'] == '${{ github.event.merge_group.base_sha }}'
+    assert '--from-ref "$MERGE_GROUP_BASE_SHA" --to-ref HEAD' in gate['run']
+    assert static[-1]['env']['MERGE_GROUP_BASE_SHA'] == '${{ github.event.merge_group.base_sha }}'
+
+
 def test_workflow_wires_every_heavy_lane_to_successful_static_scope():
     jobs = yaml.safe_load((ROOT / '.github/workflows/release-checks.yml').read_text(encoding='utf-8'))['jobs']
     assert jobs['static']['steps'][-1]['id'] == 'scope'
     assert jobs['static']['steps'][-1]['run'] == 'python scripts/ci/select_checks.py'
-    assert set(jobs['static']['outputs']) == {'run-heavy', 'scope-reason', 'changed-files'}
-    for lane in ['python', 'frontend', 'browser']:
+    assert set(jobs['static']['outputs']) == {'run-heavy', 'run-desktop', 'scope-reason', 'changed-files'}
+    for lane in ['python', 'python-native', 'frontend', 'browser']:
         assert jobs[lane]['needs'] == 'static'
         assert "needs.static.result == 'success' && needs.static.outputs.run-heavy != 'false'" in jobs[lane]['if']
         assert "!inputs.static-checks && needs.static.result == 'skipped'" in jobs[lane]['if']
+    shards = json.loads((ROOT / 'scripts/ci/python_shards.json').read_text(encoding='utf-8'))['shards']
+    assert jobs['python']['strategy']['fail-fast'] is False
+    assert jobs['python']['strategy']['matrix']['shard'] == list(shards)
     assert jobs['checks']['if'] == 'always()'
-    assert set(jobs['checks']['needs']) == {'static', 'python', 'frontend', 'browser'}
+    assert set(jobs['checks']['needs']) == {'static', 'python', 'python-native', 'frontend', 'browser', 'desktop'}
+
+
+def test_ci_and_release_share_read_only_installer_checks():
+    def workflow(name):
+        return yaml.safe_load((ROOT / f'.github/workflows/{name}.yml').read_text(encoding='utf-8'))
+
+    desktop = workflow('release-checks')['jobs']['desktop']
+    assert desktop['needs'] == 'static'
+    assert "needs.static.outputs.run-desktop != 'false'" in desktop['if']
+    assert '!inputs.static-checks' in desktop['if']
+    assert desktop['uses'] == workflow('desktop-release')['jobs']['installers']['uses']
+    installers = workflow('desktop-installers')
+    assert installers['permissions'] == {'contents': 'read'}
+    assert set(installers['jobs']) == {'macos', 'windows'}
+    assert workflow('desktop-release')['jobs']['attach-installers']['needs'] == 'installers'

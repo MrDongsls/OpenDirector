@@ -1,6 +1,62 @@
 {
   "scripts": [
     {
+      "file": "director_stage_camera_up_rendering.mjs",
+      "lanes": [
+        "production"
+      ],
+      "previewSafe": true,
+      "note": "Isolated creation_server.py. Ordinary zero/opposed/huge up remains editable after UI save, independent disk reopening, reload, actual 24fps Storyboard MP4 decoded landmarks and publication. No in-page development imports."
+    },
+    {
+      "file": "director_stage_camera_moves_output.mjs",
+      "lanes": [
+        "production"
+      ],
+      "previewSafe": true,
+      "note": "Isolated creation_server.py. Bilingual complete workflow on vite preview: live Agent/shared preset metadata, real temporary camera/target geometry plus numeric edits, identical orientation rejection, cancel, one Apply, observed project refresh with same-recipe Agent conflict and retained draft, independent Python disk reopen, exact-time 3px sphere/GLB MP4 landmarks, frozen acceptance after Agent edits, pinned and Storyboard output, conversion samples, comparable open/numeric/scrub plus separate actual geometry latency. PERF_ONLY=1 omits geometry/exports for comparable archived baseline. No in-page development imports."
+    },
+    {
+      "file": "director_stage_camera_moves.mjs",
+      "lanes": ["manual"],
+      "note": "DIRECTOR_STAGE_GEOMETRY_ONLY=1 also exercises real draft camera/target TransformControls, keyboard/numeric alternatives, cancellation/blur, invalid correction, independent clock, one Apply and persisted reopen; GEOMETRY_PERF=1 retains production timing; GEOMETRY_ROLLED_INVALID=1 checks actual endpoint correction from an initially invalid rolled source. Bilingual saved-movement conversion: UI editable ordinary keys and undo preserving clip identity; real Agent conversion for all13presets, every24/25/30/50/60FPS timestamp and1920x1080WebGL image/landmark tolerances. Bilingual guided camera moves: controlled refresh-only Agent/autosave interleaving preserves authoritative recipe and revision; target-only pan/tilt with angular units, fixed position, start/mid/end/hold samples and actual dual renders, durable edits/reload and UI/Agent receipts; lateral/rise/descend with both target policies, measured shortcuts, shared start/mid/end sampling, durable parameter edits and reload; preserved three-step draft, explicit resampling, sampled target capture, independent dual rendered animated preview, cancellation/focus, atomic composition apply, frame-snapped body/endpoint timing, precise fractional endpoints, persisted undo/redo, no-op and Escape/pointercancel/blur releases inside/outside the lane, and reopen against isolated creation_server.py/Vite."
+    },
+    {
+      "file": "canvas_creation.mjs",
+      "helper": true
+    },
+    {
+      "file": "higgsfield_open.mjs",
+      "lanes": ["manual"],
+      "note": "Run with higgsfield_server.py and Vite. Bilingual provider setup, actual MAGI-2 HTTP adapter with mocked transport, all three routes, mixed media, format rejection, adoption and reload. No real service calls."
+    },
+    {
+      "file": "fasth3_capability_flow.mjs",
+      "helper": true
+    },
+    {
+      "file": "input_admission_review.mjs",
+      "fixture": true,
+      "httpGenerationFixture": true,
+      "lanes": ["extendedHttpFixture"],
+      "note": "Requires creation_server.py --http-generation-fixture --assistant-fixture. Bilingual image-count admission through real HTTP requests and assistant parameter rejection with preserved drafts."
+    },
+    {
+      "file": "video_review_regressions.mjs",
+      "httpGenerationFixture": true,
+      "lanes": [
+        "extendedHttpFixture"
+      ],
+      "note": "Requires creation_server.py --http-generation-fixture. Bilingual latent continuation, endpoint closure, pause expiry and dynamic-poster admission through real adapters and loopback HTTP."
+    },
+    {
+      "file": "video_capability_roles.mjs",
+      "lanes": [
+        "extendedFixture"
+      ],
+      "note": "Bilingual video-role declarations, tool directory decisions, preserved generation inputs and substitute video results through local HTTP discovery."
+    },
+    {
       "file": "image_quality_test.mjs",
       "previewSafe": true,
       "lanes": [
@@ -48,6 +104,15 @@
       "note": "Controls the model-stub gate; runs on its own fixture services."
     },
     {
+      "file": "trace_original_export.mjs",
+      "fixture": true,
+      "previewSafe": true,
+      "lanes": [
+        "gate"
+      ],
+      "note": "Bilingual original Trace ZIP export and 64 MiB live trace transfer gate on assistant fixture services."
+    },
+    {
       "file": "assistant_run_navigation.mjs",
       "fixture": true,
       "previewSafe": true,
@@ -58,6 +123,49 @@
       "note": "Needs --assistant-fixture services; holds the fixture gate."
     },
     {
+      "file": "prompt_optimizer_workspace.mjs",
+      "previewSafe": true,
+      "lanes": ["extended", "production"],
+      "note": "Chat-selected loopback providers receive capability-appropriate media for canvas prompt rewrites; undo and delayed replies preserve the targeted draft."
+    },
+    {
+      "file": "play_downloaded_mp4.mjs",
+      "helper": true
+    },
+    {
+      "file": "chat_local_editing.mjs",
+      "previewSafe": true,
+      "lanes": ["extended", "production"],
+      "note": "Edits and reopens imported project media from an unsent chat with an empty model catalog."
+    },
+    {
+      "file": "assistant_result_cards.mjs",
+      "fixture": true,
+      "previewSafe": true,
+      "lanes": ["extendedFixture", "production"],
+      "note": "Exercises output cards with actual Agent jobs and isolated assistant and generation providers."
+    },
+    {
+      "file": "assistant_turn_timing.mjs",
+      "fixture": true,
+      "previewSafe": true,
+      "lanes": [
+        "extendedFixture",
+        "production"
+      ],
+      "note": "Needs --assistant-fixture services."
+    },
+    {
+      "file": "assistant_chat_references.mjs",
+      "fixture": true,
+      "previewSafe": true,
+      "lanes": [
+        "extendedFixture",
+        "production"
+      ],
+      "note": "Needs --assistant-fixture services and ffmpeg. Chat @ picker without the project-wide catalog, node-scoped reference read without media download or canvas re-read, refusal of an unusable node, and the reference reaching the assistant turn."
+    },
+    {
       "file": "assistant_sessions.mjs",
       "fixture": true,
       "previewSafe": true,
@@ -66,6 +174,47 @@
         "production"
       ],
       "note": "Needs --assistant-fixture services."
+    },
+    {
+      "file": "workspace_mode_performance.mjs",
+      "previewSafe": true,
+      "lanes": ["manual"],
+      "note": "RFC #386 mode-switch timing in a production preview. Run alone on the target machine; prints first and warm samples for empty and twelve-image projects."
+    },
+    {
+      "file": "workspace_modes.mjs",
+      "fixture": true,
+      "previewSafe": true,
+      "lanes": ["extendedFixture", "production"],
+      "note": "Mode layout, drafts, references, viewport and active turn/job preservation in both languages; needs --assistant-fixture services."
+    },
+    {
+      "file": "bilingual_defaults.mjs",
+      "fixture": true,
+      "previewSafe": true,
+      "lanes": ["gate"],
+      "note": "Requires a fresh isolated assistant fixture workspace."
+    },
+    {
+      "file": "first_run.mjs",
+      "previewSafe": true,
+      "lanes": ["gate"],
+      "note": "First launch: workspace mode, assistant prerequisite, task-specific model setup and direct access to examples."
+    },
+    {
+      "file": "selection_toolbar_hover.mjs",
+      "lanes": ["gate"],
+      "note": "Pointing at a labelled action opens its menu without a click, keeps it open across the pointer gap, and never steals focus."
+    },
+    {
+      "file": "model_editor_hosts.mjs",
+      "previewSafe": true,
+      "lanes": ["gate"],
+      "note": "The model service editor keeps the shared control metrics, font and checkbox rows in the first-run host as well as in the settings dialog."
+    },
+    {
+      "file": "canvas_clipboard_order.mjs",
+      "lanes": ["extended"]
     },
     {
       "file": "canvas_crop.mjs",
@@ -137,11 +286,43 @@
       ]
     },
     {
+      "file": "canvas_png_alpha.mjs",
+      "lanes": ["extended"],
+      "note": "Checks transparent, translucent and opaque canvas image pixels over another node in both themes. Seeds projects through /src on Vite."
+    },
+    {
+      "file": "canvas_progressive_load.mjs",
+      "lanes": ["gate"],
+      "note": "Bilingual structure-first opening with one held and one failed media read, retained asset bindings, retry and late reads across a project switch. Seeds projects through /src on Vite."
+    },
+    {
+      "file": "canvas_toolbar_topbar.mjs",
+      "lanes": ["gate"],
+      "note": "#513: after dragging a node near the top, a manual pan and at several zoom levels, the selected node toolbar never covers the top bar or its project switcher; real clicks in both locales. Seeds projects through /src on Vite."
+    },
+    {
       "file": "canvas_wheel.mjs",
       "previewSafe": true,
       "lanes": [
         "extended"
       ]
+    },
+    {
+      "file": "capability_discovery.mjs",
+      "previewSafe": true,
+      "lanes": [
+        "gate",
+        "production"
+      ],
+      "note": "Real application with controllable local capability HTTP service; no model inference."
+    },
+    {
+      "file": "composer_configure_model.mjs",
+      "previewSafe": true,
+      "lanes": [
+        "extended"
+      ],
+      "note": "Filters video models from this page's fixture catalog and verifies the empty selector opens settings without losing the draft."
     },
     {
       "file": "composer_duration.mjs",
@@ -167,6 +348,12 @@
       "file": "control_theme.mjs",
       "lanes": [
         "extended"
+      ]
+    },
+    {
+      "file": "canvas_composer_placement.mjs",
+      "lanes": [
+        "gate"
       ]
     },
     {
@@ -237,6 +424,13 @@
       "note": "GLB and animated-GLB fixture builders for the Director Stage browser checks."
     },
     {
+      "file": "director_stage_units.mjs",
+      "lanes": [
+        "extended"
+      ],
+      "note": "Director Stage units acceptance: every value with a physical unit carries it after its number, ratios carry none, values stay whole in the default rail width and a narrower rail cuts the end. DIRECTOR_STAGE_LOCALE reruns the flow in another UI language."
+    },
+    {
       "file": "director_stage_gizmo.mjs",
       "lanes": [
         "gate"
@@ -251,11 +445,18 @@
       "note": "Director Stage pointer alignment acceptance: fractional ground placement, selection, gizmo rendering and DPR-scaled viewport projection stay aligned."
     },
     {
+      "file": "director_stage_camera_preset.mjs",
+      "lanes": [
+        "gate"
+      ],
+      "note": "Director Stage camera preset acceptance: the Cameras tab offers presets only; every preset is disabled, with the reason shown, on a stage without a subject and enabled once one is placed; an armed preset survives a click on empty space and is cancelled by Escape; clicking a scene object creates a new camera aligned to its local facing, selected and shown by the camera preview; the placement persists as the active camera. DIRECTOR_STAGE_LOCALE reruns the flow in another UI language."
+    },
+    {
       "file": "director_stage_storyboard.mjs",
       "lanes": [
         "gate"
       ],
-      "note": "Director Stage Storyboard acceptance: the camera chooser above the timeline `+`, the add through the shared append command, selection and playhead, undo and redo, save and reopen, the same inputs through the HTTP command endpoint, a stored discontinuous track refused on open, and the preview source: the selector, a Storyboard preview that holds the last frame after the Storyboard end and distinguishes a camera whose ID is storyboard, a pinned camera that ignores the Storyboard, the viewfinder, camera preview, split tab and still that follow the preview, pose commits that land on the previewed camera, camera-list clicks that move a camera preview to the clicked camera and leave a Storyboard preview alone, and that none of it dirties the draft. Block presentation: the selected fill and the playhead's white outline, alone and together; thumbnails made in idle time and what makes them anew; narrow blocks; pictures made during playback that leave the viewport alone; and what a load puts into the scene: a picture made of an imported model's placeholder is made again when the model's load lands, a picture made before a background image's texture arrives is made again when it arrives, and a load that fails makes every picture again too. The load phase checks the thumbnail crop at 2x device scale. Drag feedback: the grab and grabbing cursors; only the dragged block following the pointer, the thumbnail included; the line that stands in the gap the block would be let into, at the end of the last block when it would be last; the other blocks, the playhead and the outline still, and nothing written, while it is dragged; the playhead on the dragged block's new start from the frame it is let go; the order and the playhead back together when the save is refused; a release on an empty part of the lane or on the ruler after a cancelled drag, which moves no playhead; and a carried block that shows no ring of keyboard focus. Isolated: its own project on an isolated creation server with real project storage and model stubs; the GLB and the background images are built by director_stage_fixture.mjs, and no real model or MP4 is needed. DIRECTOR_STAGE_LOCALE reruns the flow in another UI language."
+      "note": "Director Stage Storyboard acceptance: the camera chooser above the timeline `+`, the add through the shared append command, selection and playhead, undo and redo, save and reopen, the same inputs through the HTTP command endpoint, a stored discontinuous track refused on open, and the preview source: the selector, a Storyboard preview that holds the last frame after the Storyboard end and distinguishes a camera whose ID is storyboard, a pinned camera that ignores the Storyboard, the viewfinder, camera preview, split tab and still that follow the preview while the viewport stays the director's own view; a second camera placed with a preset on a subject; a viewfinder field of view that lands on the camera the preview shows; a turn of the director's view that edits no camera and writes no history; camera and viewpoint rows in the scene tree that select and leave the preview and the stored active camera alone; and that none of it dirties the draft. Block presentation: the selected fill and the playhead's white outline, alone and together; thumbnails made in idle time and what makes them anew; narrow blocks; pictures made during playback that leave the viewport alone; and what a load puts into the scene: a picture made of an imported model's placeholder is made again when the model's load lands, a picture made before a background image's texture arrives is made again when it arrives, and a load that fails makes every picture again too. The load phase checks the thumbnail crop at 2x device scale. Drag feedback: the grab and grabbing cursors; only the dragged block following the pointer, the thumbnail included; the line that stands in the gap the block would be let into, at the end of the last block when it would be last; the other blocks, the playhead and the outline still, and nothing written, while it is dragged; the playhead on the dragged block's new start from the frame it is let go; the order and the playhead back together when the save is refused; a release on an empty part of the lane or on the ruler after a cancelled drag, which moves no playhead; and a carried block that shows no ring of keyboard focus. Isolated: its own project on an isolated creation server with real project storage and model stubs; the GLB and the background images are built by director_stage_fixture.mjs, and no real model or MP4 is needed. DIRECTOR_STAGE_LOCALE reruns the flow in another UI language."
     },
     {
       "file": "director_stage_storyboard_acceptance.mjs",
@@ -298,7 +499,7 @@
       "lanes": [
         "manual"
       ],
-      "note": "Visual-alignment V1: captures the Director Stage shell and asserts the reference workbench geometry at 1700x1100 or 1920x1080."
+      "note": "Visual-alignment V1: captures the Director Stage shell and asserts the reference workbench geometry at 1700x1100 or 1920x1080; the camera-preview frame's selector, handle and toggle, and a preview without transform handles; a camera's own aspect ratio shapes the preview frame while the Storyboard takes the stage's. DIRECTOR_STAGE_LOCALE reruns it in another UI language and ends that run's picture names with the language code."
     },
     {
       "file": "director_stage_interaction.mjs",
@@ -480,7 +681,7 @@
       "lanes": [
         "gate"
       ],
-      "note": "Reload after a lost lease release reopens at once; a second window is refused with project_open_elsewhere (#277)."
+      "note": "Reload retains ownership. A second window previews live changes and takes over immediately. Old writes are rejected even after the original window takes over again."
     },
     {
       "file": "project_title_enter.mjs",
@@ -604,6 +805,13 @@
       ]
     },
     {
+      "file": "tts_reading_references.mjs",
+      "lanes": [
+        "gate"
+      ],
+      "note": "TTS reading panels keep connected, context-only references visible and removable. Isolated fixture only; does not submit generation or call a paid model."
+    },
+    {
       "file": "voice_library.mjs",
       "previewSafe": true,
       "lanes": [
@@ -612,11 +820,25 @@
       "note": "Runs with voice_library_server.py in the Release checks voice library phase."
     },
     {
+      "file": "new_model_discovery.mjs",
+      "previewSafe": true,
+      "lanes": [
+        "gate"
+      ],
+      "note": "Discovers a new text model from a loopback GET /models service, saves it, and selects it in the assistant."
+    },
+    {
+      "file": "zhipu_catalog_fixture.mjs",
+      "helper": true,
+      "note": "Shared loopback catalog fixture for the new-model and Zhipu feedback tests."
+    },
+    {
       "file": "zhipu_provider.mjs",
       "previewSafe": true,
       "lanes": [
-        "extended"
-      ]
+        "gate"
+      ],
+      "note": "Bilingual catalog feedback, retry and empty responses, and Zhipu audio preset isolation."
     },
     {
       "file": "kimi_real.mjs",
@@ -635,6 +857,29 @@
       ],
       "previewSafe": false,
       "note": "Canvas timeline output button and shortcut publish real MP4 results in both locales without opening the editor."
+    },
+    {
+      "file": "large_video_import.mjs",
+      "lanes": ["gate"],
+      "previewSafe": false,
+      "note": "Large MP4 file input, original asset bytes and stable canvas binding after reload."
+    },
+    {
+      "file": "example_canvas_picker.mjs",
+      "lanes": [
+        "gate"
+      ],
+      "previewSafe": false,
+      "note": "Empty-canvas example picker: a wrapped .canvas download imports through the shared archive path, and an HTML page is reported without creating a project. The catalog and the sample are routed in-page, so no external host is needed."
+    },
+    {
+      "file": "motion_studio.mjs",
+      "lanes": [
+        "gate",
+        "production"
+      ],
+      "previewSafe": true,
+      "note": "Motion Studio create, template load, duration edit, authoritative save, reload persistence, and zh-CN/en-US UI labels."
     }
   ]
 }

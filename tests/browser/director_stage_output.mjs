@@ -207,6 +207,30 @@ try {
   // The drawer reopens the collection: preview, selection and the
   // add-to-canvas channel all act on the pinned still.
   await openStage(itemId);
+  // The viewfinder is a pressed button, not a checkbox.
+  const viewfinder = page.getByRole("button", {
+    name: "Viewfinder",
+    exact: true,
+  });
+  await viewfinder.click();
+  assert.equal(await viewfinder.getAttribute("aria-pressed"), "true");
+  await page.waitForTimeout(150);
+  assert.equal(
+    await page.locator(".cw-stage-gizmo").isVisible(),
+    false,
+    "viewfinder hides director gizmos",
+  );
+  // Every name layer the viewport holds is hidden; the development server mounts
+  // the viewport twice and leaves one empty layer behind.
+  assert.equal(
+    await page.locator(".cw-stage-names").evaluateAll((elements) =>
+      elements.every((element) => getComputedStyle(element).display === "none"),
+    ),
+    true,
+    "viewfinder hides director labels",
+  );
+  await viewfinder.click();
+  assert.equal(await viewfinder.getAttribute("aria-pressed"), "false");
   await page
     .getByRole("button", { name: /^Shot materials/, exact: false })
     .click();
@@ -526,6 +550,7 @@ console.log(
     checks: [
       "first apply auto-captures a 1280x720 still asset",
       "the drawer previews, selects and publishes the pinned still to the canvas",
+      "viewfinder hides director-only DOM overlays",
       "an explicit capture appends a second still and keeps the old one registered",
       "a drawer deletion removes only the selected pin",
       "the export dialog offers per-camera sources and a linked duration",

@@ -1,3 +1,5 @@
+
+import pytest
 from types import SimpleNamespace
 
 from opendirector_api.localization import (
@@ -7,8 +9,25 @@ from opendirector_api.localization import (
 )
 
 
+pytestmark = pytest.mark.cpu
+
+
 def request(language: str):
     return SimpleNamespace(headers={"accept-language": language})
+
+
+def test_capability_messages_preserve_the_specific_input_failure():
+    cases = [
+        ('capability_unavailable', '该模型不支持文字回复。', 'This model does not support text replies.'),
+        ('capability_unavailable', '请添加图片。', 'Add images.'),
+        ('capability_unavailable', '服务未开放图片编辑。', 'The service has not enabled image editing.'),
+        ('image_input_count', '最多支持 4 张图片，当前为 5 张。', 'Up to 4 images; 5 added.'),
+        ('tool_source_count', '该工具需要 2 张来源图片。', 'This tool requires 2 source images.'),
+        ('image_input_mask', '选区与图片的尺寸不一致。', 'The selection and image dimensions must match.'),
+    ]
+    for code, chinese, english in cases:
+        assert localized_error(request('en-US'), chinese=chinese, status=422, code=code) == english
+        assert localized_error(request('zh-CN'), chinese=chinese, status=422, code=code) == chinese
 
 
 def test_accept_language_uses_the_primary_language() -> None:
@@ -23,6 +42,27 @@ def test_matting_error_codes_remain_localized_when_backend_copy_changes() -> Non
     for code, expected in [
         ('tool_concept_translation', 'short English subject description'),
         ('tool_no_video_match', 'not found in the video'),
+    ]:
+        assert expected in localized_error(request('en-US'), chinese='更新后的中文', status=422, code=code)
+        assert localized_error(request('zh-CN'), chinese='更新后的中文', status=422, code=code) == '更新后的中文'
+
+
+def test_structure_reference_error_codes_have_english_copy() -> None:
+    for code, expected in [
+        ('tool_structure_reference_duration', 'no longer than 30 seconds'),
+        ('tool_structure_reference_frames', 'at most 2048 frames'),
+        ('tool_structure_reference_misaligned', 'different number of frames than the video'),
+    ]:
+        assert expected in localized_error(request('en-US'), chinese='更新后的中文', status=422, code=code)
+        assert localized_error(request('zh-CN'), chinese='更新后的中文', status=422, code=code) == '更新后的中文'
+
+
+def test_blockout_error_codes_have_english_copy() -> None:
+    for code, expected in [
+        ('tool_blockout_duration', 'no longer than 30 seconds'),
+        ('tool_blockout_frames', 'at most 2048 frames'),
+        ('tool_blockout_misaligned', 'cannot be aligned'),
+        ('tool_blockout_people', 'at most 8,192 person-frames'),
     ]:
         assert expected in localized_error(request('en-US'), chinese='更新后的中文', status=422, code=code)
         assert localized_error(request('zh-CN'), chinese='更新后的中文', status=422, code=code) == '更新后的中文'
@@ -72,6 +112,18 @@ def test_size_and_timeout_statuses_are_more_specific_than_generic_codes() -> Non
         )
         == "The upstream service timed out. Check the service and try again."
     )
+
+
+def test_command_conflict_and_missing_receipt_localize_in_both_languages() -> None:
+    en_conflict = localized_error(request("en-US"), chinese="工具调用标识被用于不同输入。", status=409, code="command_conflict")
+    assert "operation ID" in en_conflict and "original receipt" in en_conflict
+    assert localized_error(request("zh-CN"), chinese="工具调用标识被用于不同输入。", status=409, code="command_conflict") == "工具调用标识被用于不同输入。"
+    en_dup_project = localized_error(request("en-US"), chinese="该工程标识已经使用。", status=409, code="command_conflict")
+    assert en_dup_project == "This project ID is already in use."
+    assert localized_error(request("zh-CN"), chinese="该工程标识已经使用。", status=409, code="command_conflict") == "该工程标识已经使用。"
+    en_missing = localized_error(request("en-US"), chinese="没有该命令的已提交回执。", status=404, code="missing_receipt")
+    assert "No committed receipt" in en_missing
+    assert localized_error(request("zh-CN"), chinese="没有该命令的已提交回执。", status=404, code="missing_receipt") == "没有该命令的已提交回执。"
 
 
 def test_streaming_and_background_jobs_use_the_same_language_rule() -> None:

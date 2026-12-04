@@ -1,4 +1,12 @@
 import {
+  cameraMoveIssue,
+  sampleCameraMove,
+  cameraMoveControlledChannels,
+  cameraMoveResumeTime,
+  sampleCameraMoveUp,
+  type CameraMoveClip,
+} from "./stageCameraMoves.ts";
+import {
   normalizeStoryboardTime, storyboardBlockEnd, stageStoryboardIssue,
   stageStoryboardIssueMessageKey, STORYBOARD_TIME_TOLERANCE,
 } from "./stageStoryboardRules.ts";
@@ -90,16 +98,28 @@ export interface StageCamera {
   /** Roll around the view axis in radians; 0 is level. */
   roll?: number;
 }
+export type StageCameraEndpointKind = "camera" | "viewpoint";
+export interface StageCameraEndpoint {
+  /** Stable presentation identity derived from the owning camera rig. */
+  id: string;
+  cameraId: string;
+  kind: StageCameraEndpointKind;
+  position: Vector3Value;
+}
 export interface StageCameraVectorFrame {
   id: string;
   time: number;
   value: Vector3Value;
+  holdIncoming?: boolean;
+  manualBoundary?: boolean;
   transition?: StageBezierTransition;
 }
 export interface StageCameraNumberFrame {
   id: string;
   time: number;
   value: number;
+  holdIncoming?: boolean;
+  manualBoundary?: boolean;
   transition?: StageBezierTransition;
 }
 export interface StageCameraChannels {
@@ -109,6 +129,7 @@ export interface StageCameraChannels {
   focalLength: StageCameraNumberFrame[];
 }
 export interface StageCameraRig {
+  moveClips?: CameraMoveClip[];
   id: string;
   name: string;
   aspectRatio?: (typeof STAGE_RATIOS)[number];
@@ -396,6 +417,58 @@ function parseCamera(
     ...(v.roll !== undefined && v.roll !== 0 ? { roll: v.roll } : {}),
   };
 }
+function parseCameraMoveVector(value: unknown, t: Translate): Vector3Value {
+  if (!vector(value) || Object.keys(value).some(key => !["x", "y", "z"].includes(key)))
+    throw new Error(t("cameraMove.geometry"));
+  // Recipe vectors belong to the parsed snapshot, just like pose/channel vectors.
+  return { ...value };
+}
+function parseCameraMoves(raw: unknown, t: Translate): CameraMoveClip[] | undefined {
+  if (raw === undefined) return undefined;
+  if (!Array.isArray(raw)) throw new Error(t("cameraMove.unsupported"));
+  return raw.map((value) => {
+    if (!record(value) || !nonempty(value.id) || value.id.length > 100 ||
+        typeof value.presetId !== "string" ||
+        Object.keys(value).some(key => !["id", "name", "presetId", "algorithmVersion", "start", "duration", "startingPose", "parameters", "easing"].includes(key)))
+      throw new Error(t("cameraMove.unsupported"));
+    const name = value.name === undefined ? "" : value.name;
+    const algorithmVersion = value.algorithmVersion === undefined ? 1 : value.algorithmVersion;
+    if (typeof name !== "string" || name.length > 255 || !Number.isInteger(algorithmVersion))
+      throw new Error(t("cameraMove.unsupported"));
+    const parameters = value.parameters === undefined ? {} : value.parameters;
+    if (!record(parameters) || Object.keys(parameters).some(key => !["distance", "direction", "viewingPolicy", "center", "orbitDirection", "sweep", "height", "angle", "tiltDirection", "baselineUp", "anchor"].includes(key)))
+      throw new Error(t("cameraMove.geometry"));
+    const easing = value.easing === undefined ? { kind: "linear" } : value.easing;
+    if (!record(easing) || Object.keys(easing).some(key => !["kind", "controlPoints"].includes(key)))
+      throw new Error(t("cameraMove.geometry"));
+    let curve: StageTransition;
+    if (easing.kind === undefined || easing.kind === "linear") {
+      if (easing.controlPoints !== undefined) throw new Error(t("cameraMove.geometry"));
+      curve = {kind: "linear"};
+    } else {
+      curve = transition(easing)!;
+    }
+    return {
+      id: value.id, name, presetId: value.presetId as CameraMoveClip["presetId"],
+      algorithmVersion: algorithmVersion as 1,
+      start: value.start as number, duration: value.duration as number,
+      startingPose: parseCamera(value.startingPose, t),
+      parameters: {
+        ...(parameters.anchor === undefined ? {} : {anchor: parseCameraMoveVector(parameters.anchor, t)}),
+        ...(parameters.center === undefined ? {} : {center: parseCameraMoveVector(parameters.center, t)}),
+        ...(parameters.orbitDirection === undefined ? {} : {orbitDirection: parameters.orbitDirection as "clockwise" | "counterclockwise"}),
+        ...(parameters.sweep === undefined ? {} : {sweep: parameters.sweep as number}),
+        ...(parameters.height === undefined ? {} : {height: parameters.height as number}),
+        ...(parameters.baselineUp === undefined ? {} : {baselineUp: parseCameraMoveVector(parameters.baselineUp, t)}),
+        ...(parameters.angle === undefined ? {} : {angle: parameters.angle as number}),
+        ...(parameters.tiltDirection === undefined ? {} : {tiltDirection: parameters.tiltDirection as "up" | "down"}),
+        distance: (parameters.distance === undefined ? 1 : parameters.distance) as number,
+        ...(parameters.direction === undefined ? {} : {direction: parameters.direction as "left" | "right"}),
+        ...(parameters.viewingPolicy === undefined ? {} : {viewingPolicy: parameters.viewingPolicy as "fixed-target" | "parallel-sightline"})},
+      easing: curve,
+    };
+  });
+}
 const defaultCameraUp = (): Vector3Value => ({ x: 0, y: 1, z: 0 });
 const cameraFocalLength = (camera: StageCamera) => camera.fov;
 function cameraChannelsFromKeyframes(
@@ -423,36 +496,44 @@ function parseCameraChannels(
     return { ...v };
   }, t, (frame) => {
     const value = transition(frame.transition);
-    return value ? { transition: value } : {};
+    if (frame.manualBoundary !== undefined && typeof frame.manualBoundary !== "boolean") throw new Error(t("editors.stage.error.invalidCamera"));
+    if (frame.holdIncoming !== undefined && typeof frame.holdIncoming !== "boolean") throw new Error(t("editors.stage.error.invalidCamera"));
+    return { ...(frame.holdIncoming ? {holdIncoming:true} : {}), ...(frame.manualBoundary ? {manualBoundary:true} : {}), ...(value ? { transition: value } : {}) };
   });
   const target = frames(raw.target, undefined, (v) => {
     if (!vector(v)) throw new Error(t("editors.stage.error.invalidCamera"));
     return { ...v };
   }, t, (frame) => {
     const value = transition(frame.transition);
-    return value ? { transition: value } : {};
+    if (frame.manualBoundary !== undefined && typeof frame.manualBoundary !== "boolean") throw new Error(t("editors.stage.error.invalidCamera"));
+    if (frame.holdIncoming !== undefined && typeof frame.holdIncoming !== "boolean") throw new Error(t("editors.stage.error.invalidCamera"));
+    return { ...(frame.holdIncoming ? {holdIncoming:true} : {}), ...(frame.manualBoundary ? {manualBoundary:true} : {}), ...(value ? { transition: value } : {}) };
   });
   const up = frames(raw.up, undefined, (v) => {
     if (!vector(v)) throw new Error(t("editors.stage.error.invalidCamera"));
     return { ...v };
   }, t, (frame) => {
     const value = transition(frame.transition);
-    return value ? { transition: value } : {};
+    if (frame.manualBoundary !== undefined && typeof frame.manualBoundary !== "boolean") throw new Error(t("editors.stage.error.invalidCamera"));
+    if (frame.holdIncoming !== undefined && typeof frame.holdIncoming !== "boolean") throw new Error(t("editors.stage.error.invalidCamera"));
+    return { ...(frame.holdIncoming ? {holdIncoming:true} : {}), ...(frame.manualBoundary ? {manualBoundary:true} : {}), ...(value ? { transition: value } : {}) };
   });
   const focalLength = frames(raw.focalLength, undefined, (v) => {
     if (!finite(v) || v <= 0) throw new Error(t("editors.stage.error.invalidCamera"));
     return v;
   }, t, (frame) => {
     const value = transition(frame.transition);
-    return value ? { transition: value } : {};
+    if (frame.manualBoundary !== undefined && typeof frame.manualBoundary !== "boolean") throw new Error(t("editors.stage.error.invalidCamera"));
+    if (frame.holdIncoming !== undefined && typeof frame.holdIncoming !== "boolean") throw new Error(t("editors.stage.error.invalidCamera"));
+    return { ...(frame.holdIncoming ? {holdIncoming:true} : {}), ...(frame.manualBoundary ? {manualBoundary:true} : {}), ...(value ? { transition: value } : {}) };
   });
   return { position, target, up, focalLength };
 }
-function channelAt<T>(base: T, frames: { time: number; value: T; transition?: StageBezierTransition }[], time: number, mix: (a: T, b: T, amount: number) => T): T {
+function channelAt<T>(base: T, frames: { time: number; value: T; transition?: StageBezierTransition; manualBoundary?: boolean; holdIncoming?: boolean }[], time: number, mix: (a: T, b: T, amount: number) => T): T {
   if (!frames.length) return base;
   const left = [...frames].reverse().find((f) => f.time <= time) ?? frames[0]!;
   const right = frames.find((f) => f.time >= time) ?? frames.at(-1)!;
-  return mix(left.value, right.value, left.time === right.time ? 0 : transitionProgress(left.transition ?? LINEAR_TRANSITION, (time - left.time) / (right.time - left.time)));
+  return mix(left.value, right.value, left.time === right.time || right.holdIncoming && time < right.time ? 0 : transitionProgress(left.transition ?? LINEAR_TRANSITION, (time - left.time) / (right.time - left.time)));
 }
 function cameraKeyframesFromChannels(
   pose: StageCamera,
@@ -919,10 +1000,29 @@ function parseStageValue(input: unknown, t: Translate, source: "stored" | "impor
       name: c.name,
       aspectRatio: aspectRatio as LocalStageDocument["aspectRatio"],
       pose,
+      ...(c.moveClips === undefined
+        ? {}
+        : { moveClips: parseCameraMoves(c.moveClips, t) }),
       channels,
       keyframes: c.channels === undefined ? keyframes : cameraKeyframesFromChannels(pose, channels),
     };
   });
+  const movementIds = new Set<string>();
+  for (const camera of cameras) {
+    if (camera.moveClips !== undefined && !Array.isArray(camera.moveClips))
+      throw new Error(t("cameraMove.unsupported"));
+    for (const clip of camera.moveClips ?? []) {
+      if (movementIds.has(clip.id))
+        throw new Error(t("cameraMove.unsupported"));
+      movementIds.add(clip.id);
+    }
+    const issue = cameraMoveIssue(
+      camera,
+      v.duration as number,
+      (v.fps as number) ?? 30,
+    );
+    if (issue) throw new Error(t(issue as never));
+  }
   if (!cameras.length || !cameraIds.has(v.activeCameraId as string))
     throw new Error(t("editors.stage.error.cameraRequired"));
   const shots: StageShot[] = v.shots.map((shot) => {
@@ -988,8 +1088,8 @@ const sameAsset = (a: AssetRef | undefined, b: AssetRef | undefined) =>
     a.fingerprint === b.fingerprint &&
     a.kind === b.kind);
 const sameFrames = <T>(
-  a: ({ id: string; time: number; value: T; keyedChannels?: StageTransformChannel[]; transition?: StageBezierTransition; transitions?: StageTransformTransitions })[],
-  b: ({ id: string; time: number; value: T; keyedChannels?: StageTransformChannel[]; transition?: StageBezierTransition; transitions?: StageTransformTransitions })[],
+  a: ({ id: string; time: number; value: T; keyedChannels?: StageTransformChannel[]; manualBoundary?: boolean; holdIncoming?: boolean; transition?: StageBezierTransition; transitions?: StageTransformTransitions })[],
+  b: ({ id: string; time: number; value: T; keyedChannels?: StageTransformChannel[]; manualBoundary?: boolean; holdIncoming?: boolean; transition?: StageBezierTransition; transitions?: StageTransformTransitions })[],
   same: (a: T, b: T) => boolean,
 ) =>
   a.length === b.length &&
@@ -997,9 +1097,34 @@ const sameFrames = <T>(
     (f, i) =>
       f.id === b[i]!.id && f.time === b[i]!.time && same(f.value, b[i]!.value) &&
       (f.keyedChannels ?? []).join("\u0000") === (b[i]!.keyedChannels ?? []).join("\u0000") &&
+      !!f.manualBoundary === !!b[i]!.manualBoundary && !!f.holdIncoming === !!b[i]!.holdIncoming &&
       sameTransition(f.transition, b[i]!.transition) &&
       sameTransformTransitions(f.transitions, b[i]!.transitions),
   );
+function sameCameraMoves(a: readonly CameraMoveClip[], b: readonly CameraMoveClip[]): boolean {
+  return a.length === b.length && a.every((clip, index) => {
+    const other = b[index]!;
+    const otherPoints = other.easing.kind === "bezier" ? other.easing.controlPoints : undefined;
+    return clip.id === other.id && clip.name === other.name &&
+      clip.presetId === other.presetId && clip.algorithmVersion === other.algorithmVersion &&
+      clip.start === other.start && clip.duration === other.duration &&
+      (clip.parameters.center === undefined ? other.parameters.center === undefined : other.parameters.center !== undefined && sameVector(clip.parameters.center, other.parameters.center)) &&
+      (clip.parameters.anchor === undefined ? other.parameters.anchor === undefined : other.parameters.anchor !== undefined && sameVector(clip.parameters.anchor,other.parameters.anchor)) &&
+      (clip.parameters.baselineUp === undefined ? other.parameters.baselineUp === undefined : other.parameters.baselineUp !== undefined && sameVector(clip.parameters.baselineUp,other.parameters.baselineUp)) &&
+      clip.parameters.height === other.parameters.height &&
+      clip.parameters.angle === other.parameters.angle &&
+      clip.parameters.tiltDirection === other.parameters.tiltDirection &&
+      clip.parameters.orbitDirection === other.parameters.orbitDirection &&
+      clip.parameters.sweep === other.parameters.sweep &&
+      clip.parameters.distance === other.parameters.distance &&
+      clip.parameters.direction === other.parameters.direction &&
+      clip.parameters.viewingPolicy === other.parameters.viewingPolicy &&
+      sameCamera(clip.startingPose, other.startingPose) &&
+      clip.easing.kind === other.easing.kind &&
+      (clip.easing.kind === "linear" || (other.easing.kind === "bezier" &&
+        clip.easing.controlPoints.every((point, index) => point === otherPoints?.[index])));
+  });
+}
 export function sameLocalStage(
   a: LocalStageDocument | undefined,
   b: LocalStageDocument | undefined,
@@ -1069,6 +1194,7 @@ export function sameLocalStage(
           (c.aspectRatio ?? a.aspectRatio) === (d.aspectRatio ?? b.aspectRatio) &&
           sameCamera(c.pose, d.pose) &&
           sameCameraChannels(cameraChannelsOf(c), cameraChannelsOf(d)) &&
+          sameCameraMoves(c.moveClips ?? [], d.moveClips ?? []) &&
           sameFrames(c.keyframes, d.keyframes, sameCamera)
         );
       }) &&
@@ -1095,11 +1221,11 @@ const cubic = (a: number, b: number, t: number) => {
 };
 export function transitionProgress(transition: StageTransition, progress: number): number {
   const target = Math.max(0, Math.min(1, progress));
-  if (transition.kind === "linear") return target;
+  if (transition.kind === "linear" || target === 0 || target === 1) return target;
   const [x1, y1, x2, y2] = transition.controlPoints;
   let low = 0;
   let high = 1;
-  for (let index = 0; index < 20; index += 1) {
+  for (let index = 0; index < 40; index += 1) {
     const midpoint = (low + high) / 2;
     if (cubic(x1, x2, midpoint) < target) low = midpoint;
     else high = midpoint;
@@ -1117,7 +1243,7 @@ const mixVector = (
 });
 function sample<T>(
   base: T,
-  frames: { time: number; value: T; transition?: StageBezierTransition }[],
+  frames: { time: number; value: T; transition?: StageBezierTransition; manualBoundary?: boolean; holdIncoming?: boolean }[],
   time: number,
   mix: (a: T, b: T, t: number) => T,
 ): T {
@@ -1132,6 +1258,10 @@ function sample<T>(
       : transitionProgress(left.transition ?? LINEAR_TRANSITION, (time - left.time) / (right.time - left.time)),
   );
 }
+/** Manual position before recipe ownership; shared with admission so first joins use actual interpolation. */
+export function sampleStageCameraManualPosition(camera: StageCameraRig, time: number): StageCamera["position"] {
+  return channelAt(camera.pose.position, cameraChannelsOf(camera).position, time, mixVector);
+}
 export function sampleStageCamera(
   stage: LocalStageDocument,
   id: string,
@@ -1140,13 +1270,68 @@ export function sampleStageCamera(
 ): StageCamera {
   const c = stage.cameras.find((c) => c.id === id);
   if (!c) throw new Error(t("editors.stage.error.cameraMissing"));
+  return sampleStageCameraRigPose(c,time);
+}
+export function sampleStageCameraRigPose(c: StageCameraRig,time: number): StageCamera {
   const channels = cameraChannelsOf(c);
+  // Resolve each channel's latest owner independently; target-only moves do not
+  // erase a preceding position hold. Rotation targets follow this effective position.
+  const clips = [...(c.moveClips ?? [])]
+    .sort((a, b) => b.start - a.start)
+    .filter((clip) => clip.start <= time);
+  const evaluate = (clip: CameraMoveClip, position?: StageCamera["position"]) =>
+    sampleCameraMove(clip, transitionProgress(clip.easing,
+      Math.max(0, Math.min(1, (time - clip.start) / clip.duration))), position);
+  const positionOwner = clips.find((clip) => cameraMoveControlledChannels(clip).includes("position") && time < cameraMoveResumeTime(c,clip,"position"));
+  const position = positionOwner
+    ? evaluate(positionOwner).position
+    : channelAt(c.pose.position, channels.position, time, mixVector);
+  const targetOwner = clips.find((clip) => cameraMoveControlledChannels(clip).includes("target") && time < cameraMoveResumeTime(c,clip,"target"));
   return {
-    position: channelAt(c.pose.position, channels.position, time, mixVector),
-    target: channelAt(c.pose.target, channels.target, time, mixVector),
-    fov: channelAt(c.pose.fov, channels.focalLength, time, lerp),
+    position,
+    target: targetOwner
+      ? evaluate(targetOwner, position).target
+      : channelAt(c.pose.target, channels.target, time, mixVector),
+    fov: clips.find(clip=>cameraMoveControlledChannels(clip).includes("focalLength") && time < cameraMoveResumeTime(c,clip,"focalLength")) ? evaluate(clips.find(clip=>cameraMoveControlledChannels(clip).includes("focalLength") && time < cameraMoveResumeTime(c,clip,"focalLength"))!).fov : channelAt(c.pose.fov, channels.focalLength, time, lerp),
     ...(c.pose.roll ? { roll: c.pose.roll } : {}),
   };
+}
+export function stageCameraEndpointId(
+  cameraId: string,
+  kind: StageCameraEndpointKind,
+): string {
+  return `${cameraId}:${kind}`;
+}
+export function sampleStageCameraEndpoint(
+  stage: LocalStageDocument,
+  cameraId: string,
+  kind: StageCameraEndpointKind,
+  time: number,
+  t: Translate = defaultTranslate,
+): StageCameraEndpoint {
+  const pose = sampleStageCamera(stage, cameraId, time, t);
+  return {
+    id: stageCameraEndpointId(cameraId, kind),
+    cameraId,
+    kind,
+    position: kind === "camera" ? { ...pose.position } : { ...pose.target },
+  };
+}
+export function editStageCameraEndpointAt(
+  stage: LocalStageDocument,
+  cameraId: string,
+  kind: StageCameraEndpointKind,
+  time: number,
+  position: Vector3Value,
+  t: Translate = defaultTranslate,
+): LocalStageDocument {
+  return editStageCameraAt(
+    stage,
+    cameraId,
+    time,
+    kind === "camera" ? { position } : { target: position },
+    t,
+  );
 }
 /**
  * Sample the authored up channel for a camera at a time. The up channel is
@@ -1160,12 +1345,12 @@ export function sampleStageCameraUp(
 ): Vector3Value {
   const c = stage.cameras.find((c) => c.id === id);
   if (!c) return defaultCameraUp();
-  return channelAt(
-    defaultCameraUp(),
-    cameraChannelsOf(c).up,
-    time,
-    mixVector,
-  );
+  return sampleStageCameraRigUp(c,time);
+}
+export function sampleStageCameraRigUp(c: StageCameraRig,time: number): Vector3Value {
+  const owner = [...(c.moveClips??[])].sort((a,b)=>b.start-a.start).find(clip=>clip.start<=time && time < cameraMoveResumeTime(c,clip,"up") && cameraMoveControlledChannels(clip).includes("up"));
+  if(owner) return sampleCameraMoveUp(owner,transitionProgress(owner.easing, Math.max(0,Math.min(1,(time-owner.start)/owner.duration))),sampleStageCameraRigPose(c,time));
+  return channelAt(defaultCameraUp(),cameraChannelsOf(c).up,time,mixVector);
 }
 /**
  * The Storyboard block that owns `time`, or null when none does.
@@ -1467,6 +1652,12 @@ export function editStageCameraAt(
   const current = sampleStageCamera(stage, id, time, t);
   const pose = parseCamera({ ...current, ...patch }, t);
   if (sameCamera(current, pose)) return stage;
+  const rig = stage.cameras.find((camera) => camera.id === id)!;
+  if (rig.moveClips?.some(clip=>time>=clip.start && time<clip.start+clip.duration && cameraMoveControlledChannels(clip).includes("focalLength")) && Math.abs(current.fov-pose.fov)>1e-9) throw new Error(t("cameraMove.animation"));
+  if (
+    rig.moveClips?.some(clip => time>=clip.start && time<clip.start+clip.duration && cameraMoveControlledChannels(clip).filter((channel): channel is "position" | "target" => channel === "position" || channel === "target").some(channel => !sameVector(current[channel], pose[channel])))
+  )
+    throw new Error(t("cameraMove.animation"));
   return parseLocalStageValue(
     {
       ...stage,
@@ -1475,18 +1666,34 @@ export function editStageCameraAt(
           ? c
           : {
               ...c,
-              pose,
+              pose: { ...pose, ...(c.moveClips?.some(clip=>cameraMoveControlledChannels(clip).includes("focalLength")) ? {fov:c.pose.fov} : {}), ...Object.fromEntries((c.moveClips ?? []).flatMap(clip => cameraMoveControlledChannels(clip).filter((channel): channel is "position" | "target" => channel === "position" || channel === "target").map(channel => [channel, c.pose[channel]]))) },
               channels: {
                 position: sameVector(current.position, pose.position)
                   ? cameraChannelsOf(c).position
-                  : authorFrame(cameraChannelsOf(c).position, time, pose.position, c.pose.position),
+                  : authorFrame(
+                      cameraChannelsOf(c).position,
+                      time,
+                      pose.position,
+                      c.pose.position,
+                    ),
                 target: sameVector(current.target, pose.target)
                   ? cameraChannelsOf(c).target
-                  : authorFrame(cameraChannelsOf(c).target, time, pose.target, c.pose.target),
+                  : authorFrame(
+                      cameraChannelsOf(c).target,
+                      time,
+                      pose.target,
+                      c.pose.target,
+                    ),
                 up: cameraChannelsOf(c).up,
-                focalLength: current.fov === pose.fov
-                  ? cameraChannelsOf(c).focalLength
-                  : authorFrame(cameraChannelsOf(c).focalLength, time, pose.fov, c.pose.fov),
+                focalLength:
+                  current.fov === pose.fov
+                    ? cameraChannelsOf(c).focalLength
+                    : authorFrame(
+                        cameraChannelsOf(c).focalLength,
+                        time,
+                        pose.fov,
+                        c.pose.fov,
+                      ),
               },
             },
       ),
