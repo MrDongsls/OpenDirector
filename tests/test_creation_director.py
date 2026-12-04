@@ -3030,6 +3030,99 @@ def test_duration_rejection_retains_many_long_conflict_identities_in_a_bounded_r
     assert stored_stage(store,pid,identity)==before
 
 
+@pytest.mark.parametrize('preset', ['orbit', 'half-arc'])
+def test_orbit_orientation_rejects_interior_collinearity_in_preview_put_and_save(project, preset):
+    from opendirector.application.creation_canvas import CreationCanvas
+    from opendirector.domain.creation.commands import Query
+    from pydantic import TypeAdapter
+    store, pid, session = project
+    identity = uuid4()
+    document = director_document(pid, identity)
+    pose = dict(position=dict(x=0, y=2, z=10), target=dict(x=0, y=2, z=0), fov=45)
+    camera = document['data']['cameras'][0]
+    camera['pose'] = pose
+    camera['channels'] = dict(position=[], target=[], focalLength=[], up=[dict(id='up', time=0, value=dict(x=1, y=0, z=0))])
+    assert send(store, pid, 'editor.create', session=session, document=document).status == 'applied'
+    current = stored_stage(store, pid, identity)
+    before = store.snapshot(pid)
+    clip = camera_move(presetId=preset, startingPose=pose, parameters=dict(center=dict(x=0, y=0, z=0), orbitDirection='clockwise', sweep=180))
+    preview = CreationCanvas(store).query_snapshot(TypeAdapter(Query).validate_python(dict(
+        queryId=uuid4(), projectId=pid, type='director.cameraMove.preview', objectId=identity, cameraId='camera-1', clip=clip)))
+    # Both endpoints look along Z; halfway the sightline and horizontal up coincide.
+    assert not preview['canApply'] and preview['reason'] == 'camera_move_geometry'
+    rejected = send(store, pid, 'director.cameraMove.put', session=session, versions=[ver('editor_document', current)], documentId=identity, cameraId='camera-1', clip=clip)
+    assert rejected.status == 'rejected' and rejected.issues[0].code == 'camera_move_geometry'
+    changed = current.model_dump(mode='json')
+    changed['data']['cameras'][0]['moveClips'] = [clip]
+    rejected = send(store, pid, 'editor.save', session=session, versions=[ver('editor_document', current)], document=changed)
+    assert rejected.status == 'rejected' and rejected.issues[0].code == 'camera_move_geometry'
+    assert store.snapshot(pid) == before
+
+
+@pytest.mark.parametrize('preset,position,up,parameters', [
+    ('rise', dict(x=0,y=-1,z=1), dict(x=0,y=0,z=1), dict(distance=2,viewingPolicy='fixed-target')),
+    ('descend', dict(x=0,y=1,z=1), dict(x=0,y=0,z=1), dict(distance=2,viewingPolicy='fixed-target')),
+    ('lateral', dict(x=0,y=0,z=1), dict(x=1,y=0,z=1), dict(distance=2,viewingPolicy='fixed-target',direction='right')),
+])
+def test_straight_fixed_target_rejects_interior_orientation_without_partial_write(project, preset, position, up, parameters):
+    from opendirector.application.creation_canvas import CreationCanvas
+    from opendirector.domain.creation.commands import Query
+    from pydantic import TypeAdapter
+    store,pid,session=project;identity=uuid4();raw=director_document(pid,identity)
+    pose=dict(position=position,target=dict(x=0,y=0,z=0),fov=45)
+    raw['data']['cameras'][0].update(pose=pose,channels=dict(position=[],target=[],focalLength=[],up=[dict(id='up',time=0,value=up)]))
+    assert send(store,pid,'editor.create',session=session,document=raw).status=='applied'
+    current=stored_stage(store,pid,identity);before=store.snapshot(pid)
+    clip=camera_move(presetId=preset,startingPose=pose,parameters=parameters)
+    checked=CreationCanvas(store).query_snapshot(TypeAdapter(Query).validate_python(dict(queryId=uuid4(),projectId=pid,type='director.cameraMove.preview',objectId=identity,cameraId='camera-1',clip=clip)))
+    assert not checked['canApply'] and checked['reason']=='camera_move_geometry'
+    rejected=send(store,pid,'director.cameraMove.put',session=session,versions=[ver('editor_document',current)],documentId=identity,cameraId='camera-1',clip=clip)
+    assert rejected.status=='rejected' and rejected.issues[0].code=='camera_move_geometry'
+    changed=current.model_dump(mode='json');changed['data']['cameras'][0]['moveClips']=[clip]
+    rejected=send(store,pid,'editor.save',session=session,versions=[ver('editor_document',current)],document=changed)
+    assert rejected.status=='rejected' and rejected.issues[0].code=='camera_move_geometry'
+    assert store.snapshot(pid)==before
+
+
+@pytest.mark.parametrize('preset', ['push-in','pull-out','lateral','rise','descend','orbit','half-arc','spiral-rise'])
+def test_agent_orientation_admission_includes_animated_up_endpoint_holds_and_positive_scales(project,preset):
+    from opendirector.agent.tools import AgentTools
+    store,pid,session=project;identity=uuid4();raw=director_document(pid,identity)
+    pose=dict(position=dict(x=0,y=0,z=10),target=dict(x=0,y=0,z=0),fov=45)
+    camera=raw['data']['cameras'][0];camera['pose']=pose
+    camera['channels']=dict(position=[],target=[],focalLength=[],up=[dict(id='a',time=4,value=dict(x=0,y=1,z=1)),dict(id='b',time=6,value=dict(x=0,y=-1,z=1))])
+    assert send(store,pid,'editor.create',session=session,document=raw).status=='applied'
+    current=stored_stage(store,pid,identity);before=store.snapshot(pid)
+    parameters=dict(distance=1,viewingPolicy='parallel-sightline',direction='right',center=dict(x=0,y=0,z=0),orbitDirection='clockwise',sweep=180,height=1)
+    clip=camera_move(presetId=preset,startingPose=pose,parameters=parameters)
+    tools=AgentTools(store,None,None)
+    async def journey():
+        checked=await tools.execute(pid,uuid4(),session,'preview','query',dict(type='director.cameraMove.preview',objectId=str(identity),cameraId='camera-1',clip=clip),[],None)
+        assert not checked['canApply'] and checked['reason']=='camera_move_geometry'
+        rejected=await tools.execute(pid,uuid4(),session,'submit','execute_command',dict(type='director.cameraMove.put',expectedVersions=[ver('editor_document',current)|dict(id=str(identity))],payload=dict(documentId=str(identity),cameraId='camera-1',clip=clip)),[],None)
+        assert rejected['status']=='rejected' and rejected['issues'][0]['code']=='camera_move_geometry'
+    asyncio.run(journey())
+    assert store.snapshot(pid)==before
+    changed=current.model_dump(mode='json')
+    changed['data']['cameras'][0]['channels']['up']=[dict(id='a',time=0,value=dict(x=0,y=1,z=0)),dict(id='b',time=6,value=dict(x=0,y=1e308,z=0))]
+    assert send(store,pid,'editor.save',session=session,versions=[ver('editor_document',current)],document=changed).status=='applied'
+    current=stored_stage(store,pid,identity)
+    assert send(store,pid,'director.cameraMove.put',session=session,versions=[ver('editor_document',current)],documentId=identity,cameraId='camera-1',clip=clip).status=='applied'
+
+
+@pytest.mark.parametrize('preset',['orbit','half-arc','spiral-rise'])
+def test_orbit_animated_up_magnitude_cannot_conceal_near_collinearity(project,preset):
+    store,pid,session=project;identity=uuid4();raw=director_document(pid,identity)
+    pose=dict(position=dict(x=0,y=0,z=10),target=dict(x=0,y=0,z=0),fov=45)
+    raw['data']['cameras'][0].update(pose=pose,channels=dict(position=[],target=[],focalLength=[],up=[dict(id='a',time=0,value=dict(x=0,y=1,z=1e308)),dict(id='b',time=6,value=dict(x=0,y=2,z=1e308))]))
+    assert send(store,pid,'editor.create',session=session,document=raw).status=='applied'
+    current=stored_stage(store,pid,identity);before=store.snapshot(pid)
+    clip=camera_move(presetId=preset,startingPose=pose,parameters=dict(center=dict(x=0,y=0,z=0),orbitDirection='clockwise',sweep=180,height=1))
+    rejected=send(store,pid,'director.cameraMove.put',session=session,versions=[ver('editor_document',current)],documentId=identity,cameraId='camera-1',clip=clip)
+    assert rejected.status=='rejected' and rejected.issues[0].code=='camera_move_geometry'
+    assert store.snapshot(pid)==before
+
+
 def test_ui_camera_move_contract_matches_public_agent_catalog(project):
     """Generated UI metadata must expose the same choices as agent queries."""
     from pathlib import Path

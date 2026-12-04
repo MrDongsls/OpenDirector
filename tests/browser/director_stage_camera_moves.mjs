@@ -105,7 +105,7 @@ async function command(type, payload) {
 await command("project.create", {
   name: `Movement ${locale} ${pid.slice(0, 8)}`,
 });
-const pose = process.env.DIRECTOR_STAGE_DOLLY_ONLY === "1" ? {position:{x:0,y:2,z:10},target:{x:0,y:2,z:0},fov:45} : process.env.DIRECTOR_STAGE_ROLL_ONLY === "1" ? {position:{x:0,y:2,z:10},target:{x:0,y:2,z:0},fov:45,roll:Math.PI/6} : {
+const pose = process.env.DIRECTOR_STAGE_ORIENTATION_ONLY === "1" ? {position:{x:0,y:2,z:10},target:{x:0,y:2,z:0},fov:45} : process.env.DIRECTOR_STAGE_DOLLY_ONLY === "1" ? {position:{x:0,y:2,z:10},target:{x:0,y:2,z:0},fov:45} : process.env.DIRECTOR_STAGE_ROLL_ONLY === "1" ? {position:{x:0,y:2,z:10},target:{x:0,y:2,z:0},fov:45,roll:Math.PI/6} : {
   position: { x: 5, y: 3.5, z: 7 },
   target: { x: 0, y: 1, z: 0 },
   fov: 45,
@@ -138,6 +138,7 @@ await command("creation.batch", {
                 aspectRatio: "4:3",
                 pose,
                 ...(process.env.DIRECTOR_STAGE_REPLACEMENT_ONLY === "1" ? {channels:{position:[{id:"before",time:0,value:{...pose.position,x:9}},{id:"bound",time:.5,value:pose.position,transition:{kind:"bezier",controlPoints:[.2,.7,.6,.9]}},{id:"after",time:5,value:{...pose.position,x:3}}],target:[],up:[],focalLength:[]}} : {}),
+                ...(process.env.DIRECTOR_STAGE_ORIENTATION_ONLY === "1" ? {channels:{position:[],target:[],focalLength:[],up:[{id:"horizontal-up",time:0,value:{x:1,y:0,z:0}}]}} : {}),
                 keyframes: [],
               },
               {
@@ -282,6 +283,51 @@ const dialog = page.getByRole("dialog", {name:L.dialog,exact:true});
       },
       { stage: document.data, at },
     );
+async function orientationJourney() {
+  const before = doc(await state());
+  await page.getByRole("button", {name:L.dynamic,exact:true}).click();
+  await page.getByLabel(L.target,{exact:true}).selectOption("camera-1");
+  await page.getByRole("button", {name:L.push,exact:true}).click();
+  await dialog.getByRole("button", {name:L.next,exact:true}).click();
+  await dialog.getByRole("combobox",{name:locale === "zh-CN" ? "运动路径" : "Movement path",exact:true}).selectOption("half-arc");
+  await dialog.getByRole("button", {name:L.next,exact:true}).click();
+  // The endpoints face +/-Z but the midpoint meets horizontal X up.
+  await dialog.getByText(locale === "zh-CN" ? "共线" : "noncollinear", {exact:false}).first().waitFor();
+  assert.ok(await dialog.getByRole("button", {name:L.apply,exact:true}).isDisabled());
+  assert.deepEqual(doc(await state()),before);
+  await page.screenshot({path:`${out}/orientation-rejected.png`});
+  await dialog.getByRole("button", {name:L.cancel,exact:true}).click();
+  assert.deepEqual(doc(await state()),before,"invalid preview and cancel write nothing");
+  await page.getByRole("button", {name:L.push,exact:true}).click();
+  // A nonzero viewing elevation is provably separated from horizontal up.
+  await dialog.getByLabel(`${L.lookAt} Y`, {exact:true}).fill("1");
+  await dialog.getByRole("button", {name:L.next,exact:true}).click();
+  await dialog.getByRole("combobox",{name:locale === "zh-CN" ? "运动路径" : "Movement path",exact:true}).selectOption("half-arc");
+  await dialog.getByRole("button", {name:L.next,exact:true}).click();
+  assert.ok(await dialog.getByRole("button", {name:L.apply,exact:true}).isEnabled());
+  const frames=[];
+  for(const at of [0,1.5,3]) {
+    await dialog.getByLabel(L.time,{exact:true}).fill(String(at));
+    await page.waitForTimeout(300);
+    frames.push(await dialog.locator('img[data-move-view]').evaluateAll(imgs=>imgs.map(img=>({view:img.dataset.moveView,src:img.src}))));
+  }
+  assert.equal(frames[1].length,2);
+  assert.notEqual(frames[0][1].src,frames[1][1].src);
+  assert.deepEqual(doc(await state()),before,"valid draft preview writes nothing");
+  await page.screenshot({path:`${out}/orientation-valid-preview.png`});
+  await dialog.getByRole("button", {name:L.apply,exact:true}).click();
+  await dialog.waitFor({state:"detached"});
+  const saved=doc(await until(s=>doc(s).data.cameras[0].moveClips?.[0]?.presetId==="half-arc"));
+  assert.equal(saved.revision,before.revision+1);
+  assert.equal(saved.data.cameras[0].moveClips[0].startingPose.target.y,1);
+  assert.deepEqual(saved.data.cameras[0].channels.up,before.data.cameras[0].channels.up);
+  await page.reload();await open();
+  await page.getByRole("button", {name:L.dynamic,exact:true}).click();
+  await page.locator(`[data-camera-move-id="${saved.data.cameras[0].moveClips[0].id}"]`).waitFor();
+  assert.deepEqual(doc(await state()),saved,"reopen preserves the admitted recipe and up");
+  writeFileSync(`${out}/orientation-evidence.json`,JSON.stringify({locale,before,saved,frameCounts:frames.map(f=>f.length)},null,2));
+}
+
 async function lifecycleJourney() {
   const agent=async(tool,input)=>{
     const response=await fetch(`${api}/api/creation-test-agent-storyboard`,{method:'POST',headers:{...headers,'X-OpenDirector-Session':browserSession},body:JSON.stringify({projectId:pid,tool,input})});
@@ -1199,7 +1245,10 @@ async function catalogJourney() {
 try {
   await page.goto(`${base}/ai-tool/ai-canvas/${pid}?creation=unified`);
   if(process.env.DIRECTOR_STAGE_REFRESH_ONLY !== "1") await open();
-  if(process.env.DIRECTOR_STAGE_CATALOG_ONLY === "1") {
+  if(process.env.DIRECTOR_STAGE_ORIENTATION_ONLY === "1") {
+    await orientationJourney();assert.deepEqual(errors,[]);
+    writeFileSync(`${out}/evidence.json`,JSON.stringify({locale,projectId:pid,status:"passed",scope:"orientation",errors},null,2));console.log(JSON.stringify({locale,projectId:pid,status:"passed",scope:"orientation"}));
+  } else if(process.env.DIRECTOR_STAGE_CATALOG_ONLY === "1") {
     await catalogJourney();
     console.log(JSON.stringify({locale,projectId:pid,scope:"catalog",status:"passed"}));
   } else if(process.env.DIRECTOR_STAGE_LIFECYCLE_ONLY === "1") {
