@@ -1,7 +1,7 @@
 import { CreationEditSupersededError, CreationPriorOperationResolvedError } from "../backend/creationClient.ts";
 import type { CameraMoveRequest, CameraMovePreflight, CameraMoveReview } from "./stageCameraMoves.ts";
 import { StageCameraMoveTrack } from "./StageCameraMoveTrack.tsx";
-import { stageWithCameraMove, CAMERA_MOVE_PRESETS, isTranslationMove, isOrbitMove, isAngularMove } from "./stageCameraMoves.ts";
+import { stageWithCameraMove, cameraMoveDefaultParameters, CAMERA_MOVE_PRESETS, isTranslationMove, isOrbitMove, isAngularMove } from "./stageCameraMoves.ts";
 import { StageCameraMoveEditor } from "./StageCameraMoveEditor.tsx";
 import { type CameraMoveClip } from "./stageCameraMoves.ts";
 import { StagePanelHeading, StagePanelSearch } from "./DirectorStageChrome";
@@ -4745,11 +4745,11 @@ export function DirectorStage({
         id: crypto.randomUUID(),
         name: "",
         presetId,
-        algorithmVersion: 1,
+        algorithmVersion: CAMERA_MOVE_PRESETS.find(p => p.id === presetId)!.algorithmVersion,
         start,
         duration: Math.min(2, current.duration - start),
         startingPose: sampleStageCamera(current, cameraId, start),
-        parameters: { distance: 1, ...(presetId === "dolly-zoom" ? {anchor:structuredClone(sampleStageCamera(current,cameraId,start).target)} : {}), ...(presetId === "roll" ? {angle:30,baselineUp:sampleStageCameraUp(current,cameraId,start)} : {}), ...(isAngularMove(presetId) ? {angle:30,...(presetId === "tilt" ? {tiltDirection:"up" as const} : {})} : {}), ...(presetId === "spiral-rise" ? {height:1} : {}), ...(isOrbitMove(presetId) ? {center: structuredClone(sampleStageCamera(current,cameraId,start).target),orbitDirection: "clockwise" as const,sweep:presetId === "half-arc" ? 180 : 90} : {}), ...(isTranslationMove(presetId) ? {viewingPolicy: "fixed-target" as const, ...(presetId === "lateral" ? {direction: "right" as const} : {})} : {}) },
+        parameters: cameraMoveDefaultParameters(presetId, sampleStageCamera(current, cameraId, start), sampleStageCameraUp(current, cameraId, start)),
         easing: { kind: "linear" },
       },
     });
