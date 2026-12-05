@@ -441,6 +441,21 @@ async function snapshot(name) {
   if (layout.review) assert.ok(Math.abs(layout.wizard.y + layout.wizard.height - layout.reviewBottom) < 1);
   else assert.ok(layout.wizard.y + layout.wizard.height <= layout.bottom.y);
 }
+async function checkMovementClipBounds(kind) {
+  const bounds = await page.locator(`[data-track-kind="${kind}"] [data-camera-move-id]`)
+    .evaluateAll(clips => clips.map(clip => ({
+      clip: clip.getBoundingClientRect().toJSON(),
+      lane: clip.closest('.cw-stage-move-lane').getBoundingClientRect().toJSON(),
+      row: clip.closest('.cw-stage-track-row').getBoundingClientRect().toJSON(),
+    })));
+  assert.ok(bounds.length, `${kind} has a movement clip to measure`);
+  for (const {clip, lane, row} of bounds) {
+    assert.ok(clip.top >= row.top - .5 && clip.bottom <= row.bottom + .5,
+      'movement clip stays inside its track row');
+    assert.ok(Math.abs(clip.top - lane.top) < .5 && Math.abs(clip.bottom - lane.bottom) < .5,
+      'movement clip fills its lane vertically');
+  }
+}
 async function checkReviewTimelineLayering() {
   const handle = page.getByTestId("director-stage-timeline-resizer");
   const original = Number(await handle.getAttribute("aria-valuenow"));
@@ -840,6 +855,7 @@ try {
   await dialog
     .getByRole("slider", { name: text.amplitude, exact: true })
     .fill("3");
+  await checkMovementClipBounds("camera-move-draft");
   await snapshot("step3-timing");
   await checkReviewTimelineLayering();
   await checkResponsiveLayout(3);
@@ -922,6 +938,7 @@ try {
   );
   const camera = applied.data.cameras.at(-1),
     clip = camera.moveClips[0];
+  await checkMovementClipBounds("camera-moves");
   assert.equal(camera.moveClips.length, 1);
   assert.equal(clip.parameters.distance, 2);
   assert.equal(clip.duration, 2);

@@ -3940,6 +3940,16 @@
   font: inherit;
   cursor: pointer;
 }
+/* Movement clips fill their lane, including the draft lane. Override the
+ * footer button minimum so a clip cannot spill into adjacent track rows. */
+.cw-stage-console .cw-stage-bottom .cw-stage-move-lane > button {
+  top: 0;
+  height: 100%;
+  min-height: 0;
+  margin: 0;
+  padding-block: 0;
+  box-sizing: border-box;
+}
 .cw-stage-move-lane { touch-action: none; user-select: none; }
 .cw-stage-move-lane button { cursor: grab; padding: 0 9px; }
 .cw-stage-move-handle { position: absolute; top: 0; bottom: 0; width: 8px; background: #c4a5ff66; cursor: ew-resize; }
