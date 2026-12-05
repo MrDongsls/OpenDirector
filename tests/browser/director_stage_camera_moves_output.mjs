@@ -403,6 +403,11 @@ async function measure(action, kind, { changed = false } = {}) {
       const old = images()
         .map((i) => i.src)
         .join();
+      const durationControl = () =>
+        document.querySelector(
+          ".cw-stage-move-timing-fields > div:nth-child(2) input",
+        );
+      const previousDuration = durationControl()?.value;
       window.__latency = null;
       const start = (event) => {
         if (!event.isTrusted) return;
@@ -424,7 +429,10 @@ async function measure(action, kind, { changed = false } = {}) {
               '[role="dialog"].cw-stage-move-editor',
             );
             const imgs = dialog ? [...dialog.querySelectorAll("img")] : [];
-            if (dialog) feedback ??= now;
+            const valuePainted =
+              (kind !== "numeric" && kind !== "pointer") ||
+              durationControl()?.value !== previousDuration;
+            if (dialog && valuePainted) feedback ??= now;
             if (
               dialog &&
               feedback !== undefined &&
