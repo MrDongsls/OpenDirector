@@ -1941,8 +1941,17 @@ export function DirectorStage({
   } | null>(null);
   const valueDragBase = useRef<StageHistory | null>(null);
   const timelineRulerDrag = useRef<number | null>(null);
-  const setLayoutSize = (target: DirectorStageResizeTarget, value: number) =>
+  const maximumSidePanelWidth = (target: "left" | "right") => {
+    const width = consoleRef.current?.clientWidth;
+    if (!width) return LAYOUT_LIMITS[target].max;
+    const other = target === "left" ? stageLayout.rightWidth : stageLayout.leftWidth;
+    const minimumCenter = Math.min(700, width - LAYOUT_LIMITS.left.min - LAYOUT_LIMITS.right.min);
+    return Math.max(LAYOUT_LIMITS[target].min, Math.min(LAYOUT_LIMITS[target].max, width - other - minimumCenter));
+  };
+  const setLayoutSize = (target: DirectorStageResizeTarget, value: number) => {
+    if (target !== "timeline") value = Math.min(value, maximumSidePanelWidth(target));
     setView({ type: "setLayoutSize", target, value });
+  };
   const beginLayoutResize = (
     target: DirectorStageResizeTarget,
     event: React.PointerEvent<HTMLDivElement>,
@@ -6616,7 +6625,7 @@ export function DirectorStage({
           aria-orientation="vertical"
           aria-label={t("editors.stage.ui.leftPanelWidthAria")}
           aria-valuemin={180}
-          aria-valuemax={420}
+          aria-valuemax={maximumSidePanelWidth("left")}
           aria-valuenow={Math.round(stageLayout.leftWidth)}
           data-testid="director-stage-left-resizer"
           tabIndex={0}
@@ -7049,7 +7058,7 @@ export function DirectorStage({
           aria-orientation="vertical"
           aria-label={t("editors.stage.ui.rightPanelWidthAria")}
           aria-valuemin={220}
-          aria-valuemax={460}
+          aria-valuemax={maximumSidePanelWidth("right")}
           aria-valuenow={Math.round(stageLayout.rightWidth)}
           data-testid="director-stage-right-resizer"
           tabIndex={0}

@@ -157,7 +157,9 @@ export function StageCameraMoveEditor({
   const [sceneAspect, setSceneAspect] = useState(16 / 9);
   useEffect(() => {
     const surface = root.current?.querySelector<HTMLElement>(
-      step < 2 ? ".cw-stage-move-world" : ".cw-stage-move-previews figure",
+      step < 2
+        ? ".cw-stage-move-world"
+        : ".cw-stage-move-previews figure:first-child img",
     );
     if (!surface) return;
     const observer = new ResizeObserver(() => {
@@ -798,11 +800,7 @@ export function StageCameraMoveEditor({
             <header>
               <span>
                 ⠿　
-                {t(
-                  placed
-                    ? "cameraMove.monitor"
-                    : "cameraMove.previewPlaceholder",
-                )}
+                {t("cameraMove.monitor")}
               </span>
               <button
                 aria-label={t("cameraMove.togglePreview")}
