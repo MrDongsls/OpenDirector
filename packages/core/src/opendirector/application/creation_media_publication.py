@@ -83,7 +83,7 @@ def publish_media(service, data, payload, *, staged=frozenset()):
         raise ContractError('invalid_input', 'The execution snapshot must use a new identity within the project. 编辑执行快照必须使用新的工程内身份。', doc.id)
     if doc.inputConnections:
         raise ContractError('invalid_input', 'An editor output cannot forge input connections. 编辑输出不能伪造装配关系。', doc.id)
-    history = service.projects.history(snapshot.project.id)
+    history = service.projects.history(snapshot.project.id) if doc.kind == 'director' else ()
     director_evidence = None
     if doc.kind == 'director':
         if owner.kind != 'external' or owner.binding.role != 'editor' or owner.binding.objectRef.id != payload.sourceEditorId:

@@ -26,9 +26,7 @@
         "sampleRate": null,
         "channels": null,
         "selfContained": null,
-        "animationNames": null,
-        "videoCodec": null,
-        "audioCodecs": null
+        "animationNames": null
       },
       "provenance": {
         "source": "upload",
@@ -65,9 +63,7 @@
         "sampleRate": null,
         "channels": null,
         "selfContained": null,
-        "animationNames": null,
-        "videoCodec": null,
-        "audioCodecs": null
+        "animationNames": null
       },
       "provenance": {
         "source": "upload",
@@ -104,9 +100,7 @@
         "sampleRate": null,
         "channels": null,
         "selfContained": null,
-        "animationNames": null,
-        "videoCodec": null,
-        "audioCodecs": null
+        "animationNames": null
       },
       "provenance": {
         "source": "upload",
@@ -143,9 +137,7 @@
         "sampleRate": null,
         "channels": null,
         "selfContained": null,
-        "animationNames": null,
-        "videoCodec": null,
-        "audioCodecs": null
+        "animationNames": null
       },
       "provenance": {
         "source": "upload",
@@ -182,9 +174,7 @@
         "sampleRate": null,
         "channels": null,
         "selfContained": true,
-        "animationNames": null,
-        "videoCodec": null,
-        "audioCodecs": null
+        "animationNames": null
       },
       "provenance": {
         "source": "upload",
@@ -221,9 +211,7 @@
         "sampleRate": null,
         "channels": null,
         "selfContained": null,
-        "animationNames": null,
-        "videoCodec": null,
-        "audioCodecs": null
+        "animationNames": null
       },
       "provenance": {
         "source": "generated",
