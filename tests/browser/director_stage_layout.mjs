@@ -2,7 +2,7 @@
  * and the dynamic timeline with pointer and keyboard input. */
 import assert from "node:assert/strict";
 const { chromium } = await import(
-  process.env.PLAYWRIGHT_MODULE ?? "playwright-core",
+  process.env.PLAYWRIGHT_MODULE ?? "playwright-core"
 );
 
 const base = process.env.CREATION_WEB_URL ?? "http://127.0.0.1:5179";
@@ -17,7 +17,10 @@ async function call(path, body) {
     headers,
     ...(body ? { method: "POST", body: JSON.stringify(body) } : {}),
   });
-  assert.ok(response.ok, `${response.status}: ${await response.clone().text()}`);
+  assert.ok(
+    response.ok,
+    `${response.status}: ${await response.clone().text()}`,
+  );
   return response.json();
 }
 
@@ -44,6 +47,7 @@ const page = await browser.newPage({
 });
 await page.addInitScript(() => {
   localStorage.setItem("opendirector.modelSetup.v1", "dismissed");
+  localStorage.setItem("opendirector.locale.v1", "en-US");
 });
 page.setDefaultTimeout(20000);
 const errors = [];
@@ -80,8 +84,9 @@ let itemId;
 try {
   await page.goto(`${base}/ai-tool/ai-canvas/${projectId}?creation=unified`);
   await page.getByText("Saved on this device", { exact: true }).waitFor();
+  await page.getByRole("button", { name: "Add node", exact: true }).click();
   await page
-    .getByRole("button", { name: "Add Director Stage", exact: true })
+    .getByRole("menuitem", { name: "Director Stage", exact: true })
     .click();
   await page
     .getByRole("button", { name: "Apply edits", exact: true })
@@ -172,21 +177,46 @@ try {
   assert.ok((await rightPanel.boundingBox()).width > 232);
   assert.ok((await footer.boundingBox()).height > 176);
 
+  assert.deepEqual(
+    stageDocument(await state()).data,
+    stageDocument(created).data,
+    "resizing panels and switching preview mode do not persist document edits",
+  );
+
   // Layout is session-only. Applying and reopening the same document starts
   // from the default layout and does not write view dimensions to the project.
   await page.getByRole("button", { name: "Apply edits", exact: true }).click();
   await page
     .getByRole("button", { name: "Apply edits", exact: true })
     .waitFor({ state: "detached" });
-  await page.locator(`.react-flow__node[data-id="${itemId}"]`).click();
+  const afterLayout = await state();
+  assert.equal(stageDocument(afterLayout).id, stageDocument(created).id);
+  // The first Apply captures a still for the node. Only that asset binding
+  // may differ; view dimensions must not enter the authored stage data.
+  const { stills: _appliedStills, ...appliedStage } =
+    stageDocument(afterLayout).data;
+  const { stills: _initialStills, ...initialStage } =
+    stageDocument(created).data;
+  assert.deepEqual(
+    appliedStage,
+    initialStage,
+    "layout resizing does not alter the persisted authored stage",
+  );
   await page
-    .getByRole("button", { name: "Open Director Stage", exact: true })
+    .locator(`.react-flow__node[data-id="${itemId}"]`)
+    .getByRole("button", { name: "Open director stage", exact: true })
     .click();
   await page
     .getByRole("button", { name: "Apply edits", exact: true })
     .waitFor();
-  assert.equal(await numericValue(page.getByTestId("director-stage-left-resizer")), 196);
-  assert.equal(await numericValue(page.getByTestId("director-stage-right-resizer")), 232);
+  assert.equal(
+    await numericValue(page.getByTestId("director-stage-left-resizer")),
+    196,
+  );
+  assert.equal(
+    await numericValue(page.getByTestId("director-stage-right-resizer")),
+    232,
+  );
 
   assert.deepEqual(errors, []);
 } catch (error) {
