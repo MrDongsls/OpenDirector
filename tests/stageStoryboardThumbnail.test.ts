@@ -452,7 +452,7 @@ test("a thumbnail is pictured in the stage's output frame: as wide as the output
 
 test("reconnected camera recipes invalidate effective thumbnail inputs and reject an old in-flight picture", () => {
   const stage=storyboardStage(),camera=stage.cameras[0]!;
-  camera.moveClips=[{id:'stable-clip',name:'Push',presetId:'push-in',algorithmVersion:1,start:1,duration:2,startingPose:structuredClone(camera.pose),parameters:{distance:1},easing:{kind:'linear'}}];
+  camera.moveClips=[{id:'stable-clip',name:'Push',presetId:'push-in',algorithmVersion:1,start:1,duration:2,startingPose:structuredClone(camera.pose),parameters:{distance:1}}];
   const block={...stage.shots[0]!,start:2},original=thumbnailKey(stage,block);
   const cache=new StageStoryboardThumbnailCache();
   cache.want(block.id,original);assert.equal(cache.store(block.id,original,'old-frame'),true);
@@ -462,7 +462,6 @@ test("reconnected camera recipes invalidate effective thumbnail inputs and rejec
     (value:any)=>{value.start=.5;},
     (value:any)=>{value.duration=3;},
     (value:any)=>{value.startingPose.position.x+=1;},
-    (value:any)=>{value.easing={kind:'bezier',controlPoints:[.2,.3,.7,.8]};},
   ]){
     const refreshed=structuredClone(stage);change(refreshed.cameras[0]!.moveClips![0]);
     const key=thumbnailKey(refreshed,block);

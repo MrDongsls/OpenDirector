@@ -317,7 +317,7 @@ def test_agent_converts_camera_movement_with_shared_receipts_and_same_identity_u
     business,run,work,projects=chain
     did=uuid4();raw=director_document(run.project_id,did)
     raw['data']['duration']=6
-    recipe=dict(id='agent-bake',name='Agent move',presetId='orbit',algorithmVersion=1,start=1,duration=2,startingPose=CAMERA,parameters=dict(center=CAMERA['target'],sweep=90,orbitDirection='clockwise'),easing=dict(kind='linear'))
+    recipe=dict(id='agent-bake',name='Agent move',presetId='orbit',algorithmVersion=1,start=1,duration=2,startingPose=CAMERA,parameters=dict(center=CAMERA['target'],sweep=90,orbitDirection='clockwise'))
     raw['data']['cameras'][0]['moveClips']=[recipe]
     created=call(business,run,'convert-create','editor.create',dict(document=raw))
     assert created.error is None,created

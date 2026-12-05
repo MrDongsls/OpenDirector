@@ -429,25 +429,15 @@ function parseCameraMoves(raw: unknown, t: Translate): CameraMoveClip[] | undefi
   return raw.map((value) => {
     if (!record(value) || !nonempty(value.id) || value.id.length > 100 ||
         typeof value.presetId !== "string" ||
-        Object.keys(value).some(key => !["id", "name", "presetId", "algorithmVersion", "start", "duration", "startingPose", "parameters", "easing"].includes(key)))
+        Object.keys(value).some(key => !["id", "name", "presetId", "algorithmVersion", "start", "duration", "startingPose", "parameters"].includes(key)))
       throw new Error(t("cameraMove.unsupported"));
     const name = value.name === undefined ? "" : value.name;
     const algorithmVersion = value.algorithmVersion === undefined ? 1 : value.algorithmVersion;
     if (typeof name !== "string" || name.length > 255 || !Number.isInteger(algorithmVersion))
       throw new Error(t("cameraMove.unsupported"));
     const parameters = value.parameters === undefined ? {} : value.parameters;
-    if (!record(parameters) || Object.keys(parameters).some(key => !["distance", "direction", "viewingPolicy", "center", "orbitDirection", "sweep", "height", "angle", "tiltDirection", "baselineUp", "anchor"].includes(key)))
+    if (!record(parameters) || Object.keys(parameters).some(key => !["distance", "direction", "viewingPolicy", "center", "orbitDirection", "sweep", "angle", "tiltDirection", "baselineUp", "anchor"].includes(key)))
       throw new Error(t("cameraMove.geometry"));
-    const easing = value.easing === undefined ? { kind: "linear" } : value.easing;
-    if (!record(easing) || Object.keys(easing).some(key => !["kind", "controlPoints"].includes(key)))
-      throw new Error(t("cameraMove.geometry"));
-    let curve: StageTransition;
-    if (easing.kind === undefined || easing.kind === "linear") {
-      if (easing.controlPoints !== undefined) throw new Error(t("cameraMove.geometry"));
-      curve = {kind: "linear"};
-    } else {
-      curve = transition(easing)!;
-    }
     return {
       id: value.id, name, presetId: value.presetId as CameraMoveClip["presetId"],
       algorithmVersion: algorithmVersion as 1,
@@ -458,14 +448,12 @@ function parseCameraMoves(raw: unknown, t: Translate): CameraMoveClip[] | undefi
         ...(parameters.center === undefined ? {} : {center: parseCameraMoveVector(parameters.center, t)}),
         ...(parameters.orbitDirection === undefined ? {} : {orbitDirection: parameters.orbitDirection as "clockwise" | "counterclockwise"}),
         ...(parameters.sweep === undefined ? {} : {sweep: parameters.sweep as number}),
-        ...(parameters.height === undefined ? {} : {height: parameters.height as number}),
         ...(parameters.baselineUp === undefined ? {} : {baselineUp: parseCameraMoveVector(parameters.baselineUp, t)}),
         ...(parameters.angle === undefined ? {} : {angle: parameters.angle as number}),
         ...(parameters.tiltDirection === undefined ? {} : {tiltDirection: parameters.tiltDirection as "up" | "down"}),
         distance: (parameters.distance === undefined ? 1 : parameters.distance) as number,
         ...(parameters.direction === undefined ? {} : {direction: parameters.direction as "left" | "right"}),
         ...(parameters.viewingPolicy === undefined ? {} : {viewingPolicy: parameters.viewingPolicy as "fixed-target" | "parallel-sightline"})},
-      easing: curve,
     };
   });
 }
@@ -1104,14 +1092,12 @@ const sameFrames = <T>(
 function sameCameraMoves(a: readonly CameraMoveClip[], b: readonly CameraMoveClip[]): boolean {
   return a.length === b.length && a.every((clip, index) => {
     const other = b[index]!;
-    const otherPoints = other.easing.kind === "bezier" ? other.easing.controlPoints : undefined;
     return clip.id === other.id && clip.name === other.name &&
       clip.presetId === other.presetId && clip.algorithmVersion === other.algorithmVersion &&
       clip.start === other.start && clip.duration === other.duration &&
       (clip.parameters.center === undefined ? other.parameters.center === undefined : other.parameters.center !== undefined && sameVector(clip.parameters.center, other.parameters.center)) &&
       (clip.parameters.anchor === undefined ? other.parameters.anchor === undefined : other.parameters.anchor !== undefined && sameVector(clip.parameters.anchor,other.parameters.anchor)) &&
       (clip.parameters.baselineUp === undefined ? other.parameters.baselineUp === undefined : other.parameters.baselineUp !== undefined && sameVector(clip.parameters.baselineUp,other.parameters.baselineUp)) &&
-      clip.parameters.height === other.parameters.height &&
       clip.parameters.angle === other.parameters.angle &&
       clip.parameters.tiltDirection === other.parameters.tiltDirection &&
       clip.parameters.orbitDirection === other.parameters.orbitDirection &&
@@ -1119,10 +1105,7 @@ function sameCameraMoves(a: readonly CameraMoveClip[], b: readonly CameraMoveCli
       clip.parameters.distance === other.parameters.distance &&
       clip.parameters.direction === other.parameters.direction &&
       clip.parameters.viewingPolicy === other.parameters.viewingPolicy &&
-      sameCamera(clip.startingPose, other.startingPose) &&
-      clip.easing.kind === other.easing.kind &&
-      (clip.easing.kind === "linear" || (other.easing.kind === "bezier" &&
-        clip.easing.controlPoints.every((point, index) => point === otherPoints?.[index])));
+      sameCamera(clip.startingPose, other.startingPose);
   });
 }
 export function sameLocalStage(
@@ -1280,8 +1263,7 @@ export function sampleStageCameraRigPose(c: StageCameraRig,time: number): StageC
     .sort((a, b) => b.start - a.start)
     .filter((clip) => clip.start <= time);
   const evaluate = (clip: CameraMoveClip, position?: StageCamera["position"]) =>
-    sampleCameraMove(clip, transitionProgress(clip.easing,
-      Math.max(0, Math.min(1, (time - clip.start) / clip.duration))), position);
+    sampleCameraMove(clip, Math.max(0, Math.min(1, (time - clip.start) / clip.duration)), position);
   const positionOwner = clips.find((clip) => cameraMoveControlledChannels(clip).includes("position") && time < cameraMoveResumeTime(c,clip,"position"));
   const position = positionOwner
     ? evaluate(positionOwner).position
@@ -1349,7 +1331,7 @@ export function sampleStageCameraUp(
 }
 export function sampleStageCameraRigUp(c: StageCameraRig,time: number): Vector3Value {
   const owner = [...(c.moveClips??[])].sort((a,b)=>b.start-a.start).find(clip=>clip.start<=time && time < cameraMoveResumeTime(c,clip,"up") && cameraMoveControlledChannels(clip).includes("up"));
-  if(owner) return sampleCameraMoveUp(owner,transitionProgress(owner.easing, Math.max(0,Math.min(1,(time-owner.start)/owner.duration))),sampleStageCameraRigPose(c,time));
+  if(owner) return sampleCameraMoveUp(owner,Math.max(0,Math.min(1,(time-owner.start)/owner.duration)),sampleStageCameraRigPose(c,time));
   return channelAt(defaultCameraUp(),cameraChannelsOf(c).up,time,mixVector);
 }
 /**

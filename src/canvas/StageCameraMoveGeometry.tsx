@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import * as THREE from "three";
 import { TransformControls } from "three/addons/controls/TransformControls.js";
+import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { removeStageCenterHandle } from "./stageGeometryControls.ts";
 import { poseStagePreviewCamera } from "./stageStoryboardThumbnailRender.ts";
 import { useI18n } from "../i18n/I18nProvider.tsx";
@@ -11,176 +12,340 @@ export interface CameraMovePicture {
   camera: StageCamera;
 }
 
-/** A viewport adapter for the same world-space camera/viewpoint translation
- * semantics as the main stage. It owns no document or authoring history. */
+/** A transient viewport. TransformControls edits only the draft; OrbitControls
+ * edits only the director view. Neither writes project content or history. */
 export function StageCameraMoveGeometry({
   image,
   viewCamera,
   pose,
+  mode,
   disabled,
   onEdit,
-  onGesture,
-  onFit,
-  endpoint,
-  onSelectEndpoint,
+  onPlace,
   onDragChange,
+  onView,
 }: {
   image: string;
   viewCamera: StageCamera;
   pose: StageCamera;
+  mode: "place" | "target" | "bearing";
   disabled: boolean;
   onEdit: (field: "position" | "target", value: Vec3) => void;
-  onGesture: () => void;
-  onFit: () => void;
-  endpoint: "position" | "target";
-  onSelectEndpoint: (endpoint: "position" | "target") => void;
+  onPlace: () => void;
   onDragChange: (dragging: boolean) => void;
+  onView: (camera: StageCamera) => void;
 }) {
   const { t } = useI18n();
   const host = useRef<HTMLDivElement>(null);
-  const latest = useRef({ pose, disabled, onEdit, onGesture, onDragChange });
-  latest.current = { pose, disabled, onEdit, onGesture, onDragChange };
-  const [failed, setFailed] = useState(false);
+  const latest = useRef({
+    pose,
+    mode,
+    disabled,
+    onEdit,
+    onPlace,
+    onDragChange,
+    onView,
+  });
+  latest.current = {
+    pose,
+    mode,
+    disabled,
+    onEdit,
+    onPlace,
+    onDragChange,
+    onView,
+  };
   const runtime = useRef<{ sync: () => void; cancel: () => void } | null>(null);
-  const selected = useRef(endpoint);
-  selected.current = endpoint;
+  const [failed, setFailed] = useState(false);
   useEffect(() => {
     const container = host.current!;
     const scene = new THREE.Scene();
     const camera = new THREE.PerspectiveCamera(
       viewCamera.fov,
-      16 / 9,
+      container.clientWidth / Math.max(1, container.clientHeight),
       0.05,
-      1000,
+      10000,
     );
-    poseStagePreviewCamera(camera, viewCamera, { x: 0, y: 1, z: 0 }, 16 / 9);
+    poseStagePreviewCamera(
+      camera,
+      viewCamera,
+      { x: 0, y: 1, z: 0 },
+      container.clientWidth / Math.max(1, container.clientHeight),
+    );
     let renderer: THREE.WebGLRenderer;
     try {
-      renderer = new THREE.WebGLRenderer({ alpha: true, antialias: false });
+      renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true });
     } catch {
       setFailed(true);
       return;
     }
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     renderer.setClearColor(0, 0);
-    renderer.domElement.tabIndex = 0;
-    renderer.domElement.setAttribute("role", "application");
-    container.append(renderer.domElement);
-    const endpoints = {
-      position: new THREE.Mesh(
-        new THREE.SphereGeometry(0.14, 12, 8),
-        new THREE.MeshBasicMaterial({ color: 0x8ea6ff, depthTest: false }),
+    const canvas = renderer.domElement;
+    canvas.tabIndex = 0;
+    canvas.setAttribute("role", "application");
+    canvas.setAttribute("aria-label", t("cameraMove.geometryControls"));
+    container.append(canvas);
+    const orbit = new OrbitControls(camera, canvas);
+    orbit.target.set(
+      viewCamera.target.x,
+      viewCamera.target.y,
+      viewCamera.target.z,
+    );
+    orbit.enableDamping = false;
+    orbit.update();
+    const target = new THREE.Mesh(
+      new THREE.SphereGeometry(0.11, 16, 12),
+      new THREE.MeshBasicMaterial({ color: 0xff243c, depthTest: false }),
+    );
+    scene.add(target);
+    const stem = new THREE.Line(
+      new THREE.BufferGeometry().setFromPoints([
+        new THREE.Vector3(),
+        new THREE.Vector3(),
+      ]),
+      new THREE.LineBasicMaterial({ color: 0xdddddd, depthTest: false }),
+    );
+    scene.add(stem);
+    const foot = new THREE.Mesh(
+      new THREE.RingGeometry(0.09, 0.12, 32),
+      new THREE.MeshBasicMaterial({
+        color: 0xdddddd,
+        side: THREE.DoubleSide,
+        depthTest: false,
+      }),
+    );
+    foot.rotation.x = -Math.PI / 2;
+    scene.add(foot);
+    const ringRadius = 1.1;
+    // The visible arc is a handle for a complete 360-degree yaw, not a path limit.
+    const ring = new THREE.Line(
+      new THREE.BufferGeometry().setFromPoints(
+        Array.from(
+          { length: 97 },
+          (_, i) =>
+            new THREE.Vector3(
+              Math.cos((i / 96) * Math.PI * 1.65) * ringRadius,
+              0,
+              Math.sin((i / 96) * Math.PI * 1.65) * ringRadius,
+            ),
+        ),
       ),
-      target: new THREE.Mesh(
-        new THREE.SphereGeometry(0.14, 12, 8),
-        new THREE.MeshBasicMaterial({ color: 0xffc861, depthTest: false }),
-      ),
-    };
-    scene.add(endpoints.position, endpoints.target);
-    const lineGeometry = new THREE.BufferGeometry().setFromPoints([
-      new THREE.Vector3(),
-      new THREE.Vector3(),
-    ]);
-    const lineMaterial = new THREE.LineBasicMaterial({
-      color: 0xffc861,
-      depthTest: false,
-    });
-    scene.add(new THREE.Line(lineGeometry, lineMaterial));
-    const control = new TransformControls(camera, renderer.domElement);
-    control.showXY = control.showYZ = control.showXZ = false;
-    // The main stage disables the free center handle too: only world axes edit endpoints.
-    const helper = control.getHelper();
+      new THREE.LineBasicMaterial({ color: 0x7ced48, depthTest: false }),
+    );
+    scene.add(ring);
+    const control = new TransformControls(camera, canvas);
+    control.showXY = control.showXZ = control.showYZ = false;
     removeStageCenterHandle(control);
-    scene.add(helper);
-    let original: Vec3 | null = null;
-    let cancelled = false;
+    scene.add(control.getHelper());
+    const heightLabel = document.createElement("output");
+    heightLabel.className = "cw-stage-move-height";
+    container.append(heightLabel);
     let frame = 0;
     const draw = () => {
-      if (frame) return;
-      frame = requestAnimationFrame(() => {
-        frame = 0;
-        renderer.render(scene, camera);
-      });
+      if (!frame)
+        frame = requestAnimationFrame(() => {
+          frame = 0;
+          renderer.render(scene, camera);
+        });
     };
+    const toVec = (v: Vec3) => new THREE.Vector3(v.x, v.y, v.z);
     const sync = () => {
-      if (!control.dragging) {
-        endpoints.position.position.copy(latest.current.pose.position);
-        endpoints.target.position.copy(latest.current.pose.target);
-      }
-      if (latest.current.disabled) control.detach();
-      else if (control.object !== endpoints[selected.current])
-        control.attach(endpoints[selected.current]);
-      const points = lineGeometry.attributes.position;
-      [endpoints.position, endpoints.target].forEach((object, index) =>
-        points.setXYZ(
-          index,
-          object.position.x,
-          object.position.y,
-          object.position.z,
-        ),
-      );
+      const p = latest.current;
+      if (!control.dragging) target.position.copy(p.pose.target);
+      target.visible = p.mode !== "place" || !!placement;
+      foot.visible = stem.visible = target.visible;
+      heightLabel.style.display = target.visible ? "block" : "none";
+      const labelPosition = new THREE.Vector3(
+        p.pose.target.x,
+        p.pose.target.y / 2,
+        p.pose.target.z,
+      ).project(camera);
+      heightLabel.style.left = `${(labelPosition.x + 1) * 50}%`;
+      heightLabel.style.top = `${(1 - labelPosition.y) * 50}%`;
+      heightLabel.textContent = `${p.pose.target.y.toFixed(2)} m`;
+      foot.position.set(p.pose.target.x, 0.005, p.pose.target.z);
+      const points = stem.geometry.attributes.position;
+      points.setXYZ(0, p.pose.target.x, 0, p.pose.target.z);
+      points.setXYZ(1, p.pose.target.x, p.pose.target.y, p.pose.target.z);
       points.needsUpdate = true;
+      ring.visible = p.mode === "bearing";
+      ring.position.copy(p.pose.target);
+      if (p.disabled || p.mode !== "target") control.detach();
+      else if (control.object !== target) control.attach(target);
       draw();
     };
+    const raycaster = new THREE.Raycaster();
+    const ray = (event: PointerEvent) => {
+      const bounds = canvas.getBoundingClientRect();
+      raycaster.setFromCamera(
+        new THREE.Vector2(
+          ((event.clientX - bounds.left) / bounds.width) * 2 - 1,
+          (-(event.clientY - bounds.top) / bounds.height) * 2 + 1,
+        ),
+        camera,
+      );
+      return raycaster;
+    };
+    let placement: {
+      id: number;
+      y: number;
+      point: Vec3;
+      before: StageCamera;
+    } | null = null;
+    let bearing: { id: number; angle: number; before: StageCamera } | null =
+      null;
+    let original: Vec3 | null = null;
     const cancel = () => {
-      if (!original) return;
-      const before = original;
-      original = null;
-      cancelled = true;
-      latest.current.onEdit(selected.current, before);
-      endpoints[selected.current].position.copy(before);
-      // pointerUp releases the control's drag state; release capture separately.
-      control.pointerUp(null);
-      const canvas = renderer.domElement;
-      for (const id of captured)
-        if (canvas.hasPointerCapture(id)) canvas.releasePointerCapture(id);
-      captured.clear();
-      original = null;
+      if (placement || bearing) {
+        const gesture = placement ?? bearing!;
+        placement = null;
+        bearing = null;
+        latest.current.onEdit("target", gesture.before.target);
+        latest.current.onEdit("position", gesture.before.position);
+        if (canvas.hasPointerCapture(gesture.id))
+          canvas.releasePointerCapture(gesture.id);
+      }
+      if (original) {
+        const before = original;
+        original = null;
+        latest.current.onEdit("target", before);
+        control.pointerUp(null);
+      }
+      orbit.enabled = true;
+      latest.current.onDragChange(false);
       sync();
     };
-    const captured = new Set<number>();
-    const pointerDown = (event: PointerEvent) => {
-      captured.add(event.pointerId);
-      renderer.domElement.focus();
-    };
-    const pointerEnd = (event: PointerEvent) => {
-      captured.delete(event.pointerId);
-    };
-    const drag = (event: { value: unknown }) => {
-      if (event.value) {
-        original = { ...latest.current.pose[selected.current] };
-        cancelled = false;
+    const down = (event: PointerEvent) => {
+      if (latest.current.disabled || event.button !== 0) return;
+      const p = latest.current;
+      canvas.focus({ preventScroll: true });
+      if (p.mode === "place") {
+        const hit = ray(event).ray.intersectPlane(
+          new THREE.Plane(new THREE.Vector3(0, 1, 0), 0),
+          new THREE.Vector3(),
+        );
+        if (!hit) return;
+        placement = {
+          id: event.pointerId,
+          y: event.clientY,
+          point: { x: hit.x, y: 0, z: hit.z },
+          before: structuredClone(p.pose),
+        };
+        orbit.enabled = false;
+        event.stopImmediatePropagation();
+        canvas.setPointerCapture(event.pointerId);
         latest.current.onDragChange(true);
-        latest.current.onGesture();
-      } else {
-        if (original && !cancelled) {
-          const p = endpoints[selected.current].position;
-          latest.current.onEdit(selected.current, { x: p.x, y: p.y, z: p.z });
-        }
-        original = null;
-        latest.current.onDragChange(false);
+        p.onEdit("target", placement.point);
+        sync();
+      } else if (p.mode === "bearing") {
+        const local = ray(event);
+        local.params.Line!.threshold = 0.18;
+        if (!local.intersectObject(ring).length) return;
+        const hit = local.ray.intersectPlane(
+          new THREE.Plane(new THREE.Vector3(0, 1, 0), -p.pose.target.y),
+          new THREE.Vector3(),
+        );
+        if (!hit) return;
+        bearing = {
+          id: event.pointerId,
+          angle: Math.atan2(hit.x - p.pose.target.x, hit.z - p.pose.target.z),
+          before: structuredClone(p.pose),
+        };
+        orbit.enabled = false;
+        event.stopImmediatePropagation();
+        canvas.setPointerCapture(event.pointerId);
+        p.onDragChange(true);
+      }
+    };
+    const move = (event: PointerEvent) => {
+      if (placement?.id === event.pointerId) {
+        const depth = camera.position.distanceTo(toVec(placement.point));
+        const units =
+          (2 * depth * Math.tan((camera.fov * Math.PI) / 360)) /
+          Math.max(1, canvas.clientHeight);
+        latest.current.onEdit("target", {
+          ...placement.point,
+          y: Math.max(0, (placement.y - event.clientY) * units),
+        });
+        sync();
+      } else if (bearing?.id === event.pointerId) {
+        const p = bearing.before;
+        const hit = ray(event).ray.intersectPlane(
+          new THREE.Plane(new THREE.Vector3(0, 1, 0), -p.target.y),
+          new THREE.Vector3(),
+        );
+        if (!hit) return;
+        const yaw =
+          Math.atan2(hit.x - p.target.x, hit.z - p.target.z) - bearing.angle;
+        const dx = p.position.x - p.target.x,
+          dz = p.position.z - p.target.z;
+        latest.current.onEdit("position", {
+          x: p.target.x + dx * Math.cos(yaw) + dz * Math.sin(yaw),
+          y: p.position.y,
+          z: p.target.z - dx * Math.sin(yaw) + dz * Math.cos(yaw),
+        });
         sync();
       }
     };
+    const up = (event: PointerEvent) => {
+      if (placement?.id !== event.pointerId && bearing?.id !== event.pointerId)
+        return;
+      const placed = !!placement;
+      placement = null;
+      bearing = null;
+      if (canvas.hasPointerCapture(event.pointerId))
+        canvas.releasePointerCapture(event.pointerId);
+      orbit.enabled = true;
+      latest.current.onDragChange(false);
+      if (placed) latest.current.onPlace();
+      sync();
+    };
+    const drag = (event: { value: unknown }) => {
+      orbit.enabled = !event.value;
+      if (event.value) original = { ...latest.current.pose.target };
+      else original = null;
+      latest.current.onDragChange(!!event.value);
+    };
     const change = () => {
-      if (control.dragging && !cancelled) {
-        const p = endpoints[selected.current].position;
-        latest.current.onEdit(selected.current, { x: p.x, y: p.y, z: p.z });
+      if (control.dragging) {
+        const p = target.position;
+        latest.current.onEdit("target", { x: p.x, y: p.y, z: p.z });
       }
       draw();
     };
+    const view = () => {
+      if (placement || bearing || control.dragging) return;
+      latest.current.onView({
+        position: {
+          x: camera.position.x,
+          y: camera.position.y,
+          z: camera.position.z,
+        },
+        target: { x: orbit.target.x, y: orbit.target.y, z: orbit.target.z },
+        fov: camera.fov,
+      });
+      sync();
+    };
+    canvas.addEventListener("pointerdown", down, true);
+    canvas.addEventListener("pointermove", move);
+    canvas.addEventListener("pointerup", up);
+    canvas.addEventListener("pointercancel", cancel);
+    canvas.addEventListener("lostpointercapture", () => {
+      if (placement || bearing) cancel();
+    });
+    window.addEventListener("blur", cancel);
+    canvas.addEventListener("blur", cancel);
     control.addEventListener("dragging-changed", drag);
     control.addEventListener("objectChange", change);
     control.addEventListener("change", draw);
-    renderer.domElement.addEventListener("pointerdown", pointerDown);
-    renderer.domElement.addEventListener("pointerup", pointerEnd);
-    renderer.domElement.addEventListener("pointercancel", cancel);
-    renderer.domElement.addEventListener("lostpointercapture", cancel);
-    renderer.domElement.addEventListener("blur", cancel);
-    window.addEventListener("blur", cancel);
+    orbit.addEventListener("change", view);
     const resize = new ResizeObserver(() => {
+      camera.aspect =
+        container.clientWidth / Math.max(1, container.clientHeight);
+      camera.updateProjectionMatrix();
       renderer.setSize(container.clientWidth, container.clientHeight);
-      draw();
+      sync();
     });
     resize.observe(container);
     runtime.current = { sync, cancel };
@@ -188,103 +353,71 @@ export function StageCameraMoveGeometry({
     return () => {
       cancelAnimationFrame(frame);
       window.removeEventListener("blur", cancel);
-      renderer.domElement.removeEventListener("pointerdown", pointerDown);
-      renderer.domElement.removeEventListener("pointerup", pointerEnd);
-      renderer.domElement.removeEventListener("pointercancel", cancel);
-      renderer.domElement.removeEventListener("lostpointercapture", cancel);
-      renderer.domElement.removeEventListener("blur", cancel);
       resize.disconnect();
       control.dispose();
-      endpoints.position.geometry.dispose();
-      endpoints.target.geometry.dispose();
-      endpoints.position.material.dispose();
-      endpoints.target.material.dispose();
-      lineGeometry.dispose();
-      lineMaterial.dispose();
+      orbit.dispose();
+      scene.traverse((object) => {
+        if (object instanceof THREE.Mesh || object instanceof THREE.Line) {
+          object.geometry.dispose();
+          const materials = Array.isArray(object.material)
+            ? object.material
+            : [object.material];
+          materials.forEach((material) => material.dispose());
+        }
+      });
       renderer.dispose();
-      // This overlay owns its context; release it promptly across repeated
-      // wizard opens without touching the stage renderer used for export.
       renderer.forceContextLoss();
-      renderer.domElement.remove();
+      canvas.remove();
+      heightLabel.remove();
       runtime.current = null;
     };
-  }, [viewCamera]);
-  useEffect(() => {
-    runtime.current?.sync();
-  }, [pose, disabled, endpoint]);
+    // The scene view is stable while authoring. A reset deliberately remounts this viewport.
+  }, []);
+  useEffect(() => runtime.current?.sync(), [pose, mode, disabled]);
   useEffect(() => {
     host.current
       ?.querySelector("canvas")
       ?.setAttribute("aria-label", t("cameraMove.geometryControls"));
-  }, [t, viewCamera]);
+  }, [t]);
   return (
-    <>
-      <div role="group" aria-label={t("cameraMove.geometryEndpoint")}>
-        {(["position", "target"] as const).map((field) => (
-          <button
-            key={field}
-            type="button"
-            aria-pressed={endpoint === field}
-            disabled={disabled}
-            onClick={() => onSelectEndpoint(field)}
-          >
-            {t(
-              field === "position"
-                ? "cameraMove.geometryCamera"
-                : "cameraMove.geometryTarget",
-            )}
-          </button>
-        ))}
-        <button
-          type="button"
-          disabled={disabled}
-          onClick={() => {
-            runtime.current?.cancel();
-            onFit();
-          }}
-        >
-          {t("cameraMove.geometryFit")}
-        </button>
-      </div>
-      <div
-        ref={host}
-        data-move-geometry
-        className="cw-stage-move-geometry"
-        onKeyDown={(event) => {
-          if (disabled) return;
-          const axis = (
-            {
-              ArrowLeft: "x",
-              ArrowRight: "x",
-              ArrowUp: "y",
-              ArrowDown: "y",
-              PageUp: "z",
-              PageDown: "z",
-            } as const
-          )[event.key as "ArrowLeft"];
-          if (!axis) return;
-          event.preventDefault();
-          const negative = ["ArrowLeft", "ArrowDown", "PageDown"].includes(
-            event.key,
-          );
-          onGesture();
-          onEdit(endpoint, {
-            ...pose[endpoint],
-            [axis]:
-              pose[endpoint][axis] +
-              (negative ? -1 : 1) * (event.shiftKey ? 0.01 : 0.1),
-          });
-        }}
-      >
-        <img
-          data-move-view="scene"
-          src={image}
-          alt={t("cameraMove.scene")}
-          draggable={false}
-        />
-      </div>
-      <p>{t("cameraMove.geometryHint")}</p>
+    <div
+      ref={host}
+      data-move-geometry
+      className="cw-stage-move-geometry"
+      onKeyDown={(event) => {
+        if (event.key === "Escape") {
+          runtime.current?.cancel();
+          event.stopPropagation();
+        }
+        if (disabled || mode !== "target") return;
+        const axis = (
+          {
+            ArrowLeft: "x",
+            ArrowRight: "x",
+            ArrowUp: "y",
+            ArrowDown: "y",
+            PageUp: "z",
+            PageDown: "z",
+          } as const
+        )[event.key as "ArrowLeft"];
+        if (!axis) return;
+        event.preventDefault();
+        const sign = ["ArrowLeft", "ArrowDown", "PageDown"].includes(event.key)
+          ? -1
+          : 1;
+        onEdit("target", {
+          ...pose.target,
+          [axis]: pose.target[axis] + sign * (event.shiftKey ? 0.01 : 0.1),
+        });
+      }}
+    >
+      <img
+        data-move-view="scene"
+        src={image}
+        alt={t("cameraMove.scene")}
+        draggable={false}
+      />
       {failed && <p role="alert">{t("editors.stage.ui.rendererNotReady")}</p>}
-    </>
+    </div>
   );
 }

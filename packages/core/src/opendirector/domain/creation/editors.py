@@ -498,7 +498,6 @@ class CameraMoveParameters(Contract):
     angle: Annotated[float, Field(strict=True, ge=-180, le=180)] | None = Field(default=None, exclude_if=lambda value: value is None, description="Required signed roll angle −180–180, additive to static rig roll; positive rotates about camera backward. Required pan/tilt angle in degrees: pan .1–180, tilt .1–89. Pan left/right rotates the sightline about world Y; tilt rotates about captured horizontal camera-right. Only target is owned, evaluated relative to independently sampled position.")
     baselineUp: Vector3 | None = Field(default=None, exclude_if=lambda value: value is None, description="Required roll captured baseline up vector before static rig roll; immutable during timing edits. Roll owns up only and rotates about the effective sampled backward view axis.")
     tiltDirection: Literal["up", "down"] | None = Field(default=None, exclude_if=lambda value: value is None, description="Required tilt direction; up rotates the opening sightline toward world +Y, down toward -Y. Singular up/view paths reject.")
-    height: Annotated[float, Field(strict=True, ge=.001, le=10000)] | None = Field(default=None, exclude_if=lambda value: value is None, description="Required spiral-rise height in metres. Camera and captured target rise equally along world Y; fixed center does not rise. No subject tracking.")
     center: Vector3 | None = Field(default=None, exclude_if=lambda value: value is None, description="Required fixed world-space orbit center in metres; capture starting target by default.")
     orbitDirection: Literal["clockwise", "counterclockwise"] | None = Field(default=None, exclude_if=lambda value: value is None, description="World Y rotation: clockwise moves +Z toward +X, viewed from +Y.")
     sweep: Annotated[float, Field(strict=True, ge=.1, le=360)] | None = Field(default=None, exclude_if=lambda value: value is None, description="Required orbit sweep in degrees; half-arc requires exactly 180. Position and target rotate together, preserving opening composition.")
@@ -507,20 +506,15 @@ class CameraMoveParameters(Contract):
     viewingPolicy: Literal['fixed-target', 'parallel-sightline'] | None = Field(default=None, exclude_if=lambda value: value is None, description='Required for translations: hold the captured world target or translate both camera and target.')
 
 
-class CameraMoveLinear(Contract):
-    kind: Literal['linear'] = Field(default='linear', description='Constant progress.')
-
-
 class CameraMoveClip(Contract):
     id: Identifier = Field(description='Stable movement identity, retained through edits and history.')
     name: str = Field(default='', max_length=255, description='Optional user name; otherwise use localized preset name.')
-    presetId: str = Field(description='Versioned preset ID: push-in, pull-out, lateral, rise, descend, orbit, half-arc, spiral-rise, pan-left, pan-right, tilt, roll, dolly-zoom. Unknown IDs reject on write.')
+    presetId: str = Field(description='Versioned preset ID: push-in, pull-out, lateral, rise, descend, orbit, half-arc, pan-left, pan-right, tilt, roll, dolly-zoom. Unknown IDs reject on write.')
     algorithmVersion: Annotated[int, Field(strict=True, ge=1)] = Field(default=1, description='Sampling algorithm version; currently 1.')
     start: Number = Field(description='Absolute start in seconds, normalized at the application boundary.')
     duration: Number = Field(description='Complete path duration in seconds; at least one stage frame.')
     startingPose: StageCamera = Field(description='Explicit starting composition; timing edits do not resample it.')
     parameters: CameraMoveParameters = Field(default_factory=CameraMoveParameters, description='Resolved path parameters.')
-    easing: CameraMoveLinear | StageBezierTransition = Field(default_factory=CameraMoveLinear, description='Normalized path progress curve.')
 
 
 class CameraRig(Contract):

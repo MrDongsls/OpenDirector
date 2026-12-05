@@ -14,12 +14,12 @@
         "production"
       ],
       "previewSafe": true,
-      "note": "Isolated creation_server.py. Bilingual complete workflow on vite preview: live Agent/shared preset metadata, real temporary camera/target geometry plus numeric edits, identical orientation rejection, cancel, one Apply, observed project refresh with same-recipe Agent conflict and retained draft, independent Python disk reopen, exact-time 3px sphere/GLB MP4 landmarks, frozen acceptance after Agent edits, pinned and Storyboard output, conversion samples, comparable open/numeric/scrub plus separate actual geometry latency. PERF_ONLY=1 omits geometry/exports for comparable archived baseline. No in-page development imports."
+      "note": "Production browser camera movement: saved orbit gizmo/distance editing, timing, shared sampler, Agent conflict preservation, disk reopen, pinned/Storyboard MP4 decoded landmarks, frozen export acceptance after later Agent changes, publication and conversion. Isolated fixture; no development imports in the page."
     },
     {
       "file": "director_stage_camera_moves.mjs",
       "lanes": ["manual"],
-      "note": "DIRECTOR_STAGE_GEOMETRY_ONLY=1 also exercises real draft camera/target TransformControls, keyboard/numeric alternatives, cancellation/blur, invalid correction, independent clock, one Apply and persisted reopen; GEOMETRY_PERF=1 retains production timing; GEOMETRY_ROLLED_INVALID=1 checks actual endpoint correction from an initially invalid rolled source. Bilingual saved-movement conversion: UI editable ordinary keys and undo preserving clip identity; real Agent conversion for all13presets, every24/25/30/50/60FPS timestamp and1920x1080WebGL image/landmark tolerances. Bilingual guided camera moves: controlled refresh-only Agent/autosave interleaving preserves authoritative recipe and revision; target-only pan/tilt with angular units, fixed position, start/mid/end/hold samples and actual dual renders, durable edits/reload and UI/Agent receipts; lateral/rise/descend with both target policies, measured shortcuts, shared start/mid/end sampling, durable parameter edits and reload; preserved three-step draft, explicit resampling, sampled target capture, independent dual rendered animated preview, cancellation/focus, atomic composition apply, frame-snapped body/endpoint timing, precise fractional endpoints, persisted undo/redo, no-op and Escape/pointercancel/blur releases inside/outside the lane, and reopen against isolated creation_server.py/Vite."
+      "note": "Bilingual screenshot-based three-step wizard: direct temporary camera creation, ground/height placement and existing gizmo, camera distance and bearing, shared numeric controls, dual preview, uniform speed, temporary clip body/endpoint zero clamping, target clearance, cancellation without writes, atomic Apply, persisted reopen and all twelve preset layouts. Isolated creation_server.py and Vite."
     },
     {
       "file": "canvas_creation.mjs",

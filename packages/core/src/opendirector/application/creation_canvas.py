@@ -715,7 +715,7 @@ class CreationCanvas:
                 if not any(item['id'] == payload.clipId for item in clips):
                     raise ContractError('missing_object', '运镜不存在。', payload.documentId)
                 camera['moveClips'] = [retime_camera_move(item, payload.edge, payload.time,
-                    document['data']['fps'], payload.snapToFrame) if item['id'] == payload.clipId else item for item in clips]
+                    document['data']['fps'], payload.snapToFrame, document['data']['duration']) if item['id'] == payload.clipId else item for item in clips]
             else:
                 if not any(item['id'] == payload.clipId for item in clips):
                     raise ContractError('missing_object', '运镜不存在。', payload.documentId)

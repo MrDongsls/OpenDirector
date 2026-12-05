@@ -2230,7 +2230,7 @@ test("changing an unresolved movement draft reconciles its original payload befo
     if(path.includes('/receipts/'))return Response.json({detail:'temporarily unavailable'},{status:404});
     return Response.json({snapshot:{...initial,eventCursor:2},edges:[]});
   };
-  const payload={documentId:crypto.randomUUID(),cameraId:'camera-1',clip:{id:'original-clip',name:'Push',presetId:'push-in',algorithmVersion:1,start:1,duration:2,startingPose:{position:{x:0,y:0,z:10},target:{x:0,y:0,z:0},fov:45},parameters:{distance:1},easing:{kind:'linear'}}} as const;
+  const payload={documentId:crypto.randomUUID(),cameraId:'camera-1',clip:{id:'original-clip',name:'Push',presetId:'push-in',algorithmVersion:1,start:1,duration:2,startingPose:{position:{x:0,y:0,z:10},target:{x:0,y:0,z:0},fov:45},parameters:{distance:1}}} as const;
   try{
     await assert.rejects(client.command('director.cameraMove.put',payload),CreationDeliveryUnknownError);
     let outcome:unknown;

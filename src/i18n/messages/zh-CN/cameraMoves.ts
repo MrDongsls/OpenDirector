@@ -1,4 +1,26 @@
 export const cameraMoves = {
+  "cameraMove.togglePreview": "展开或折叠运镜预览",
+  "cameraMove.speed": "运动幅度须为 0.1×–3×；请调整时长或运动距离。",
+  "cameraMove.maximumDuration": "当前路径最长可用时长为 {duration} 秒，请调整时长、机距或幅度。",
+  "cameraMove.unit.s": "秒",
+  "cameraMove.resetView": "重置视角",
+  "cameraMove.viewFov": "FOV {value}°",
+  "cameraMove.cameraView": "机位视角",
+  "cameraMove.directorView": "导演视角",
+  "cameraMove.amplitudeHint": "0.1×–3×，最高移动速度 1 米/秒，旋转速度 30°/秒。",
+  "cameraMove.timingHint": "拖动预览片段设置开始时间，拖动两端调整时长。确认后才会添加到时间轴。",
+  "cameraMove.previewMove": "预览运镜 · {name}",
+  "cameraMove.targetHeight": "注视点预览 · 高度 {height} m",
+  "cameraMove.bearingHint": "旋转路径以调整方向，再设置机位距离",
+  "cameraMove.cameraDistance": "机位距离",
+  "cameraMove.monitor": "运镜预览",
+  "cameraMove.previewPlaceholder": "选择地面位置后预览运镜",
+  "cameraMove.replaceTarget": "重新放置",
+  "cameraMove.refineTarget": "拖动控件微调注视点，或重新放置",
+  "cameraMove.placeTarget": "按住地面并向上拖动，松开放置注视点",
+  "cameraMove.setPath": "调整机位路径",
+  "cameraMove.setTarget": "设置注视点",
+  "cameraMove.stepNumber": "步骤 {step}/3",
   "cameraMove.geometryFit": "适配场景",
   "cameraMove.geometryStale": "草稿无效。画面保留上次有效场景；请使用控制修正草稿后再预览或应用。",
   "cameraMove.geometryControls": "草稿相机几何控制",
@@ -22,13 +44,13 @@ export const cameraMoves = {
   "cameraMove.dollyHint":
     "控制位置、目标和垂直视场角。固定世界锚点即光轴上的起始目标；修改锚点也会修改该目标。正位移朝向锚点，负位移远离锚点。视场角联动维持锚点平面的表观尺度，其他深度的透视会改变。锚点为固定点，不跟踪主体。上方向与静态滚转保持独立。",
   "cameraMove.dollyRange":
-    "有符号位移：{min} 至 −{minMagnitude} {unit}或 {minMagnitude} 至 {max} {unit}。全程须停留在锚点前，保留足够数值分离度和非共线上方向，垂直视场角保持 1–179°。时长与缓动共同控制位移及镜头。",
+    "有符号位移：{min} 至 −{minMagnitude} {unit}或 {minMagnitude} 至 {max} {unit}。全程须停留在锚点前，保留足够数值分离度和非共线上方向，垂直视场角保持 1–179°。时长共同控制位移及镜头。",
   "cameraMove.coupledLens":
     "联动垂直视场角：{start}° → {end}°（focalLength 存储值为角度）。",
 
   "cameraMove.roll": "滚转",
   "cameraMove.rollHint":
-    "仅控制上方向通道。角度 {min}–{max}{unit} 绕实际视线的反方向旋转捕获的上方向，正方向与静态倾斜一致。随后叠加机位静态倾斜：水平视线下，动态 30° + 静态 15° = 45°。位置、目标与镜头保持独立，时长与缓动控制进度。拒绝零向量、共线或无法证明安全的视线与上方向路径，包括终点保持；必要时简化独立动画。",
+    "仅控制上方向通道。角度 {min}–{max}{unit} 绕实际视线的反方向旋转捕获的上方向，正方向与静态倾斜一致。随后叠加机位静态倾斜：水平视线下，动态 30° + 静态 15° = 45°。位置、目标与镜头保持独立，时长控制进度。拒绝零向量、共线或无法证明安全的视线与上方向路径，包括终点保持；必要时简化独立动画。",
   "cameraMove.pan-left": "向左摇摄",
   "cameraMove.pan-right": "向右摇摄",
   "cameraMove.tilt": "俯仰",
@@ -43,10 +65,6 @@ export const cameraMoves = {
 
   "cameraMove.orientationHint":
     "静态上方向检查整个扫角。动态上方向采用保守验证：保持共同竖直方向，竖直分量需足以匹配视线仰角。零向量、共线或无法证明安全的姿态路径会被拒绝；滚转需要捕获的非零上方向；独立视线全程（含终点保持）须可证明安全，必要时简化位置和目标动画。",
-  "cameraMove.spiral-rise": "螺旋上升",
-  "cameraMove.height": "高度变化（{unit}）",
-  "cameraMove.spiralHint":
-    "螺旋上升让相机与捕获的目标一起旋转，并沿世界 Y 轴等量升高；世界中心保持固定，不会跟踪主体。",
 
   "cameraMove.orbitDirection": "环绕方向",
   "cameraMove.orbit": "环绕",
@@ -69,7 +87,7 @@ export const cameraMoves = {
   "cameraMove.right": "右",
   "cameraMove.translationHint":
     "横移沿起始水平视线的左或右方向；升降沿世界 Y 轴。固定目标保持捕获的世界点，平行视线等量平移相机与目标。两种策略均控制位置和目标；镜头与上方向保持独立。",
-  "cameraMove.amplitude": "移动距离快捷项",
+  "cameraMove.amplitude": "运动幅度",
 
   "cameraMove.push-in": "推近",
   "cameraMove.pull-out": "拉远",
@@ -90,9 +108,6 @@ export const cameraMoves = {
   "cameraMove.inspectConfirmed": "关闭以查看已确认工程",
   "cameraMove.converted": "运镜已转换，可直接编辑普通通道关键帧。",
   "cameraMove.delete": "删除运镜",
-  "cameraMove.easing": "缓动",
-  "cameraMove.linear": "线性",
-  "cameraMove.ease": "缓入缓出",
   "cameraMove.resample": "重新采样起始构图",
   "cameraMove.resampleHint":
     "更改开始时间保留原起始构图；重新采样会替换构图调整。",
@@ -106,7 +121,7 @@ export const cameraMoves = {
   "cameraMove.timing": "运镜需要有效的非负秒数，至少一帧，且在主时间线以内。",
   "cameraMove.overlap": "同一相机的运镜不能重叠。",
   "cameraMove.geometry":
-    "请使用有效运镜参数，保持相机与目标全程分离；环绕需要固定中心、非零水平半径、方向及有效扫角。螺旋上升需要正高度。摇摄和俯仰需要有效角度、方向与非垂直视线；所有运镜全程（含终点保持）上方向和视线不得为零或共线。滚转需要捕获的非零上方向；独立视线全程（含终点保持）须可证明安全，必要时简化位置和目标动画。",
+    "请使用有效运镜参数，保持相机与目标全程分离；环绕需要固定中心、非零水平半径、方向及有效扫角。摇摄和俯仰需要有效角度、方向与非垂直视线；所有运镜全程（含终点保持）上方向和视线不得为零或共线。滚转需要捕获的非零上方向；独立视线全程（含终点保持）须可证明安全，必要时简化位置和目标动画。",
   "cameraMove.animation":
     "预设控制的通道已有动画，包括跨区间插值和终点保持。请调整运镜范围，或审查并明确批准替换已披露的动画；未控制的通道仍可编辑。",
   "cameraMove.seam": "运镜接缝或手动动画恢复锚点不连续。请查看时间与通道，明确对齐所选运镜，或用关键帧另行创作过渡。",
@@ -143,7 +158,7 @@ export const cameraMoves = {
   "cameraMove.rightTime": "伸缩结束，固定开始（秒）",
   "cameraMove.snap": "按当前帧率吸附时间",
   "cameraMove.stretchHint":
-    "整体移动保持时长；两端伸缩把完整路径映射到新区间，其他内容保持原位。",
+    "移动保留时长；拉伸保持匀速并调整行程，半弧运镜则保持路径并联动速度。",
   "cameraMove.review": "审查已有动画",
   "cameraMove.reviewing": "正在审查动画…",
   "cameraMove.reviewStale":

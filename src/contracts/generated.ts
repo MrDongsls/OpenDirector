@@ -192,7 +192,6 @@ export interface CameraMoveClipInput extends ContractInput {
   readonly duration: number;
   readonly startingPose: StageCameraInput;
   readonly parameters?: CameraMoveParametersInput;
-  readonly easing?: CameraMoveLinearInput | StageBezierTransitionInput;
 }
 
 export interface CameraMoveConflictIdentityInput extends ContractInput {
@@ -200,16 +199,11 @@ export interface CameraMoveConflictIdentityInput extends ContractInput {
   readonly clipId: string;
 }
 
-export interface CameraMoveLinearInput extends ContractInput {
-  readonly kind?: "linear";
-}
-
 export interface CameraMoveParametersInput extends ContractInput {
   readonly anchor?: Vector3Input | null;
   readonly angle?: number | null;
   readonly baselineUp?: Vector3Input | null;
   readonly tiltDirection?: "up" | "down" | null;
-  readonly height?: number | null;
   readonly center?: Vector3Input | null;
   readonly orbitDirection?: "clockwise" | "counterclockwise" | null;
   readonly sweep?: number | null;
@@ -2605,7 +2599,6 @@ export interface CameraMoveClip extends Contract {
   readonly duration: number;
   readonly startingPose: StageCamera;
   readonly parameters: CameraMoveParameters;
-  readonly easing: CameraMoveLinear | StageBezierTransition;
 }
 
 export interface CameraMoveConflictIdentity extends Contract {
@@ -2613,16 +2606,11 @@ export interface CameraMoveConflictIdentity extends Contract {
   readonly clipId: string;
 }
 
-export interface CameraMoveLinear extends Contract {
-  readonly kind: "linear";
-}
-
 export interface CameraMoveParameters extends Contract {
   readonly anchor?: Vector3 | null;
   readonly angle?: number | null;
   readonly baselineUp?: Vector3 | null;
   readonly tiltDirection?: "up" | "down" | null;
-  readonly height?: number | null;
   readonly center?: Vector3 | null;
   readonly orbitDirection?: "clockwise" | "counterclockwise" | null;
   readonly sweep?: number | null;

@@ -413,8 +413,7 @@ def test_accepted_director_render_publishes_original_recipe_after_later_edit(tmp
     pose = document['data']['cameras'][0]['pose']
     clip = dict(id='frozen-orbit', name='Accepted arc', presetId='orbit', algorithmVersion=1,
                 start=0, duration=2, startingPose=pose,
-                parameters=dict(center=pose['target'], sweep=60, orbitDirection='clockwise'),
-                easing=dict(kind='linear'))
+                parameters=dict(center=pose['target'], sweep=60, orbitDirection='clockwise'))
     document['data']['cameras'][0]['moveClips'] = [clip]
     assert send('editor.save', document=document,
                 versions=[dict(objectType='editor_document', id=document['id'], revision=1)]).status == 'applied'

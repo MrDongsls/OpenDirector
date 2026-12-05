@@ -1,4 +1,26 @@
 export const cameraMoves = {
+  "cameraMove.togglePreview": "Expand or collapse movement preview",
+  "cameraMove.speed": "Movement amplitude must be 0.1×–3×. Adjust the duration or travel.",
+  "cameraMove.maximumDuration": "Maximum duration for this path: {duration} s. Adjust the duration, distance or amplitude.",
+  "cameraMove.unit.s": "s",
+  "cameraMove.resetView": "Reset view",
+  "cameraMove.viewFov": "FOV {value}°",
+  "cameraMove.cameraView": "Camera view",
+  "cameraMove.directorView": "Director view",
+  "cameraMove.amplitudeHint": "0.1×–3×; maximum travel speed 1 m/s, rotation speed 30°/s.",
+  "cameraMove.timingHint": "Drag the preview clip to set its start; drag either end to change its duration. Apply to save it to the timeline.",
+  "cameraMove.previewMove": "Preview movement · {name}",
+  "cameraMove.targetHeight": "Look-at point · Height {height} m",
+  "cameraMove.bearingHint": "Rotate the path to adjust its bearing, then set the camera distance",
+  "cameraMove.cameraDistance": "Camera distance",
+  "cameraMove.monitor": "Movement preview",
+  "cameraMove.previewPlaceholder": "Place a look-at point to preview the movement",
+  "cameraMove.replaceTarget": "Place again",
+  "cameraMove.refineTarget": "Drag the gizmo to refine the look-at point, or place it again",
+  "cameraMove.placeTarget": "Press the ground and drag upward; release to place the look-at point",
+  "cameraMove.setPath": "Adjust camera path",
+  "cameraMove.setTarget": "Set look-at point",
+  "cameraMove.stepNumber": "Step {step}/3",
   "cameraMove.geometryFit": "Fit scene",
   "cameraMove.geometryStale": "The draft is invalid. The pictures retain the last valid scene; use the controls to correct the draft before previewing or applying.",
   "cameraMove.geometryControls": "Draft camera geometry",
@@ -22,13 +44,13 @@ export const cameraMoves = {
   "cameraMove.dollyHint":
     "Owns position, target and vertical FOV. The fixed world anchor is the optical-axis starting target; changing the anchor also changes that target. Positive distance moves toward it, negative away. Coupled FOV preserves the apparent scale of the anchor plane; other depths change perspective. This is a fixed point, not subject tracking. Up and static roll remain independent.",
   "cameraMove.dollyRange":
-    "Signed distance: {min} to −{minMagnitude} {unit} or {minMagnitude} to {max} {unit}. The full path must stay in front of the anchor, keep sufficient numeric separation and noncollinear up, and retain 1–179° vertical FOV. Duration and easing control both translation and lens together.",
+    "Signed distance: {min} to −{minMagnitude} {unit} or {minMagnitude} to {max} {unit}. The full path must stay in front of the anchor, keep sufficient numeric separation and noncollinear up, and retain 1–179° vertical FOV. Duration control both translation and lens together.",
   "cameraMove.coupledLens":
     "Coupled vertical FOV: {start}° → {end}° (stored focalLength values are degrees).",
 
   "cameraMove.roll": "Roll",
   "cameraMove.rollHint":
-    "Owns up only. Angle {min}–{max}{unit} rotates captured up about the effective backward view axis; positive matches static roll. Static rig roll is applied afterward: 30° dynamic + 15° static = 45° with horizontal view. Position, target and lens stay independent. Duration and easing set progress. Zero/collinear or unproven view/up paths reject, including endpoint holds; simplify independent animation if needed.",
+    "Owns up only. Angle {min}–{max}{unit} rotates captured up about the effective backward view axis; positive matches static roll. Static rig roll is applied afterward: 30° dynamic + 15° static = 45° with horizontal view. Position, target and lens stay independent. Duration set progress. Zero/collinear or unproven view/up paths reject, including endpoint holds; simplify independent animation if needed.",
   "cameraMove.pan-left": "Pan left",
   "cameraMove.pan-right": "Pan right",
   "cameraMove.tilt": "Tilt",
@@ -43,10 +65,6 @@ export const cameraMoves = {
 
   "cameraMove.orientationHint":
     "Static up vectors are checked over the full sweep. Animated up is admitted conservatively: keep a common vertical sign and enough vertical component relative to the viewing elevation. Zero, collinear or unproven orientation paths reject; adjust the up channel or starting target.",
-  "cameraMove.spiral-rise": "Spiral rise",
-  "cameraMove.height": "Height change ({unit})",
-  "cameraMove.spiralHint":
-    "Spiral rise rotates and raises both camera and captured target equally along world Y. The world center stays fixed. No subject tracking.",
 
   "cameraMove.orbitDirection": "Orbit direction",
   "cameraMove.orbit": "Orbit",
@@ -69,7 +87,7 @@ export const cameraMoves = {
   "cameraMove.right": "Right",
   "cameraMove.translationHint":
     "Lateral movement follows the opening horizontal sightline’s right or left; rise and descend follow world Y. Fixed target holds the captured world point. Parallel sightline translates camera and target equally. Both own position and target; lens and up remain independent.",
-  "cameraMove.amplitude": "Travel distance shortcuts",
+  "cameraMove.amplitude": "Movement amplitude",
 
   "cameraMove.push-in": "Push in",
   "cameraMove.pull-out": "Pull out",
@@ -90,9 +108,6 @@ export const cameraMoves = {
   "cameraMove.inspectConfirmed": "Close to inspect confirmed project",
   "cameraMove.converted": "Movement converted; its ordinary channel keys are now editable.",
   "cameraMove.delete": "Delete movement",
-  "cameraMove.easing": "Easing",
-  "cameraMove.linear": "Linear",
-  "cameraMove.ease": "Ease in/out",
   "cameraMove.resample": "Resample starting composition",
   "cameraMove.resampleHint":
     "Changing start time retains the starting composition; resampling replaces composition adjustments.",
@@ -107,7 +122,7 @@ export const cameraMoves = {
     "Use finite nonnegative seconds, at least one frame, within the main timeline.",
   "cameraMove.overlap": "Camera moves on the same camera cannot overlap.",
   "cameraMove.geometry":
-    "Dolly zoom requires an optical-axis fixed anchor, signed distance, separated full path and 1–179° coupled FOV. Use valid movement parameters and keep camera and target separated. Orbit needs a fixed center, nonzero horizontal radius, direction and valid sweep. Spiral rise needs positive height. Pan/tilt needs a valid angle, direction and nonvertical sightline. Every movement requires a safe nonzero, noncollinear up/view path; Roll requires −180–180° and captured nonzero up. The independent view path, including endpoint hold, must be provably safe; simplify position/target animation if needed.",
+    "Dolly zoom requires an optical-axis fixed anchor, signed distance, separated full path and 1–179° coupled FOV. Use valid movement parameters and keep camera and target separated. Orbit needs a fixed center, nonzero horizontal radius, direction and valid sweep. Pan/tilt needs a valid angle, direction and nonvertical sightline. Every movement requires a safe nonzero, noncollinear up/view path; Roll requires −180–180° and captured nonzero up. The independent view path, including endpoint hold, must be provably safe; simplify position/target animation if needed.",
   "cameraMove.animation":
     "Preset-controlled channel animation conflicts, including spanning interpolation and endpoint hold. Adjust the movement range, or review and explicitly approve replacement of the disclosed animation; uncontrolled channels remain editable.",
   "cameraMove.seam":
@@ -145,7 +160,7 @@ export const cameraMoves = {
   "cameraMove.rightTime": "Stretch end, keep start (s)",
   "cameraMove.snap": "Snap timing to current FPS",
   "cameraMove.stretchHint":
-    "Moving preserves duration. Stretching either end maps the complete path to the new interval; other content stays in place.",
+    "Moving preserves duration. Stretching retains uniform speed and changes travel; half arcs retain their path and adjust speed.",
   "cameraMove.review": "Review existing animation",
   "cameraMove.reviewing": "Reviewing animation…",
   "cameraMove.reviewStale":

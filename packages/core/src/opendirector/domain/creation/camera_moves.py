@@ -4,9 +4,9 @@ from uuid import UUID
 from opendirector.domain.camera_move_errors import CAMERA_MOVE_MESSAGES, camera_move_conflict_message
 from opendirector.domain.creation.validation import ContractError
 
-PRESET_NAMES = {'push-in': ('推近', 'Push in'), 'pull-out': ('拉远', 'Pull out'), 'lateral': ('横移', 'Lateral'), 'rise': ('上升', 'Rise'), 'descend': ('下降', 'Descend'), 'orbit': ('环绕', 'Orbit'), 'half-arc': ('半弧', 'Half arc'), 'spiral-rise': ('螺旋上升', 'Spiral rise'), 'pan-left': ('向左摇摄','Pan left'), 'pan-right': ('向右摇摄','Pan right'), 'tilt': ('俯仰','Tilt'), 'roll': ('滚转','Roll'), 'dolly-zoom': ('滑动变焦','Dolly zoom')}
+PRESET_NAMES = {'push-in': ('推近', 'Push in'), 'pull-out': ('拉远', 'Pull out'), 'lateral': ('横移', 'Lateral'), 'rise': ('上升', 'Rise'), 'descend': ('下降', 'Descend'), 'orbit': ('环绕', 'Orbit'), 'half-arc': ('半弧', 'Half arc'), 'pan-left': ('向左摇摄','Pan left'), 'pan-right': ('向右摇摄','Pan right'), 'tilt': ('俯仰','Tilt'), 'roll': ('滚转','Roll'), 'dolly-zoom': ('滑动变焦','Dolly zoom')}
 ANGULAR = {'pan-left','pan-right','tilt'}
-ORBITS = {'orbit', 'half-arc', 'spiral-rise'}
+ORBITS = {'orbit', 'half-arc'}
 TRANSLATIONS = {'lateral', 'rise', 'descend'}
 CAMERA_MOVE_PRESETS = tuple(dict(id=preset, algorithmVersion=1,
     nameKey=f'cameraMove.{preset}', names=dict(zip(('zh-CN','en-US'), names)),
@@ -15,11 +15,6 @@ CAMERA_MOVE_PRESETS = tuple(dict(id=preset, algorithmVersion=1,
         **(dict(anchor=dict(type='vector3',required=True,unit='m',default='starting-target',descriptions={'en-US':'Fixed optical-axis framing anchor, equal to starting target. Owns position, target and vertical FOV in degrees. Positive distance approaches anchor, negative retreats; FOV stays 1–179 degrees. Up and static roll remain independent.','zh-CN':'固定光轴构图锚点，须等于起始目标。控制位置、目标与以度为单位的垂直视场角。正位移朝向锚点，负位移远离；视场角保持 1–179 度。上方向与静态滚转保持独立。'})) if preset=='dolly-zoom' else {}),
         **(dict(angle=dict(type='number',required=True,min=-180,max=180,default=30,unit='deg'),baselineUp=dict(type='vector3',required=True,default='sampled-up')) if preset=='roll' else {}),
         **(dict(angle=dict(type='number',required=True,min=.1,max=89 if preset=='tilt' else 180,default=30,unit='deg',descriptions={'en-US':'Rotate captured sightline about world Y (pan) or captured horizontal right (tilt). Target offset follows effective position; position and lens remain independent.','zh-CN':'摇摄绕世界 Y 轴，俯仰绕捕获的水平右轴旋转视线；目标偏移跟随实际位置，位置和镜头保持独立。'}),**(dict(tiltDirection=dict(type='string',required=True,enum=['up','down'],default='up')) if preset=='tilt' else {})) if preset in ANGULAR else {}),
-        **(dict(height=dict(type='number', required=True, min=.001, max=10000,
-            default=1, unit='m', nameKey='cameraMove.height', descriptions={
-                'en-US': 'Camera and captured target rise equally along world Y; center stays fixed. No subject tracking.',
-                'zh-CN': '相机与捕获的目标沿世界 Y 轴等量升高，世界中心固定，不跟踪主体。',
-            })) if preset == 'spiral-rise' else {}),
         **(dict(center=dict(type='vector3', required=True, unit='m', default='starting-target'), orbitDirection=dict(type='string', required=True, enum=['clockwise','counterclockwise'], default='clockwise'), sweep=dict(type='number', required=True, min=180 if preset=='half-arc' else .1, max=180 if preset=='half-arc' else 360, default=180 if preset=='half-arc' else 90, unit='deg')) if preset in ORBITS else {}), **(dict(distance=dict(type='number', default=1, min=-10000 if preset=='dolly-zoom' else .001, max=10000, unit='m', shortcuts=[.5,1,2], **(dict(minMagnitude=.001) if preset=='dolly-zoom' else {}))) if preset not in ORBITS | ANGULAR | {'roll'} else {}),
         **(dict(viewingPolicy=dict(type='string', enum=['fixed-target','parallel-sightline'], default='fixed-target', required=True)) if preset in TRANSLATIONS else {}),
         **(dict(direction=dict(type='string', enum=['left','right'], default='right', required=True)) if preset == 'lateral' else {})))
@@ -98,7 +93,7 @@ def endpoint(clip):
         angle=parameters['sweep']*pi/180*(1 if parameters.get('orbitDirection')=='clockwise' else -1)
         def rotate(point):
             x,z=point['x']-center['x'],point['z']-center['z']
-            return dict(x=center['x']+x*cos(angle)+z*sin(angle),y=point['y']+(parameters.get('height') or 0) if clip['presetId']=='spiral-rise' else point['y'],z=center['z']-x*sin(angle)+z*cos(angle))
+            return dict(x=center['x']+x*cos(angle)+z*sin(angle),y=point['y'],z=center['z']-x*sin(angle)+z*cos(angle))
         return {**pose,'position':rotate(pose['position']),'target':rotate(pose['target'])}
     delta = {axis: pose['target'][axis]-pose['position'][axis] for axis in ('x','y','z')}
     if clip['presetId'] == 'lateral':
@@ -128,8 +123,6 @@ def valid_geometry(clip):
     if end is None:
         return False
     if clip['presetId'] in ORBITS:
-        if clip['presetId']=='spiral-rise' and (clip['parameters'].get('height') is None or not .001 <= clip['parameters']['height'] <= 10000):
-            return False
         center=clip['parameters'].get('center')
         if not center:
             return False
@@ -137,7 +130,7 @@ def valid_geometry(clip):
         # Bound the complete circle and leave enough precision to represent its sightline.
         for point in (clip['startingPose']['position'], clip['startingPose']['target']):
             radius=hypot(point['x']-center['x'],point['z']-center['z'])
-            end_y=point['y']+(clip['parameters'].get('height') or 0) if clip['presetId']=='spiral-rise' else point['y']
+            end_y=point['y']
             scale=max(1,abs(center['x'])+radius,abs(center['z'])+radius,abs(point['y']),abs(end_y))
             if separation <= 1e-6 + 64 * 2.220446049250313e-16 * scale:
                 return False
@@ -157,7 +150,7 @@ def valid_geometry(clip):
     nearest = max(0,min(1,sum(a*b for a,b in zip(toward,delta))/squared_distance))
     return hypot(*(a-b*nearest for a,b in zip(toward,delta))) > 1e-6
 
-def safe_spiral_orientation(camera, clip):
+def safe_orbit_orientation(camera, clip):
     # The complete up interpolation is in its key-value hull. A common vertical
     # sign and separated cones prove non-collinearity at every yaw angle.
     pose = clip['startingPose']
@@ -192,7 +185,7 @@ def safe_linear_orientation(camera, clip):
     """Separate the whole bilinear view/up hull from zero, including endpoint holds.
 
     A straight recipe's gaze is a segment. Up interpolation stays in its key
-    hull (easing is bounded), so every cross product is a convex combination
+    hull (progress is bounded), so every cross product is a convex combination
     of the endpoint/key cross products. A separating plane proves the complete
     path, without checking selected times. For static up the witness is the
     exact nearest point of the cross-product segment.
@@ -278,7 +271,7 @@ def camera_move_issue(stage):
             if (not isfinite(length) or length <= 1e-6 or
                 (clip['presetId'] in TRANSLATIONS and clip['parameters'].get('viewingPolicy') not in {'fixed-target','parallel-sightline'}) or
                 (clip['presetId']=='lateral' and clip['parameters'].get('direction') not in {'left','right'}) or (not safe_roll_geometry(camera,clip) if clip['presetId']=='roll' else not safe_angular_geometry(camera,clip) if clip['presetId'] in ANGULAR else not valid_geometry(clip)) or
-                (clip['presetId'] in ORBITS and not safe_spiral_orientation(camera,clip)) or
+                (clip['presetId'] in ORBITS and not safe_orbit_orientation(camera,clip)) or
                 (clip['presetId']=='dolly-zoom' and not safe_dolly_orientation(camera,clip)) or
                 (clip['presetId'] in TRANSLATIONS | {'push-in', 'pull-out'} and not safe_linear_orientation(camera,clip))):
                 return 'camera_move_geometry', clip['id']
@@ -399,19 +392,57 @@ def apply_starting_composition(camera, clip):
     return None
 
 
-def retime_camera_move(clip, edge, time, fps, snap=True):
-    """Endpoint arithmetic shared by body moves and either stretch operation.
+def path_length(clip):
+    p=clip['parameters']
+    if clip['presetId'] in ANGULAR | {'roll'}:
+        return abs(p.get('angle',0))
+    if clip['presetId'] in ORBITS:
+        pose=clip['startingPose'];center=p['center']
+        return hypot(pose['position']['x']-center['x'],pose['position']['z']-center['z'])*p['sweep']*pi/180
+    return abs(p['distance'])
 
-    Only the edited endpoint snaps. The fixed endpoint and path remain intact.
-    Admission rejects invalid intervals after this pure calculation.
+
+def maximum_duration(clip, amplitude):
+    speed=amplitude/3;pose=clip['startingPose'];preset=clip['presetId']
+    if speed <= 0:return float('inf')
+    if preset=='push-in' or (preset=='dolly-zoom' and clip['parameters']['distance']>0):
+        distance=hypot(*(pose['position'][axis]-pose['target'][axis] for axis in ('x','y','z')))
+        lens_clearance=distance*tan(pose['fov']*pi/360)/tan(179*pi/360)+1e-6 if preset=='dolly-zoom' else 0
+        return max(0,distance-max(.1,lens_clearance))/speed
+    if preset in ORBITS:
+        center=clip['parameters']['center']
+        return hypot(pose['position']['x']-center['x'],pose['position']['z']-center['z'])*2*pi/speed
+    if preset in ANGULAR | {'roll'}:return (89 if preset=='tilt' else 180)/(amplitude*10)
+    return 10000/speed
+
+
+def retime_camera_move(clip, edge, time, fps, snap=True, stage_duration=float('inf')):
+    """Clamp temporal handles at zero and preserve uniform speed while stretching.
+
+    A half-arc retains its complete 180-degree path, so stretching changes its
+    speed within the 0.1–3 multiplier range instead.
     """
-    def normalized(value):
-        return floor(value * 1_000_000_000 + .5) / 1_000_000_000 if isfinite(value * 1_000_000_000) else value
-    value = normalized(floor(time * fps + .5) / fps if snap and isfinite(time * fps) else time)
-    start = clip['start'] if edge == 'right' else value
-    duration = clip['duration'] if edge == 'move' else (
-        value - clip['start'] if edge == 'right' else clip['start'] + clip['duration'] - value)
-    return {**clip, 'start': start, 'duration': normalized(duration)}
+    def normalized(value):return floor(value*1_000_000_000+.5)/1_000_000_000 if isfinite(value*1_000_000_000) else value
+    value=normalized(floor(time*fps+.5)/fps if snap and isfinite(time*fps) else time)
+    if not isfinite(value):return clip
+    if edge=='move':return {**clip,'start':normalized(max(0,min(stage_duration-clip['duration'],value)))}
+    amplitude=path_length(clip)/clip['duration']*(.1 if clip['presetId'] in ANGULAR | {'roll'} else 3)
+    end=clip['start']+clip['duration']
+    minimum=1/fps
+    if clip['presetId']=='half-arc':minimum=max(minimum,path_length(clip))
+    elif clip['presetId'] in ANGULAR:minimum=max(minimum,.1/(amplitude*10))
+    elif clip['presetId'] in ORBITS:
+        pose=clip['startingPose'];center=clip['parameters']['center']
+        minimum=max(minimum,hypot(pose['position']['x']-center['x'],pose['position']['z']-center['z'])*pi/180*.1/(amplitude/3))
+    elif clip['presetId']!='roll' and amplitude>0:minimum=max(minimum,.001/(amplitude/3))
+    maximum=path_length(clip)*30 if clip['presetId']=='half-arc' else maximum_duration(clip,amplitude)
+    duration=max(minimum,min(maximum,end-max(0,min(end-minimum,value)) if edge=='left' else min(stage_duration,value)-clip['start']))
+    result={**clip,'start':normalized(max(0,end-duration)) if edge=='left' else clip['start'],'duration':normalized(duration),'parameters':{**clip['parameters']}}
+    if clip['presetId']!='half-arc':
+        ratio=result['duration']/clip['duration']
+        key='angle' if clip['presetId'] in ANGULAR | {'roll'} else 'sweep' if clip['presetId'] in ORBITS else 'distance'
+        result['parameters'][key]*=ratio
+    return result
 
 
 def roll_up(clip, progress, pose):
@@ -433,7 +464,7 @@ def safe_roll_geometry(camera,clip):
         if other['presetId']=='roll':continue
         if other['presetId'] in ORBITS|ANGULAR:
             oriented={**camera,'channels':{**camera['channels'],'up':[dict(value=up)]}}
-            if not (safe_angular_geometry(oriented,other) if other['presetId'] in ANGULAR else safe_spiral_orientation(oriented,other)):return False
+            if not (safe_angular_geometry(oriented,other) if other['presetId'] in ANGULAR else safe_orbit_orientation(oriented,other)):return False
             continue
         end=endpoint(other)
         if end is None:return False
@@ -456,19 +487,6 @@ def safe_roll_geometry(camera,clip):
     return False
 
 
-def eased_progress(clip,time):
-    p=max(0,min(1,(time-clip['start'])/clip['duration']))
-    transition=clip.get('easing',{})
-    if 0 < p < 1 and transition.get('kind')=='bezier':
-        x1,y1,x2,y2=transition['controlPoints']
-        def cubic(a,b,t):return 3*(1-t)*(1-t)*t*a+3*(1-t)*t*t*b+t*t*t
-        low,high=0,1
-        for _ in range(40):
-            mid=(low+high)/2
-            if cubic(x1,x2,mid)<p:low=mid
-            else:high=mid
-        p=cubic(y1,y2,(low+high)/2)
-    return p
 
 
 def effective_pose(camera,time):
@@ -478,7 +496,7 @@ def effective_pose(camera,time):
         owner=next((c for c in clips if channel in controlled_channels(c) and time < manual_resume_time(camera,c,channel)),None)
         if owner:
             # Endpoint functions are linear-progress samplers with the same captured geometry.
-            p=eased_progress(owner,time)
+            p=max(0,min(1,(time-owner['start'])/owner['duration']))
             opening=owner['startingPose'];end=endpoint(owner)
             if owner['presetId']=='dolly-zoom':pose[channel]=dolly_pose(owner,p)[channel]
             elif owner['presetId'] in ANGULAR:
@@ -487,16 +505,16 @@ def effective_pose(camera,time):
             elif owner['presetId'] in ORBITS:
                 center=owner['parameters']['center'];angle=owner['parameters']['sweep']*pi/180*p*(1 if owner['parameters']['orbitDirection']=='clockwise' else -1)
                 v=opening[channel]
-                pose[channel]=dict(x=center['x']+(v['x']-center['x'])*cos(angle)+(v['z']-center['z'])*sin(angle),y=v['y']+(owner['parameters'].get('height',0)*p if owner['presetId']=='spiral-rise' else 0),z=center['z']-(v['x']-center['x'])*sin(angle)+(v['z']-center['z'])*cos(angle))
+                pose[channel]=dict(x=center['x']+(v['x']-center['x'])*cos(angle)+(v['z']-center['z'])*sin(angle),y=v['y'],z=center['z']-(v['x']-center['x'])*sin(angle)+(v['z']-center['z'])*cos(angle))
             else:pose[channel]={a:opening[channel][a]+(end[channel][a]-opening[channel][a])*p for a in ('x','y','z')}
     lens_owner=next((c for c in clips if 'focalLength' in controlled_channels(c) and time < manual_resume_time(camera,c,'focalLength')),None)
-    if lens_owner:pose['fov']=dolly_pose(lens_owner,eased_progress(lens_owner,time))['fov']
+    if lens_owner:pose['fov']=dolly_pose(lens_owner,max(0,min(1,(time-lens_owner['start'])/lens_owner['duration'])))['fov']
     return pose
 
 
 def effective_up(camera,time,exclude=None):
     owner=next((c for c in sorted(camera.get('moveClips',()),key=lambda c:c['start'],reverse=True) if c['start']<=time and c['id']!=exclude and c['presetId']=='roll' and time < manual_resume_time(camera,c,'up')),None)
-    return roll_up(owner,eased_progress(owner,time),effective_pose(camera,time)) if owner else sample_channel(camera,'up',time)
+    return roll_up(owner,max(0,min(1,(time-owner['start'])/owner['duration'])),effective_pose(camera,time)) if owner else sample_channel(camera,'up',time)
 
 
 def dolly_pose(clip,progress):

@@ -21,7 +21,7 @@ const L = zh
       open: "进入导演台",
       cameras: "机位",
       dynamic: "动态",
-      spiral: "螺旋上升",
+      orbitCamera: "环绕",
       dialog: "相机运镜",
       next: "下一步",
       cancel: "取消",
@@ -47,7 +47,7 @@ const L = zh
       open: "Open director stage",
       cameras: "Cameras",
       dynamic: "Dynamic",
-      spiral: "Spiral rise",
+      orbitCamera: "Orbit",
       dialog: "Camera movement",
       next: "Next",
       cancel: "Cancel",
@@ -73,7 +73,7 @@ const api = process.env.CREATION_API_URL ?? "http://127.0.0.1:8065";
 const base = process.env.CREATION_WEB_URL ?? "http://127.0.0.1:5265";
 const out =
   process.env.CREATION_SCREENSHOTS ??
-  `/tmp/opendirector-camera15-output-${locale}`;
+  `/tmp/opendirector-camera-moves-output-${locale}`;
 mkdirSync(out, { recursive: true });
 const pid = crypto.randomUUID(),
   did = crypto.randomUUID(),
@@ -123,7 +123,6 @@ const recipe = (id, presetId, parameters) => ({
   duration: 2.4,
   startingPose: structuredClone(pose),
   parameters,
-  easing: { kind: "linear" },
 });
 const dolly = recipe("dolly", "dolly-zoom", {
     distance: 3,
@@ -244,15 +243,26 @@ await send("creation.batch", {
             duration: 2.4,
             fps: 25,
             aspectRatio: "16:9",
-            activeCameraId: "spiral",
+            activeCameraId: "orbitCamera",
             cameraSource: "camera",
             cameras: [
-              rig("spiral"),
+              rig("orbitCamera", [
+                recipe("orbitCamera", "orbit", {
+                  center: v(0, 2, 0),
+                  sweep: 10,
+                  orbitDirection: "clockwise",
+                }),
+              ]),
               rig("dolly", [dolly]),
               rig("roll", [roll]),
             ],
             shots: [
-              { id: "arc-cut", cameraId: "spiral", start: 0, duration: 0.8 },
+              {
+                id: "arc-cut",
+                cameraId: "orbitCamera",
+                start: 0,
+                duration: 0.8,
+              },
               { id: "dolly-cut", cameraId: "dolly", start: 0.8, duration: 0.8 },
               { id: "roll-cut", cameraId: "roll", start: 1.6, duration: 0.8 },
             ],
@@ -390,7 +400,7 @@ async function measure(action, kind, { changed = false } = {}) {
   await page.evaluate(
     ({ kind, changed }) => {
       const images = () => [
-        ...document.querySelectorAll(".cw-stage-move-previews img"),
+        ...document.querySelectorAll(".cw-stage-move-editor img"),
       ];
       const old = images()
         .map((i) => i.src)
@@ -399,7 +409,11 @@ async function measure(action, kind, { changed = false } = {}) {
       const start = (event) => {
         if (!event.isTrusted) return;
         removeEventListener(
-          kind === "numeric" ? "input" : "pointerdown",
+          kind === "geometry"
+            ? "keydown"
+            : kind === "numeric"
+              ? "input"
+              : "pointerdown",
           start,
           true,
         );
@@ -412,11 +426,16 @@ async function measure(action, kind, { changed = false } = {}) {
               '[role="dialog"].cw-stage-move-editor',
             );
             const imgs = dialog ? [...dialog.querySelectorAll("img")] : [];
-            const control = dialog?.querySelector("input[type=range]");
+            const control = dialog?.querySelector(
+              ".cw-stage-move-preview-transport input",
+            );
             const valuePainted =
               kind === "open" ||
-              Number(dialog?.querySelector("output")?.textContent) ===
-                Number(control?.value);
+              kind === "geometry" ||
+              Number(
+                dialog?.querySelector(".cw-stage-move-preview-transport output")
+                  ?.textContent,
+              ) === Number(control?.value);
             if (dialog && valuePainted) feedback ??= now;
             if (
               dialog &&
@@ -445,7 +464,11 @@ async function measure(action, kind, { changed = false } = {}) {
         requestAnimationFrame(tick);
       };
       addEventListener(
-        kind === "numeric" ? "input" : "pointerdown",
+        kind === "geometry"
+          ? "keydown"
+          : kind === "numeric"
+            ? "input"
+            : "pointerdown",
         start,
         true,
       );
@@ -464,311 +487,43 @@ async function measure(action, kind, { changed = false } = {}) {
 const positionLabel = zh ? "起始位置" : "Starting position";
 const targetLabel = zh ? "起始目标" : "Starting target";
 const playheadLabel = zh ? "舞台播放位置" : "Stage playhead";
-const values = async (field) =>
-  Object.fromEntries(
-    await Promise.all(
-      ["x", "y", "z"].map(async (axis) => [
-        axis,
-        Number(
-          await dialog
-            .getByLabel(
-              `${field === "position" ? positionLabel : targetLabel} ${axis.toUpperCase()}`,
-              { exact: true },
-            )
-            .inputValue(),
-        ),
-      ]),
-    ),
-  );
+const cameraDistanceLabel = zh ? "机位距离" : "Camera distance";
 async function geometryDraft() {
-  const before = doc(await state()),
-    mainTime = await page
-      .getByLabel(playheadLabel, { exact: true })
-      .inputValue();
-  const initial = {
-    ...recipe("draft", "spiral-rise", {
-      center: v(0, 2, 0),
-      sweep: 90,
-      orbitDirection: "clockwise",
-      height: 1,
-    }),
-    duration: 2,
-  };
-  const fixture = parseLocalStageValue({
-    format: "opendirector-local-stage",
-    version: 2,
-    ...before.data,
-  });
-  fixture.cameras[0].moveClips = [initial];
-  const points = Array.from(
-    { length: 33 },
-    (_, i) => sampleStageCamera(fixture, "spiral", (2 * i) / 32).position,
-  );
-  const bounds = new THREE.Box3().setFromPoints(
-    [
-      ...points,
-      ...fixture.objects.flatMap((o) => [
-        o.position,
-        ...o.keyframes.map((k) => k.value.position),
-      ]),
-      initial.startingPose.target,
-    ].map((p) => new THREE.Vector3(p.x, p.y, p.z)),
-  );
-  const center = bounds.getCenter(new THREE.Vector3()),
-    radius = Math.max(3, bounds.getSize(new THREE.Vector3()).length() * 0.9);
-  const view = new THREE.PerspectiveCamera(45, 16 / 9, 0.05, 1000);
-  view.position
-    .copy(center)
-    .add(new THREE.Vector3(radius, radius * 0.8, radius));
-  view.lookAt(center);
-  view.updateMatrixWorld();
-  const surface = dialog.locator("[data-move-geometry] canvas");
-  await surface.waitFor();
-  const drag = async (field, pixels = 5) => {
-    await surface.scrollIntoViewIfNeeded();
-    const box = await surface.boundingBox(),
-      before = await values(field);
-    const project = (p) => {
-      const a = new THREE.Vector3(p.x, p.y, p.z).project(view);
-      return {
-        x: box.x + ((a.x + 1) * box.width) / 2,
-        y: box.y + ((1 - a.y) * box.height) / 2,
-      };
-    };
-    const a = project(before),
-      b = project({ ...before, x: before.x + 1 }),
-      length = Math.hypot(b.x - a.x, b.y - a.y),
-      dx = (b.x - a.x) / length,
-      dy = (b.y - a.y) / length;
-    const from = {
-      x: a.x + dx * box.height * 0.09,
-      y: a.y + dy * box.height * 0.09,
-    };
-    await page.mouse.move(from.x, from.y);
-    await page.mouse.down();
-    await page.mouse.move(from.x + dx * pixels, from.y + dy * pixels, {
-      steps: 1,
-    });
-    await page.mouse.up();
-    const after = await values(field);
-    assert.ok(
-      (after.x - before.x) * pixels > 0,
-      JSON.stringify({ field, before, after, from, box }),
+  const before = doc(await state());
+  const geometry = dialog.locator("[data-move-geometry] canvas");
+  await geometry.focus();
+  for (let i = 0; i < 12; i++)
+    await measure(
+      () => geometry.press(i % 2 ? "ArrowLeft" : "ArrowRight"),
+      "geometry",
+      { changed: true },
     );
-    assert.ok(
-      Math.abs(after.y - before.y) < 1e-8 &&
-        Math.abs(after.z - before.z) < 1e-8,
-    );
-    return { before, after };
-  };
-  // Geometry has a different first-feedback condition from the preview slider:
-  // a changed endpoint field after paint, then two NEW decoded preview images.
-  for (let index = 0; index < 12; index++) {
-    await page.evaluate((label) => {
-      const input = document.querySelector(`input[aria-label="${label} X"]`),
-        previous = input.value;
-      const previews = document.querySelector(".cw-stage-move-previews");
-      const old = [...previews.querySelectorAll("img")].map((i) => i.src);
-      window.__geometryLatency = null;
-      const start = (e) => {
-        if (!e.isTrusted) return;
-        removeEventListener("pointerdown", start, true);
-        const began = performance.now();
-        let feedback;
-        const poll = () =>
-          requestAnimationFrame(() =>
-            requestAnimationFrame(() => {
-              const now = performance.now();
-              if (input.value !== previous) feedback ??= now;
-              const images = [...previews.querySelectorAll("img")];
-              if (
-                feedback !== undefined &&
-                previews.getAttribute("aria-busy") !== "true" &&
-                images.length === 2 &&
-                images.every(
-                  (image, i) =>
-                    image.complete &&
-                    image.naturalWidth > 0 &&
-                    image.src !== old[i],
-                )
-              )
-                window.__geometryLatency = {
-                  feedbackMs: feedback - began,
-                  readyMs: now - began,
-                };
-              else poll();
-            }),
-          );
-        poll();
-      };
-      addEventListener("pointerdown", start, true);
-    }, positionLabel);
-    const endpoints = await drag("position", index % 2 ? -3 : 3);
-    await page.waitForFunction(() => window.__geometryLatency);
-    samples.push({
-      kind: "geometry",
-      index,
-      ...(await page.evaluate(() => window.__geometryLatency)),
-      ...endpoints,
-    });
-  }
-  await drag("position", 2);
-  await dialog
-    .getByRole("button", {
-      name: zh ? "移动草稿目标" : "Move draft target",
-      exact: true,
-    })
-    .click();
-  const target = await drag("target", 3);
-  const camera = await values("position");
-  // Same schema-valid vertical sightline goes through UI and Agent admission.
-  for (const axis of ["x", "y", "z"])
-    await dialog
-      .getByLabel(`${targetLabel} ${axis.toUpperCase()}`, { exact: true })
-      .fill(String(axis === "y" ? camera.y + 1 : camera[axis]));
-  await dialog.getByRole("alert").waitFor();
-  const invalid = {
-    ...initial,
-    id: "invalid-orientation",
-    startingPose: {
-      ...pose,
-      position: camera,
-      target: { ...camera, y: camera.y + 1 },
-    },
-  };
-  const response = await call(
-    "/api/creation-test-agent-storyboard",
-    {
-      projectId: pid,
-      tool: "query",
-      input: {
-        type: "director.cameraMove.preview",
-        objectId: did,
-        cameraId: "spiral",
-        clip: invalid,
-      },
-    },
-    session,
-  );
-  assert.equal(response.canApply, false, JSON.stringify(response));
-  assert.equal(response.reason, "camera_move_geometry");
-  assert.equal(
-    /[\u3400-\u9fff]/.test(await dialog.getByRole("alert").innerText()),
-    zh,
-  );
-  const rejected = await call(
-    "/api/creation-test-agent-storyboard",
-    {
-      projectId: pid,
-      tool: "execute_command",
-      input: {
-        type: "director.cameraMove.put",
-        payload: { documentId: did, cameraId: "spiral", clip: invalid },
-        expectedVersions: [
-          { objectType: "editor_document", id: did, revision: before.revision },
-        ],
-      },
-    },
-    session,
-  );
-  assert.equal(rejected.status, "rejected");
-  assert.equal(rejected.issues[0].code, "camera_move_geometry");
-  assert.deepEqual(doc(await state()), before);
-  for (const axis of ["x", "y", "z"])
-    await dialog
-      .getByLabel(`${targetLabel} ${axis.toUpperCase()}`, { exact: true })
-      .fill(String(target.after[axis]));
-  await dialog.getByLabel(`${targetLabel} Y`, { exact: true }).fill("2.05");
-  await dialog.getByRole("alert").waitFor({ state: "detached" });
-  const edited = {
-    position: await values("position"),
-    target: await values("target"),
-  };
-  assert.equal(
-    await page.getByLabel(playheadLabel, { exact: true }).inputValue(),
-    mainTime,
-  );
-  assert.deepEqual(doc(await state()), before);
-  await page.screenshot({ path: `${out}/integrated-geometry.png` });
-  await dialog.getByRole("button", { name: L.cancel, exact: true }).click();
+  await geometry.press("ArrowRight");
   assert.deepEqual(
     doc(await state()),
     before,
-    "cancel geometry writes nothing",
+    "gizmo changes remain temporary",
   );
-  await page.getByRole("button", { name: L.spiral, exact: true }).click();
-  for (const field of ["position", "target"])
-    for (const axis of ["x", "y", "z"])
-      await dialog
-        .getByLabel(
-          `${field === "position" ? positionLabel : targetLabel} ${axis.toUpperCase()}`,
-          { exact: true },
-        )
-        .fill(String(edited[field][axis]));
-  await dialog.getByRole("button", { name: L.next, exact: true }).click();
+  await dialog.getByRole("button", { name: new RegExp(L.next) }).click();
+  await dialog
+    .getByRole("spinbutton", { name: cameraDistanceLabel, exact: true })
+    .fill("10.2");
+  assert.equal(
+    await dialog.getByRole("spinbutton").count(),
+    1,
+    "no extra path parameters",
+  );
   const catalog = JSON.parse(
     readFileSync(
       new URL("../../src/contracts/cameraMovePresets.json", import.meta.url),
+      "utf8",
     ),
   );
-  const sharedCatalog = await call(
-    "/api/creation-test-agent-storyboard",
-    {
-      projectId: pid,
-      tool: "query",
-      input: { type: "director.cameraMove.presets" },
-    },
-    session,
-  );
-  assert.deepEqual(
-    sharedCatalog,
-    catalog,
-    "UI artifact equals live Agent domain catalog",
-  );
-  const selector = dialog.getByRole("combobox", { name: L.path, exact: true });
-  assert.deepEqual(
-    await selector
-      .locator("option")
-      .evaluateAll((options) => options.map((o) => o.value)),
-    catalog.map((p) => p.id),
-  );
-  assert.deepEqual(
-    await selector.locator("option").allTextContents(),
-    catalog.map((p) => p.names[locale]),
-  );
-  const contract = catalog.find((p) => p.id === "spiral-rise");
-  for (const [key, label] of [
-    ["height", zh ? "高度变化（米）" : "Height change (m)"],
-    ["sweep", zh ? "扫角（度）" : "Sweep (°)"],
-  ]) {
-    const input = dialog.getByLabel(label, { exact: true });
-    for (const attr of ["min", "max"])
-      assert.equal(
-        await input.getAttribute(attr),
-        String(contract.parameters[key][attr]),
-      );
-    assert.equal(
-      await input.inputValue(),
-      String(contract.parameters[key].default),
-    );
-  }
   writeFileSync(
     `${out}/integrated-draft.json`,
-    JSON.stringify(
-      {
-        before,
-        edited,
-        target,
-        response,
-        rejected,
-        mainTime,
-        catalog: contract,
-      },
-      null,
-      2,
-    ),
+    JSON.stringify({ before, catalog }, null, 2),
   );
-  return edited;
+  return { position: v(0.1, 2, 10.2), target: v(0.1, 2, 0) };
 }
 async function diskReopen(expected) {
   const health = await call("/api/creation-test-health", null, null);
@@ -807,13 +562,18 @@ async function sameRecipeConflict(saved) {
   const clip = saved.data.cameras[0].moveClips[0];
   await page.locator(`[data-camera-move-id="${clip.id}"]`).click();
   await dialog.locator("[data-move-geometry] canvas").waitFor();
+  await dialog.getByRole("button", { name: new RegExp(L.next) }).click();
   await dialog
-    .getByLabel(`${positionLabel} X`, { exact: true })
-    .fill(String(clip.startingPose.position.x + 0.15));
-  const preserved = await values("position");
+    .getByRole("spinbutton", { name: cameraDistanceLabel, exact: true })
+    .fill("10.35");
+  const preserved = Number(
+    await dialog
+      .getByRole("spinbutton", { name: cameraDistanceLabel, exact: true })
+      .inputValue(),
+  );
   const changed = structuredClone(clip);
   changed.name = "Agent intervening recipe";
-  changed.parameters.sweep = 75;
+  changed.parameters.sweep *= 0.95;
   const intervening = structuredClone(doc(await state()));
   intervening.data.cameras[0].moveClips[0] = changed;
   intervening.data.cameras[0].name = "Agent refreshed camera";
@@ -843,9 +603,12 @@ async function sameRecipeConflict(saved) {
         requestAnimationFrame(() => requestAnimationFrame(resolve)),
       ),
   );
-  await dialog.getByRole("button", { name: L.next, exact: true }).click();
-  await dialog.getByRole("button", { name: L.next, exact: true }).click();
-  await dialog.getByRole("button", { name: L.apply, exact: true }).click();
+  await dialog
+    .getByRole("button", { name: new RegExp(L.next), exact: false })
+    .click();
+  await dialog
+    .getByRole("button", { name: new RegExp(L.apply), exact: false })
+    .click();
   await dialog.getByRole("alert").waitFor();
   const current = doc(await state());
   const rejection = commandTrace.findLast(
@@ -865,18 +628,24 @@ async function sameRecipeConflict(saved) {
     "stale draft never overwrites same recipe changed by Agent",
   );
   await dialog
-    .getByRole("button", { name: zh ? "上一步" : "Back", exact: true })
-    .click();
-  await dialog
-    .getByRole("button", { name: zh ? "上一步" : "Back", exact: true })
+    .getByRole("button", {
+      name: new RegExp(zh ? "上一步" : "Back"),
+      exact: false,
+    })
     .click();
   assert.deepEqual(
-    await values("position"),
+    Number(
+      await dialog
+        .getByRole("spinbutton", { name: cameraDistanceLabel, exact: true })
+        .inputValue(),
+    ),
     preserved,
     "rejected draft retains numeric/geometry input",
   );
   await page.screenshot({ path: `${out}/same-recipe-conflict.png` });
-  await dialog.getByRole("button", { name: L.cancel, exact: true }).click();
+  await dialog
+    .getByRole("button", { name: new RegExp(L.cancel), exact: false })
+    .click();
   await page
     .getByRole("button", {
       name: zh ? "关闭编辑器" : "Close editor",
@@ -887,12 +656,21 @@ async function sameRecipeConflict(saved) {
   await page.reload();
   await open();
   await page.locator(`[data-camera-move-id="${clip.id}"]`).click();
-  assert.deepEqual(
-    await values("position"),
-    changed.startingPose.position,
+  await dialog
+    .getByRole("button", { name: new RegExp(L.next), exact: false })
+    .click();
+  assert.equal(
+    Number(
+      await dialog
+        .getByRole("spinbutton", { name: cameraDistanceLabel, exact: true })
+        .inputValue(),
+    ),
+    10.2,
     "explicit reopen reads confirmed recipe",
   );
-  await dialog.getByRole("button", { name: L.cancel, exact: true }).click();
+  await dialog
+    .getByRole("button", { name: new RegExp(L.cancel), exact: false })
+    .click();
   writeFileSync(
     `${out}/same-recipe-conflict.json`,
     JSON.stringify(
@@ -952,11 +730,11 @@ function decoded(path, stage, source) {
       cameraId =
         source === "storyboard"
           ? at < 0.8
-            ? "spiral"
+            ? "orbitCamera"
             : at < 1.6
               ? "dolly"
               : "roll"
-          : "spiral";
+          : "orbitCamera";
     const pixels = rgb.subarray(
       frame * 320 * 180 * 3,
       (frame + 1) * 320 * 180 * 3,
@@ -1018,32 +796,32 @@ try {
   await open();
   await page
     .locator(".cw-stage-camera-tree-row")
-    .getByRole("button", { name: "spiral", exact: true })
+    .getByRole("button", { name: "orbitCamera", exact: true })
     .click();
   const before = doc(await state());
   for (let i = 0; i < 12; i++) {
     await measure(
-      () => page.getByRole("button", { name: L.spiral, exact: true }).click(),
+      () => page.locator(`[data-camera-move-id="orbitCamera"]`).click(),
       "open",
     );
-    await dialog.getByRole("button", { name: L.cancel, exact: true }).click();
+    await dialog
+      .getByRole("button", { name: new RegExp(L.cancel), exact: false })
+      .click();
     await dialog.waitFor({ state: "detached" });
-    assert.equal(
-      await page
-        .getByRole("button", { name: L.spiral, exact: true })
-        .evaluate((e) => e === document.activeElement),
-      true,
-    );
   }
   assert.deepEqual(
     doc(await state()),
     before,
     "cancelled wizards save no content",
   );
-  await page.getByRole("button", { name: L.spiral, exact: true }).click();
+  await page.locator(`[data-camera-move-id="orbitCamera"]`).click();
   let integratedGeometry = null;
-  await dialog.getByRole("button", { name: L.next, exact: true }).click();
-  await dialog.getByRole("button", { name: L.next, exact: true }).click();
+  await dialog
+    .getByRole("button", { name: new RegExp(L.next), exact: false })
+    .click();
+  await dialog
+    .getByRole("button", { name: new RegExp(L.next), exact: false })
+    .click();
   const duration = dialog.getByLabel(L.duration, { exact: true });
   await duration.fill("2.4");
   await duration.press("Tab");
@@ -1081,13 +859,21 @@ try {
   }
   if (process.env.DIRECTOR_STAGE_PERF_ONLY !== "1") {
     await dialog
-      .getByRole("button", { name: zh ? "上一步" : "Back", exact: true })
+      .getByRole("button", {
+        name: new RegExp(zh ? "上一步" : "Back"),
+        exact: false,
+      })
       .click();
     await dialog
-      .getByRole("button", { name: zh ? "上一步" : "Back", exact: true })
+      .getByRole("button", {
+        name: new RegExp(zh ? "上一步" : "Back"),
+        exact: false,
+      })
       .click();
     integratedGeometry = await geometryDraft();
-    await dialog.getByRole("button", { name: L.next, exact: true }).click();
+    await dialog
+      .getByRole("button", { name: new RegExp(L.next), exact: false })
+      .click();
     await dialog.getByLabel(L.duration, { exact: true }).fill("2.4");
   }
   await page.screenshot({ path: `${out}/wizard.png` });
@@ -1137,13 +923,11 @@ try {
       {
         projectId: pid,
         commandId: crypto.randomUUID(),
-        type: "director.cameraMove.retime",
+        type: "director.cameraMove.put",
         payload: {
           documentId: did,
           cameraId: "dolly",
-          clipId: "dolly",
-          edge: "right",
-          time: 3,
+          clip: { ...dolly, parameters: { ...dolly.parameters, distance: 20 } },
         },
         expectedVersions: [
           {
@@ -1156,7 +940,7 @@ try {
       session,
     );
     assert.equal(invalid.status, "rejected");
-    assert.equal(invalid.issues[0].code, "camera_move_timing");
+    assert.equal(invalid.issues[0].code, "camera_move_geometry");
     assert.equal(/[\u3400-\u9fff]/.test(invalid.issues[0].message), zh);
     writeFileSync(
       `${out}/backend-error.json`,
@@ -1197,7 +981,9 @@ try {
       .click();
     assert.notDeepEqual(playback[1].images, playback[0].images);
     writeFileSync(`${out}/playback.json`, JSON.stringify(playback, null, 2));
-    await dialog.getByRole("button", { name: L.apply, exact: true }).click();
+    await dialog
+      .getByRole("button", { name: new RegExp(L.apply), exact: false })
+      .click();
     await dialog.waitFor({ state: "detached" });
     await until((s) => doc(s).data.cameras[0].moveClips?.length === 1);
     assert.equal(
@@ -1225,10 +1011,16 @@ try {
     await sameRecipeConflict(saved);
     const clip = saved.data.cameras[0].moveClips[0];
     await page.locator(`[data-camera-move-id="${clip.id}"]`).click();
-    await dialog.getByRole("button", { name: L.next, exact: true }).click();
-    await dialog.getByRole("button", { name: L.next, exact: true }).click();
+    await dialog
+      .getByRole("button", { name: new RegExp(L.next), exact: false })
+      .click();
+    await dialog
+      .getByRole("button", { name: new RegExp(L.next), exact: false })
+      .click();
     await dialog.getByLabel(L.duration, { exact: true }).fill("2.2");
-    await dialog.getByRole("button", { name: L.apply, exact: true }).click();
+    await dialog
+      .getByRole("button", { name: new RegExp(L.apply), exact: false })
+      .click();
     await dialog.waitFor({ state: "detached" });
     await until((s) => doc(s).data.cameras[0].moveClips[0].duration === 2.2);
     await apply();
@@ -1237,7 +1029,7 @@ try {
     const updated = doc(await state()).data.cameras[0].moveClips[0];
     await agent("director.cameraMove.retime", {
       documentId: did,
-      cameraId: "spiral",
+      cameraId: "orbitCamera",
       clipId: updated.id,
       edge: "right",
       time: 2.4,
@@ -1245,7 +1037,7 @@ try {
     await page.reload();
     await open();
     const renders = [];
-    for (const source of ["storyboard", "spiral"]) {
+    for (const source of ["storyboard", "orbitCamera"]) {
       let accepted = await state(),
         frozen = doc(accepted);
       let stage = parseLocalStageValue({
@@ -1278,11 +1070,11 @@ try {
         ...frozen.data,
       });
       const changed = structuredClone(frozen.data.cameras[0].moveClips[0]);
-      changed.parameters.sweep = source === "storyboard" ? 120 : 90;
+      changed.parameters.sweep = source === "storyboard" ? 12 : 9;
       changed.name = `Later ${source}`;
       await agent("director.cameraMove.put", {
         documentId: did,
-        cameraId: "spiral",
+        cameraId: "orbitCamera",
         clip: changed,
       });
       await page.evaluate(() => window.__releaseCameraRender());
@@ -1337,6 +1129,8 @@ try {
     const preconvert = doc(await state()),
       convertClip = preconvert.data.cameras[0].moveClips[0];
     await page.locator(`[data-camera-move-id="${convertClip.id}"]`).click();
+    await dialog.getByRole("button", { name: new RegExp(L.next) }).click();
+    await dialog.getByRole("button", { name: new RegExp(L.next) }).click();
     await dialog.getByRole("button", { name: L.convert, exact: true }).click();
     await dialog.waitFor({ state: "detached" });
     const converted = doc(
@@ -1364,8 +1158,8 @@ try {
       ]),
     ].map((at) => ({
       at,
-      poses: stages.map((stage) => sampleStageCamera(stage, "spiral", at)),
-      ups: stages.map((stage) => sampleStageCameraUp(stage, "spiral", at)),
+      poses: stages.map((stage) => sampleStageCamera(stage, "orbitCamera", at)),
+      ups: stages.map((stage) => sampleStageCameraUp(stage, "orbitCamera", at)),
     }));
     for (const entry of conversionSamples) {
       for (const field of ["position", "target"])

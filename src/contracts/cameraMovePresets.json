@@ -247,57 +247,6 @@
     }
   },
   {
-    "id": "spiral-rise",
-    "algorithmVersion": 1,
-    "nameKey": "cameraMove.spiral-rise",
-    "names": {
-      "zh-CN": "螺旋上升",
-      "en-US": "Spiral rise"
-    },
-    "controlledChannels": [
-      "position",
-      "target"
-    ],
-    "parameters": {
-      "height": {
-        "type": "number",
-        "required": true,
-        "min": 0.001,
-        "max": 10000,
-        "default": 1,
-        "unit": "m",
-        "nameKey": "cameraMove.height",
-        "descriptions": {
-          "en-US": "Camera and captured target rise equally along world Y; center stays fixed. No subject tracking.",
-          "zh-CN": "相机与捕获的目标沿世界 Y 轴等量升高，世界中心固定，不跟踪主体。"
-        }
-      },
-      "center": {
-        "type": "vector3",
-        "required": true,
-        "unit": "m",
-        "default": "starting-target"
-      },
-      "orbitDirection": {
-        "type": "string",
-        "required": true,
-        "enum": [
-          "clockwise",
-          "counterclockwise"
-        ],
-        "default": "clockwise"
-      },
-      "sweep": {
-        "type": "number",
-        "required": true,
-        "min": 0.1,
-        "max": 360,
-        "default": 90,
-        "unit": "deg"
-      }
-    }
-  },
-  {
     "id": "pan-left",
     "algorithmVersion": 1,
     "nameKey": "cameraMove.pan-left",
