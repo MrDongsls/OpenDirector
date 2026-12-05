@@ -2,7 +2,7 @@ import { removeStageCenterHandle } from "./stageGeometryControls.ts";
 import { CreationEditSupersededError, CreationPriorOperationResolvedError } from "../backend/creationClient.ts";
 import type { CameraMoveRequest, CameraMovePreflight, CameraMoveReview } from "./stageCameraMoves.ts";
 import { StageCameraMoveTrack } from "./StageCameraMoveTrack.tsx";
-import { stageWithCameraMove, cameraMoveDefaultParameters, CAMERA_MOVE_PRESETS, isTranslationMove, isOrbitMove, isAngularMove } from "./stageCameraMoves.ts";
+import { stageWithCameraMove, cameraMoveDefaultParameters, cameraMoveWithAmplitude, CAMERA_MOVE_PRESETS, isTranslationMove, isOrbitMove, isAngularMove } from "./stageCameraMoves.ts";
 import { StageCameraMoveEditor } from "./StageCameraMoveEditor.tsx";
 import { type CameraMoveClip } from "./stageCameraMoves.ts";
 import { StagePanelHeading, StagePanelSearch } from "./DirectorStageChrome";
@@ -71,6 +71,7 @@ import {
 import type {
   LocalStageDocument,
   StageCamera,
+  StageCameraRig,
   StageCameraEndpointKind,
   StageSample,
   StageSampleObject,
@@ -101,7 +102,7 @@ import {
   stageElevationRingRadius,
   stageElevationScreenPoint,
 } from "./stageElevation.ts";
-import { stageValueWithUnit } from "./stageUnits.ts";
+import { StageDragNumber } from "./StageDragNumber.tsx";
 import type {
   DirectorStageLeftTab,
   DirectorStageInteractionMode,
@@ -1451,193 +1452,6 @@ function StageEnvironmentControls({
   );
 }
 
-function StageDragNumber({
-  label,
-  value,
-  ariaLabel,
-  step,
-  min,
-  max,
-  formatValue = (next) => String(next),
-  unit,
-  valueAlign = "end",
-  onDragStart,
-  onDragCancel,
-  onPreview,
-  onCommit,
-}: {
-  label: string;
-  value: number;
-  ariaLabel: string;
-  step: number;
-  min?: number;
-  max?: number;
-  formatValue?: (value: number) => string;
-  /** The value's unit, already translated. It is shown after the number and
-   * read with it. */
-  unit?: string;
-  /** Where the number sits in its box. The three-across rows start it after
-   * the axis letter, so values line up as a column and one too long to show
-   * keeps its sign and leading digits. */
-  valueAlign?: "start" | "end";
-  onDragStart?: () => void;
-  onDragCancel?: () => void;
-  onPreview?: (value: number) => void;
-  onCommit: (value: number) => void;
-}) {
-  const { t } = useI18n();
-  const inputRef = useRef<HTMLInputElement>(null);
-  const [draft, setDraft] = useState(value);
-  const draftRef = useRef(value);
-  const dragRef = useRef<{
-    pointerId: number;
-    startX: number;
-    startValue: number;
-    changed: boolean;
-  } | null>(null);
-
-  useEffect(() => {
-    if (dragRef.current) return;
-    draftRef.current = value;
-    setDraft(value);
-  }, [value]);
-
-  const clamp = (next: number): number => {
-    if (!Number.isFinite(next)) return draftRef.current;
-    if (min !== undefined) next = Math.max(min, next);
-    if (max !== undefined) next = Math.min(max, next);
-    return next;
-  };
-  const snap = (next: number): number => {
-    const snapped = Math.round(clamp(next) / step) * step;
-    return clamp(Number(snapped.toFixed(2)));
-  };
-  const setDraftValue = (next: number) => {
-    draftRef.current = next;
-    setDraft(next);
-  };
-  const emitPreview = (next: number) => {
-    setDraftValue(next);
-    (onPreview ?? onCommit)(next);
-  };
-  const finishDrag = (
-    event: React.PointerEvent<HTMLDivElement>,
-    commit: boolean,
-  ) => {
-    const drag = dragRef.current;
-    if (!drag || drag.pointerId !== event.pointerId) return;
-    if (event.currentTarget.hasPointerCapture(event.pointerId))
-      event.currentTarget.releasePointerCapture(event.pointerId);
-    dragRef.current = null;
-    if (commit && drag.changed) onCommit(draftRef.current);
-    else onDragCancel?.();
-  };
-  const handlePointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
-    if (event.button !== 0) return;
-    // The input is intentionally part of the drag surface. Preventing the
-    // browser's native input/text drag keeps it from rendering a second,
-    // differently sized drag ghost on top of the real value row.
-    event.preventDefault();
-    dragRef.current = {
-      pointerId: event.pointerId,
-      startX: event.clientX,
-      startValue: draftRef.current,
-      changed: false,
-    };
-    event.currentTarget.setPointerCapture(event.pointerId);
-    onDragStart?.();
-    // A press anywhere on the row puts the caret in the number, on the axis
-    // letter and the unit as much as on the number itself, so typing
-    // follows a click wherever it landed.
-    const input = inputRef.current;
-    if (input) input.focus({ preventScroll: true });
-    else event.currentTarget.focus({ preventScroll: true });
-  };
-  const handlePointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
-    const drag = dragRef.current;
-    if (!drag || drag.pointerId !== event.pointerId) return;
-    const next = snap(
-      drag.startValue + ((event.clientX - drag.startX) * step) / 8,
-    );
-    if (next === draftRef.current) return;
-    event.preventDefault();
-    drag.changed = true;
-    emitPreview(next);
-  };
-  const handleInputChange = (event: React.ChangeEvent<HTMLInputElement>) => {
-    const next = snap(Number(event.target.value));
-    if (!Number.isFinite(next)) return;
-    setDraftValue(next);
-    onCommit(next);
-  };
-  const handleKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
-    if (event.target !== event.currentTarget) return;
-    const direction =
-      event.key === "ArrowRight" || event.key === "ArrowUp"
-        ? 1
-        : event.key === "ArrowLeft" || event.key === "ArrowDown"
-          ? -1
-          : 0;
-    if (!direction && event.key !== "Home" && event.key !== "End") return;
-    event.preventDefault();
-    const next =
-      event.key === "Home"
-        ? min ?? draftRef.current
-        : event.key === "End"
-          ? max ?? draftRef.current
-          : draftRef.current + direction * step * (event.shiftKey ? 10 : 1);
-    const normalized = snap(next);
-    setDraftValue(normalized);
-    onCommit(normalized);
-  };
-
-  return (
-    <div
-      className="cw-stage-drag-value"
-      data-stage-drag-value={ariaLabel}
-      data-value-align={valueAlign}
-      {...(unit ? { "data-has-unit": "" } : {})}
-      draggable={false}
-      role="slider"
-      tabIndex={0}
-      aria-label={t("editors.stage.ui.sliderAria", { name: ariaLabel })}
-      aria-valuenow={draft}
-      aria-valuemin={min}
-      aria-valuemax={max}
-      aria-valuetext={stageValueWithUnit(formatValue(draft), unit)}
-      onPointerDown={handlePointerDown}
-      onPointerMove={handlePointerMove}
-      onPointerUp={(event) => finishDrag(event, true)}
-      onPointerCancel={(event) => finishDrag(event, false)}
-      onKeyDown={handleKeyDown}
-    >
-      <span className="cw-stage-drag-value-label" title={ariaLabel}>
-        {label}
-      </span>
-      <span className="cw-stage-drag-value-number">
-        <input
-          ref={inputRef}
-          aria-label={ariaLabel}
-          type="number"
-          inputMode="decimal"
-          draggable={false}
-          step={step}
-          min={min}
-          max={max}
-          value={formatValue(draft)}
-          onChange={handleInputChange}
-          onDragStart={(event) => event.preventDefault()}
-        />
-      </span>
-      {unit ? (
-        // The row's slider text reads the unit; this text is for the eye only.
-        <span className="cw-stage-unit" aria-hidden="true">
-          {unit}
-        </span>
-      ) : null}
-    </div>
-  );
-}
 
 function VectorFields({
   label,
@@ -1767,12 +1581,13 @@ export function DirectorStage({
   const commit = useEditorCommit(onClose);
   const stage = historyState.present;
   const history = useRef(historyState);
-  const [movementDestination, setMovementDestination] = useState("");
   const [movementDraft, setMovementDraft] = useState<{
     cameraId: string;
     clip: CameraMoveClip;
     mainTime: number;
+    camera?: StageCameraRig;
   } | null>(null);
+  const movementStage = useMemo(() => movementDraft?.camera ? {...stage,cameras:[...stage.cameras,movementDraft.camera]} : stage,[stage,movementDraft?.camera]);
   const movementPreviewOpen = useRef(false);
   movementPreviewOpen.current = movementDraft !== null;
 
@@ -1790,9 +1605,6 @@ export function DirectorStage({
     selection?.kind === "camera" ? selection.cameraId : null;
   const selectedCameraRef = useRef(selectedCameraId);
   selectedCameraRef.current = selectedCameraId;
-  useEffect(() => {
-    if (selectedCameraId) setMovementDestination(selectedCameraId);
-  }, [selectedCameraId]);
   /** Which end of the selected camera the gizmo edits. Read while a camera is selected. */
   const cameraEndpoint = viewState.cameraEndpoint;
   const cameraPreview = viewState.cameraPreview;
@@ -4713,34 +4525,34 @@ export function DirectorStage({
     existing?: CameraMoveClip,
   ) => {
     const current = stageRef.current;
-    if (!current.cameras.some((camera) => camera.id === cameraId)) return;
+    if (cameraId && !current.cameras.some(camera => camera.id === cameraId)) return;
     setPlaying(false);
-    const start = Math.min(
-      timeRef.current,
-      Math.max(0, current.duration - 1 / current.fps),
-    );
-    setMovementDraft({
-      cameraId,
-      mainTime: timeRef.current,
-      clip: existing ?? {
-        id: crypto.randomUUID(),
-        name: "",
-        presetId,
-        algorithmVersion: CAMERA_MOVE_PRESETS.find(p => p.id === presetId)!.algorithmVersion,
-        start,
-        duration: Math.min(2, current.duration - start),
-        startingPose: sampleStageCamera(current, cameraId, start),
-        parameters: cameraMoveDefaultParameters(presetId, sampleStageCamera(current, cameraId, start), sampleStageCameraUp(current, cameraId, start)),
-        easing: { kind: "linear" },
-      },
-    });
+    const start = Math.min(timeRef.current,Math.max(0,current.duration-1/current.fps));
+    const available=current.duration-start;
+    const radius=presetId==="half-arc" ? Math.max(.2,Math.min(4,available/(3*Math.PI))) : 4;
+    const temporary: StageCameraRig | undefined=cameraId ? undefined : {
+      id:crypto.randomUUID(),name:t("editors.stage.ui.cameraName",{number:current.cameras.length+1}),
+      aspectRatio:current.aspectRatio,pose:{position:{x:0,y:0,z:radius},target:{x:0,y:0,z:0},fov:50},keyframes:[],
+    };
+    const targetId=temporary?.id ?? cameraId;
+    const pose=temporary?.pose ?? sampleStageCamera(current,targetId,start);
+    const recipe=existing ?? cameraMoveWithAmplitude({
+      id:crypto.randomUUID(),name:"",presetId,
+      algorithmVersion:CAMERA_MOVE_PRESETS.find(p=>p.id===presetId)!.algorithmVersion,
+      start,duration:Math.min(3,available),startingPose:pose,
+      parameters:cameraMoveDefaultParameters(presetId,pose,temporary?undefined:sampleStageCameraUp(current,targetId,start)),
+    },1);
+    setMovementDraft({cameraId:targetId,mainTime:timeRef.current,clip:recipe,camera:temporary});
   };
+
   const captureMovement = (
     draft: LocalStageDocument,
     cameraId: string,
     time: number,
     view: "scene" | "camera" = "camera",
     sceneCamera?: StageCamera,
+    showMovement = true,
+    sceneAspect = 16/9,
   ) => {
     const current = runtime.current;
     if (!current) throw new Error(t("editors.stage.ui.rendererNotReady"));
@@ -4755,8 +4567,29 @@ export function DirectorStage({
     const clip = movementDraft?.clip;
     const moves = camera.moveClips ?? [];
     const selected =
-      moves.find((value) => value.id === clip?.id) ?? moves.at(-1);
+      showMovement ? moves.find((value) => value.id === clip?.id) ?? moves.at(-1) : undefined;
     if (view === "scene") {
+      const body=new THREE.Mesh(new THREE.BoxGeometry(.32,.23,.45),new THREE.MeshBasicMaterial({color:0x9ca5a5}));
+      body.position.copy(sample.camera.position);
+      body.lookAt(sample.camera.target.x,sample.camera.target.y,sample.camera.target.z);
+      if(showMovement)overlays.add(body);else {body.geometry.dispose();body.material.dispose();}
+      const optical=new THREE.PerspectiveCamera(sample.camera.fov,16/9,.1,.7);
+      poseStagePreviewCamera(optical,sample.camera,sampleStageCameraUp(draft,cameraId,time),16/9);
+      optical.updateMatrixWorld();
+      const helper=new THREE.CameraHelper(optical);
+      helper.setColors(...Array.from({length:5},()=>new THREE.Color(0x7ccbc9)) as [THREE.Color,THREE.Color,THREE.Color,THREE.Color,THREE.Color]);
+      if(showMovement)overlays.add(helper);else helper.dispose();
+      const sightline=new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3().copy(sample.camera.position),new THREE.Vector3().copy(sample.camera.target)]),new THREE.LineBasicMaterial({color:0xc9a14d,depthTest:false}));
+      if(showMovement)overlays.add(sightline);else {sightline.geometry.dispose();sightline.material.dispose();}
+      if(showMovement){
+        const point=selected?.startingPose.target ?? sample.camera.target;
+        const targetMarker=new THREE.Mesh(new THREE.SphereGeometry(.09,12,8),new THREE.MeshBasicMaterial({color:0xff243c,depthTest:false}));
+        targetMarker.position.copy(point);
+        const stem=new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(point.x,0,point.z),new THREE.Vector3().copy(point)]),new THREE.LineBasicMaterial({color:0xdddddd,depthTest:false}));
+        const foot=new THREE.Mesh(new THREE.RingGeometry(.09,.12,24),new THREE.MeshBasicMaterial({color:0xdddddd,side:THREE.DoubleSide,depthTest:false}));
+        foot.rotation.x=-Math.PI/2;foot.position.set(point.x,.005,point.z);
+        overlays.add(targetMarker,stem,foot);
+      }
       const points = selected ? Array.from({ length: 33 }, (_, index) => {
         const pose = sampleStageCamera(draft,cameraId,selected.start+selected.duration*index/32,t);
         const position = isAngularMove(selected.presetId) ? pose.target : pose.position;
@@ -4766,13 +4599,13 @@ export function DirectorStage({
         overlays.add(
           new THREE.Line(
             new THREE.BufferGeometry().setFromPoints(points),
-            new THREE.LineBasicMaterial({ color: 0xbda0ff, depthTest: false }),
+            new THREE.LineBasicMaterial({ color: 0xc9a14d, depthTest: false }),
           ),
         );
         for (const position of [points[0]!, points.at(-1)!]) {
           const marker = new THREE.Mesh(
-            new THREE.SphereGeometry(0.12, 12, 8),
-            new THREE.MeshBasicMaterial({ color: 0xbda0ff, depthTest: false }),
+            new THREE.SphereGeometry(0.045, 12, 8),
+            new THREE.MeshBasicMaterial({ color: 0x7ccbc9, depthTest: false }),
           );
           marker.position.copy(position);
           overlays.add(marker);
@@ -4828,11 +4661,16 @@ export function DirectorStage({
     const thumbnailSize = stageStoryboardThumbnailSize(
       view === "scene" ? "16:9" : (camera.aspectRatio ?? draft.aspectRatio),
     );
-    const scale = Math.min(
-      3,
-      current.renderer.domElement.width / thumbnailSize.width,
-      current.renderer.domElement.height / thumbnailSize.height,
-    );
+    // The full-scene editor must not upscale a Storyboard-sized thumbnail.
+    // Borrow the shared renderer at preview resolution and restore its buffer
+    // synchronously; the covered main viewport keeps its own projection.
+    const scale = 768 / Math.max(thumbnailSize.width,thumbnailSize.height);
+    const sceneWidth=Math.round(Math.min(1280,720*sceneAspect));
+    const previewSize=view === "scene" ? {width:sceneWidth,height:Math.round(sceneWidth/sceneAspect)} : {width:Math.round(thumbnailSize.width*scale),height:Math.round(thumbnailSize.height*scale)};
+    const previousSize=current.renderer.getSize(new THREE.Vector2());
+    const previousRatio=current.renderer.getPixelRatio();
+    current.renderer.setPixelRatio(1);
+    current.renderer.setSize(Math.max(previousSize.x,previewSize.width),Math.max(previousSize.y,previewSize.height),false);
     try {
       const image = captureStageStoryboardThumbnail(
         {
@@ -4840,29 +4678,37 @@ export function DirectorStage({
           scene: current.scene,
           hideViewport: () => {
             const restore = hideDirectorOnlyLayers(current);
-            if (view === "scene") current.scene.add(overlays);
+            // Authoring guides belong to the preview, never the exported video.
+            const gridPosition=current.grid.position.clone();
+            if(view === "scene") {
+              current.scene.add(overlays);
+              current.grid.visible=true;
+              const gridCamera=new THREE.PerspectiveCamera(sample.camera.fov,sceneAspect,.05,1000);
+              poseStagePreviewCamera(gridCamera,sample.camera,{x:0,y:1,z:0},sceneAspect);
+              updateStageInfiniteGrid(current.grid,gridCamera);
+            }
             return () => {
               overlays.removeFromParent();
+              current.grid.position.copy(gridPosition);
+              updateStageInfiniteGrid(current.grid,current.camera);
               restore();
             };
           },
           pose: (frame) => displayObjects(current, frame),
           show: () => {
             displayObjects(current, editingSampleRef.current);
-            current.renderer.render(current.scene, current.camera);
           },
         },
         sample,
         view === "scene"
           ? { x: 0, y: 1, z: 0 }
           : sampleStageCameraUp(draft, cameraId, time),
-        {
-          width: Math.floor(thumbnailSize.width * scale),
-          height: Math.floor(thumbnailSize.height * scale),
-        },
+        previewSize,
       );
       return { image, camera: sample.camera };
     } finally {
+      current.renderer.setPixelRatio(previousRatio);
+      current.renderer.setSize(previousSize.x,previousSize.y,false);
       overlays.traverse((object) => {
         if (object instanceof THREE.Mesh || object instanceof THREE.Line) {
           object.geometry.dispose();
@@ -6648,31 +6494,13 @@ export function DirectorStage({
                 )}
               </div>
               <h4>{t("editors.stage.ui.cameraMoves")}</h4>
-              <label>
-                {t("cameraMove.target")}
-                <select
-                  aria-label={t("cameraMove.target")}
-                  value={movementDestination || selectedCameraId || ""}
-                  onChange={(event) =>
-                    setMovementDestination(event.target.value)
-                  }
-                >
-                  <option value="">{t("cameraMove.choose")}</option>
-                  {stage.cameras.map((camera) => (
-                    <option value={camera.id} key={camera.id}>
-                      {camera.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
               <div className="cw-stage-preset-grid">
                 {CAMERA_MOVE_PRESETS.map(({id: preset}) => (
                   <button
                     key={preset}
-                    disabled={!(movementDestination || selectedCameraId)}
                     onClick={() =>
                       openMovement(
-                        movementDestination || selectedCameraId || "",
+                        "",
                         preset,
                       )
                     }
@@ -8036,14 +7864,29 @@ export function DirectorStage({
         )}
         {movementDraft && (
           <StageCameraMoveEditor
-            stage={stage}
+            stage={movementStage}
+            isNew={!!movementDraft.camera}
             cameraId={movementDraft.cameraId}
             clip={movementDraft.clip}
             mainTime={movementDraft.mainTime}
             capture={captureMovement}
             onClose={() => setMovementDraft(null)}
-            onReview={onPreviewCameraMove ? (clip,applyStartingComposition) => onPreviewCameraMove({stage:stageRef.current,cameraId:movementDraft.cameraId,clip,applyStartingComposition}) : undefined}
+            onReview={!movementDraft.camera && onPreviewCameraMove ? (clip,applyStartingComposition) => onPreviewCameraMove({stage:stageRef.current,cameraId:movementDraft.cameraId,clip,applyStartingComposition}) : undefined}
             onApply={async (clip, applyStartingComposition, replacementReview?: CameraMoveReview, alignedNeighbors: CameraMoveClip[] = []) => {
+              if(movementDraft.camera) {
+                const basis=stageRef.current;
+                const next=parseLocalStageValue({...basis,cameras:[...basis.cameras,{...movementDraft.camera,pose:clip.startingPose,moveClips:[clip]}],activeCameraId:movementDraft.cameraId,cameraSource:"camera"},t);
+                if((await onApply(next,stills))===false)throw new Error(t("editors.commit.notSaved"));
+                committedStage.current=next;
+                committedStills.current=stills;
+                if(!sameLocalStage(stageRef.current,basis))retainMovementDraft();
+                installHistory(commitStageHistory(history.current,next));
+                setMovementDraft(null);
+                setSelectedCamera(movementDraft.cameraId);
+                choosePreviewSource({kind:"camera",cameraId:movementDraft.cameraId});
+                setAssetNotice(t("cameraMove.saved"));
+                return;
+              }
               if(replacementReview && onApplyCameraMove) {
                 const basis=stageRef.current;
                 const applied=await onApplyCameraMove({stage:basis,cameraId:movementDraft.cameraId,clip,applyStartingComposition,replacementReview});

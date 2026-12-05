@@ -372,7 +372,7 @@ class DirectorCameraMoveRetime(Contract):
     documentId: UUID = Field(description='Director Stage document to edit.')
     cameraId: Identifier = Field(description='Owning camera.')
     clipId: Identifier = Field(description='Existing movement; identity, geometry and normalized path are preserved.')
-    edge: Literal['move', 'left', 'right'] = Field(description='Move start preserving duration, stretch left keeping end, or stretch right keeping start. Never trims or ripples.')
+    edge: Literal['move', 'left', 'right'] = Field(description='Move start preserving duration, stretch left keeping end, or stretch right keeping start. Left boundaries stop at zero. Stretching retains uniform speed and changes travel; half-arc retains its 180-degree path and links speed to duration. Never ripples other content.')
     time: FiniteFloat = Field(description='Requested absolute start (move/left) or end (right), in seconds. Out-of-bounds and overlap reject atomically.')
     snapToFrame: bool = Field(default=True, description='Snap the edited endpoint to the current FPS grid. Changing FPS alone never retimes a movement.')
 
@@ -598,7 +598,7 @@ _COMMANDS = (
     ('EditorCreateCommand', 'editor.create', EditorWrite, 'Create an editable document.'),
     ('EditorSaveCommand', 'editor.save', EditorWrite, 'Save an editable document.'),
     ('DirectorCameraMovePutCommand', 'director.cameraMove.put', DirectorCameraMovePut, 'Create or update an editable camera movement by stable ID on an explicitly named camera.'),
-    ('DirectorCameraMoveRetimeCommand', 'director.cameraMove.retime', DirectorCameraMoveRetime, 'Move or stretch the complete normalized camera path without trimming or rippling other content.'),
+    ('DirectorCameraMoveRetimeCommand', 'director.cameraMove.retime', DirectorCameraMoveRetime, 'Move or stretch a camera movement with bounded timing. Stretching retains uniform speed and updates travel; half-arc retains its complete path. Other content is not rippled.'),
     ('DirectorCameraMoveConvertCommand', 'director.cameraMove.convert', DirectorCameraMoveConvert, 'Atomically convert a recipe to ordinary editable keys on owned channels, preserving sampled motion and boundary holds; undo restores the same recipe identity.'),
     ('DirectorCameraMoveDeleteCommand', 'director.cameraMove.delete', DirectorCameraMoveDelete, 'Delete one movement and its derived influence; undo restores the recipe.'),
     ('DirectorApplyCommand', 'director.apply', DirectorApply, 'Apply an authoritative Director Stage document atomically.'),

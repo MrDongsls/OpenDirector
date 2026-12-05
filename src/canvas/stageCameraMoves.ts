@@ -8,7 +8,6 @@ import {
 import type {
   StageCamera,
   StageCameraRig,
-  StageTransition,
 } from "./stageDocument.ts";
 
 export interface CameraMoveClip {
@@ -28,11 +27,9 @@ export interface CameraMoveClip {
     center?: { x: number; y: number; z: number };
     orbitDirection?: "clockwise" | "counterclockwise";
     sweep?: number;
-    height?: number;
     direction?: "left" | "right";
     viewingPolicy?: "fixed-target" | "parallel-sightline";
   };
-  easing: StageTransition;
 }
 export interface CameraMoveParameterContract {
   type: string;
@@ -207,8 +204,7 @@ export function isTranslationMove(presetId: CameraMoveClip["presetId"]) {
 export function isOrbitMove(presetId: CameraMoveClip["presetId"]) {
   return (
     presetId === "orbit" ||
-    presetId === "half-arc" ||
-    presetId === "spiral-rise"
+    presetId === "half-arc"
   );
 }
 
@@ -258,11 +254,7 @@ export function sampleCameraMove(
         center.x +
         (point.x - center.x) * Math.cos(angle) +
         (point.z - center.z) * Math.sin(angle),
-      y:
-        point.y +
-        (clip.presetId === "spiral-rise"
-          ? clip.parameters.height! * Math.max(0, Math.min(1, progress))
-          : 0),
+      y: point.y,
       z:
         center.z -
         (point.x - center.x) * Math.sin(angle) +
@@ -338,8 +330,7 @@ function validMoveGeometry(clip: CameraMoveClip) {
         Math.abs(center.z) + radius,
         Math.abs(point.y),
         Math.abs(
-          point.y +
-            (clip.presetId === "spiral-rise" ? clip.parameters.height! : 0),
+          point.y,
         ),
       );
       return (
@@ -350,8 +341,7 @@ function validMoveGeometry(clip: CameraMoveClip) {
           center.x - radius,
           center.z + radius,
           center.z - radius,
-          point.y +
-            (clip.presetId === "spiral-rise" ? clip.parameters.height! : 0),
+          point.y,
         ].every(Number.isFinite)
       );
     });
@@ -397,8 +387,8 @@ function validMoveGeometry(clip: CameraMoveClip) {
 
 /** Conservative full-yaw proof. Up interpolation stays in the key-value hull;
  * common vertical sign and this strict cone separation exclude zero/collinear
- * vectors for every angle, easing value, and held endpoint, without sampling. */
-function safeSpiralOrientation(camera: StageCameraRig, clip: CameraMoveClip) {
+ * vectors for every angle, progress value, and held endpoint, without sampling. */
+function safeOrbitOrientation(camera: StageCameraRig, clip: CameraMoveClip) {
   const p = clip.startingPose;
   const horizontal = Math.hypot(
     p.target.x - p.position.x,
@@ -650,19 +640,9 @@ export function cameraMoveIssue(
           ? !safeAngularGeometry(camera, clip)
           : !validMoveGeometry(clip)) ||
       (isOrbitMove(clip.presetId) &&
-        !safeSpiralOrientation(camera, clip)) ||
+        !safeOrbitOrientation(camera, clip)) ||
       (clip.presetId === "dolly-zoom" && !safeDollyOrientation(camera, clip)) ||
       ((isTranslationMove(clip.presetId) || clip.presetId === "push-in" || clip.presetId === "pull-out") && !safeLinearOrientation(camera, clip))
-    )
-      return "cameraMove.geometry";
-    if (
-      !clip.easing ||
-      !["linear", "bezier"].includes(clip.easing.kind) ||
-      (clip.easing.kind === "bezier" &&
-        (clip.easing.controlPoints?.length !== 4 ||
-          !clip.easing.controlPoints.every(
-            (v) => Number.isFinite(v) && v >= 0 && v <= 1,
-          )))
     )
       return "cameraMove.geometry";
     if (cameraMoveControlledChannels(clip).some(ch=>camera.channels?.[ch]?.some(k=>(k.manualBoundary || k.holdIncoming) && k.time>clip.start && k.time<clip.start+clip.duration))) return "cameraMove.animation";
@@ -794,30 +774,86 @@ export function stageWithCameraMove(
   return next;
 }
 
+/** Wizard speed: 3× = 1 m/s, or 30 degrees/s for a stationary camera. */
+export const CAMERA_MOVE_CLEARANCE = 0.1;
+export function cameraMovePathLength(clip: CameraMoveClip): number {
+  if (isAngularMove(clip.presetId) || clip.presetId === "roll") return Math.abs(clip.parameters.angle ?? 0);
+  if (isOrbitMove(clip.presetId)) {
+    const center = clip.parameters.center ?? clip.startingPose.target;
+    return Math.hypot(clip.startingPose.position.x - center.x, clip.startingPose.position.z - center.z) * (clip.parameters.sweep ?? 0) * Math.PI / 180;
+  }
+  return Math.abs(clip.parameters.distance);
+}
+export function cameraMoveAmplitude(clip: CameraMoveClip): number {
+  return cameraMovePathLength(clip) / clip.duration *
+    (isAngularMove(clip.presetId) || clip.presetId === "roll" ? 0.1 : 3);
+}
+export function cameraMoveMinimumDuration(clip: CameraMoveClip, fps: number): number {
+  const amplitude=cameraMoveAmplitude(clip);
+  if(amplitude<=0)return 1/fps;
+  if(clip.presetId === "roll")return 1/fps;
+  if(clip.presetId === "half-arc")return Math.max(1/fps,cameraMovePathLength(clip));
+  if(isAngularMove(clip.presetId))return Math.max(1/fps,.1/(amplitude*10));
+  if(isOrbitMove(clip.presetId)){
+    const center=clip.parameters.center ?? clip.startingPose.target;
+    return Math.max(1/fps,Math.hypot(clip.startingPose.position.x-center.x,clip.startingPose.position.z-center.z)*Math.PI/180*.1/(amplitude/3));
+  }
+  return Math.max(1/fps,.001/(amplitude/3));
+}
+export function cameraMoveMaximumDuration(clip: CameraMoveClip, amplitude = cameraMoveAmplitude(clip)): number {
+  const speed = amplitude / 3;
+  if(speed<=0)return Infinity;
+  const p = clip.startingPose;
+  if (clip.presetId === "push-in" || (clip.presetId === "dolly-zoom" && clip.parameters.distance > 0)) {
+    const distance = Math.hypot(p.position.x-p.target.x,p.position.y-p.target.y,p.position.z-p.target.z);
+    const lensClearance = clip.presetId === "dolly-zoom" ? distance * Math.tan(p.fov*Math.PI/360) / Math.tan(179*Math.PI/360) + 1e-6 : 0;
+    return Math.max(0, distance-Math.max(CAMERA_MOVE_CLEARANCE,lensClearance)) / speed;
+  }
+  if (isOrbitMove(clip.presetId)) {
+    const center = clip.parameters.center ?? p.target;
+    const radius = Math.hypot(p.position.x-center.x,p.position.z-center.z);
+    return radius * 2 * Math.PI / speed;
+  }
+  if (isAngularMove(clip.presetId) || clip.presetId === "roll") return (clip.presetId === "tilt" ? 89 : 180) / (amplitude*10);
+  return 10000 / speed;
+}
+export function cameraMoveWithAmplitude(clip: CameraMoveClip, amplitude: number): CameraMoveClip {
+  const multiplier = amplitude;
+  const parameters = {...clip.parameters};
+  if (clip.presetId === "half-arc") {
+    return {...clip, duration: cameraMovePathLength(clip) * 3 / multiplier};
+  }
+  if (isAngularMove(clip.presetId) || clip.presetId === "roll") parameters.angle = Math.sign(parameters.angle ?? 1) * multiplier * 10 * clip.duration;
+  else if (isOrbitMove(clip.presetId)) {
+    const center = parameters.center ?? clip.startingPose.target;
+    const radius = Math.hypot(clip.startingPose.position.x-center.x,clip.startingPose.position.z-center.z);
+    parameters.sweep = multiplier / 3 * clip.duration / radius * 180 / Math.PI;
+  } else parameters.distance = Math.sign(parameters.distance || 1) * multiplier / 3 * clip.duration;
+  return {...clip, parameters};
+}
+
 export type CameraMoveEdge = "move" | "left" | "right";
 
-/** Snap only the edited endpoint; fixed endpoint, normalized path and identity stay intact.
- * Matches director.cameraMove.retime. Shared admission rejects invalid intervals. */
+/** Shared bounded timing for the wizard, saved lane and Agent retime operation. */
 export function retimeCameraMove(
   clip: CameraMoveClip,
   edge: CameraMoveEdge,
   time: number,
   fps: number,
   snap = true,
+  stageDuration = Infinity,
 ): CameraMoveClip {
-  const normalize = (value: number) => Math.floor(value * 1e9 + 0.5) / 1e9;
-  const value = normalize(snap ? Math.floor(time * fps + 0.5) / fps : time);
-  return {
-    ...clip,
-    start: edge === "right" ? clip.start : value,
-    duration: normalize(
-      edge === "move"
-        ? clip.duration
-        : edge === "right"
-          ? value - clip.start
-          : clip.start + clip.duration - value,
-    ),
-  };
+  const normalize = (value: number) => Number.isFinite(value*1e9) ? Math.floor(value*1e9+.5)/1e9 : value;
+  const value = normalize(snap && Number.isFinite(time*fps) ? Math.floor(time*fps+.5)/fps : time);
+  if (!Number.isFinite(value)) return clip;
+  if (edge === "move") return {...clip,start:normalize(Math.max(0,Math.min(stageDuration-clip.duration,value)))};
+  const amplitude = cameraMoveAmplitude(clip);
+  const end = clip.start + clip.duration;
+  const minimum = cameraMoveMinimumDuration(clip,fps);
+  const maximum = clip.presetId === "half-arc" ? cameraMovePathLength(clip)*30 : cameraMoveMaximumDuration(clip,amplitude);
+  const duration = Math.max(minimum,Math.min(maximum,edge === "left" ? end-Math.max(0,Math.min(end-minimum,value)) : Math.min(stageDuration,value)-clip.start));
+  const next = {...clip,start:edge === "left" ? normalize(Math.max(0,end-duration)) : clip.start,duration:normalize(duration)};
+  return clip.presetId === "half-arc" ? next : cameraMoveWithAmplitude(next,amplitude);
 }
 
 /** Positive dynamic angle matches THREE.rotateZ: around camera backward, then static rig roll. */
@@ -890,7 +926,7 @@ function safeRollGeometry(camera: StageCameraRig, clip: CameraMoveClip) {
       if (
         !(isAngularMove(other.presetId)
           ? safeAngularGeometry(oriented, other)
-          : safeSpiralOrientation(oriented, other))
+          : safeOrbitOrientation(oriented, other))
       )
         return false;
       continue;

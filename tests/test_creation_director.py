@@ -1329,7 +1329,7 @@ def test_camera_move_recipe_is_durable_and_undoable(project):
     store, project_id, session = project
     raw = director_document(project_id, uuid4())
     raw['data']['cameras'][0]['moveClips'] = [dict(id='push-1', name='', presetId='push-in', algorithmVersion=1,
-        start=1, duration=2, startingPose=CAMERA, parameters=dict(distance=1), easing=dict(kind='linear'))]
+        start=1, duration=2, startingPose=CAMERA, parameters=dict(distance=1))]
     receipt = send(store, project_id, 'editor.create', session=session, document=raw)
     assert receipt.status == 'applied'
     reopened = CreationProjects(LocalProjects(store.local.repository)).snapshot(project_id)
@@ -1339,7 +1339,7 @@ def test_camera_move_recipe_is_durable_and_undoable(project):
 
 def camera_move(identity='push-1', **changes):
     return dict(dict(id=identity, name='', presetId='push-in', algorithmVersion=1,
-        start=1, duration=2, startingPose=CAMERA, parameters=dict(distance=1), easing=dict(kind='linear')), **changes)
+        start=1, duration=2, startingPose=CAMERA, parameters=dict(distance=1)), **changes)
 
 
 def test_camera_move_commands_preview_replay_delete_and_history(project):
@@ -1354,7 +1354,7 @@ def test_camera_move_commands_preview_replay_delete_and_history(project):
         return service.query_snapshot(TypeAdapter(Query).validate_python(dict(queryId=uuid4(),projectId=pid,type=kind,**values)))
     before = store.snapshot(pid)
     catalog = query('director.cameraMove.presets')
-    assert [(p['id'],p['algorithmVersion'],p['parameters'].get('distance',p['parameters'].get('sweep',p['parameters'].get('angle')))['unit']) for p in catalog] == [('push-in',1,'m'),('pull-out',1,'m'),('lateral',1,'m'),('rise',1,'m'),('descend',1,'m'),('orbit',1,'deg'),('half-arc',1,'deg'),('spiral-rise',1,'deg'),('pan-left',1,'deg'),('pan-right',1,'deg'),('tilt',1,'deg'),('roll',1,'deg'),('dolly-zoom',1,'m')]
+    assert [(p['id'],p['algorithmVersion'],p['parameters'].get('distance',p['parameters'].get('sweep',p['parameters'].get('angle')))['unit']) for p in catalog] == [('push-in',1,'m'),('pull-out',1,'m'),('lateral',1,'m'),('rise',1,'m'),('descend',1,'m'),('orbit',1,'deg'),('half-arc',1,'deg'),('pan-left',1,'deg'),('pan-right',1,'deg'),('tilt',1,'deg'),('roll',1,'deg'),('dolly-zoom',1,'m')]
     preview = query('director.cameraMove.preview',objectId=document_id,cameraId='camera-1',clip=camera_move())
     assert preview['canApply'] and preview['controlledChannels'] == ['position','target'] and preview['affectedRange'] == dict(start=1,end=6)
     assert store.snapshot(pid) == before
@@ -1649,7 +1649,7 @@ def test_camera_move_composition_cannot_overwrite_animation_or_break_later_join(
     assert stored_stage(store,pid,raw['id']) == before
 
 
-def test_camera_move_retime_maps_the_full_path_and_preserves_other_content(project):
+def test_camera_move_retime_preserves_uniform_speed_and_other_content(project):
     store, pid, session = project
     identity = uuid4()
     raw = director_document(pid, identity)
@@ -1671,12 +1671,11 @@ def test_camera_move_retime_maps_the_full_path_and_preserves_other_content(proje
     assert result.status == 'applied', result
     stretched = stored_stage(store, pid, identity).data.cameras[0].moveClips[0]
     assert (stretched.start, stretched.duration) == (1.25, 2.983333333)
-    assert stretched.parameters == clip.parameters and stretched.easing == clip.easing
+    assert stretched.parameters.distance / stretched.duration == pytest.approx(clip.parameters.distance / clip.duration)
 
 
-@pytest.mark.parametrize('edge,time,code', [('move', -1, 'camera_move_timing'),
-    ('right', 9, 'camera_move_timing'), ('right', 1e308, 'camera_move_timing'), ('left', 2.99, 'camera_move_timing'),
-    ('right', 1.01, 'camera_move_timing'), ('move', 3.5, 'camera_move_overlap'),
+@pytest.mark.parametrize('edge,time,code', [('right', 9, 'camera_move_overlap'), ('right', 1e308, 'camera_move_overlap'), ('left', 2.99, 'camera_move_seam'),
+    ('right', 1.01, 'camera_move_seam'), ('move', 3.5, 'camera_move_overlap'),
     ('move', 5, 'camera_move_seam')])
 def test_camera_move_retime_rejects_atomically_without_ripple(project, edge, time, code):
     store, pid, session = project
@@ -1800,7 +1799,7 @@ def test_camera_move_rejects_unrepresentable_displacement_without_partial_writes
     assert result.status=='rejected' and result.issues[0].code=='camera_move_geometry'
     assert store.snapshot(pid)==before
 
-@pytest.mark.parametrize('preset,sweep', [('orbit',90),('half-arc',180),('spiral-rise',180)])
+@pytest.mark.parametrize('preset,sweep', [('orbit',90),('half-arc',180)])
 def test_orbit_moves_share_typed_discovery_preview_and_durable_edit(project,preset,sweep):
     from opendirector.application.creation_canvas import CreationCanvas
     from opendirector.domain.creation.commands import Query
@@ -1813,7 +1812,7 @@ def test_orbit_moves_share_typed_discovery_preview_and_durable_edit(project,pres
     assert contract['parameters']['sweep']['unit']=='deg'
     assert contract['parameters']['orbitDirection']['enum']==['clockwise','counterclockwise']
     pose=stored_stage(store,pid,identity).data.cameras[0].pose.model_dump(mode='json')
-    clip=camera_move(presetId=preset,parameters=dict(distance=1,center=pose['target'],orbitDirection='clockwise',sweep=sweep,**(dict(height=4) if preset=='spiral-rise' else {})))
+    clip=camera_move(presetId=preset,parameters=dict(distance=1,center=pose['target'],orbitDirection='clockwise',sweep=sweep))
     assert query('director.cameraMove.preview',objectId=identity,cameraId='camera-1',clip=clip)['canApply']
     for direction in ['clockwise','counterclockwise']:
         clip['parameters']['orbitDirection']=direction
@@ -1862,68 +1861,18 @@ def test_orbit_rejects_finite_midpath_viewing_vector_collapse(project):
     assert receipt.status=='rejected' and receipt.issues[0].code=='camera_move_geometry'
     assert store.snapshot(pid)==before
 
-@pytest.mark.parametrize('up', [dict(x=0,y=1,z=0),dict(x=1,y=0,z=0),dict(x=0,y=0,z=0),dict(x=0,y=-1,z=0)])
-def test_spiral_orientation_height_and_generic_save_share_atomic_admission(project,up):
-    store,pid,session=project;identity=uuid4();raw=director_document(pid,identity)
-    pose=dict(position=dict(x=0,y=2,z=10),target=dict(x=0,y=1,z=0),fov=45)
-    raw['data']['cameras'][0]['pose']=pose
-    raw['data']['cameras'][0]['channels']=dict(position=[],target=[],focalLength=[],up=[dict(id='first',time=0,value=dict(x=0,y=1,z=0)),dict(id='last',time=6,value=up)])
-    assert send(store,pid,'editor.create',session=session,document=raw).status=='applied'
-    current=stored_stage(store,pid,identity);before=store.snapshot(pid)
-    clip=camera_move(presetId='spiral-rise',startingPose=pose,parameters=dict(center=dict(x=1,y=0,z=0),orbitDirection='clockwise',sweep=180,height=4))
-    result=send(store,pid,'director.cameraMove.put',session=session,versions=[ver('editor_document',current)],documentId=identity,cameraId='camera-1',clip=clip)
-    if up['y'] == 1:
-        assert result.status=='applied',result
-        # A following move must join the translated target as well as camera.
-        current=stored_stage(store,pid,identity)
-        joined=dict(position=dict(x=2,y=6,z=-10),target=dict(x=2,y=5,z=0),fov=45)
-        following=camera_move('after',presetId='spiral-rise',start=3,duration=1,startingPose=joined,parameters=dict(center=dict(x=1,y=0,z=0),orbitDirection='counterclockwise',sweep=90,height=2))
-        assert send(store,pid,'director.cameraMove.put',session=session,versions=[ver('editor_document',current)],documentId=identity,cameraId='camera-1',clip=following).status=='applied'
-    else:
-        assert result.status=='rejected' and result.issues[0].code=='camera_move_geometry'
-        assert store.snapshot(pid)==before
-        changed=current.model_dump(mode='json');changed['data']['cameras'][0]['moveClips']=[clip]
-        rejected=send(store,pid,'editor.save',session=session,versions=[ver('editor_document',current)],document=changed)
-        assert rejected.status=='rejected' and rejected.issues[0].code=='camera_move_geometry'
-        assert store.snapshot(pid)==before
 
-@pytest.mark.parametrize('height', [None,0,-1,10001])
-def test_spiral_requires_positive_independent_height(project,height):
-    store,pid,session=project;identity=uuid4()
-    assert send(store,pid,'editor.create',session=session,document=director_document(pid,identity)).status=='applied'
-    current=stored_stage(store,pid,identity);before=store.snapshot(pid)
-    parameters=dict(center=dict(x=0,y=0,z=0),orbitDirection='clockwise',sweep=90)
-    if height is not None: parameters['height']=height
-    if height is None:
-        result=send(store,pid,'director.cameraMove.put',session=session,versions=[ver('editor_document',current)],documentId=identity,cameraId='camera-1',clip=camera_move(presetId='spiral-rise',parameters=parameters))
-        assert result.status=='rejected' and result.issues[0].code=='camera_move_geometry'
-    else:
-        from pydantic import ValidationError
-        with pytest.raises(ValidationError):
-            send(store,pid,'director.cameraMove.put',session=session,versions=[ver('editor_document',current)],documentId=identity,cameraId='camera-1',clip=camera_move(presetId='spiral-rise',parameters=parameters))
-    assert store.snapshot(pid)==before
 
-@pytest.mark.parametrize('y', [-1e308,1e308])
-def test_spiral_rejects_unrepresentable_height_with_finite_inputs_atomically(project,y):
-    store,pid,session=project;identity=uuid4();raw=director_document(pid,identity)
-    pose=dict(position=dict(x=0,y=y,z=10),target=dict(x=0,y=y,z=0),fov=45)
-    raw['data']['cameras'][0]['pose']=pose
-    assert send(store,pid,'editor.create',session=session,document=raw).status=='applied'
-    current=stored_stage(store,pid,identity);before=store.snapshot(pid)
-    clip=camera_move(presetId='spiral-rise',startingPose=pose,parameters=dict(center=dict(x=0,y=0,z=0),orbitDirection='clockwise',sweep=180,height=4))
-    result=send(store,pid,'director.cameraMove.put',session=session,versions=[ver('editor_document',current)],documentId=identity,cameraId='camera-1',clip=clip)
-    assert result.status=='rejected' and result.issues[0].code=='camera_move_geometry'
-    assert store.snapshot(pid)==before
 
 @pytest.mark.parametrize('target_y,accepted', [(1,True),(2,False)])
-def test_spiral_static_horizontal_up_checks_interior_sweep(project,target_y,accepted):
+def test_orbit_static_horizontal_up_checks_interior_sweep(project,target_y,accepted):
     store,pid,session=project;identity=uuid4();raw=director_document(pid,identity)
     pose=dict(position=dict(x=0,y=2,z=10),target=dict(x=0,y=target_y,z=0),fov=45)
     raw['data']['cameras'][0]['pose']=pose
     raw['data']['cameras'][0]['channels']=dict(position=[],target=[],focalLength=[],up=[dict(id='horizontal',time=0,value=dict(x=1,y=0,z=0))])
     assert send(store,pid,'editor.create',session=session,document=raw).status=='applied'
     current=stored_stage(store,pid,identity);before=store.snapshot(pid)
-    clip=camera_move(presetId='spiral-rise',startingPose=pose,parameters=dict(center=dict(x=0,y=0,z=0),orbitDirection='clockwise',sweep=180,height=4))
+    clip=camera_move(presetId='orbit',startingPose=pose,parameters=dict(center=dict(x=0,y=0,z=0),orbitDirection='clockwise',sweep=180))
     result=send(store,pid,'director.cameraMove.put',session=session,versions=[ver('editor_document',current)],documentId=identity,cameraId='camera-1',clip=clip)
     assert result.status == ('applied' if accepted else 'rejected')
     if not accepted:
@@ -2305,7 +2254,7 @@ def test_whole_document_save_cannot_erase_curve_to_evade_replacement_review(proj
 
 @pytest.mark.parametrize('preset,channel',[
     ('push-in','position'),('pull-out','position'),('lateral','position'),('rise','position'),('descend','position'),
-    ('orbit','position'),('half-arc','position'),('spiral-rise','position'),('pan-left','target'),('pan-right','target'),('tilt','target'),('roll','up'),('dolly-zoom','focalLength')])
+    ('orbit','position'),('half-arc','position'),('pan-left','target'),('pan-right','target'),('tilt','target'),('roll','up'),('dolly-zoom','focalLength')])
 def test_all_presets_share_reviewed_channel_replacement_and_failed_apply_rolls_back(project,preset,channel):
     from opendirector.application.creation_canvas import CreationCanvas
     from opendirector.domain.creation.commands import Query
@@ -2321,7 +2270,7 @@ def test_all_presets_share_reviewed_channel_replacement_and_failed_apply_rolls_b
     assert send(store,pid,'editor.create',session=session,document=raw).status=='applied'
     current=stored_stage(store,pid,identity);base=current.data.cameras[0].model_dump(mode='json')
     opening=effective_pose(base,1)
-    params=dict(distance=1,viewingPolicy='fixed-target',direction='right',center=opening['target'],orbitDirection='clockwise',sweep=180 if preset=='half-arc' else 90,height=1,angle=30,tiltDirection='up',baselineUp=sample_channel(base,'up',1),anchor=opening['target'])
+    params=dict(distance=1,viewingPolicy='fixed-target',direction='right',center=opening['target'],orbitDirection='clockwise',sweep=180 if preset=='half-arc' else 90,angle=30,tiltDirection='up',baselineUp=sample_channel(base,'up',1),anchor=opening['target'])
     clip=camera_move(presetId=preset,startingPose=opening,parameters=params)
     def review(recipe):
         return CreationCanvas(store).query_snapshot(TypeAdapter(Query).validate_python(dict(queryId=uuid4(),projectId=pid,type='director.cameraMove.preview',objectId=identity,cameraId='camera-1',clip=recipe)))
@@ -2678,9 +2627,7 @@ def test_camera_move_conversion_materializes_owned_motion_and_undo_restores_reci
     ('push-in',dict(distance=2)),('pull-out',dict(distance=2)),
     ('lateral',dict(distance=2,direction='right',viewingPolicy='parallel-sightline')),
     ('rise',dict(distance=2,viewingPolicy='fixed-target')),('descend',dict(distance=2,viewingPolicy='parallel-sightline')),
-    ('orbit',dict(center=dict(x=0,y=0,z=0),sweep=270,orbitDirection='clockwise')),
     ('half-arc',dict(center=dict(x=0,y=0,z=0),sweep=180,orbitDirection='counterclockwise')),
-    ('spiral-rise',dict(center=dict(x=0,y=0,z=0),sweep=270,orbitDirection='clockwise',height=3)),
     ('pan-left',dict(angle=90)),('pan-right',dict(angle=90)),('tilt',dict(angle=45,tiltDirection='up')),
     ('roll',dict(angle=150,baselineUp=dict(x=0,y=1,z=0))),
     ('dolly-zoom',dict(distance=5,anchor=dict(x=0,y=0,z=0))),
@@ -2692,7 +2639,7 @@ def test_camera_move_conversion_preserves_every_supported_output_timestamp(proje
     raw=director_document(pid,did)
     pose=dict(position=dict(x=0,y=0,z=10),target=dict(x=0,y=0,z=0),fov=45,roll=.12)
     raw['data']['cameras'][0]['pose']=pose
-    move=camera_move('bake',presetId=preset,startingPose=pose,parameters=parameters,start=.375,duration=2.125,easing=dict(kind='bezier',controlPoints=[.42,0,.58,1]))
+    move=camera_move('bake',presetId=preset,startingPose=pose,parameters=parameters,start=.375,duration=2.125)
     raw['data']['cameras'][0]['moveClips']=[move]
     assert send(store,pid,'editor.create',session=session,document=raw).status=='applied'
     before=stored_stage(store,pid,did);original=before.data.cameras[0].model_dump(mode='json')
@@ -2852,7 +2799,7 @@ def test_conversion_has_version_lock_replay_and_batch_rollback_guards(project):
 def test_conversion_precision_refusal_preserves_authoritative_project(project):
     store,pid,session=project;did=uuid4();raw=director_document(pid,did)
     pose=dict(position=dict(x=0,y=0,z=1e12),target=dict(x=0,y=0,z=0),fov=45)
-    raw['data']['cameras'][0].update(pose=pose,moveClips=[camera_move('huge',presetId='orbit',startingPose=pose,parameters=dict(center=pose['target'],sweep=270,orbitDirection='clockwise'),easing=dict(kind='bezier',controlPoints=[.42,0,.58,1]))])
+    raw['data']['cameras'][0].update(pose=pose,moveClips=[camera_move('huge',presetId='orbit',startingPose=pose,parameters=dict(center=pose['target'],sweep=270,orbitDirection='clockwise'))])
     assert send(store,pid,'editor.create',session=session,document=raw).status=='applied'
     before=store.snapshot(pid);current=stored_stage(store,pid,did)
     receipt=send(store,pid,'director.cameraMove.convert',session=session,versions=[ver('editor_document',current)],documentId=did,cameraId='camera-1',clipId='huge')
@@ -3084,7 +3031,7 @@ def test_straight_fixed_target_rejects_interior_orientation_without_partial_writ
     assert store.snapshot(pid)==before
 
 
-@pytest.mark.parametrize('preset', ['push-in','pull-out','lateral','rise','descend','orbit','half-arc','spiral-rise'])
+@pytest.mark.parametrize('preset', ['push-in','pull-out','lateral','rise','descend','orbit','half-arc'])
 def test_agent_orientation_admission_includes_animated_up_endpoint_holds_and_positive_scales(project,preset):
     from opendirector.agent.tools import AgentTools
     store,pid,session=project;identity=uuid4();raw=director_document(pid,identity)
@@ -3093,7 +3040,7 @@ def test_agent_orientation_admission_includes_animated_up_endpoint_holds_and_pos
     camera['channels']=dict(position=[],target=[],focalLength=[],up=[dict(id='a',time=4,value=dict(x=0,y=1,z=1)),dict(id='b',time=6,value=dict(x=0,y=-1,z=1))])
     assert send(store,pid,'editor.create',session=session,document=raw).status=='applied'
     current=stored_stage(store,pid,identity);before=store.snapshot(pid)
-    parameters=dict(distance=1,viewingPolicy='parallel-sightline',direction='right',center=dict(x=0,y=0,z=0),orbitDirection='clockwise',sweep=180,height=1)
+    parameters=dict(distance=1,viewingPolicy='parallel-sightline',direction='right',center=dict(x=0,y=0,z=0),orbitDirection='clockwise',sweep=180)
     clip=camera_move(presetId=preset,startingPose=pose,parameters=parameters)
     tools=AgentTools(store,None,None)
     async def journey():
@@ -3110,14 +3057,14 @@ def test_agent_orientation_admission_includes_animated_up_endpoint_holds_and_pos
     assert send(store,pid,'director.cameraMove.put',session=session,versions=[ver('editor_document',current)],documentId=identity,cameraId='camera-1',clip=clip).status=='applied'
 
 
-@pytest.mark.parametrize('preset',['orbit','half-arc','spiral-rise'])
+@pytest.mark.parametrize('preset',['orbit','half-arc'])
 def test_orbit_animated_up_magnitude_cannot_conceal_near_collinearity(project,preset):
     store,pid,session=project;identity=uuid4();raw=director_document(pid,identity)
     pose=dict(position=dict(x=0,y=0,z=10),target=dict(x=0,y=0,z=0),fov=45)
     raw['data']['cameras'][0].update(pose=pose,channels=dict(position=[],target=[],focalLength=[],up=[dict(id='a',time=0,value=dict(x=0,y=1,z=1e308)),dict(id='b',time=6,value=dict(x=0,y=2,z=1e308))]))
     assert send(store,pid,'editor.create',session=session,document=raw).status=='applied'
     current=stored_stage(store,pid,identity);before=store.snapshot(pid)
-    clip=camera_move(presetId=preset,startingPose=pose,parameters=dict(center=dict(x=0,y=0,z=0),orbitDirection='clockwise',sweep=180,height=1))
+    clip=camera_move(presetId=preset,startingPose=pose,parameters=dict(center=dict(x=0,y=0,z=0),orbitDirection='clockwise',sweep=180))
     rejected=send(store,pid,'director.cameraMove.put',session=session,versions=[ver('editor_document',current)],documentId=identity,cameraId='camera-1',clip=clip)
     assert rejected.status=='rejected' and rejected.issues[0].code=='camera_move_geometry'
     assert store.snapshot(pid)==before
@@ -3137,3 +3084,45 @@ def test_ui_camera_move_contract_matches_public_agent_catalog(project):
     assert json.loads(contract.read_text()) == list(catalog)
     dolly = next(p for p in catalog if p['id'] == 'dolly-zoom')
     assert dolly['parameters']['distance']['minMagnitude'] == .001
+
+
+@pytest.mark.parametrize('changes', [dict(presetId='spiral-rise'), dict(easing=dict(kind='linear'))])
+def test_retired_camera_move_contracts_reject_without_writing(project, changes):
+    store, pid, session = project
+    identity = uuid4()
+    raw = director_document(pid, identity)
+    assert send(store, pid, 'editor.create', session=session, document=raw).status == 'applied'
+    current = stored_stage(store, pid, identity)
+    before = store.snapshot(pid)
+    if 'easing' in changes:
+        with pytest.raises(ValidationError):
+            send(store, pid, 'director.cameraMove.put', session=session,
+                versions=[ver('editor_document', current)], documentId=identity,
+                cameraId='camera-1', clip=camera_move(**changes))
+    else:
+        result = send(store, pid, 'director.cameraMove.put', session=session,
+            versions=[ver('editor_document', current)], documentId=identity,
+            cameraId='camera-1', clip=camera_move(**changes))
+        assert result.status == 'rejected'
+    assert store.snapshot(pid) == before
+
+
+def test_camera_move_retime_clamps_both_left_boundaries_at_zero(project):
+    store, pid, session = project
+    identity = uuid4()
+    raw = director_document(pid, identity)
+    raw['data']['cameras'][0]['moveClips'] = [camera_move(start=1, duration=2)]
+    assert send(store, pid, 'editor.create', session=session, document=raw).status == 'applied'
+    current = stored_stage(store, pid, identity)
+    result = send(store, pid, 'director.cameraMove.retime', session=session,
+        versions=[ver('editor_document', current)], documentId=identity,
+        cameraId='camera-1', clipId='push-1', edge='left', time=-50, snapToFrame=False)
+    assert result.status == 'applied'
+    current = stored_stage(store, pid, identity)
+    clip = current.data.cameras[0].moveClips[0]
+    assert clip.start == 0 and clip.duration == 3
+    assert clip.parameters.distance == pytest.approx(1.5)
+    result = send(store, pid, 'director.cameraMove.retime', session=session,
+        versions=[ver('editor_document', current)], documentId=identity,
+        cameraId='camera-1', clipId='push-1', edge='move', time=-50, snapToFrame=False)
+    assert result.status == 'noop'

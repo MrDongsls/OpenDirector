@@ -25,6 +25,7 @@ export function StageCameraMoveTrack({
   onEdit,
   onCommit,
   onError,
+  onPreview,
 }: {
   camera: StageCameraRig;
   shots: readonly StageShot[];
@@ -34,6 +35,7 @@ export function StageCameraMoveTrack({
   onEdit: (clip: CameraMoveClip) => void;
   onCommit: (clip: CameraMoveClip) => Promise<void>;
   onError: (message: string) => void;
+  onPreview?: (clip: CameraMoveClip | null) => void;
 }) {
   const { t } = useI18n();
   const surface = useRef<HTMLDivElement>(null);
@@ -51,6 +53,7 @@ export function StageCameraMoveTrack({
   const [busy, setBusy] = useState(false);
   const cancel = () => {
     if (gesture.current) cancelledPointer.current = gesture.current.pointerId;
+    if (gesture.current) onPreview?.(gesture.current.clip);
     gesture.current = null;
     setShown(null);
     // Keep capture until release, including after Escape/blur. The release and
@@ -94,7 +97,7 @@ export function StageCameraMoveTrack({
     };
   }, []);
   useEffect(() => {
-    cancel();
+    if (!onPreview) cancel();
   }, [camera, duration, fps, editable]);
   const candidate = (clientX: number) => {
     const current = gesture.current;
@@ -111,6 +114,8 @@ export function StageCameraMoveTrack({
       current.edge,
       endpoint + (clientX - current.x) * current.scale,
       fps,
+      true,
+      duration,
     );
   };
   const start = (
@@ -161,8 +166,11 @@ export function StageCameraMoveTrack({
       data-invalid={issue ? "true" : undefined}
       onDragStart={(event) => event.preventDefault()}
       onPointerMove={(event) => {
-        if (gesture.current?.pointerId === event.pointerId)
-          setShown(candidate(event.clientX));
+        if (gesture.current?.pointerId === event.pointerId) {
+          const next = candidate(event.clientX);
+          setShown(next);
+          if (next) onPreview?.(next);
+        }
       }}
       onPointerUp={(event) => {
         const current = gesture.current;
@@ -216,12 +224,16 @@ export function StageCameraMoveTrack({
             data-camera-move-id={clip.id}
             data-storyboard-visibility={coverage.visibility}
             disabled={!editable || busy}
-            title={`${t("cameraMove.edit")} · ${visibility}`}
+            title={
+              onPreview
+                ? t("cameraMove.stretchHint")
+                : `${t("cameraMove.edit")} · ${visibility}`
+            }
             aria-label={`${t("cameraMove.interval", {
               name: clip.name || t(`cameraMove.${clip.presetId}`),
               start: clip.start.toFixed(3),
               end: (clip.start + clip.duration).toFixed(3),
-            })} · ${visibility}`}
+            })}${onPreview ? "" : ` · ${visibility}`}`}
             style={{
               position: "absolute",
               left: `${(clip.start / duration) * 100}%`,
@@ -239,7 +251,8 @@ export function StageCameraMoveTrack({
               data-move-edge="left"
             />
             {clip.name || t(`cameraMove.${clip.presetId}`)} ·{" "}
-            {clip.start.toFixed(2)}–{(clip.start + clip.duration).toFixed(2)} · {visibility}
+            {clip.start.toFixed(2)}–{(clip.start + clip.duration).toFixed(2)}
+            {onPreview ? "" : ` · ${visibility}`}
             <span
               aria-hidden="true"
               className="cw-stage-move-handle is-right"

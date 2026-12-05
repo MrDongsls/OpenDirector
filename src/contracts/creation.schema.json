@@ -1786,7 +1786,7 @@
             "type": "string"
           },
           "presetId": {
-            "description": "Versioned preset ID: push-in, pull-out, lateral, rise, descend, orbit, half-arc, spiral-rise, pan-left, pan-right, tilt, roll, dolly-zoom. Unknown IDs reject on write.",
+            "description": "Versioned preset ID: push-in, pull-out, lateral, rise, descend, orbit, half-arc, pan-left, pan-right, tilt, roll, dolly-zoom. Unknown IDs reject on write.",
             "title": "Presetid",
             "type": "string"
           },
@@ -1814,18 +1814,6 @@
           "parameters": {
             "$ref": "#/$defs/CameraMoveParameters",
             "description": "Resolved path parameters."
-          },
-          "easing": {
-            "anyOf": [
-              {
-                "$ref": "#/$defs/CameraMoveLinear"
-              },
-              {
-                "$ref": "#/$defs/StageBezierTransition"
-              }
-            ],
-            "description": "Normalized path progress curve.",
-            "title": "Easing"
           }
         },
         "required": [
@@ -1857,20 +1845,6 @@
           "clipId"
         ],
         "title": "CameraMoveConflictIdentity",
-        "type": "object"
-      },
-      "CameraMoveLinear": {
-        "additionalProperties": false,
-        "properties": {
-          "kind": {
-            "const": "linear",
-            "default": "linear",
-            "description": "Constant progress.",
-            "title": "Kind",
-            "type": "string"
-          }
-        },
-        "title": "CameraMoveLinear",
         "type": "object"
       },
       "CameraMoveParameters": {
@@ -1931,21 +1905,6 @@
             "default": null,
             "description": "Required tilt direction; up rotates the opening sightline toward world +Y, down toward -Y. Singular up/view paths reject.",
             "title": "Tiltdirection"
-          },
-          "height": {
-            "anyOf": [
-              {
-                "maximum": 10000,
-                "minimum": 0.001,
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "description": "Required spiral-rise height in metres. Camera and captured target rise equally along world Y; fixed center does not rise. No subject tracking.",
-            "title": "Height"
           },
           "center": {
             "anyOf": [
@@ -6379,7 +6338,7 @@
             "type": "string"
           },
           "edge": {
-            "description": "Move start preserving duration, stretch left keeping end, or stretch right keeping start. Never trims or ripples.",
+            "description": "Move start preserving duration, stretch left keeping end, or stretch right keeping start. Left boundaries stop at zero. Stretching retains uniform speed and changes travel; half-arc retains its 180-degree path and links speed to duration. Never ripples other content.",
             "enum": [
               "move",
               "left",
@@ -6412,7 +6371,7 @@
       },
       "DirectorCameraMoveRetimeCommand": {
         "additionalProperties": false,
-        "description": "Move or stretch the complete normalized camera path without trimming or rippling other content.",
+        "description": "Move or stretch a camera movement with bounded timing. Stretching retains uniform speed and updates travel; half-arc retains its complete path. Other content is not rippled.",
         "properties": {
           "commandId": {
             "description": "Stable command ID for idempotent replay.",
@@ -6457,7 +6416,7 @@
           },
           "payload": {
             "$ref": "#/$defs/DirectorCameraMoveRetime",
-            "description": "Move or stretch the complete normalized camera path without trimming or rippling other content."
+            "description": "Move or stretch a camera movement with bounded timing. Stretching retains uniform speed and updates travel; half-arc retains its complete path. Other content is not rippled."
           }
         },
         "required": [
@@ -6471,7 +6430,7 @@
       },
       "DirectorCameraMoveRetimeCommandOperation": {
         "additionalProperties": false,
-        "description": "Move or stretch the complete normalized camera path without trimming or rippling other content.",
+        "description": "Move or stretch a camera movement with bounded timing. Stretching retains uniform speed and updates travel; half-arc retains its complete path. Other content is not rippled.",
         "properties": {
           "type": {
             "const": "director.cameraMove.retime",
@@ -6481,7 +6440,7 @@
           },
           "payload": {
             "$ref": "#/$defs/DirectorCameraMoveRetime",
-            "description": "Move or stretch the complete normalized camera path without trimming or rippling other content."
+            "description": "Move or stretch a camera movement with bounded timing. Stretching retains uniform speed and updates travel; half-arc retains its complete path. Other content is not rippled."
           }
         },
         "required": [
@@ -23254,7 +23213,7 @@
             "type": "string"
           },
           "presetId": {
-            "description": "Versioned preset ID: push-in, pull-out, lateral, rise, descend, orbit, half-arc, spiral-rise, pan-left, pan-right, tilt, roll, dolly-zoom. Unknown IDs reject on write.",
+            "description": "Versioned preset ID: push-in, pull-out, lateral, rise, descend, orbit, half-arc, pan-left, pan-right, tilt, roll, dolly-zoom. Unknown IDs reject on write.",
             "title": "Presetid",
             "type": "string"
           },
@@ -23282,18 +23241,6 @@
           "parameters": {
             "$ref": "#/$defs/CameraMoveParameters",
             "description": "Resolved path parameters."
-          },
-          "easing": {
-            "anyOf": [
-              {
-                "$ref": "#/$defs/CameraMoveLinear"
-              },
-              {
-                "$ref": "#/$defs/StageBezierTransition"
-              }
-            ],
-            "description": "Normalized path progress curve.",
-            "title": "Easing"
           }
         },
         "required": [
@@ -23304,8 +23251,7 @@
           "start",
           "duration",
           "startingPose",
-          "parameters",
-          "easing"
+          "parameters"
         ],
         "title": "CameraMoveClip",
         "type": "object"
@@ -23329,23 +23275,6 @@
           "clipId"
         ],
         "title": "CameraMoveConflictIdentity",
-        "type": "object"
-      },
-      "CameraMoveLinear": {
-        "additionalProperties": false,
-        "properties": {
-          "kind": {
-            "const": "linear",
-            "default": "linear",
-            "description": "Constant progress.",
-            "title": "Kind",
-            "type": "string"
-          }
-        },
-        "required": [
-          "kind"
-        ],
-        "title": "CameraMoveLinear",
         "type": "object"
       },
       "CameraMoveParameters": {
@@ -23406,21 +23335,6 @@
             "default": null,
             "description": "Required tilt direction; up rotates the opening sightline toward world +Y, down toward -Y. Singular up/view paths reject.",
             "title": "Tiltdirection"
-          },
-          "height": {
-            "anyOf": [
-              {
-                "maximum": 10000,
-                "minimum": 0.001,
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "description": "Required spiral-rise height in metres. Camera and captured target rise equally along world Y; fixed center does not rise. No subject tracking.",
-            "title": "Height"
           },
           "center": {
             "anyOf": [
@@ -27946,7 +27860,7 @@
             "type": "string"
           },
           "edge": {
-            "description": "Move start preserving duration, stretch left keeping end, or stretch right keeping start. Never trims or ripples.",
+            "description": "Move start preserving duration, stretch left keeping end, or stretch right keeping start. Left boundaries stop at zero. Stretching retains uniform speed and changes travel; half-arc retains its 180-degree path and links speed to duration. Never ripples other content.",
             "enum": [
               "move",
               "left",
@@ -27980,7 +27894,7 @@
       },
       "DirectorCameraMoveRetimeCommand": {
         "additionalProperties": false,
-        "description": "Move or stretch the complete normalized camera path without trimming or rippling other content.",
+        "description": "Move or stretch a camera movement with bounded timing. Stretching retains uniform speed and updates travel; half-arc retains its complete path. Other content is not rippled.",
         "properties": {
           "commandId": {
             "description": "Stable command ID for idempotent replay.",
@@ -28025,7 +27939,7 @@
           },
           "payload": {
             "$ref": "#/$defs/DirectorCameraMoveRetime",
-            "description": "Move or stretch the complete normalized camera path without trimming or rippling other content."
+            "description": "Move or stretch a camera movement with bounded timing. Stretching retains uniform speed and updates travel; half-arc retains its complete path. Other content is not rippled."
           }
         },
         "required": [
@@ -28041,7 +27955,7 @@
       },
       "DirectorCameraMoveRetimeCommandOperation": {
         "additionalProperties": false,
-        "description": "Move or stretch the complete normalized camera path without trimming or rippling other content.",
+        "description": "Move or stretch a camera movement with bounded timing. Stretching retains uniform speed and updates travel; half-arc retains its complete path. Other content is not rippled.",
         "properties": {
           "type": {
             "const": "director.cameraMove.retime",
@@ -28051,7 +27965,7 @@
           },
           "payload": {
             "$ref": "#/$defs/DirectorCameraMoveRetime",
-            "description": "Move or stretch the complete normalized camera path without trimming or rippling other content."
+            "description": "Move or stretch a camera movement with bounded timing. Stretching retains uniform speed and updates travel; half-arc retains its complete path. Other content is not rippled."
           }
         },
         "required": [
