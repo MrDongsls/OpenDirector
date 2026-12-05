@@ -1101,8 +1101,8 @@
  * Keep the viewport as the base layer, but make the workbench regions flush
  * with the application bounds instead of looking like a nested dialog. */
 .cw-stage-console {
-  --stage-left-width: 196px;
-  --stage-right-width: 232px;
+  --stage-left-width: 184px;
+  --stage-right-width: 153px;
   --stage-topbar-height: 38px;
   --stage-bottom-height: 176px;
   --stage-surface: #1a1a1a;
@@ -3955,6 +3955,9 @@
 
 /* Camera-move controls respond to the central viewport, including sidebar drags. */
 .cw-stage-move-backdrop { position: absolute; top: var(--stage-topbar-height); left: var(--stage-left-width); right: var(--stage-right-width); bottom: var(--stage-bottom-height); z-index: 100; background: #080808; container: camera-wizard / inline-size; }
+/* Review floats above the timeline. Its lower anchor is the timeline's
+ * lowest allowed position, independent of the timeline's current height. */
+.cw-stage-move-backdrop[data-step="3"] { bottom: var(--stage-timeline-min-height); }
 .cw-stage-console:has(.cw-stage-move-backdrop) .cw-stage-layout-resizer { z-index: 101; }
 .cw-stage-move-editor { position: absolute; inset: 0; display: grid; grid-template-columns: minmax(320px, 1.3fr) minmax(220px, .9fr); grid-template-rows: minmax(0, 1fr); align-items: start; gap: 12px; padding: 12px; overflow: hidden; color: #ddd; }
 .cw-stage-move-world { position: absolute; inset: 0; }
@@ -3994,29 +3997,154 @@
 .cw-stage-move-axis small { position: absolute; bottom: 10px; left: 50%; transform: translateX(-50%); white-space: nowrap; border-radius: 12px; background: #ffffff08; padding: 3px 7px; font-weight: 600; }
 .cw-stage-move-axis svg { width: 100%; height: 105px; }
 .cw-stage-move-axis svg text { fill: #183131; font-size: 15px; font-weight: 700; }
-.cw-stage-move-editor[data-step="3"] .cw-stage-move-panel { grid-column: 1/-1; height: 100%; min-height: 0; grid-template-rows: 120px 140px minmax(160px,1fr); gap: 12px; overflow: auto; }
-.cw-stage-move-editor[data-step="3"] .cw-stage-move-panel > header { grid-template-columns: 24px auto minmax(0,1fr) auto; grid-template-rows: 44px 64px; gap: 8px; border-bottom: 1px solid #ffffff12; padding-bottom: 4px; }
-.cw-stage-move-editor[data-step="3"] .cw-stage-move-panel > header > strong { grid-column: 3; grid-row: 1; line-height: 20px; }
-.cw-stage-move-editor[data-step="3"] .cw-stage-move-header-actions { grid-column: 4; }
-.cw-stage-move-heading { grid-column: 1/-1; grid-row: 2; min-width: 0; }
-.cw-stage-move-heading h3 { margin: 0; font-size: 16px; line-height: 24px; }
-.cw-stage-move-heading p { margin: 4px 0 0; color: #aaa; font-size: 14px; line-height: 18px; }
+/* Keep the review chrome one size smaller and return its space to both pictures. */
+.cw-stage-move-editor[data-step="3"] {
+  grid-template-columns: minmax(0, 1fr);
+  padding: clamp(12px, 1.1vw, 22px);
+}
+.cw-stage-move-editor[data-step="3"] .cw-stage-move-panel {
+  grid-column: 1;
+  height: 100%;
+  min-height: 0;
+  grid-template-rows: minmax(52px, 7.5%) minmax(68px, 13%) minmax(0, 1fr);
+  gap: clamp(6px, .5vw, 10px);
+  padding: clamp(12px, 1.1vw, 22px);
+  overflow: hidden;
+  background: #1b1b1b;
+  font-size: 9.5px;
+  --move-control-height: 24px;
+}
+.cw-stage-move-editor[data-step="3"] .cw-stage-move-panel > header {
+  grid-template-columns: 18px auto minmax(0, 1fr) auto;
+  grid-template-rows: 20px minmax(0, 1fr);
+  gap: 3px 8px;
+  border-bottom: 1px solid #ffffff12;
+  padding-bottom: 3px;
+}
+.cw-stage-move-editor[data-step="3"] .cw-stage-move-step-icon { font-size: 18px; }
+.cw-stage-move-editor[data-step="3"] .cw-stage-move-step {
+  font-size: 9.5px;
+  line-height: 13px;
+  padding: 2px 5px;
+  border-radius: 5px;
+}
+.cw-stage-move-editor[data-step="3"] .cw-stage-move-panel > header > strong {
+  grid-column: 3;
+  grid-row: 1;
+  font-size: 9.5px;
+  line-height: 13px;
+}
+.cw-stage-move-editor[data-step="3"] .cw-stage-move-header-actions {
+  grid-column: 4;
+  grid-row: 1;
+  gap: 6px;
+}
+.cw-stage-move-editor[data-step="3"] button {
+  min-height: 24px;
+  padding: 4px 6px;
+  font-size: 9.5px;
+  line-height: 13px;
+  border-radius: 7px;
+}
+.cw-stage-move-heading {
+  grid-column: 1 / -1;
+  grid-row: 2;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.cw-stage-move-heading h3 { flex: 0 0 auto; margin: 0; font-size: 9.5px; line-height: 12px; }
+.cw-stage-move-heading p { margin: 0; color: #aaa; font-size: 8.5px; line-height: 12px; }
 .cw-stage-move-editor .cw-stage-move-apply { background: #fafafa; color: #222; border-color: #fafafa; }
-.cw-stage-move-timing-fields { display: grid; grid-template-columns: minmax(150px,1fr) minmax(110px,.75fr) minmax(170px,1.25fr); gap: 12px; min-width: 0; margin: 0; }
+.cw-stage-move-timing-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, .75fr) minmax(0, 1.25fr);
+  gap: clamp(8px, 1cqw, 14px);
+  min-width: 0;
+  margin: 0;
+  align-content: start;
+}
 .cw-stage-move-timing-fields > div { min-width: 0; }
-.cw-stage-move-timing-fields label { display: grid; grid-template-columns: 1fr auto; grid-template-rows: 20px 20px; align-items: start; font-size: 14px; line-height: 20px; color: #bbb; margin: 0 0 4px; height: 40px; }
-.cw-stage-move-editor .cw-stage-move-use-current { grid-column: 1/-1; grid-row: 2; justify-self: start; border: 0; padding: 0; min-height: 0; font-size: 12px; line-height: 20px; }
-.cw-stage-move-amplitude { display: flex; align-items: center; height: 44px; border: 1px solid #ffffff10; border-radius: 10px; padding: 0 12px; }
+.cw-stage-move-timing-fields label {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 4px;
+  font-size: 9px;
+  line-height: 13px;
+  color: #aaa;
+  margin: 0 0 3px;
+  height: 16px;
+  white-space: nowrap;
+}
+.cw-stage-move-editor .cw-stage-move-use-current {
+  border: 0;
+  padding: 0;
+  min-height: 0;
+  font-size: 9px;
+  line-height: 13px;
+}
+.cw-stage-move-editor[data-step="3"] .cw-stage-drag-value { height: var(--move-control-height); min-height: var(--move-control-height); box-sizing: border-box; border-radius: 7px; }
+.cw-stage-console .cw-stage-move-editor[data-step="3"] .cw-stage-drag-value input[type="number"] { font-size: 9px; }
+.cw-stage-move-editor[data-step="3"] .cw-stage-unit { font-size: 9px; }
+.cw-stage-move-amplitude { display: flex; align-items: center; height: var(--move-control-height); min-height: var(--move-control-height); box-sizing: border-box; border: 1px solid #ffffff10; border-radius: 7px; padding: 0 9px; }
 .cw-stage-move-amplitude input { width: 100%; accent-color: #f8f8f8; padding: 0; }
-.cw-stage-move-timing-fields small { display: block; margin-top: 4px; color: #aaa; font-size: 12px; line-height: 16px; }
-.cw-stage-move-previews { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap: 0; min-height: 160px; border: 1px solid #ffffff12; border-radius: 17px; overflow: hidden; }
-.cw-stage-move-previews figure { margin: 0; min-width: 0; min-height: 0; overflow: hidden; position: relative; background: #080808; border-right: 1px solid #ffffff12; display: grid; grid-template-rows: 44px minmax(0,1fr); }
+.cw-stage-move-timing-fields small { display: block; margin-top: 4px; color: #888; font-size: 8.5px; line-height: 12px; }
+.cw-stage-move-previews {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  min-height: 0;
+  border: 1px solid #ffffff12;
+  border-radius: 12px;
+  overflow: hidden;
+}
+.cw-stage-move-previews figure { margin: 0; min-width: 0; min-height: 0; overflow: hidden; position: relative; background: #080808; border-right: 1px solid #ffffff12; }
 .cw-stage-move-previews figure:last-child { border-right: 0; }
-.cw-stage-move-previews figcaption { display: flex; align-items: center; gap: 8px; padding: 6px 14px; z-index: 1; font-size: 14px; line-height: 20px; font-weight: 600; background: #1b1b1b; }
+.cw-stage-move-previews figcaption {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px;
+  border: 1px solid #ffffff16;
+  border-radius: 6px;
+  z-index: 1;
+  font-size: 9.5px;
+  line-height: 13px;
+  font-weight: 600;
+  background: #1b1b1bd9;
+}
 .cw-stage-move-previews figcaption span { color: #aaa; }
-.cw-stage-move-previews img { width: 100%; height: 100%; min-height: 0; object-fit: contain; }
+.cw-stage-move-previews img { display: block; width: 100%; height: 100%; min-height: 0; object-fit: contain; }
 .cw-stage-move-previews figure:first-child img { object-fit: fill; }
-.cw-stage-move-frame { pointer-events: none; position: absolute; inset: 44px 0 0; }
+/* Fit both the image and its corner marks to the output aspect, including
+ * portrait outputs. The director view uses its measured surface aspect. */
+.cw-stage-move-camera-viewport { position: absolute; inset: 34px 12px 12px; container-type: size; display: grid; place-items: center; }
+.cw-stage-move-frame {
+  position: relative;
+  width: min(100cqw, calc(100cqh * var(--move-frame-ratio)));
+  aspect-ratio: var(--move-frame-ratio);
+  pointer-events: none;
+}
+.cw-stage-move-frame::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border: 1px solid #ffffff40;
+  background:
+    linear-gradient(#aaa, #aaa) left top / 24px 2px,
+    linear-gradient(#aaa, #aaa) left top / 2px 24px,
+    linear-gradient(#aaa, #aaa) right top / 24px 2px,
+    linear-gradient(#aaa, #aaa) right top / 2px 24px,
+    linear-gradient(#aaa, #aaa) left bottom / 24px 2px,
+    linear-gradient(#aaa, #aaa) left bottom / 2px 24px,
+    linear-gradient(#aaa, #aaa) right bottom / 24px 2px,
+    linear-gradient(#aaa, #aaa) right bottom / 2px 24px;
+  background-repeat: no-repeat;
+}
 .cw-stage-track-row[data-track-kind="camera-move-draft"][hidden] { display: none; }
 .cw-stage-move-timeline-slot { position: relative; min-width: 0; }
 .cw-stage-move-timeline-slot > .cw-stage-move-lane { width: 100%; height: 100%; }
@@ -4030,7 +4158,188 @@
   .cw-stage-move-panel > header > strong { grid-column: 3; grid-row: 1; }
   .cw-stage-move-muted { grid-column: 1/4; grid-row: 2; }
   .cw-stage-move-header-actions { grid-column: 4; }
-  .cw-stage-move-editor[data-step="3"] .cw-stage-move-heading { display: flex; align-items: start; gap: 24px; }
-  .cw-stage-move-heading h3 { flex: 0 0 auto; }
-  .cw-stage-move-heading p { margin: 0; }
+  .cw-stage-move-editor[data-step="3"] .cw-stage-move-panel > header {
+    grid-template-columns: 24px auto auto minmax(0, 1fr) auto;
+    grid-template-rows: minmax(0, 1fr);
+    gap: 10px;
+  }
+  .cw-stage-move-editor[data-step="3"] .cw-stage-move-heading { grid-column: 4; grid-row: 1; display: block; }
+  .cw-stage-move-heading p { margin-top: 4px; }
+  .cw-stage-move-editor[data-step="3"] .cw-stage-move-header-actions { grid-column: 5; }
+}
+
+
+/* Scale the side rails and their contents together. Compensate their CSS
+ * bounds so the scene, wizard and resize handles keep physical-pixel edges. */
+.cw-stage-console .cw-stage-left {
+  --stage-panel-scale: .94;
+  width: calc(var(--stage-left-width) / var(--stage-panel-scale));
+}
+.cw-stage-console .cw-stage-right {
+  --stage-panel-scale: .88;
+  width: calc(var(--stage-right-width) / var(--stage-panel-scale));
+}
+.cw-stage-console :is(.cw-stage-left, .cw-stage-right) {
+  zoom: var(--stage-panel-scale);
+  top: calc(var(--stage-topbar-height) / var(--stage-panel-scale));
+}
+.cw-stage-console[data-preview-mode="dynamic"] :is(.cw-stage-left, .cw-stage-right) {
+  bottom: calc(var(--stage-bottom-height) / var(--stage-panel-scale));
+}
+
+/* Narrow the inspector by reclaiming whitespace, keeping its current type
+ * and control scale. Compound controls reflow instead of becoming smaller. */
+.cw-stage-console .cw-stage-right { container: stage-inspector / inline-size; }
+.cw-stage-console .cw-stage-right-tree-panel { padding-inline: 8px; }
+.cw-stage-console .cw-stage-inspector-scroll { padding-inline: 7px; }
+.cw-stage-console .cw-stage-right .cw-stage-tree-row { padding-left: 10px; }
+.cw-stage-console .cw-stage-right .cw-stage-tree-row-child { padding-left: 20px; }
+.cw-stage-console .cw-stage-right .cw-stage-camera-tree-row-child { margin-left: 8px; }
+.cw-stage-console .cw-stage-right .cw-stage-vector { gap: 2px; }
+@container stage-inspector (max-width: 200px) {
+  .cw-stage-right .cw-stage-clip { grid-template-columns: minmax(0, 1fr); gap: 4px; padding: 6px; }
+}
+
+/* The pre-narrowing workspace is the reference budget: keep its guide width
+ * and give the entire reclaimed quarter of the right rail to the monitor. */
+.cw-stage-move-editor:not([data-step="3"]) {
+  --setup-surface: #1b1b1b;
+  --setup-reclaimed-width: calc(var(--stage-right-width) / 3);
+  --setup-reference-width: calc(100cqw - var(--setup-reclaimed-width));
+  --setup-left-inset: max(min(22px, calc(var(--setup-reference-width) * .0182)), calc(var(--setup-reference-width) * 22 / 1275));
+  --setup-right-inset: max(min(24px, calc(var(--setup-reference-width) * .0198)), calc(var(--setup-reference-width) * 24 / 1275));
+  --setup-column-gap: max(min(42px, calc(var(--setup-reference-width) * .0347)), calc(var(--setup-reference-width) * 42 / 1275));
+  --setup-reference-content: calc(var(--setup-reference-width) - var(--setup-left-inset) - var(--setup-right-inset) - var(--setup-column-gap));
+  grid-template-columns: minmax(0, calc(var(--setup-reference-content) * 17 / 27)) minmax(0, 1fr);
+  gap: var(--setup-column-gap);
+  padding: 18px var(--setup-right-inset) 20px var(--setup-left-inset);
+}
+.cw-stage-move-editor:not([data-step="3"]) .cw-stage-move-panel {
+  /* .162 = the previous .27 share times .6; keep the share on large screens. */
+  height: max(100.8px, calc((100vh - var(--stage-topbar-height) - var(--stage-bottom-height)) * .162));
+  margin-top: 5px;
+  padding: 6px 10px;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-rows: minmax(28px, 28fr) minmax(18px, 22fr) minmax(28px, 28fr);
+  gap: 4px 8px;
+  background: var(--setup-surface);
+  box-shadow: 0 16px 40px #0005;
+}
+.cw-stage-move-editor:not([data-step="3"]) .cw-stage-move-panel > header {
+  grid-column: 1 / -1;
+  grid-row: 1;
+  grid-template-columns: 20px auto minmax(0, 1fr) auto;
+  grid-template-rows: minmax(0, 1fr);
+  gap: 6px;
+}
+.cw-stage-move-editor:not([data-step="3"]) .cw-stage-move-step-icon { line-height: 20px; }
+.cw-stage-move-editor:not([data-step="3"]) .cw-stage-move-step-icon svg { display: block; width: 20px; height: 20px; }
+.cw-stage-move-editor:not([data-step="3"]) .cw-stage-move-step { padding: 2px 6px; font-size: 13px; line-height: 18px; }
+.cw-stage-move-setup-heading { grid-column: 3; grid-row: 1; display: flex; align-items: center; gap: 6px; min-width: 0; }
+.cw-stage-move-setup-heading strong { flex-shrink: 0; font-size: 14px; line-height: 18px; white-space: nowrap; }
+.cw-stage-move-setup-heading .cw-stage-move-muted { font-size: 13px; line-height: 18px; }
+.cw-stage-move-editor:not([data-step="3"]) .cw-stage-move-header-actions { grid-column: 4; grid-row: 1; }
+.cw-stage-move-editor:not([data-step="3"]) button { min-height: 28px; padding: 4px 6px; border-radius: 8px; font-size: 14px; line-height: 18px; white-space: nowrap; }
+.cw-stage-move-setup-description { grid-column: 1 / -1; grid-row: 2; display: flex; align-items: center; gap: 8px; min-width: 0; }
+.cw-stage-move-editor .cw-stage-move-setup-description .cw-stage-move-instruction { flex: 1; min-width: 0; margin: 0; padding: 0; font-size: 13px; line-height: 18px; white-space: nowrap; }
+.cw-stage-move-target-height { flex-shrink: 0; color: #aaa; font-size: 12px; line-height: 18px; white-space: nowrap; }
+.cw-stage-move-editor:not([data-step="3"]) .cw-stage-move-target-row { grid-column: 1; grid-row: 3; margin: 0; align-self: stretch; min-width: 0; gap: 0; }
+.cw-stage-move-editor:not([data-step="3"]) .cw-stage-drag-value { height: 100%; min-height: 28px; border-radius: 7px; }
+.cw-stage-move-editor:not([data-step="3"]) .cw-stage-drag-value-label { flex: 0 0 auto; max-width: none; white-space: nowrap; padding-left: 6px; font-size: 13px; line-height: 18px; }
+.cw-stage-console .cw-stage-move-editor:not([data-step="3"]) .cw-stage-drag-value input[type="number"] { font-size: 14px; font-weight: 600; }
+.cw-stage-move-editor:not([data-step="3"]) .cw-stage-move-panel > footer { grid-column: 2; grid-row: 3; align-items: stretch; gap: 6px; }
+.cw-stage-move-editor:not([data-step="3"]) .cw-stage-move-monitor { height: auto; aspect-ratio: 16 / 9; display: block; background: #080808; }
+.cw-stage-move-editor:not([data-step="3"]) .cw-stage-move-monitor > header { position: absolute; z-index: 1; inset: 4px 12px auto; padding: 0; height: 40px; background: transparent; }
+.cw-stage-move-editor:not([data-step="3"]) .cw-stage-move-monitor > header > span { padding: 8px 10px; border: 1px solid #ffffff16; border-radius: 8px; background: #1b1b1bd9; font-size: 13px; line-height: 20px; }
+.cw-stage-move-editor:not([data-step="3"]) .cw-stage-move-monitor > header > button { width: 40px; height: 40px; padding: 0; background: #1b1b1bd9; }
+.cw-stage-move-editor:not([data-step="3"]) .cw-stage-move-monitor > :is(img, p) { width: 100%; height: 100%; position: absolute; inset: 0; }
+.cw-stage-move-editor:not([data-step="3"]) .cw-stage-move-monitor > p { padding: 12px 16px; }
+.cw-stage-move-editor:not([data-step="3"]) .cw-stage-move-monitor[data-collapsed="true"] { height: 60px; aspect-ratio: auto; }
+
+/* The view-direction HUD retains its half-size geometry. Setup controls
+ * use intermediate geometry and share a 10.5px painted type size with the
+ * unframed headings and descriptions (14px times .75 for scaled controls). */
+.cw-stage-move-editor:not([data-step="3"]) .cw-stage-move-view-tools {
+  transform: scale(.5);
+  transform-origin: right bottom;
+}
+.cw-stage-move-editor:not([data-step="3"]) :is(
+  .cw-stage-move-step,
+  .cw-stage-move-panel button,
+  .cw-stage-move-panel .cw-stage-drag-value,
+  .cw-stage-move-monitor > header > span,
+  .cw-stage-move-monitor > header > button
+) {
+  transform: scale(.75);
+  transform-origin: left center;
+}
+.cw-stage-move-editor:not([data-step="3"]) .cw-stage-move-panel button {
+  transform-origin: right center;
+}
+.cw-stage-move-editor:not([data-step="3"]) .cw-stage-move-target-row > button {
+  transform-origin: left center;
+}
+.cw-stage-move-editor:not([data-step="3"]) .cw-stage-move-monitor > header > span {
+  transform-origin: left top;
+}
+.cw-stage-move-editor:not([data-step="3"]) .cw-stage-move-monitor > header > button {
+  transform-origin: right top;
+}
+
+.cw-stage-move-editor:not([data-step="3"]) :is(.cw-stage-move-panel, .cw-stage-move-monitor) {
+  font-size: 10.5px;
+}
+.cw-stage-move-editor:not([data-step="3"]) :is(
+  .cw-stage-move-setup-heading strong,
+  .cw-stage-move-setup-heading .cw-stage-move-muted,
+  .cw-stage-move-target-height,
+  .cw-stage-move-setup-description .cw-stage-move-instruction,
+  .cw-stage-move-monitor > p
+) {
+  font-size: 10.5px;
+  line-height: 14px;
+}
+.cw-stage-move-editor:not([data-step="3"]) :is(
+  .cw-stage-move-step,
+  .cw-stage-move-panel button,
+  .cw-stage-move-panel .cw-stage-drag-value,
+  .cw-stage-move-panel .cw-stage-drag-value-label,
+  .cw-stage-move-panel .cw-stage-unit,
+  .cw-stage-move-monitor > header > span,
+  .cw-stage-move-monitor > header > button
+) {
+  font-size: 14px;
+}
+
+/* Keep a short decimal value visible in the narrow English distance field. */
+@container camera-wizard (max-width: 800px) {
+  .cw-stage-move-editor:not([data-step="3"]) .cw-stage-move-panel .cw-stage-drag-value[data-has-unit] {
+    gap: 0;
+    padding-inline: 1px;
+  }
+  .cw-stage-move-editor:not([data-step="3"]) .cw-stage-move-panel .cw-stage-drag-value-label {
+    padding-left: 2px;
+  }
+  .cw-stage-move-editor:not([data-step="3"]) .cw-stage-move-panel .cw-stage-unit {
+    padding-right: 2px;
+  }
+}
+
+/* Keep the selected operation beside the current step title at every width. */
+.cw-stage-move-setup-operation {
+  color: #aaa;
+  font-weight: 400;
+}
+.cw-stage-move-editor:not([data-step="3"]) .cw-stage-move-panel .cw-stage-move-step {
+  transform: none;
+  zoom: .75;
+}
+.cw-stage-move-editor:not([data-step="3"]) .cw-stage-move-panel .cw-stage-move-header-actions {
+  zoom: .75;
+}
+.cw-stage-move-editor:not([data-step="3"]) .cw-stage-move-panel .cw-stage-move-header-actions > button {
+  transform: none;
+}
+.cw-stage-move-editor:not([data-step="3"]) .cw-stage-move-monitor[data-empty="true"] {
+  background: var(--setup-surface);
 }

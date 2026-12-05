@@ -426,6 +426,9 @@ async function snapshot(name) {
       right: rect(".cw-stage-right"),
       bottom: rect(".cw-stage-bottom"),
       wizard: rect(".cw-stage-move-backdrop"),
+      review: document.querySelector('.cw-stage-move-backdrop').dataset.step === "3",
+      reviewBottom: document.querySelector('.cw-stage-console').getBoundingClientRect().bottom -
+        Number(document.querySelector('[data-testid="director-stage-timeline-resizer"]').getAttribute('aria-valuemin')),
     };
   });
   assert.deepEqual(
@@ -435,7 +438,49 @@ async function snapshot(name) {
   );
   assert.ok(layout.wizard.x >= layout.left.x + layout.left.width);
   assert.ok(layout.wizard.x + layout.wizard.width <= layout.right.x);
-  assert.ok(layout.wizard.y + layout.wizard.height <= layout.bottom.y);
+  if (layout.review) assert.ok(Math.abs(layout.wizard.y + layout.wizard.height - layout.reviewBottom) < 1);
+  else assert.ok(layout.wizard.y + layout.wizard.height <= layout.bottom.y);
+}
+async function checkReviewTimelineLayering() {
+  const handle = page.getByTestId("director-stage-timeline-resizer");
+  const original = Number(await handle.getAttribute("aria-valuenow"));
+  const minimum = Number(await handle.getAttribute("aria-valuemin"));
+  const maximum = Number(await handle.getAttribute("aria-valuemax"));
+  const measure = () => dialog.evaluate(root => {
+    const rect = selector => root.querySelector(selector).getBoundingClientRect().toJSON();
+    const wizard = root.closest('.cw-stage-move-backdrop').getBoundingClientRect();
+    const console = root.closest('.cw-stage-console').getBoundingClientRect();
+    const timeline = document.querySelector('.cw-stage-bottom').getBoundingClientRect();
+    const overlapY = timeline.top + 10;
+    return {
+      panel: rect('.cw-stage-move-panel'),
+      preview: rect('.cw-stage-move-previews'),
+      bottomInset: console.bottom - wizard.bottom,
+      timelineHeight: timeline.height,
+      covered: overlapY >= wizard.bottom ||
+        !!document.elementFromPoint(wizard.left + wizard.width / 2, overlapY)?.closest('.cw-stage-move-backdrop'),
+    };
+  });
+  const baseline = await measure();
+  for (const height of [minimum, maximum, original]) {
+    const bounds = await handle.boundingBox();
+    const console = await page.locator('.cw-stage-console').boundingBox();
+    // The middle is intentionally behind the floating review. Use the exposed
+    // end of the existing separator, outside the wizard's side boundary.
+    const x = console.x + 18;
+    await page.mouse.move(x, bounds.y + 8);
+    await page.mouse.down();
+    await page.mouse.move(x, console.y + console.height - height, { steps: 6 });
+    await page.mouse.up();
+    const next = await measure();
+    assert.equal(Number(await handle.getAttribute('aria-valuenow')), height);
+    assert.ok(Math.abs(next.timelineHeight - height) < 1);
+    assert.ok(Math.abs(next.bottomInset - minimum) < 1,
+      'review stays anchored to the lowest timeline position');
+    assert.deepEqual(next.panel, baseline.panel, 'timeline dragging cannot resize the review card');
+    assert.deepEqual(next.preview, baseline.preview, 'timeline dragging cannot squeeze either preview');
+    assert.ok(next.covered, 'overlapping timeline remains below the review layer');
+  }
 }
 async function checkResponsiveLayout(step) {
   const originalViewport = page.viewportSize();
@@ -459,13 +504,13 @@ async function checkResponsiveLayout(step) {
         )
         .getAttribute("aria-valuenow"),
     );
-    const limits = side === "left" ? [180, 420] : [220, 460];
+    const limits = side === "left" ? [170, 420] : [146, 345];
     const expected = Math.max(
       limits[0],
       Math.min(
         limits[1],
         requested,
-        width - other - Math.min(700, width - 400),
+        width - other - Math.min(700, width - 316),
       ),
     );
     await page.mouse.move(box.x + box.width / 2, box.y + 60);
@@ -534,8 +579,35 @@ async function checkResponsiveLayout(step) {
           height: panel.getBoundingClientRect().height,
           previewHeight: preview.getBoundingClientRect().height,
           previewWidth: preview.getBoundingClientRect().width,
+          setupWidthShare: panel.getBoundingClientRect().width / root.getBoundingClientRect().width,
+          setupMonitorOnRight: preview.getBoundingClientRect().left >= panel.getBoundingClientRect().right,
           overlaps,
           clipped,
+          setupNumberPaintedFonts: root.dataset.step === "3" ? [] :
+            [...panel.querySelectorAll('input[type="number"]')]
+              .map((e) => parseFloat(getComputedStyle(e).fontSize) *
+                e.getBoundingClientRect().width / parseFloat(getComputedStyle(e).width)),
+          clippedSetupValues: root.dataset.step === "3" ? [] :
+            [...panel.querySelectorAll('input[type="number"]')]
+              .filter((e) => e.scrollWidth > e.clientWidth + 1)
+              .map((e) => e.getAttribute("aria-label")),
+          review: root.dataset.step !== "3" ? null : (() => {
+            const p = panel.getBoundingClientRect();
+            const frame = root.querySelector(".cw-stage-move-frame").getBoundingClientRect();
+            const picture = root.querySelector('.cw-stage-move-frame img');
+            const [w, h] = root.querySelector('figure:last-child figcaption span').textContent.trim().split(":").map(Number);
+            return {
+              controlHeights: [...root.querySelectorAll('.cw-stage-move-timing-fields .cw-stage-drag-value, .cw-stage-move-amplitude')].map(e => e.getBoundingClientRect().height),
+              pictureShare: preview.getBoundingClientRect().height / p.height,
+              frameRatio: frame.width / frame.height,
+              expectedRatio: w / h,
+              imageReady: picture?.naturalWidth > 0,
+              imageWidth: picture?.getBoundingClientRect().width,
+              frameWidth: frame.width,
+              frameHeight: frame.height,
+              verticalOverflow: panel.scrollHeight - panel.clientHeight,
+            };
+          })(),
           overflow: panel.scrollWidth - panel.clientWidth,
         };
       });
@@ -545,16 +617,44 @@ async function checkResponsiveLayout(step) {
         Math.abs(layout.height - stableHeight) < 1,
         "sidebar resizing preserves panel height",
       );
-      assert.ok(
-        Math.abs(layout.previewHeight - stablePreviewHeight) < 1,
-        "sidebar resizing preserves preview height",
-      );
+      if (step === 3) {
+        assert.ok(
+          Math.abs(layout.previewHeight - stablePreviewHeight) < 1,
+          "sidebar resizing preserves the dual-preview height",
+        );
+        assert.ok(layout.review.controlHeights.length === 3 && layout.review.controlHeights.every(height => Math.abs(height - 24) < .5),
+          "timing values and amplitude retain the same compact actual height");
+        assert.ok(layout.review.pictureShare >= .67 && layout.review.pictureShare <= .80,
+          "smaller review controls leave at least two thirds of the card for both pictures");
+        assert.ok(Math.abs(layout.review.frameRatio - layout.review.expectedRatio) < .02,
+          "camera frame follows the actual output aspect");
+        assert.ok(layout.review.imageReady && Math.abs(layout.review.imageWidth - layout.review.frameWidth) < 1,
+          "the rendered camera picture fills its frame");
+        assert.ok(layout.review.frameWidth > 230 && layout.review.frameHeight > 130,
+          "the actual camera image remains readable on a laptop");
+        assert.ok(layout.review.verticalOverflow <= 1, "review never scrolls its pictures out of view");
+      } else {
+        assert.ok(
+          layout.setupWidthShare > 0.45 && layout.setupWidthShare < 0.65,
+          "the setup card keeps its share of the central workspace",
+        );
+        assert.ok(layout.setupMonitorOnRight, "the monitor stays beside the setup card");
+        assert.ok(
+          Math.abs(layout.previewWidth / layout.previewHeight - 16 / 9) < 0.02,
+          "the setup monitor preserves its picture aspect ratio",
+        );
+      }
       assert.deepEqual(layout.overlaps, [], "header elements remain separate");
       assert.deepEqual(
         layout.clipped,
         [],
         "all controls stay inside the panel",
       );
+      assert.ok(
+        layout.setupNumberPaintedFonts.every((font) => Math.abs(font - 10.5) < 0.2),
+        "setup numeric typography paints at the chosen 10.5px size",
+      );
+      assert.deepEqual(layout.clippedSetupValues, [], "setup decimal values remain fully visible");
       assert.ok(layout.overflow <= 1, "the panel has no horizontal overflow");
       assert.ok(layout.previewWidth >= 220, "preview keeps a readable width");
     }
@@ -741,6 +841,7 @@ try {
     .getByRole("slider", { name: text.amplitude, exact: true })
     .fill("3");
   await snapshot("step3-timing");
+  await checkReviewTimelineLayering();
   await checkResponsiveLayout(3);
   await dragClip("move", -1000);
   assert.equal(Number(await start.inputValue()), 0, "body drag clamps at zero");

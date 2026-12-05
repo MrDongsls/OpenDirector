@@ -5700,6 +5700,7 @@ export function DirectorStage({
               ? { "--stage-right-width": `${stageLayout.rightWidth}px` }
               : {}),
             "--stage-bottom-height": `${stageLayout.timelineHeight}px`,
+            "--stage-timeline-min-height": `${LAYOUT_LIMITS.timeline.min}px`,
           } as React.CSSProperties
         }
         onPointerDown={(event) => {
@@ -6624,7 +6625,7 @@ export function DirectorStage({
           role="separator"
           aria-orientation="vertical"
           aria-label={t("editors.stage.ui.leftPanelWidthAria")}
-          aria-valuemin={180}
+          aria-valuemin={LAYOUT_LIMITS.left.min}
           aria-valuemax={maximumSidePanelWidth("left")}
           aria-valuenow={Math.round(stageLayout.leftWidth)}
           data-testid="director-stage-left-resizer"
@@ -7057,7 +7058,7 @@ export function DirectorStage({
           role="separator"
           aria-orientation="vertical"
           aria-label={t("editors.stage.ui.rightPanelWidthAria")}
-          aria-valuemin={220}
+          aria-valuemin={LAYOUT_LIMITS.right.min}
           aria-valuemax={maximumSidePanelWidth("right")}
           aria-valuenow={Math.round(stageLayout.rightWidth)}
           data-testid="director-stage-right-resizer"

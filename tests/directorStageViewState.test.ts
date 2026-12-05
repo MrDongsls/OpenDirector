@@ -35,8 +35,8 @@ test("initial view state contains only ephemeral stage-session concerns", () => 
     fps: 30,
   });
   assert.deepEqual(state.layout, {
-    leftWidth: 196,
-    rightWidth: 232,
+    leftWidth: 184,
+    rightWidth: 153,
     timelineHeight: 176,
   });
   assert.equal("objects" in state, false);
@@ -458,12 +458,12 @@ test("layout resizing clamps each surface without changing the others", () => {
 
   assert.deepEqual(resized.layout, {
     leftWidth: 420,
-    rightWidth: 220,
+    rightWidth: 146,
     timelineHeight: 176,
   });
   assert.deepEqual(initial.layout, {
-    leftWidth: 196,
-    rightWidth: 232,
+    leftWidth: 184,
+    rightWidth: 153,
     timelineHeight: 176,
   });
 });

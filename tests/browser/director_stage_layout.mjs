@@ -84,10 +84,13 @@ let itemId;
 try {
   await page.goto(`${base}/ai-tool/ai-canvas/${projectId}?creation=unified`);
   await page.getByText("Saved on this device", { exact: true }).waitFor();
-  await page.getByRole("button", { name: "Add node", exact: true }).click();
-  await page
-    .getByRole("menuitem", { name: "Director Stage", exact: true })
-    .click();
+  const addStage = page.getByRole("button", { name: "Add Director Stage", exact: true });
+  if (await addStage.count()) {
+    await addStage.click();
+  } else {
+    await page.getByRole("button", { name: "Add node", exact: true }).click();
+    await page.getByRole("menuitem", { name: "Director Stage", exact: true }).click();
+  }
   await page
     .getByRole("button", { name: "Apply edits", exact: true })
     .waitFor();
@@ -99,15 +102,15 @@ try {
 
   const left = page.getByTestId("director-stage-left-resizer");
   const right = page.getByTestId("director-stage-right-resizer");
-  assert.equal(await numericValue(left), 196);
-  assert.equal(await numericValue(right), 232);
+  assert.equal(await numericValue(left), 184);
+  assert.equal(await numericValue(right), 153);
 
   await left.focus();
   await left.press("ArrowRight");
-  assert.equal(await numericValue(left), 204);
+  assert.equal(await numericValue(left), 192);
   await right.focus();
   await right.press("ArrowLeft");
-  assert.equal(await numericValue(right), 240);
+  assert.equal(await numericValue(right), 161);
 
   const leftBeforeDrag = await numericValue(left);
   await drag(left, 40, 0);
@@ -173,8 +176,16 @@ try {
     Math.abs(rightResizerBox.y + rightResizerBox.height - footerBox.y) < 2,
     "right separator highlight ends at the dynamic timeline",
   );
-  assert.ok((await leftPanel.boundingBox()).width > 196);
-  assert.ok((await rightPanel.boundingBox()).width > 232);
+  assert.ok(Math.abs(leftPanelBox.width - await numericValue(left)) < 1,
+    "scaled left rail agrees with its physical resize width");
+  assert.ok(Math.abs(rightPanelBox.width - await numericValue(right)) < 1,
+    "scaled right rail agrees with its physical resize width");
+  assert.ok(Math.abs(leftResizerBox.x + leftResizerBox.width / 2 - leftPanelBox.width) < 1,
+    "left handle stays on the scaled rail edge");
+  assert.ok(Math.abs(rightResizerBox.x + rightResizerBox.width / 2 - rightPanelBox.x) < 1,
+    "right handle stays on the scaled rail edge");
+  assert.ok((await leftPanel.boundingBox()).width > 184);
+  assert.ok((await rightPanel.boundingBox()).width > 153);
   assert.ok((await footer.boundingBox()).height > 176);
 
   assert.deepEqual(
@@ -211,11 +222,11 @@ try {
     .waitFor();
   assert.equal(
     await numericValue(page.getByTestId("director-stage-left-resizer")),
-    196,
+    184,
   );
   assert.equal(
     await numericValue(page.getByTestId("director-stage-right-resizer")),
-    232,
+    153,
   );
 
   assert.deepEqual(errors, []);

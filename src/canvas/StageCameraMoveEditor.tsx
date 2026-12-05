@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { type CSSProperties, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useI18n } from "../i18n/I18nProvider.tsx";
 import { StageDragNumber } from "./StageDragNumber.tsx";
@@ -526,9 +526,17 @@ export function StageCameraMoveEditor({
       ✓　{t("cameraMove.apply")}
     </button>
   );
+  const targetHeight = placed ? (
+    <output className="cw-stage-move-target-height">
+      {t("cameraMove.targetHeightCompact", {
+        height: draft.startingPose.target.y.toFixed(2),
+      })}
+    </output>
+  ) : null;
   return (
     <div
       className="cw-stage-move-backdrop"
+      data-step={step + 1}
       onPointerDown={(e) => e.stopPropagation()}
     >
       <div
@@ -583,25 +591,36 @@ export function StageCameraMoveEditor({
         <section className="cw-stage-move-panel">
           <header>
             <span className="cw-stage-move-step-icon" aria-hidden="true">
-              {step === 0 ? "⊕" : step === 1 ? "⤧" : "⠿"}
+              {step < 2 ? (
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7">
+                  {step === 0 ? (
+                    <>
+                      <circle cx="12" cy="12" r="8.5" />
+                      <path d="M12 1v6m0 10v6M1 12h6m10 0h6" />
+                    </>
+                  ) : (
+                    <>
+                      <ellipse cx="12" cy="12" rx="10" ry="4" />
+                      <path d="M7 16c-1-2-1.6-4.3-1.6-6.5C5.4 5.4 7 2 9 2c2.4 0 5 4.5 6 10m-3-3 3 3 1.5-4M7 19l-1-3-3 1" />
+                    </>
+                  )}
+                </svg>
+              ) : "⠿"}
             </span>
             <span className="cw-stage-move-step">
               {t("cameraMove.stepNumber", { step: step + 1 })}
             </span>
-            <strong>
-              {t(
-                step === 0
-                  ? "cameraMove.setTarget"
-                  : step === 1
-                    ? "cameraMove.setPath"
-                    : "cameraMove.timingStep",
-              )}
-            </strong>
             {step < 2 ? (
-              <span className="cw-stage-move-muted">
-                {t("cameraMove.title")} · {presetName}
-              </span>
+              <div className="cw-stage-move-setup-heading">
+                <strong>
+                  {t(step === 0 ? "cameraMove.setTarget" : "cameraMove.setPath")}
+                  <span className="cw-stage-move-setup-operation"> · {presetName}</span>
+                </strong>
+              </div>
             ) : (
+              <strong>{t("cameraMove.timingStep")}</strong>
+            )}
+            {step === 2 && (
               <div className="cw-stage-move-heading">
                 <h3>{t("cameraMove.previewMove", { name: presetName })}</h3>
                 <p>{t("cameraMove.timingHint")}</p>
@@ -615,37 +634,29 @@ export function StageCameraMoveEditor({
           </header>
           {step === 0 && (
             <>
-              <p className="cw-stage-move-instruction">
-                {t(
-                  placed ? "cameraMove.refineTarget" : "cameraMove.placeTarget",
-                )}
-              </p>
+              <div className="cw-stage-move-setup-description">
+                <p className="cw-stage-move-instruction">
+                  {t(placed ? "cameraMove.refineTarget" : "cameraMove.placeTarget")}
+                </p>
+                {targetHeight}
+              </div>
               {placed && (
                 <div className="cw-stage-move-target-row">
-                  <output>
-                    {t("cameraMove.targetHeight", {
-                      height: draft.startingPose.target.y.toFixed(2),
-                    })}
-                  </output>
                   <button onClick={() => setPlaced(false)}>
                     ↺　{t("cameraMove.replaceTarget")}
                   </button>
-                  {next}
                 </div>
               )}
+              <footer>{placed && next}</footer>
             </>
           )}
           {step === 1 && (
             <>
-              <p className="cw-stage-move-instruction">
-                {t("cameraMove.bearingHint")}
-              </p>
+              <div className="cw-stage-move-setup-description">
+                <p className="cw-stage-move-instruction">{t("cameraMove.bearingHint")}</p>
+                {targetHeight}
+              </div>
               <div className="cw-stage-move-target-row">
-                <output>
-                  {t("cameraMove.targetHeight", {
-                    height: draft.startingPose.target.y.toFixed(2),
-                  })}
-                </output>
                 <StageDragNumber
                   label={t("cameraMove.cameraDistance")}
                   ariaLabel={t("cameraMove.cameraDistance")}
@@ -760,15 +771,23 @@ export function StageCameraMoveEditor({
                     {t("cameraMove.cameraView")}　
                     <span>{camera.aspectRatio ?? stage.aspectRatio}</span>
                   </figcaption>
-                  {pictures.camera && (
-                    <img
-                      data-move-view="camera"
-                      src={pictures.camera}
-                      draggable={false}
-                      alt={t("cameraMove.camera")}
-                    />
-                  )}
-                  <div className="cw-stage-move-frame" aria-hidden="true" />
+                  <div className="cw-stage-move-camera-viewport">
+                    <div
+                      className="cw-stage-move-frame"
+                      style={{
+                        "--move-frame-ratio": (camera.aspectRatio ?? stage.aspectRatio).replace(":", "/"),
+                      } as CSSProperties}
+                    >
+                      {pictures.camera && (
+                        <img
+                          data-move-view="camera"
+                          src={pictures.camera}
+                          draggable={false}
+                          alt={t("cameraMove.camera")}
+                        />
+                      )}
+                    </div>
+                  </div>
                 </figure>
               </div>
               {timelineContainer &&
@@ -795,6 +814,7 @@ export function StageCameraMoveEditor({
           <aside
             className="cw-stage-move-monitor"
             data-collapsed={collapsed}
+            data-empty={!placed || !pictures.camera}
             aria-busy={previewPending}
           >
             <header>

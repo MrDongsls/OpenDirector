@@ -225,8 +225,8 @@ export const LAYOUT_LIMITS: Record<
   DirectorStageResizeTarget,
   { readonly min: number; readonly max: number; readonly fallback: number }
 > = {
-  left: { min: 180, max: 420, fallback: 196 },
-  right: { min: 220, max: 460, fallback: 232 },
+  left: { min: 170, max: 420, fallback: 184 },
+  right: { min: 146, max: 345, fallback: 153 },
   timeline: { min: 140, max: 460, fallback: 176 },
 };
 
