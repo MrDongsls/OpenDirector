@@ -437,6 +437,150 @@ async function snapshot(name) {
   assert.ok(layout.wizard.x + layout.wizard.width <= layout.right.x);
   assert.ok(layout.wizard.y + layout.wizard.height <= layout.bottom.y);
 }
+async function checkResponsiveLayout(step) {
+  const originalViewport = page.viewportSize();
+  const originalWidths = await page.evaluate(() =>
+    ["left", "right"].map((side) =>
+      Number(
+        document
+          .querySelector(`[data-testid="director-stage-${side}-resizer"]`)
+          .getAttribute("aria-valuenow"),
+      ),
+    ),
+  );
+  const resize = async (side, requested) => {
+    const handle = page.getByTestId(`director-stage-${side}-resizer`);
+    const box = await handle.boundingBox();
+    const width = page.viewportSize().width;
+    const other = Number(
+      await page
+        .getByTestId(
+          `director-stage-${side === "left" ? "right" : "left"}-resizer`,
+        )
+        .getAttribute("aria-valuenow"),
+    );
+    const limits = side === "left" ? [180, 420] : [220, 460];
+    const expected = Math.max(
+      limits[0],
+      Math.min(
+        limits[1],
+        requested,
+        width - other - Math.min(700, width - 400),
+      ),
+    );
+    await page.mouse.move(box.x + box.width / 2, box.y + 60);
+    await page.mouse.down();
+    await page.mouse.move(
+      side === "left" ? requested + 14 : width - requested - 14,
+      box.y + 60,
+      { steps: 4 },
+    );
+    await page.mouse.up();
+    assert.ok(
+      Math.abs(Number(await handle.getAttribute("aria-valuenow")) - expected) <
+        1,
+      `${side} separator remains draggable above the wizard`,
+    );
+  };
+  for (const viewport of [
+    { width: 1280, height: 800 },
+    { width: 1440, height: 900 },
+  ]) {
+    await page.setViewportSize(viewport);
+    let stableHeight, stablePreviewHeight;
+    for (const [left, right] of [
+      [196, 232],
+      [300, 360],
+      [420, 460],
+      [180, 220],
+    ]) {
+      await resize("left", left);
+      await resize("right", right);
+      const layout = await dialog.evaluate((root) => {
+        const panel = root.querySelector(".cw-stage-move-panel");
+        const preview =
+          root.querySelector(".cw-stage-move-monitor") ??
+          root.querySelector(".cw-stage-move-previews");
+        const elements = [...panel.querySelector("header").children];
+        const overlaps = elements.flatMap((a, i) =>
+          elements
+            .slice(i + 1)
+            .filter((b) => {
+              const x = a.getBoundingClientRect(),
+                y = b.getBoundingClientRect();
+              return (
+                Math.min(x.right, y.right) - Math.max(x.left, y.left) > 1 &&
+                Math.min(x.bottom, y.bottom) - Math.max(x.top, y.top) > 1
+              );
+            })
+            .map((b) => [a.textContent, b.textContent]),
+        );
+        const fields = [...panel.querySelectorAll("input,button")].filter(
+          (e) => e.getClientRects().length,
+        );
+        const clipped = fields
+          .filter((e) => {
+            const r = e.getBoundingClientRect(),
+              p = panel.getBoundingClientRect();
+            return (
+              r.left < p.left - 1 ||
+              r.right > p.right + 1 ||
+              r.top < p.top - 1 ||
+              r.bottom > p.bottom + 1
+            );
+          })
+          .map((e) => e.getAttribute("aria-label") ?? e.textContent);
+        return {
+          height: panel.getBoundingClientRect().height,
+          previewHeight: preview.getBoundingClientRect().height,
+          previewWidth: preview.getBoundingClientRect().width,
+          overlaps,
+          clipped,
+          overflow: panel.scrollWidth - panel.clientWidth,
+        };
+      });
+      stableHeight ??= layout.height;
+      stablePreviewHeight ??= layout.previewHeight;
+      assert.ok(
+        Math.abs(layout.height - stableHeight) < 1,
+        "sidebar resizing preserves panel height",
+      );
+      assert.ok(
+        Math.abs(layout.previewHeight - stablePreviewHeight) < 1,
+        "sidebar resizing preserves preview height",
+      );
+      assert.deepEqual(layout.overlaps, [], "header elements remain separate");
+      assert.deepEqual(
+        layout.clipped,
+        [],
+        "all controls stay inside the panel",
+      );
+      assert.ok(layout.overflow <= 1, "the panel has no horizontal overflow");
+      assert.ok(layout.previewWidth >= 220, "preview keeps a readable width");
+    }
+    for (const [side, forward, backward] of [
+      ["left", "ArrowRight", "ArrowLeft"],
+      ["right", "ArrowLeft", "ArrowRight"],
+    ]) {
+      const handle = page.getByTestId(`director-stage-${side}-resizer`);
+      const before = Number(await handle.getAttribute("aria-valuenow"));
+      await handle.focus();
+      await handle.press(forward);
+      assert.equal(
+        Number(await handle.getAttribute("aria-valuenow")),
+        before + 8,
+      );
+      await handle.press(backward);
+      assert.equal(Number(await handle.getAttribute("aria-valuenow")), before);
+    }
+    await page.locator(".cw-stage-console").screenshot({
+      path: `${out}/responsive-step${step}-${viewport.width}.png`,
+    });
+  }
+  await page.setViewportSize(originalViewport);
+  await resize("left", originalWidths[0]);
+  await resize("right", originalWidths[1]);
+}
 async function place() {
   const surface = dialog.locator("[data-move-geometry] canvas");
   await surface.waitFor();
@@ -555,6 +699,7 @@ try {
   await snapshot("step1-unplaced");
   await place();
   await snapshot("step1-placed");
+  await checkResponsiveLayout(1);
   const geometry = dialog.locator("[data-move-geometry] canvas");
   await geometry.focus();
   await page.keyboard.press("ArrowRight");
@@ -579,6 +724,7 @@ try {
     ) < 0.001,
   );
   await snapshot("step2-bearing");
+  await checkResponsiveLayout(2);
   await next();
   assert.equal(
     await dialog.locator(".cw-stage-move-previews figure").count(),
@@ -595,6 +741,7 @@ try {
     .getByRole("slider", { name: text.amplitude, exact: true })
     .fill("3");
   await snapshot("step3-timing");
+  await checkResponsiveLayout(3);
   await dragClip("move", -1000);
   assert.equal(Number(await start.inputValue()), 0, "body drag clamps at zero");
   assert.equal(
