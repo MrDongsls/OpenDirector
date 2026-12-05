@@ -411,8 +411,31 @@ const next = async () => {
 };
 const cancel = () =>
   dialog.getByRole("button", { name: new RegExp(L.cancel) }).click();
+let initialLayout;
 async function snapshot(name) {
-  await dialog.screenshot({ path: `${out}/${name}.png` });
+  await page
+    .locator(".cw-stage-console")
+    .screenshot({ path: `${out}/${name}.png` });
+  const layout = await page.evaluate(() => {
+    const rect = (selector) => {
+      const r = document.querySelector(selector).getBoundingClientRect();
+      return { x: r.x, y: r.y, width: r.width, height: r.height };
+    };
+    return {
+      left: rect(".cw-stage-left"),
+      right: rect(".cw-stage-right"),
+      bottom: rect(".cw-stage-bottom"),
+      wizard: rect(".cw-stage-move-backdrop"),
+    };
+  });
+  assert.deepEqual(
+    { left: layout.left, right: layout.right, bottom: layout.bottom },
+    initialLayout,
+    "wizard preserves panel and timeline geometry",
+  );
+  assert.ok(layout.wizard.x >= layout.left.x + layout.left.width);
+  assert.ok(layout.wizard.x + layout.wizard.width <= layout.right.x);
+  assert.ok(layout.wizard.y + layout.wizard.height <= layout.bottom.y);
 }
 async function place() {
   const surface = dialog.locator("[data-move-geometry] canvas");
@@ -447,7 +470,11 @@ from PIL import Image
 image=Image.open(io.BytesIO(sys.stdin.buffer.read())).convert('RGB')
 points=[(x,y) for y in range(image.height) for x in range(image.width) if (lambda p:p[1]>180 and 70<p[0]<170 and p[2]<140)(image.getpixel((x,y)))]
 assert points, 'green bearing arc is visible'
-print(json.dumps([max(points),min(points)]))
+green=set(points)
+# The solid diamond has a thicker interior than the arc. Start on its center.
+center=max(points,key=lambda p:sum((p[0]+dx,p[1]+dy) in green for dx in range(-3,4) for dy in range(-3,4)))
+assert sum((center[0]+dx,center[1]+dy) in green for dx in range(-2,3) for dy in range(-2,3)) >= 20, 'solid green diamond is visible'
+print(json.dumps([center,min(points)]))
 `,
       ],
       { input: await canvas.screenshot() },
@@ -471,7 +498,9 @@ print(json.dumps([max(points),min(points)]))
   );
 }
 async function dragClip(edge, dx) {
-  const clip = dialog.locator("[data-camera-move-id]");
+  const clip = page.locator(
+    '[data-track-kind="camera-move-draft"] [data-camera-move-id]',
+  );
   const bounds = await clip.boundingBox();
   const x =
     edge === "left"
@@ -489,6 +518,16 @@ try {
   await page.getByRole("button", { name: L.open, exact: true }).click();
   await page.getByRole("button", { name: L.dynamic, exact: true }).click();
   await page.getByRole("tab", { name: L.cameras, exact: true }).click();
+  initialLayout = await page.evaluate(() =>
+    Object.fromEntries(
+      ["left", "right", "bottom"].map((name) => {
+        const r = document
+          .querySelector(`.cw-stage-${name}`)
+          .getBoundingClientRect();
+        return [name, { x: r.x, y: r.y, width: r.width, height: r.height }];
+      }),
+    ),
+  );
   const before = await saved();
   assert.equal(
     await page.getByLabel(L.target, { exact: true }).count(),
@@ -577,21 +616,37 @@ try {
     "push-in handle stops before its look-at point",
   );
   await duration.fill("2");
-  await dialog
-    .getByRole("button", { name: new RegExp(L.play), exact: false })
-    .last()
-    .click();
-  await page.waitForFunction(
-    () =>
-      Number(
-        document.querySelector(".cw-stage-move-preview-transport output")
-          ?.textContent,
-      ) > 0.1,
+  assert.equal(
+    await dialog.locator(".cw-stage-move-preview-transport").count(),
+    0,
   );
-  await dialog.getByRole("button", { name: L.pause, exact: true }).click();
-  await dialog
-    .getByRole("slider", { name: text.previewTime, exact: true })
-    .fill("1");
+  assert.equal(await page.locator(".cw-stage-playhead-slider").count(), 0);
+  assert.equal(await page.locator(".cw-stage-transport-play").count(), 0);
+  assert.equal(
+    await page
+      .locator(
+        '[data-testid="director-stage-timeline"] [data-track-kind="camera-move-draft"] [data-camera-move-id]',
+      )
+      .count(),
+    1,
+  );
+  await page.evaluate(() => {
+    window.loopSamples = [];
+    window.loopProbe = setInterval(
+      () =>
+        window.loopSamples.push(
+          Number(
+            document.querySelector(".cw-stage-move-previews")?.dataset
+              .previewTime,
+          ),
+        ),
+      80,
+    );
+  });
+  await page.waitForFunction(() =>
+    window.loopSamples.some((n, i, a) => i && n < a[i - 1] - 0.5),
+  );
+  await page.evaluate(() => clearInterval(window.loopProbe));
   assert.deepEqual(
     await saved(),
     before,
@@ -721,7 +776,11 @@ try {
         camera,
         uniformSamples: samples,
         checks: [
-          "three-step layout",
+          "three-step central viewport layout",
+          "side panels and Dynamic timeline keep their bounds",
+          "green diamond bearing drag",
+          "temporary clip in the shared timeline",
+          "automatic looping without duplicate transport",
           "gizmo",
           "temporary camera",
           "negative-time clamping",

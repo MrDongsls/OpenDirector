@@ -113,9 +113,6 @@ export const cameraMoves = {
     "Changing start time retains the starting composition; resampling replaces composition adjustments.",
   "cameraMove.scene": "Scene and movement path",
   "cameraMove.camera": "Destination camera view",
-  "cameraMove.play": "Play preview",
-  "cameraMove.pause": "Pause preview",
-  "cameraMove.time": "Preview time (s)",
   "cameraMove.unsupported":
     "Unsupported movement identity, preset or algorithm version; the original project is preserved.",
   "cameraMove.timing":

@@ -3954,7 +3954,7 @@
 .cw-stage-move-geometry canvas:focus-visible { outline: 2px solid #bda0ff; outline-offset: -2px; }
 
 /* Camera-move authoring follows the scene-first, three-step composition. */
-.cw-stage-move-backdrop { position: absolute; inset: 0; z-index: 100; background: #080808; display: block; }
+.cw-stage-move-backdrop { position: absolute; top: var(--stage-topbar-height); left: var(--stage-left-width); right: var(--stage-right-width); bottom: var(--stage-bottom-height); z-index: 100; background: #080808; display: block; }
 .cw-stage-move-editor { position: absolute; inset: 0; width: auto; max-height: none; overflow: hidden; padding: 0; border: 0; border-radius: 0; background: #080808; box-shadow: none; color: #ddd; }
 .cw-stage-move-world { position: absolute; inset: 0; }
 .cw-stage-move-world .cw-stage-move-geometry { width: 100%; height: 100%; aspect-ratio: auto; }
@@ -4009,12 +4009,9 @@
 .cw-stage-move-previews img { width: 100%; height: 100%; object-fit: contain; }
 .cw-stage-move-frame { pointer-events: none; position: absolute; inset: 15% 5% 14%; border: 1px solid #888; }
 .cw-stage-move-frame::before { content: ""; position: absolute; inset: -1px; border: 3px solid #aaa; clip-path: polygon(0 0,7% 0,7% 1%,1% 1%,1% 13%,0 13%,0 0,100% 0,100% 13%,99% 13%,99% 1%,93% 1%,93% 0,100% 0,100% 100%,93% 100%,93% 99%,99% 99%,99% 87%,100% 87%,100% 100%,0 100%,0 87%,1% 87%,1% 99%,7% 99%,7% 100%,0 100%); }
-.cw-stage-move-preview-transport { display: flex; align-items: center; gap: 12px; margin-top: 8px; }
-.cw-stage-move-preview-transport input { flex: 1; accent-color: #ddd; }
-.cw-stage-move-preview-transport output { font-size: 12px; min-width: 40px; }
-.cw-stage-move-draft-track { margin-top: 5px; }
-.cw-stage-move-draft-track .cw-stage-move-lane { height: 24px; background: #ffffff07; border-radius: 4px; }
-.cw-stage-move-draft-track .cw-stage-move-lane button { height: 24px; }
+.cw-stage-track-row[data-track-kind="camera-move-draft"][hidden] { display: none; }
+.cw-stage-move-timeline-slot { position: relative; min-width: 0; }
+.cw-stage-move-timeline-slot > .cw-stage-move-lane { width: 100%; height: 100%; }
 .cw-stage-move-feedback { position: absolute; left: 2%; right: 2%; bottom: 1%; z-index: 5; max-height: 32%; overflow: auto; border-radius: 9px; background: #221e1ef5; }
 .cw-stage-move-feedback:empty { display: none; }
 .cw-stage-move-feedback p { margin: 8px 12px; }
