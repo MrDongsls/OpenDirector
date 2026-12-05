@@ -125,15 +125,25 @@ export function StageCameraMoveGeometry({
           { length: 97 },
           (_, i) =>
             new THREE.Vector3(
-              Math.cos((i / 96) * Math.PI * 1.65) * ringRadius,
+              Math.sin((i / 96 - 0.5) * Math.PI) * ringRadius,
               0,
-              Math.sin((i / 96) * Math.PI * 1.65) * ringRadius,
+              Math.cos((i / 96 - 0.5) * Math.PI) * ringRadius,
             ),
         ),
       ),
       new THREE.LineBasicMaterial({ color: 0x7ced48, depthTest: false }),
     );
     scene.add(ring);
+    const bearingHandle = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.19, 0.19),
+      new THREE.MeshBasicMaterial({
+        color: 0x7ced48,
+        depthTest: false,
+        side: THREE.DoubleSide,
+      }),
+    );
+    bearingHandle.renderOrder = 10;
+    scene.add(bearingHandle);
     const control = new TransformControls(camera, canvas);
     control.showXY = control.showXZ = control.showYZ = false;
     removeStageCenterHandle(control);
@@ -171,6 +181,19 @@ export function StageCameraMoveGeometry({
       points.needsUpdate = true;
       ring.visible = p.mode === "bearing";
       ring.position.copy(p.pose.target);
+      const yaw = Math.atan2(
+        p.pose.position.x - p.pose.target.x,
+        p.pose.position.z - p.pose.target.z,
+      );
+      ring.rotation.y = yaw;
+      bearingHandle.visible = ring.visible;
+      bearingHandle.position.set(
+        p.pose.target.x + Math.sin(yaw) * ringRadius,
+        p.pose.target.y,
+        p.pose.target.z + Math.cos(yaw) * ringRadius,
+      );
+      bearingHandle.quaternion.copy(camera.quaternion);
+      bearingHandle.rotateZ(Math.PI / 4);
       if (p.disabled || p.mode !== "target") control.detach();
       else if (control.object !== target) control.attach(target);
       draw();
@@ -241,7 +264,11 @@ export function StageCameraMoveGeometry({
       } else if (p.mode === "bearing") {
         const local = ray(event);
         local.params.Line!.threshold = 0.18;
-        if (!local.intersectObject(ring).length) return;
+        if (
+          !local.intersectObject(bearingHandle).length &&
+          !local.intersectObject(ring).length
+        )
+          return;
         const hit = local.ray.intersectPlane(
           new THREE.Plane(new THREE.Vector3(0, 1, 0), -p.pose.target.y),
           new THREE.Vector3(),

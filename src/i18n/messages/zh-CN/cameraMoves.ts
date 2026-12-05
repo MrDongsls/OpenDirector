@@ -113,9 +113,6 @@ export const cameraMoves = {
     "更改开始时间保留原起始构图；重新采样会替换构图调整。",
   "cameraMove.scene": "场景与运动路径",
   "cameraMove.camera": "目标相机画面",
-  "cameraMove.play": "播放预览",
-  "cameraMove.pause": "暂停预览",
-  "cameraMove.time": "预览时间（秒）",
   "cameraMove.unsupported":
     "运镜标识、预设或算法版本不受支持，原工程保持不变。",
   "cameraMove.timing": "运镜需要有效的非负秒数，至少一帧，且在主时间线以内。",

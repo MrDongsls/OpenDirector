@@ -1587,6 +1587,9 @@ export function DirectorStage({
     mainTime: number;
     camera?: StageCameraRig;
   } | null>(null);
+  const [movementTimelineContainer, setMovementTimelineContainer] = useState<HTMLDivElement | null>(null);
+  const [movementPreview, setMovementPreview] = useState({ time: 0, step: 0 });
+  const [movementSeek, setMovementSeek] = useState<{ time: number } | null>(null);
   const movementStage = useMemo(() => movementDraft?.camera ? {...stage,cameras:[...stage.cameras,movementDraft.camera]} : stage,[stage,movementDraft?.camera]);
   const movementPreviewOpen = useRef(false);
   movementPreviewOpen.current = movementDraft !== null;
@@ -2108,7 +2111,8 @@ export function DirectorStage({
     () => stageTimelineRuler(timelineDuration),
     [timelineDuration],
   );
-  const timelineProgress = time / timelineDuration;
+  const timelineTime = movementDraft && movementPreview.step === 2 ? movementPreview.time : time;
+  const timelineProgress = timelineTime / timelineDuration;
   const timelineTrackSurfaceHeight = useMemo(
     () =>
       timelineGroups.reduce(
@@ -2148,6 +2152,7 @@ export function DirectorStage({
   // wide) and the timeline track and transport match its width.
   const stageStackWidth = `min(100%, calc(min(60vh, 506px) * ${outputSize.width / outputSize.height}))`;
   const setPlayhead = (value: number) => {
+    if (movementDraft) { setMovementSeek({ time: snapStageTimelineTime(stageRef.current, value) }); return; }
     setPlaying(false);
     setTime(snapStageTimelineTime(stageRef.current, value));
   };
@@ -2679,6 +2684,7 @@ export function DirectorStage({
       if (
         !(target instanceof HTMLElement) ||
         !target.closest(".cw-stage-console") ||
+        movementPreviewOpen.current ||
         target.closest(".cw-stage-move-editor") ||
         target.matches(
           "input:not([type=range]),textarea,select,[contenteditable=true]",
@@ -3315,6 +3321,7 @@ export function DirectorStage({
       if (
         !(target instanceof HTMLElement) ||
         !target.closest(".cw-stage-console") ||
+        movementPreviewOpen.current ||
         target.closest(".cw-stage-move-editor") ||
         target.closest(
           "button,input,textarea,select,[contenteditable=true],[role=slider]",
@@ -4542,6 +4549,9 @@ export function DirectorStage({
       start,duration:Math.min(3,available),startingPose:pose,
       parameters:cameraMoveDefaultParameters(presetId,pose,temporary?undefined:sampleStageCameraUp(current,targetId,start)),
     },1);
+    setView({ type: "setPreviewMode", mode: "dynamic" });
+    setMovementPreview({ time: recipe.start, step: 0 });
+    setMovementSeek(null);
     setMovementDraft({cameraId:targetId,mainTime:timeRef.current,clip:recipe,camera:temporary});
   };
 
@@ -6233,6 +6243,7 @@ export function DirectorStage({
             <button
               type="button"
               aria-pressed={previewMode === "static"}
+              disabled={movementDraft !== null}
               onClick={() => {
                 setView({ type: "setPreviewMode", mode: "static" });
                 setPlaying(false);
@@ -7072,7 +7083,7 @@ export function DirectorStage({
               <span aria-hidden="true">▦</span>
               {t("editors.stage.ui.timelineTitle")}
             </strong>
-            <button
+            {!movementDraft && <button
               className="cw-stage-transport-play"
               disabled={!ready}
               aria-label={playing ? t("editors.stage.ui.pause") : t("editors.stage.ui.playAction")}
@@ -7084,10 +7095,10 @@ export function DirectorStage({
               }}
             >
               <span aria-hidden="true">{playing ? "Ⅱ" : "▶"}</span>
-            </button>
+            </button>}
             <output>
               {t("editors.stage.ui.time", {
-                time: time.toFixed(2),
+                time: timelineTime.toFixed(2),
                 duration: stage.duration.toFixed(2),
               })}
             </output>
@@ -7131,7 +7142,7 @@ export function DirectorStage({
               <span aria-hidden="true">◆</span>
             </button>
           </div>
-          <ControlSlider
+          {!movementDraft && <ControlSlider
             className="cw-stage-playhead-slider"
             aria-label={t("editors.stage.ui.playheadAria")}
             min={0}
@@ -7141,7 +7152,7 @@ export function DirectorStage({
             onChange={(event) => {
               setPlayhead(Number(event.target.value));
             }}
-          />
+          />}
           <section
             className="cw-stage-track-surface"
             aria-label={t("editors.stage.ui.timelineAria")}
@@ -7195,7 +7206,7 @@ export function DirectorStage({
                   className="cw-stage-track-ruler-hit"
                   data-testid="director-stage-ruler-playhead"
                   title={t("editors.stage.ui.timelinePlayheadAria", {
-                    time: time.toFixed(2),
+                    time: timelineTime.toFixed(2),
                   })}
                   style={{ left: `${timelineProgress * 100}%` }}
                   onPointerDown={(event) => {
@@ -7241,6 +7252,10 @@ export function DirectorStage({
                 />
               ))}
             </div>
+            {movementDraft && <div className="cw-stage-track-row" data-track-kind="camera-move-draft" hidden={movementPreview.step !== 2}>
+              <div className="cw-stage-track-label">{t("cameraMove.title")}</div>
+              <div ref={setMovementTimelineContainer} className="cw-stage-move-timeline-slot" />
+            </div>}
             {timelineGroups.map((group) => {
               const expanded = isTimelineGroupExpanded(group.id);
               const groupLabel = timelineTrackGroupLabel(group);
@@ -7864,11 +7879,15 @@ export function DirectorStage({
         )}
         {movementDraft && (
           <StageCameraMoveEditor
+            key={movementDraft.clip.id}
             stage={movementStage}
             isNew={!!movementDraft.camera}
             cameraId={movementDraft.cameraId}
             clip={movementDraft.clip}
             mainTime={movementDraft.mainTime}
+            timelineContainer={movementTimelineContainer}
+            seek={movementSeek}
+            onPreview={setMovementPreview}
             capture={captureMovement}
             onClose={() => setMovementDraft(null)}
             onReview={!movementDraft.camera && onPreviewCameraMove ? (clip,applyStartingComposition) => onPreviewCameraMove({stage:stageRef.current,cameraId:movementDraft.cameraId,clip,applyStartingComposition}) : undefined}

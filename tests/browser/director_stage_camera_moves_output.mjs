@@ -32,7 +32,6 @@ const L = zh
       timing: "时间与预览",
       duration: "时长（秒）",
       start: "开始（秒）",
-      time: "预览时间（秒）",
       convert: "将已保存运镜转换为关键帧",
       render: "合成预演 MP4",
       exportDialog: "导出视频",
@@ -58,7 +57,6 @@ const L = zh
       timing: "Timing and preview",
       duration: "Duration (s)",
       start: "Start (s)",
-      time: "Preview time (s)",
       convert: "Convert saved movement to keyframes",
       render: "Render preview MP4",
       exportDialog: "Export video",
@@ -426,17 +424,7 @@ async function measure(action, kind, { changed = false } = {}) {
               '[role="dialog"].cw-stage-move-editor',
             );
             const imgs = dialog ? [...dialog.querySelectorAll("img")] : [];
-            const control = dialog?.querySelector(
-              ".cw-stage-move-preview-transport input",
-            );
-            const valuePainted =
-              kind === "open" ||
-              kind === "geometry" ||
-              Number(
-                dialog?.querySelector(".cw-stage-move-preview-transport output")
-                  ?.textContent,
-              ) === Number(control?.value);
-            if (dialog && valuePainted) feedback ??= now;
+            if (dialog) feedback ??= now;
             if (
               dialog &&
               feedback !== undefined &&
@@ -445,14 +433,7 @@ async function measure(action, kind, { changed = false } = {}) {
                 ?.getAttribute("aria-busy") !== "true" &&
               imgs.length >= 2 &&
               imgs.every((i) => i.complete && i.naturalWidth > 0) &&
-              (!changed || imgs.map((i) => i.src).join() !== old) &&
-              (!dialog
-                .querySelector(".cw-stage-move-previews")
-                ?.hasAttribute("data-preview-time") ||
-                Number(
-                  dialog.querySelector(".cw-stage-move-previews").dataset
-                    .previewTime,
-                ) === Number(control.value))
+              (!changed || imgs.map((i) => i.src).join() !== old)
             ) {
               window.__latency = {
                 feedbackMs: feedback - began,
@@ -799,6 +780,29 @@ try {
     .getByRole("button", { name: "orbitCamera", exact: true })
     .click();
   const before = doc(await state());
+  // The preserved library can switch presets while the central wizard is open.
+  await page
+    .getByRole("button", { name: zh ? "拉远" : "Pull out", exact: true })
+    .click();
+  assert.match(
+    await dialog.locator(".cw-stage-move-muted").textContent(),
+    zh ? /拉远/ : /Pull out/,
+  );
+  await page
+    .getByRole("button", { name: zh ? "推近" : "Push in", exact: true })
+    .click();
+  assert.match(
+    await dialog.locator(".cw-stage-move-muted").textContent(),
+    zh ? /推近/ : /Push in/,
+  );
+  await dialog
+    .getByRole("button", { name: new RegExp(L.cancel), exact: false })
+    .click();
+  assert.deepEqual(
+    doc(await state()),
+    before,
+    "switching draft presets does not save",
+  );
   for (let i = 0; i < 12; i++) {
     await measure(
       () => page.locator(`[data-camera-move-id="orbitCamera"]`).click(),
@@ -825,38 +829,39 @@ try {
   const duration = dialog.getByLabel(L.duration, { exact: true });
   await duration.fill("2.4");
   await duration.press("Tab");
+  // These samples measure duration edits and shared-timeline resizing.
+  // They are different interactions from the removed preview-time slider.
   for (let i = 0; i < 12; i++) {
-    await measure(
-      async () => {
-        const control = dialog.getByLabel(L.time, { exact: true });
-        await control.focus();
-        await control.press(i % 2 ? "ArrowLeft" : "ArrowRight");
-      },
-      "numeric",
-      { changed: true },
-    );
+    await measure(() => duration.fill(i % 2 ? "2.4" : "2.3"), "numeric", {
+      changed: true,
+    });
     assert.equal(
-      await dialog
-        .getByLabel(L.time, { exact: true })
-        .evaluate((e) => e === document.activeElement),
+      await duration.evaluate((e) => e === document.activeElement),
       true,
     );
   }
-
-  const slider = dialog.getByLabel(L.time, { exact: true });
-  const sliderBox = await slider.boundingBox();
-  assert.ok(sliderBox);
   for (let i = 0; i < 12; i++) {
+    const handle = page.locator(
+      '[data-track-kind="camera-move-draft"] [data-move-edge="right"]',
+    );
+    const box = await handle.boundingBox();
+    assert.ok(box);
     await measure(
-      () =>
-        page.mouse.click(
-          sliderBox.x + sliderBox.width * (i % 2 ? 0.7 : 0.3),
-          sliderBox.y + sliderBox.height / 2,
-        ),
+      async () => {
+        await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+        await page.mouse.down();
+        await page.mouse.move(
+          box.x + box.width / 2 + (i % 2 ? 30 : -30),
+          box.y + box.height / 2,
+          { steps: 4 },
+        );
+        await page.mouse.up();
+      },
       "pointer",
       { changed: true },
     );
   }
+  await duration.fill("2.4");
   if (process.env.DIRECTOR_STAGE_PERF_ONLY !== "1") {
     await dialog
       .getByRole("button", {
@@ -901,6 +906,10 @@ try {
       freeMemory: os.freemem(),
     },
     locale,
+    interactions: {
+      numeric: "duration input",
+      pointer: "shared timeline right edge",
+    },
     viewport: page.viewportSize(),
     dpr: 1,
     browser: browser.version(),
@@ -948,22 +957,17 @@ try {
     );
     const preview = dialog.locator(".cw-stage-move-previews");
     const playback = [];
-    await dialog
-      .getByRole("button", {
-        name: zh ? "播放预览" : "Play preview",
-        exact: true,
-      })
-      .click();
     for (let i = 0; i < 2; i++) {
       const prior = Number(await preview.getAttribute("data-preview-time"));
       await page.waitForFunction(
         (prior) =>
-          Number(
-            document
-              .querySelector(".cw-stage-move-previews")
-              ?.getAttribute("data-preview-time"),
-          ) >
-          prior + 0.05,
+          Math.abs(
+            Number(
+              document
+                .querySelector(".cw-stage-move-previews")
+                ?.getAttribute("data-preview-time"),
+            ) - prior,
+          ) > 0.05,
         prior,
       );
       playback.push({
@@ -973,12 +977,6 @@ try {
           .evaluateAll((imgs) => imgs.map((img) => img.src)),
       });
     }
-    await dialog
-      .getByRole("button", {
-        name: zh ? "暂停预览" : "Pause preview",
-        exact: true,
-      })
-      .click();
     assert.notDeepEqual(playback[1].images, playback[0].images);
     writeFileSync(`${out}/playback.json`, JSON.stringify(playback, null, 2));
     await dialog
