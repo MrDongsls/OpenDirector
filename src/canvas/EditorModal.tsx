@@ -7,6 +7,56 @@ import { CanvasIcon } from "./CanvasIcon";
 import { EditorModeSwitchContext } from "./workspace/WorkspaceModeSwitch";
 import "./node-editors.css";
 
+function useEditorFocus() {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const previous = document.activeElement instanceof HTMLElement
+      ? document.activeElement : null;
+    const overflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    ref.current?.focus({ preventScroll: true });
+    return () => {
+      document.body.style.overflow = overflow;
+      if (previous?.isConnected) previous.focus({ preventScroll: true });
+    };
+  }, []);
+  return ref;
+}
+
+export function EditorLoading({ message, onClose }: {
+  message: string;
+  onClose: () => void;
+}) {
+  const ref = useEditorFocus();
+  return (
+    <div
+      className="cw-domain-overlay cw-editor-loading-overlay"
+      onPointerDown={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
+    >
+      <div
+        ref={ref}
+        className="cw-domain-dialog cw-editor-loading"
+        role="dialog"
+        aria-modal="true"
+        aria-label={message}
+        tabIndex={-1}
+        onKeyDown={(event) => {
+          event.stopPropagation();
+          if (event.key === "Escape") {
+            event.preventDefault();
+            onClose();
+          }
+          if (event.key === "Tab") event.preventDefault();
+        }}
+      >
+        <p role="status">{message}</p>
+      </div>
+    </div>
+  );
+}
+
 export function EditorModal({
   title,
   subtitle,
@@ -32,23 +82,10 @@ export function EditorModal({
 }) {
   const t = useT();
   const modeSwitch = useContext(EditorModeSwitchContext);
-  const ref = useRef<HTMLDivElement>(null),
+  const ref = useEditorFocus(),
     closeRef = useRef(onClose),
     id = useId();
   closeRef.current = onClose;
-  useEffect(() => {
-    const previous =
-      document.activeElement instanceof HTMLElement
-        ? document.activeElement
-        : null;
-    const overflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    ref.current?.focus();
-    return () => {
-      document.body.style.overflow = overflow;
-      if (previous?.isConnected) previous.focus();
-    };
-  }, []);
   return (
     <div
       className="cw-domain-overlay"

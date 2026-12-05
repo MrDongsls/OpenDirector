@@ -65,7 +65,7 @@ import "../node-reference-ports.css";
 import "../control-theme.css";
 import { CreationAssetList } from "../CreationAssetList.tsx";
 import { CANVAS_CREATION_TOOLS } from "../creationTools";
-import { EditorModal } from "../EditorModal";
+import { EditorLoading } from "../EditorModal";
 import { GenerationHistoryPanel } from "../GenerationHistoryPanel";
 import { absolutePosition, arrangeNodes } from "../geometry";
 
@@ -3089,13 +3089,10 @@ export function WorkspaceView({ rt, editingState, editSession }: {
       {editing && editorMode === "default" && editing.type === "external" && (
         <Suspense
           fallback={
-            <EditorModal
-              title={t("canvas.workspace.director.opening")}
-              subtitle={t("canvas.workspace.director.subtitle")}
+            <EditorLoading
+              message={t("canvas.workspace.director.loading")}
               onClose={closeEditor}
-            >
-              <p>{t("canvas.workspace.director.loading")}</p>
-            </EditorModal>
+            />
           }
         >
           <DirectorStage
