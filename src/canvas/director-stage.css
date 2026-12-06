@@ -16,18 +16,11 @@
 }
 
 /* The director console: a full-bleed 3D base layer with floating panels. */
-.cw-domain-overlay:has(> .cw-stage-console) {
-  padding: 0;
-  background: #050509;
-  backdrop-filter: none;
-}
 .cw-stage-console {
   position: absolute;
   inset: 0;
   display: block;
   overflow: hidden;
-  color: #e9dff1;
-  background: #0d0a14;
   outline: none;
 }
 .cw-stage-console button,
@@ -60,32 +53,17 @@
 }
 .cw-stage-topbar {
   position: absolute;
-  top: 0;
   left: 0;
   right: 0;
   z-index: 20;
   display: flex;
   align-items: center;
-  gap: 16px;
-  flex-wrap: wrap;
-  padding: 8px 14px;
-  background: #120e19e6;
-  border-bottom: 1px solid #2c2440;
-}
-.cw-stage-identity h2 {
-  margin: 0;
-  font-size: 15px;
 }
 .cw-stage-toolbar {
   display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  flex: 1;
-  justify-content: center;
 }
 .cw-stage-topactions {
   display: flex;
-  gap: 6px;
   margin-left: auto;
 }
 .cw-stage-topactions button,
@@ -140,43 +118,17 @@
 .cw-stage-left,
 .cw-stage-right {
   position: absolute;
-  top: 64px;
-  bottom: 200px;
   z-index: 10;
   overflow-y: auto;
-  padding: 12px;
-  border: 1px solid #2c2440;
-  border-radius: 10px;
-  background: #120e19e0;
 }
 .cw-stage-left {
-  left: 14px;
   width: 230px;
-}
-.cw-stage-right {
-  right: 14px;
-  width: 290px;
 }
 .cw-stage-bottom {
   position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
   z-index: 15;
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  max-height: 190px;
-  overflow-y: auto;
-  padding: 10px 16px;
-  background: #120e19f0;
-  border-top: 1px solid #2c2440;
-}
-.cw-stage-transport {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  align-items: center;
 }
 .cw-stage-track-surface {
   position: relative;
@@ -396,20 +348,6 @@
   margin: 0;
   font-size: 15px;
 }
-.cw-stage-dialog .cw-domain-body {
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-  overflow: hidden;
-}
-.cw-stage-dialog .cw-domain-body > fieldset.cw-editor-work {
-  display: flex;
-  flex-direction: column;
-  flex: 1;
-  min-height: 0;
-  border: none;
-  padding: 0 14px 10px;
-}
 .cw-stage-layout {
   display: grid;
   grid-template-columns: 210px minmax(0, 1fr) 270px;
@@ -417,29 +355,10 @@
   flex: 1;
   min-height: 0;
 }
-.cw-stage-objects,
 .cw-stage-inspector {
   overflow-y: auto;
   min-height: 0;
 }
-.cw-stage-center {
-  display: flex;
-  min-height: 0;
-  min-width: 0;
-  position: relative;
-}
-.cw-stage-viewport {
-  position: absolute;
-  inset: 0;
-  border: 1px solid #2e2740;
-  border-radius: 8px;
-  overflow: hidden;
-  background: #0d0a14;
-}
-.cw-stage-viewport canvas {
-  display: block;
-}
-.cw-stage-objects,
 .cw-stage-inspector {
   min-width: 0;
 }
@@ -451,8 +370,6 @@
 .cw-stage-object-list {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  margin: 15px 0 24px;
 }
 .cw-stage-object-list button {
   justify-content: flex-start;
@@ -461,10 +378,6 @@
 .cw-stage-object-list button[aria-pressed="true"] {
   background: #6554a83d;
   border-color: #8e76d1;
-}
-.cw-stage-center {
-  min-width: 0;
-  position: relative;
 }
 /* The shot-materials drawer floats over the viewport like the reference
  * console's right-hand capture panel. */
@@ -479,11 +392,6 @@
   flex-direction: column;
   gap: 8px;
   padding: 10px;
-  border-radius: 12px;
-  background: rgba(23, 24, 31, 0.92);
-  box-shadow:
-    inset 0 0 0 1px #3b3d50,
-    0 8px 24px rgba(0, 0, 0, 0.45);
 }
 .cw-stage-drawer-head {
   display: flex;
@@ -673,11 +581,6 @@
   justify-content: flex-end;
   gap: 8px;
 }
-/* The timeline track, transport and storyboard align to the frame width. */
-.cw-stage-stack {
-  margin-inline: auto;
-  min-width: 0;
-}
 .cw-stage-gizmo {
   display: flex;
   align-items: center;
@@ -686,20 +589,6 @@
 }
 .cw-stage-gizmo .cw-domain-note {
   margin: 0;
-}
-.cw-stage-viewport {
-  width: 100%;
-  aspect-ratio: 16/9;
-  overflow: hidden;
-  box-shadow: inset 0 0 0 1px #3b3d50;
-  border-radius: 12px;
-  background: #151923;
-  touch-action: none;
-}
-.cw-stage-viewport canvas {
-  display: block;
-  width: 100%;
-  height: 100%;
 }
 .cw-stage-transport {
   display: flex;
@@ -723,10 +612,6 @@
   width: 65px !important;
   padding: 5px !important;
 }
-.cw-stage-center > input[type="range"] {
-  width: 100%;
-  accent-color: #b493ec;
-}
 .cw-stage-vector {
   border: 0;
   padding: 0;
@@ -740,21 +625,6 @@
   margin-bottom: 7px;
   color: #b9b7c7;
 }
-.cw-stage-axis {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  color: #9995ad;
-  font-size: 10px;
-}
-.cw-stage-axis input[type="number"] {
-  width: 100% !important;
-  padding: 5px !important;
-  min-width: 0;
-}
-.cw-stage-axis .cw-control-slider {
-  width: 100%;
-}
 .cw-stage-vector input {
   width: 100% !important;
   padding: 7px !important;
@@ -767,14 +637,6 @@
   border-top: 1px solid #32303e;
   padding-top: 20px;
   margin-top: 20px;
-}
-.cw-stage-dialog input[type="color"] {
-  padding: 3px;
-  height: 32px;
-  width: 100%;
-}
-.cw-stage-dialog .cw-domain-body {
-  padding-bottom: 10px;
 }
 @media (max-width: 1100px) {
   .cw-stage-layout {
@@ -799,9 +661,6 @@
     grid-template-columns: 1fr;
     gap: 12px;
   }
-  .cw-stage-objects {
-    max-height: none;
-  }
   .cw-stage-object-list {
     flex-direction: row;
     overflow: auto;
@@ -810,29 +669,15 @@
   .cw-stage-object-list button {
     white-space: nowrap;
   }
-  .cw-stage-objects > .cw-domain-field,
-  .cw-stage-objects > .cw-domain-checkbox {
-    display: none;
-  }
   .cw-stage-inspector {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .cw-stage-transport {
     gap: 6px;
   }
-  .cw-stage-dialog .cw-domain-footer {
-    gap: 10px;
-  }
-  .cw-stage-dialog .cw-domain-footer > div {
-    flex-wrap: wrap;
-  }
 }
 
 /* The camera and encoder share this exact frame; no min-height may change its aspect. */
-.cw-stage-viewport {
-  min-height: 0;
-  height: auto;
-}
 .cw-stage-clips {
   margin: 16px 0;
 }
@@ -877,36 +722,7 @@
 /* Left panel tabs. */
 .cw-stage-tabs {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 4px;
   margin-bottom: 10px;
-}
-.cw-stage-tabs button {
-  padding: 6px 4px;
-  border: 1px solid #352a4a;
-  border-radius: 6px;
-  font-size: 12px;
-  color: #b9a9c9;
-  background: #1b1526;
-}
-.cw-stage-tabs button[aria-selected="true"] {
-  color: #f0e8f8;
-  border-color: #6b4fa0;
-  background: #2a2040;
-}
-/* Save-state chip in the top bar. */
-.cw-stage-chip {
-  padding: 4px 10px;
-  border-radius: 999px;
-  font-size: 12px;
-  color: #9fd6a8;
-  background: #1d2a1f;
-  border: 1px solid #2f4a33;
-}
-.cw-stage-chip.is-unsaved {
-  color: #f0c2a0;
-  background: #33241a;
-  border-color: #5a3d28;
 }
 /* Aspect mask: letterbox the shot frame over the free-form preview. */
 .cw-stage-mask {
@@ -955,22 +771,10 @@
 .cw-stage-console .cw-stage-left button,
 .cw-stage-console .cw-stage-right button,
 .cw-stage-console .cw-stage-bottom button {
-  min-height: 28px;
-  padding: 4px 10px;
-  border: 1px solid #3a3346;
-  border-radius: 6px;
-  font-size: 12px;
-  line-height: 1.2;
-  color: #cbb9dc;
-  background: #221c2e;
   transition:
     border-color 120ms ease,
     color 120ms ease,
     background 120ms ease;
-}
-.cw-stage-console button:hover:not(:disabled) {
-  border-color: #6b4fa0;
-  color: #f0e8f8;
 }
 .cw-stage-console button:active:not(:disabled) {
   background: #2e2540;
@@ -987,7 +791,6 @@
 .cw-stage-left h4 {
   margin: 12px 0 6px;
   font-size: 12px;
-  color: #9d8db2;
 }
 .cw-stage-preset-grid {
   display: grid;
@@ -1115,7 +918,6 @@
   --stage-accent: #ffffff;
   --stage-focus: #8c8c8c;
   --inspector-control: #1d1d1d;
-  --inspector-control-border: #3a3a3a;
   --inspector-divider: var(--stage-border);
   --inspector-focus: #6e6e6e;
   --inspector-hover: #252525;
@@ -1318,18 +1120,14 @@
   outline-offset: 2px;
 }
 .cw-stage-console .cw-stage-bottom .cw-stage-track-group-toggle {
-  min-height: 22px;
-  padding: 0 4px 0 1px;
   border: 0;
   border-radius: 0;
-  background: transparent;
 }
 .cw-stage-console
   .cw-stage-bottom
   .cw-stage-track-group-toggle:hover:not(:disabled),
 .cw-stage-console .cw-stage-bottom .cw-stage-track-group-toggle:focus-visible {
   border: 0;
-  background: transparent;
 }
 .cw-stage-console
   :where(
@@ -1453,11 +1251,6 @@
   color: #e5bf91;
   background: #33291f;
 }
-.cw-stage-viewport {
-  border: 0;
-  border-radius: 0;
-  box-shadow: none;
-}
 .cw-stage-drawer {
   border-radius: 4px;
   background: #242424;
@@ -1509,8 +1302,6 @@
   width: 100%;
   height: var(--stage-control-height);
   padding: 0 10px 0 30px;
-  border-radius: 6px;
-  background: var(--stage-surface-raised);
 }
 .cw-stage-console .cw-stage-panel-search input::placeholder {
   color: #888888;
@@ -1819,15 +1610,7 @@
 /* In the console the gizmo mode bar floats over the scene, clear of the
  * left library and the right inspector. */
 .cw-stage-console .cw-stage-gizmo {
-  position: absolute;
-  left: 16px;
-  top: 64px;
-  z-index: 6;
   margin-bottom: 0;
-  padding: 4px 6px;
-  border-radius: 8px;
-  background: #120e19d9;
-  box-shadow: inset 0 0 0 1px #3a3346;
 }
 /* Live pitch/yaw/FOV readout over the viewport, with a reset button. */
 .cw-stage-viewinfo {
@@ -1951,14 +1734,6 @@
   padding: 0 12px 10px;
   border-bottom: 1px solid var(--stage-border);
 }
-.cw-stage-tree-title {
-  margin: 0 -12px 8px;
-  padding: 12px;
-  border-bottom: 1px solid var(--stage-border);
-  color: var(--stage-text);
-  font-size: 13px;
-  font-weight: 600;
-}
 .cw-stage-tree-head {
   text-align: left;
   font-size: 12px;
@@ -2059,9 +1834,6 @@
 /* Shared note text stays neutral inside the console. */
 .cw-stage-console .cw-domain-note {
   color: #8a8a8a;
-}
-.cw-stage-console .cw-stage-row-action {
-  color: #9e9e9e;
 }
 
 /* V5 viewport overlays follow the native anchors: the tool rail begins just
@@ -2367,7 +2139,6 @@
   align-items: center;
   justify-content: center;
   color: var(--stage-text-muted);
-  font-size: 15px;
   line-height: 1;
 }
 .cw-stage-console .cw-stage-inspector > .cw-stage-panel-heading {
@@ -2715,9 +2486,7 @@
 }
 .cw-stage-console .cw-stage-transport output {
   min-width: 98px;
-  color: #a7a7a7;
   font-size: 10px;
-  font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 .cw-stage-transport-spacer {
@@ -2865,7 +2634,6 @@
   padding: 0 8px;
   border-right: 1px solid #3b3b3b;
   color: #d2d2d2;
-  background: #242424;
 }
 .cw-stage-console
   .cw-stage-bottom
@@ -3758,7 +3526,6 @@
   background: transparent;
 }
 .cw-stage-console .cw-stage-left .cw-stage-tabs button {
-  min-height: 32px;
   border: 0;
   border-bottom: 2px solid transparent;
   border-radius: 0;
@@ -3938,7 +3705,6 @@
   border: 1px solid #bda0ff;
   border-radius: 3px;
   font: inherit;
-  cursor: pointer;
 }
 /* Movement clips fill their lane, including the draft lane. Override the
  * footer button minimum so a clip cannot spill into adjacent track rows. */
