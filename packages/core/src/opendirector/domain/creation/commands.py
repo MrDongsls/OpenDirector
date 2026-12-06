@@ -688,7 +688,7 @@ _COMMANDS = (
     ('EditorSaveCommand', 'editor.save', EditorWrite, 'Save an editable document.'),
     ('DirectorCameraMovePutCommand', 'director.cameraMove.put', DirectorCameraMovePut, 'Create or update an editable camera movement by stable ID on an explicitly named camera.'),
     ('DirectorCameraMoveRetimeCommand', 'director.cameraMove.retime', DirectorCameraMoveRetime, 'Move or stretch a camera move in bounded time. Stretch: uniform speed, updated travel. Half-arc: full path. No ripple.'),
-    ('DirectorCameraMoveConvertCommand', 'director.cameraMove.convert', DirectorCameraMoveConvert, 'Atomically convert a recipe to ordinary editable keys on owned channels, preserving sampled motion and boundary holds; undo restores the same recipe identity.'),
+    ('DirectorCameraMoveConvertCommand', 'director.cameraMove.convert', DirectorCameraMoveConvert, 'Atomically convert a recipe to editable keys on owned channels, preserving sampled motion and holds; undo restores it.'),
     ('DirectorCameraMoveDeleteCommand', 'director.cameraMove.delete', DirectorCameraMoveDelete, 'Delete one movement and its derived influence; undo restores the recipe.'),
     ('DirectorApplyCommand', 'director.apply', DirectorApply, 'Apply an authoritative Director Stage document atomically.'),
     ('DirectorStoryboardAppendCommand', 'director.storyboard.append', DirectorStoryboardAppend, 'Append an existing camera to the end of the continuous Director Stage Storyboard.'),

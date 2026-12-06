@@ -6056,7 +6056,7 @@
       },
       "DirectorCameraMoveConvertCommand": {
         "additionalProperties": false,
-        "description": "Atomically convert a recipe to ordinary editable keys on owned channels, preserving sampled motion and boundary holds; undo restores the same recipe identity.",
+        "description": "Atomically convert a recipe to editable keys on owned channels, preserving sampled motion and holds; undo restores it.",
         "properties": {
           "commandId": {
             "description": "Stable command ID for idempotent replay.",
@@ -6101,7 +6101,7 @@
           },
           "payload": {
             "$ref": "#/$defs/DirectorCameraMoveConvert",
-            "description": "Atomically convert a recipe to ordinary editable keys on owned channels, preserving sampled motion and boundary holds; undo restores the same recipe identity."
+            "description": "Atomically convert a recipe to editable keys on owned channels, preserving sampled motion and holds; undo restores it."
           }
         },
         "required": [
@@ -6115,7 +6115,7 @@
       },
       "DirectorCameraMoveConvertCommandOperation": {
         "additionalProperties": false,
-        "description": "Atomically convert a recipe to ordinary editable keys on owned channels, preserving sampled motion and boundary holds; undo restores the same recipe identity.",
+        "description": "Atomically convert a recipe to editable keys on owned channels, preserving sampled motion and holds; undo restores it.",
         "properties": {
           "type": {
             "const": "director.cameraMove.convert",
@@ -6125,7 +6125,7 @@
           },
           "payload": {
             "$ref": "#/$defs/DirectorCameraMoveConvert",
-            "description": "Atomically convert a recipe to ordinary editable keys on owned channels, preserving sampled motion and boundary holds; undo restores the same recipe identity."
+            "description": "Atomically convert a recipe to editable keys on owned channels, preserving sampled motion and holds; undo restores it."
           }
         },
         "required": [
@@ -29235,7 +29235,7 @@
       },
       "DirectorCameraMoveConvertCommand": {
         "additionalProperties": false,
-        "description": "Atomically convert a recipe to ordinary editable keys on owned channels, preserving sampled motion and boundary holds; undo restores the same recipe identity.",
+        "description": "Atomically convert a recipe to editable keys on owned channels, preserving sampled motion and holds; undo restores it.",
         "properties": {
           "commandId": {
             "description": "Stable command ID for idempotent replay.",
@@ -29280,7 +29280,7 @@
           },
           "payload": {
             "$ref": "#/$defs/DirectorCameraMoveConvert",
-            "description": "Atomically convert a recipe to ordinary editable keys on owned channels, preserving sampled motion and boundary holds; undo restores the same recipe identity."
+            "description": "Atomically convert a recipe to editable keys on owned channels, preserving sampled motion and holds; undo restores it."
           }
         },
         "required": [
@@ -29296,7 +29296,7 @@
       },
       "DirectorCameraMoveConvertCommandOperation": {
         "additionalProperties": false,
-        "description": "Atomically convert a recipe to ordinary editable keys on owned channels, preserving sampled motion and boundary holds; undo restores the same recipe identity.",
+        "description": "Atomically convert a recipe to editable keys on owned channels, preserving sampled motion and holds; undo restores it.",
         "properties": {
           "type": {
             "const": "director.cameraMove.convert",
@@ -29306,7 +29306,7 @@
           },
           "payload": {
             "$ref": "#/$defs/DirectorCameraMoveConvert",
-            "description": "Atomically convert a recipe to ordinary editable keys on owned channels, preserving sampled motion and boundary holds; undo restores the same recipe identity."
+            "description": "Atomically convert a recipe to editable keys on owned channels, preserving sampled motion and holds; undo restores it."
           }
         },
         "required": [
