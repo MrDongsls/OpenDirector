@@ -1,3 +1,4 @@
+import { completeStageMovementDelivery, type StageMovementDelivery } from "./stageMovementDelivery.ts";
 import { removeStageCenterHandle } from "./stageGeometryControls.ts";
 import { CreationEditSupersededError, CreationPriorOperationResolvedError } from "../backend/creationClient.ts";
 import type { CameraMoveRequest, CameraMovePreflight, CameraMoveReview } from "./stageCameraMoves.ts";
@@ -2265,6 +2266,16 @@ export function DirectorStage({
     if (selectedCamera && !next.present.cameras.some((camera) => camera.id === selectedCamera))
       setSelectedCamera(next.present.cameras[0]?.id ?? null);
   };
+  const completeMovementDelivery = (delivery: Omit<StageMovementDelivery, "stills">) =>
+    completeStageMovementDelivery({ ...delivery, stills }, {
+      recordCommitted: (savedStage, savedStills) => {
+        committedStage.current = savedStage;
+        committedStills.current = savedStills;
+      },
+      installHistory,
+      closeDraft: () => setMovementDraft(null),
+      notify: (notice) => setAssetNotice(t(notice === "saved" ? "cameraMove.saved" : "cameraMove.converted")),
+    });
   const edit = (
     operation: (value: LocalStageDocument) => LocalStageDocument,
   ) => {
@@ -2380,17 +2391,20 @@ export function DirectorStage({
     if(conversion && onApplyCameraMove){
       setConversionHistoryBusy(true);
       void onApplyCameraMove({stage:history.current.present,cameraId:conversion.cameraId,clip:conversion.clip,applyStartingComposition:false,history:{direction,commandId:conversion.commandId}}).then(applied=>{
-        committedStage.current=applied.stage;
-        committedStills.current=stills;
-        // A numeric gesture can preview without replacing history.current.
-        // Never install a delayed inverse over that newer local content, or
-        // treat unrelated newer server content as the expected history step.
-        if(history.current!==navigationBasis ||
-            !sameLocalStage(stageRef.current,navigationBasis.present) ||
-            !sameLocalStage(applied.before,navigationBasis.present) ||
-            !sameLocalStage(applied.stage,next.present))
-          retainMovementDraft();
-        installHistory({...next,present:applied.stage},direction);
+        completeMovementDelivery({
+          stage: applied.stage,
+          // A numeric gesture can preview without replacing history.current.
+          // Keep a delayed inverse from replacing newer local or server content.
+          checkDraft: () => {
+            if(history.current!==navigationBasis ||
+                !sameLocalStage(stageRef.current,navigationBasis.present) ||
+                !sameLocalStage(applied.before,navigationBasis.present) ||
+                !sameLocalStage(applied.stage,next.present))
+              retainMovementDraft();
+          },
+          history: () => ({...next,present:applied.stage}),
+          completion: { kind: "history", direction },
+        });
       }).catch(error=>setError(stageErrorMessage(error, () => String(error)))).finally(()=>setConversionHistoryBusy(false));
       return;
     }
@@ -4653,11 +4667,11 @@ export function DirectorStage({
     }
     if ((await onApply(next, stills)) === false)
       throw new Error(t("editors.commit.notSaved"));
-    committedStage.current = next;
-    committedStills.current = stills;
-    installHistory(commitStageHistory(history.current, next));
-    setMovementDraft(null);
-    setAssetNotice(t("cameraMove.saved"));
+    completeMovementDelivery({
+      stage: next,
+      history: () => commitStageHistory(history.current, next),
+      completion: { kind: "saved" },
+    });
   };
   /** Captures at the encoder resolution through the shared sampler. The
    * saving state stays visible for the whole render-and-read pass so the
@@ -7729,26 +7743,27 @@ export function DirectorStage({
                 const basis=stageRef.current;
                 const next=parseLocalStageValue({...basis,cameras:[...basis.cameras,{...movementDraft.camera,pose:clip.startingPose,moveClips:[clip]}],activeCameraId:movementDraft.cameraId,cameraSource:"camera"},t);
                 if((await onApply(next,stills))===false)throw new Error(t("editors.commit.notSaved"));
-                committedStage.current=next;
-                committedStills.current=stills;
-                if(!sameLocalStage(stageRef.current,basis))retainMovementDraft();
-                installHistory(commitStageHistory(history.current,next));
-                setMovementDraft(null);
-                setSelectedCamera(movementDraft.cameraId);
-                choosePreviewSource({kind:"camera",cameraId:movementDraft.cameraId});
-                setAssetNotice(t("cameraMove.saved"));
+                completeMovementDelivery({
+                  stage: next,
+                  checkDraft: () => { if(!sameLocalStage(stageRef.current,basis))retainMovementDraft(); },
+                  history: () => commitStageHistory(history.current,next),
+                  completion: { kind: "saved", afterClose: () => {
+                    setSelectedCamera(movementDraft.cameraId);
+                    choosePreviewSource({kind:"camera",cameraId:movementDraft.cameraId});
+                  } },
+                });
                 return;
               }
               if(replacementReview && onApplyCameraMove) {
                 const basis=stageRef.current;
                 const applied=await onApplyCameraMove({stage:basis,cameraId:movementDraft.cameraId,clip,applyStartingComposition,replacementReview});
                 const next=applied.stage;
-                committedStage.current=next;
-                committedStills.current=stills;
-                if(!sameLocalStage(stageRef.current,basis))retainMovementDraft();
-                installHistory(commitStageHistory({...history.current,present:applied.before},next));
-                setMovementDraft(null);
-                setAssetNotice(t("cameraMove.saved"));
+                completeMovementDelivery({
+                  stage: next,
+                  checkDraft: () => { if(!sameLocalStage(stageRef.current,basis))retainMovementDraft(); },
+                  history: () => commitStageHistory({...history.current,present:applied.before},next),
+                  completion: { kind: "saved" },
+                });
                 return;
               }
               const camera = stageRef.current.cameras.find(
@@ -7766,12 +7781,12 @@ export function DirectorStage({
               const basis=stageRef.current;
               const applied=await onApplyCameraMove({stage:basis,cameraId:movementDraft.cameraId,clip:saved,applyStartingComposition:false,convert:true});
               if(applied.commandId)conversionHistory.current.push({before:applied.before,after:applied.stage,commandId:applied.commandId,cameraId:movementDraft.cameraId,clip:saved});
-              committedStage.current=applied.stage;
-              committedStills.current=stills;
-              if(!sameLocalStage(stageRef.current,basis))retainMovementDraft();
-              installHistory(commitStageHistory({...history.current,present:applied.before},applied.stage));
-              setMovementDraft(null);
-              setAssetNotice(t("cameraMove.converted"));
+              completeMovementDelivery({
+                stage: applied.stage,
+                checkDraft: () => { if(!sameLocalStage(stageRef.current,basis))retainMovementDraft(); },
+                history: () => commitStageHistory({...history.current,present:applied.before},applied.stage),
+                completion: { kind: "converted" },
+              });
             } : undefined}
             onDelete={
               stage.cameras.some((camera) =>
