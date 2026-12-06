@@ -134,12 +134,15 @@ server configured as above. It saves an ordinary camera edit, opens disk storage
 in a separate Python process, reloads both languages, then decodes and checks all
 72 frames of an actual 24 fps Storyboard MP4, including the exact opposed-key
 midpoint and huge authored up. It retains `storyboard.mp4`, decoded landmarks and
-screenshots in `CREATION_SCREENSHOTS` (default `/tmp/director-camera-up-rendering`).
+screenshots in `CREATION_SCREENSHOTS`. Without that variable each run creates a
+unique `director-camera-up-rendering-` directory under the system temporary
+directory and prints its path.
 
 以下回归使用上述隔离 API 与 Vite 开发或预览服务：保存普通机位编辑，使用独立
 Python 进程从磁盘打开工程，重载中英文界面，再解码检查真实 24 fps 分镜 MP4
 的全部 72 帧，包括相反关键帧的零点及巨大上方向向量。视频、解码标记与截图
-保存在 `CREATION_SCREENSHOTS`（默认 `/tmp/director-camera-up-rendering`）。
+保存在 `CREATION_SCREENSHOTS`。未设置该变量时，每次运行在系统临时目录下新建
+唯一的 `director-camera-up-rendering-` 目录，并打印其路径。
 
 ```sh
 node --test tests/stageCameraUpRendering.test.ts tests/stageCameraMoves.test.ts

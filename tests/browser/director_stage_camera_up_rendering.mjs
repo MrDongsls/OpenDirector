@@ -1,7 +1,7 @@
 /** Ordinary degenerate up survives save/reopen and real Storyboard video rendering. */
 import assert from "node:assert/strict";
 import { probeMp4 } from "./director_stage_fixture.mjs";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -161,9 +161,10 @@ const browser = await chromium.launch({
   executablePath: process.env.CHROMIUM_PATH,
   args: ["--no-sandbox", "--enable-unsafe-swiftshader"],
 });
+// Each run gets its own unique directory under the system temp directory.
 const evidence =
   process.env.CREATION_SCREENSHOTS ??
-  join(tmpdir(), "director-camera-up-rendering");
+  (await mkdtemp(join(tmpdir(), "director-camera-up-rendering-")));
 await mkdir(evidence, { recursive: true });
 try {
   const page = await browser.newPage({

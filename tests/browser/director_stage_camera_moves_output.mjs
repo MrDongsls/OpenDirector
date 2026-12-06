@@ -1,8 +1,9 @@
 /** Production-only camera movement journey, decoded MP4 landmarks and raw latency.
  * No in-page source imports, paid providers or background renderer. */
 import assert from "node:assert/strict";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
+import { join } from "node:path";
 import * as THREE from "three";
 import * as os from "node:os";
 import { makePanelGlb, probeMp4 } from "./director_stage_fixture.mjs";
@@ -69,10 +70,14 @@ const L = zh
     };
 const api = process.env.CREATION_API_URL ?? "http://127.0.0.1:8065";
 const base = process.env.CREATION_WEB_URL ?? "http://127.0.0.1:5265";
+// Each run gets its own unique directory under the system temp directory.
 const out =
   process.env.CREATION_SCREENSHOTS ??
-  `/tmp/opendirector-camera-moves-output-${locale}`;
+  mkdtempSync(
+    join(os.tmpdir(), `opendirector-camera-moves-output-${locale}-`),
+  );
 mkdirSync(out, { recursive: true });
+console.log(`Camera movement evidence directory: ${out}`);
 const pid = crypto.randomUUID(),
   did = crypto.randomUUID(),
   item = crypto.randomUUID(),
