@@ -185,6 +185,24 @@ export type StageTimelineKeyframeAddTarget =
       readonly channel: "position" | "rotation" | "scale";
     };
 
+/** A lane's coordinate remains unclamped here; the caller chooses snapping. */
+export function stageTimelineTimeAtX(clientX: number, bounds: { left: number; width: number }, duration: number): number {
+  return ((clientX - bounds.left) / Math.max(bounds.width, 1)) * duration;
+}
+
+/** Shared editable-channel policy for adding/deleting keys and interval edits. */
+export function stageTimelineKeyframeTarget(track: StageTimelineTrack): StageTimelineKeyframeAddTarget | undefined {
+  if (!track.sourceId || !track.channel) return undefined;
+  if (track.kind === "camera-channel") {
+    if (track.channel !== "position" && track.channel !== "target" && track.channel !== "up" && track.channel !== "focalLength") return undefined;
+    return { kind: "camera", sourceId: track.sourceId, channel: track.channel };
+  }
+  if (track.kind === "object-channel" && (track.channel === "position" || track.channel === "rotation" || track.channel === "scale")) {
+    return { kind: "object", sourceId: track.sourceId, channel: track.channel };
+  }
+  return undefined;
+}
+
 function framePoints(
   frames: readonly { id: string; time: number; value: unknown }[],
 ): StageTimelinePoint[] {

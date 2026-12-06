@@ -19,6 +19,8 @@ import {
   projectStageTimeline,
   removeStageTimelineKeyframe,
   snapStageTimelineTime,
+  stageTimelineTimeAtX,
+  stageTimelineKeyframeTarget,
   stageFrameToTime,
   stageTimelineIntervals,
   stageTimelineIntervalTransition,
@@ -397,4 +399,29 @@ test("motion insertion stops before the next clip and ignores the document end",
     speed: 1,
     amount: 1,
   }), value);
+});
+
+test("timeline coordinate conversion leaves clamping and snapping to the caller", () => {
+  const bounds = { left: 10, width: 100 };
+  assert.equal(stageTimelineTimeAtX(10, bounds, 6), 0);
+  assert.equal(stageTimelineTimeAtX(60, bounds, 6), 3);
+  assert.equal(stageTimelineTimeAtX(110, bounds, 6), 6);
+  assert.equal(stageTimelineTimeAtX(-40, bounds, 6), -3);
+  assert.equal(stageTimelineTimeAtX(160, bounds, 6), 9);
+  assert.equal(stageTimelineTimeAtX(11, { left: 10, width: 0 }, 6), 6);
+});
+
+test("timeline target policy accepts only editable camera and object channels", () => {
+  const track = { id: "lane", sourceId: "source", label: { kind: "shots" }, points: [] } as const;
+  const channels = ["position", "target", "up", "focalLength", "rotation", "scale", "motion"] as const;
+  for (const kind of ["camera-channel", "object-channel", "shots"] as const) {
+    for (const channel of channels) {
+      const target = stageTimelineKeyframeTarget({ ...track, kind, channel });
+      const allowed = kind === "camera-channel" ? ["position", "target", "up", "focalLength"].includes(channel)
+        : kind === "object-channel" && ["position", "rotation", "scale"].includes(channel);
+      assert.deepEqual(target, allowed ? { kind: kind === "camera-channel" ? "camera" : "object", sourceId: "source", channel } : undefined);
+    }
+  }
+  assert.equal(stageTimelineKeyframeTarget({ ...track, kind: "camera-channel", channel: "position", sourceId: "" }), undefined);
+  assert.equal(stageTimelineKeyframeTarget({ ...track, kind: "camera-channel" }), undefined);
 });

@@ -250,17 +250,26 @@ try {
   await page.goto(`${base}/ai-tool/ai-canvas/${projectId}?creation=unified`);
   await page.getByText(L.saved, { exact: true }).waitFor();
 
-  const addStage = page.getByRole("button", {
-    name: locale === "zh-CN" ? "添加节点" : "Add node",
+  const directStage = page.getByRole("button", {
+    name: locale === "zh-CN" ? "添加导演台" : "Add Director Stage",
     exact: true,
   });
-  await addStage.waitFor();
-  assert.equal(await addStage.isEnabled(), true);
-  await addStage.click();
-  await page.getByRole("menuitem", {
-    name: locale === "zh-CN" ? "导演台" : "Director Stage",
-    exact: true,
-  }).click();
+  if (await directStage.count()) {
+    assert.equal(await directStage.isEnabled(), true);
+    await directStage.click();
+  } else {
+    const addStage = page.getByRole("button", {
+      name: locale === "zh-CN" ? "添加节点" : "Add node",
+      exact: true,
+    });
+    await addStage.waitFor();
+    assert.equal(await addStage.isEnabled(), true);
+    await addStage.click();
+    await page.getByRole("menuitem", {
+      name: locale === "zh-CN" ? "导演台" : "Director Stage",
+      exact: true,
+    }).click();
+  }
 
   await page
     .getByRole("button", { name: L.apply, exact: true })
@@ -610,7 +619,10 @@ try {
     "rgba(0, 0, 0, 0)",
   );
   await cameraTargetAdd.hover();
-  await page.waitForTimeout(180);
+  await page.waitForFunction(
+    (element) => getComputedStyle(element).backgroundColor === "rgb(48, 48, 48)",
+    await cameraTargetAdd.elementHandle(),
+  );
   assert.equal(
     await cameraTargetAdd.evaluate((element) => getComputedStyle(element).backgroundColor),
     "rgb(48, 48, 48)",
@@ -635,6 +647,8 @@ try {
     ),
     "2px",
   );
+  // Focusing a lower channel can scroll the track surface; drag the visible ruler.
+  await rulerPlayhead.scrollIntoViewIfNeeded();
   const rulerPlayheadBox = await rulerPlayhead.boundingBox();
   const rulerScaleBox = await timeline.locator(".cw-stage-track-ruler-scale").boundingBox();
   assert.ok(rulerPlayheadBox);
@@ -697,7 +711,10 @@ try {
   assert.equal(await cameraTargetInterval.getAttribute("aria-pressed"), "false");
   await cameraTargetInterval.click();
   assert.equal(await cameraTargetInterval.getAttribute("aria-pressed"), "true");
-  await page.waitForTimeout(180);
+  await page.waitForFunction(
+    (element) => getComputedStyle(element).backgroundColor === "rgb(217, 217, 217)",
+    await cameraTargetInterval.elementHandle(),
+  );
   assert.equal(
     await cameraTargetInterval.evaluate((element) => getComputedStyle(element).backgroundColor),
     "rgb(217, 217, 217)",

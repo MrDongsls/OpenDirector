@@ -1,3 +1,8 @@
+import { LAYOUT_LIMITS, LAYOUT_KEYS, clampLayoutSize } from "./directorStageLayout.ts";
+import type { DirectorStageLayout, DirectorStageResizeTarget } from "./directorStageLayout.ts";
+export { LAYOUT_LIMITS } from "./directorStageLayout.ts";
+export type { DirectorStageLayout, DirectorStageResizeTarget } from "./directorStageLayout.ts";
+
 import type {
   StageAssetRole,
   StageCameraEndpointKind,
@@ -45,14 +50,6 @@ export type DirectorStageSelection =
   | null;
 
 export type DirectorStagePreviewMode = "static" | "dynamic";
-
-export type DirectorStageResizeTarget = "left" | "right" | "timeline";
-
-export interface DirectorStageLayout {
-  leftWidth: number;
-  rightWidth: number;
-  timelineHeight: number;
-}
 
 export type DirectorStageFocusedSurface =
   | "console"
@@ -220,34 +217,6 @@ const DEFAULT_TREE_GROUPS: Record<DirectorStageTreeGroup, boolean> = {
   objects: true,
   cameras: true,
 };
-
-export const LAYOUT_LIMITS: Record<
-  DirectorStageResizeTarget,
-  { readonly min: number; readonly max: number; readonly fallback: number }
-> = {
-  left: { min: 170, max: 420, fallback: 184 },
-  right: { min: 146, max: 345, fallback: 153 },
-  timeline: { min: 140, max: 460, fallback: 176 },
-};
-
-const LAYOUT_KEYS: Record<
-  DirectorStageResizeTarget,
-  keyof DirectorStageLayout
-> = {
-  left: "leftWidth",
-  right: "rightWidth",
-  timeline: "timelineHeight",
-};
-
-function clampLayoutSize(
-  target: DirectorStageResizeTarget,
-  value: number,
-  fallback = LAYOUT_LIMITS[target].fallback,
-): number {
-  const limits = LAYOUT_LIMITS[target];
-  if (!Number.isFinite(value)) return fallback;
-  return Math.min(limits.max, Math.max(limits.min, value));
-}
 
 /** The second parameter is the preview source the stage opens with, which the caller
  * reads from the stored document once. It is required on purpose: view state has no

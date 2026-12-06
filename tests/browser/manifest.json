@@ -412,6 +412,12 @@
       "note": "Second-phase Director Stage acceptance: create, import GLB, edit, reopen, undo and redo. DIRECTOR_STAGE_LOCALE reruns the flow in another UI language."
     },
     {
+      "file": "director_stage_shell.mjs",
+      "lanes": ["gate"],
+      "previewSafe": true,
+      "note": "Bilingual 1700/1920 shell geometry/computed-style baseline, screenshots, keyboard resize, pointer capture and cancellation. Isolated creation API; no source imports."
+    },
+    {
       "file": "director_stage_layout.mjs",
       "lanes": [
         "manual"

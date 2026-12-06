@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { STAGE_GROUND_LEVEL } from "./stageGrounding.ts";
 
 export const STAGE_GRID_MINOR_SPACING = 1;
 export const STAGE_GRID_MAJOR_SPACING = 5;
@@ -9,7 +10,6 @@ export const STAGE_GRID_FOCUS_MAX_RADIUS = 48;
 export const STAGE_GRID_FOCUS_FEATHER = 20;
 
 const STAGE_GRID_EXTENT = 180;
-const STAGE_GROUND_LEVEL = 0;
 const STAGE_GRID_FOCUS_FALLBACK_DISTANCE = 18;
 const STAGE_GRID_FOCUS_MAX_DISTANCE = 40;
 

@@ -179,7 +179,7 @@ const send = async (type, payload) => {
   return response.json();
 };
 
-const outputDirectory = path.resolve("artifacts/director-stage/visual");
+const outputDirectory = path.resolve(process.env.DIRECTOR_STAGE_VISUAL_OUTPUT ?? "artifacts/director-stage/visual");
 fs.mkdirSync(outputDirectory, { recursive: true });
 /** The English pictures keep the names they have always had; another language's
  * end with its code. */
@@ -242,10 +242,10 @@ try {
   assert.equal(shellBox.height, viewportHeight);
   assert.ok(Math.abs(topbarBox.height - 38) <= 1);
   assert.equal(leftBox.x, 0);
-  assert.ok(Math.abs(leftBox.width - 196) <= 1);
+  assert.ok(Math.abs(leftBox.width - 184) <= 1);
   assert.ok(Math.abs(leftBox.y - 38) <= 1);
   assert.equal(rightBox.x + rightBox.width, viewportWidth);
-  assert.ok(Math.abs(rightBox.width - 232) <= 1);
+  assert.ok(Math.abs(rightBox.width - 153) <= 1);
   assert.ok(Math.abs(rightBox.y - 38) <= 1);
   assert.equal(
     await topbar.getByRole("button", { name: L.viewSettings, exact: true }).count(),
@@ -336,7 +336,7 @@ try {
   const gizmoRail = page.locator(".cw-stage-gizmo");
   const gizmoBox = await gizmoRail.boundingBox();
   assert.ok(gizmoBox);
-  assert.ok(Math.abs(gizmoBox.x - 208) <= 1);
+  assert.ok(Math.abs(gizmoBox.x - (leftBox.width + 12)) <= 1);
   assert.ok(Math.abs(gizmoBox.width - 34) <= 1);
   assert.ok(Math.abs(gizmoBox.y - 50) <= 1);
 
@@ -536,7 +536,7 @@ try {
   const pipBox = await pipFrame.boundingBox();
   const pipCanvasBox = await pipCanvas.boundingBox();
   assert.ok(pipBox && pipCanvasBox);
-  assert.ok(Math.abs(pipBox.x + pipBox.width - (viewportWidth - 248)) <= 1);
+  assert.ok(Math.abs(pipBox.x + pipBox.width - (viewportWidth - rightBox.width - 16)) <= 1);
   assert.ok(Math.abs(pipBox.y - 54) <= 1);
   assert.ok(Math.abs(pipBox.width - 264) <= 1);
   assert.ok(Math.abs(pipCanvasBox.x - pipBox.x) <= 1);
@@ -778,8 +778,8 @@ console.log(
     checks: [
       "fullscreen shell bounds",
       "38px top bar",
-      "196px left rail",
-      "232px right rail",
+      "184px left rail",
+      "153px right rail",
       "static mode hides the timeline",
       "dynamic mode shows a 176px bottom timeline",
       "viewport tool rail, view settings, PiP, and shoot overlays are anchored",

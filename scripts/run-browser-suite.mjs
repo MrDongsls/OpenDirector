@@ -68,6 +68,7 @@ const workflows = [
     script: "tests/browser/director_stage_gizmo.mjs",
     env: { DIRECTOR_STAGE_LOCALE: "zh-CN" },
   },
+  { name: "director stage shell", script: "tests/browser/director_stage_shell.mjs" },
   {
     name: "director stage pointer alignment",
     script: "tests/browser/director_stage_pointer_alignment.mjs",

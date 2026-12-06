@@ -87,8 +87,8 @@ import type {
 import {
   createDirectorStageViewState,
   directorStageViewReducer,
-  LAYOUT_LIMITS,
 } from "./directorStageViewState";
+import { constrainLayoutResize, layoutCssVariables, layoutResizeRange } from "./directorStageLayout.ts";
 import {
   groundObject,
   groundedPositionY,
@@ -102,6 +102,9 @@ import {
   stageElevationRingRadius,
   stageElevationScreenPoint,
 } from "./stageElevation.ts";
+import { defaultStageObjectColor, stageObjectDefaults } from "./stageObjectDefaults.ts";
+import { stageErrorMessage } from "./stageErrorMessage.ts";
+import { StageLayoutResizer } from "./StageLayoutResizer.tsx";
 import { StageDragNumber } from "./StageDragNumber.tsx";
 import type {
   DirectorStageLeftTab,
@@ -159,14 +162,14 @@ import {
   stageTimelineRuler,
   stageTimeToFrame,
   snapStageTimelineTime,
+  stageTimelineTimeAtX,
+  stageTimelineKeyframeTarget,
   addStageTimelineKeyframeAt,
   removeStageTimelineKeyframe,
   type StageTimelineChannel,
   type StageTimelineTrack,
   setStageTimelineIntervalTransition,
   type StageTimelineIntervalTarget,
-  type StageTimelineKeyframeAddTarget,
-  type StageTimelineKeyframeTarget,
   type StageTimelineStoryboardInterval,
 } from "./stageTimeline.ts";
 import {
@@ -702,11 +705,6 @@ const BUILTIN_OBJECT_KINDS = [
   "halfCylinder",
 ] as const;
 
-function defaultStageObjectColor(kind: StageObject["kind"]): string {
-  if (kind === "person") return "#d0d0d0";
-  if (kind === "gltf") return "#b8c5ff";
-  return kind === "box" ? "#c4c4c4" : "#b8b8b8";
-}
 
 function createStageObjectTemplate(
   kind: StageObject["kind"],
@@ -719,13 +717,7 @@ function createStageObjectTemplate(
     name,
     color: defaultStageObjectColor(kind),
     position: { x: 0, y: 0, z: 0 },
-    rotation: { x: 0, y: 0, z: 0 },
-    scale: { x: 1, y: 1, z: 1 },
-    visible: true,
-    locked: false,
-    opacity: 1,
-    keyframes: [],
-    motionClips: [],
+    ...stageObjectDefaults(),
   };
 }
 function applyTransform(object: THREE.Object3D, value: StageTransform) {
@@ -1837,8 +1829,6 @@ export function DirectorStage({
   const selectedRef = useRef<string | null>(null);
   selectedRef.current = selected;
   const actionBarRef = useRef<HTMLDivElement | null>(null);
-  const pendingKindRef = useRef<StageObject["kind"] | null>(null);
-  pendingKindRef.current = pendingKind;
   const pendingPlacementRef = useRef<Extract<
     DirectorStageInteractionMode,
     { kind: "placement" }
@@ -1929,7 +1919,6 @@ export function DirectorStage({
     runtime = useRef<StageRuntime | null>(null),
     stageRef = useRef(stage),
     timeRef = useRef(time),
-    playingRef = useRef(playing),
     importInput = useRef<HTMLInputElement>(null),
     assetInput = useRef<HTMLInputElement>(null),
     backgroundInput = useRef<HTMLInputElement>(null),
@@ -1941,16 +1930,10 @@ export function DirectorStage({
   } | null>(null);
   const valueDragBase = useRef<StageHistory | null>(null);
   const timelineRulerDrag = useRef<number | null>(null);
-  const maximumSidePanelWidth = (target: "left" | "right") => {
-    const width = consoleRef.current?.clientWidth;
-    if (!width) return LAYOUT_LIMITS[target].max;
-    const other = target === "left" ? stageLayout.rightWidth : stageLayout.leftWidth;
-    const minimumCenter = Math.min(700, width - LAYOUT_LIMITS.left.min - LAYOUT_LIMITS.right.min);
-    return Math.max(LAYOUT_LIMITS[target].min, Math.min(LAYOUT_LIMITS[target].max, width - other - minimumCenter));
-  };
+  const resizeRange = (target: DirectorStageResizeTarget) =>
+    layoutResizeRange(stageLayout, target, consoleRef.current?.clientWidth);
   const setLayoutSize = (target: DirectorStageResizeTarget, value: number) => {
-    if (target !== "timeline") value = Math.min(value, maximumSidePanelWidth(target));
-    setView({ type: "setLayoutSize", target, value });
+    setView({ type: "setLayoutSize", target, value: constrainLayoutResize(stageLayout, target, value, consoleRef.current?.clientWidth) });
   };
   const beginLayoutResize = (
     target: DirectorStageResizeTarget,
@@ -2023,7 +2006,7 @@ export function DirectorStage({
   const previewStageRef = useRef(previewStage);
   previewStageRef.current = previewStage;
   timeRef.current = time;
-  playingRef.current = playing;
+
   const previewSource = viewState.previewSource;
   const previewSourceRef = useRef(previewSource);
   previewSourceRef.current = previewSource;
@@ -2166,10 +2149,7 @@ export function DirectorStage({
     setTime(snapStageTimelineTime(stageRef.current, value));
   };
   const setPlayheadFromTimelineX = (clientX: number, scale: HTMLElement): void => {
-    const bounds = scale.getBoundingClientRect();
-    setPlayhead(
-      ((clientX - bounds.left) / Math.max(bounds.width, 1)) * timeline.duration,
-    );
+    setPlayhead(stageTimelineTimeAtX(clientX, scale.getBoundingClientRect(), timeline.duration));
   };
   const timelineChannelLabel = (channel: StageTimelineChannel): string => {
     const keys: Record<StageTimelineChannel, MessageKey> = {
@@ -2204,71 +2184,17 @@ export function DirectorStage({
     }));
   };
   const addTimelineKeyframe = (track: StageTimelineTrack): void => {
-    if (!track.sourceId || !track.channel) return;
-    if (track.kind === "camera-channel") {
-      if (
-        track.channel !== "position" &&
-        track.channel !== "target" &&
-        track.channel !== "up" &&
-        track.channel !== "focalLength"
-      ) return;
-      const target: StageTimelineKeyframeAddTarget = {
-        kind: "camera",
-        sourceId: track.sourceId,
-        channel: track.channel,
-      };
-      edit((current) => addStageTimelineKeyframeAt(current, target, timeRef.current));
-      return;
-    }
-    if (track.kind !== "object-channel" || track.channel === "motion") return;
-    if (
-      track.channel !== "position" &&
-      track.channel !== "rotation" &&
-      track.channel !== "scale"
-    ) return;
-    const target: StageTimelineKeyframeAddTarget = {
-      kind: "object",
-      sourceId: track.sourceId,
-      channel: track.channel,
-    };
+    const target = stageTimelineKeyframeTarget(track);
+    if (!target) return;
     edit((current) => addStageTimelineKeyframeAt(current, target, timeRef.current));
   };
   const removeTimelineKeyframe = (
     track: StageTimelineTrack,
     pointId: string,
   ): void => {
-    if (!track.sourceId || !track.channel) return;
-    let target: StageTimelineKeyframeTarget | undefined;
-    if (track.kind === "camera-channel") {
-      if (
-        track.channel !== "position" &&
-        track.channel !== "target" &&
-        track.channel !== "up" &&
-        track.channel !== "focalLength"
-      )
-        return;
-      target = {
-        kind: "camera",
-        sourceId: track.sourceId,
-        channel: track.channel,
-        pointId,
-      };
-    } else if (
-      track.kind === "object-channel" &&
-      track.channel !== "motion" &&
-      (track.channel === "position" ||
-        track.channel === "rotation" ||
-        track.channel === "scale")
-    ) {
-      target = {
-        kind: "object",
-        sourceId: track.sourceId,
-        channel: track.channel,
-        pointId,
-      };
-    }
+    const target = stageTimelineKeyframeTarget(track);
     if (!target) return;
-    edit((current) => removeStageTimelineKeyframe(current, target));
+    edit((current) => removeStageTimelineKeyframe(current, { ...target, pointId }));
     setSelectedTimelinePoint(null);
   };
   const selectedIntervalTrack = selectedTimelineInterval
@@ -2282,36 +2208,13 @@ export function DirectorStage({
       )
     : undefined;
   const selectedIntervalTarget: StageTimelineIntervalTarget | undefined = (() => {
-    if (!selectedIntervalTrack?.sourceId || !selectedIntervalTrack.channel || !selectedInterval)
-      return undefined;
-    if (selectedIntervalTrack.kind === "camera-channel") {
-      if (
-        selectedIntervalTrack.channel !== "position" &&
-        selectedIntervalTrack.channel !== "target" &&
-        selectedIntervalTrack.channel !== "up" &&
-        selectedIntervalTrack.channel !== "focalLength"
-      ) return undefined;
-      return {
-        kind: "camera",
-        sourceId: selectedIntervalTrack.sourceId,
-        channel: selectedIntervalTrack.channel,
-        startPointId: selectedInterval.start.id,
-        endPointId: selectedInterval.end.id,
-      };
-    }
-    if (
-      selectedIntervalTrack.kind !== "object-channel" ||
-      (selectedIntervalTrack.channel !== "position" &&
-        selectedIntervalTrack.channel !== "rotation" &&
-        selectedIntervalTrack.channel !== "scale")
-    ) return undefined;
-    return {
-      kind: "object",
-      sourceId: selectedIntervalTrack.sourceId,
-      channel: selectedIntervalTrack.channel,
+    if (!selectedIntervalTrack || !selectedInterval) return undefined;
+    const target = stageTimelineKeyframeTarget(selectedIntervalTrack);
+    return target ? {
+      ...target,
       startPointId: selectedInterval.start.id,
       endPointId: selectedInterval.end.id,
-    };
+    } : undefined;
   })();
   const selectedTransition = selectedIntervalTarget
     ? stageTimelineIntervalTransition(stage, selectedIntervalTarget)
@@ -2372,9 +2275,7 @@ export function DirectorStage({
       );
     } catch (reason) {
       setError(
-        reason instanceof Error
-          ? reason.message
-          : t("editors.stage.ui.editFailed"),
+        stageErrorMessage(reason, () => t("editors.stage.ui.editFailed")),
       );
     }
   };
@@ -2396,16 +2297,14 @@ export function DirectorStage({
       stageRef.current = present;
       setHistoryState((current) => ({ ...current, present, future: [] }));
       setPlaying(false);
-      playingRef.current = false;
+
       setRendered(null);
       setInserted(false);
       setError("");
       setAssetNotice("");
     } catch (reason) {
       setError(
-        reason instanceof Error
-          ? reason.message
-          : t("editors.stage.ui.editFailed"),
+        stageErrorMessage(reason, () => t("editors.stage.ui.editFailed")),
       );
     }
   };
@@ -2424,9 +2323,7 @@ export function DirectorStage({
     } catch (reason) {
       valueDragBase.current = null;
       setError(
-        reason instanceof Error
-          ? reason.message
-          : t("editors.stage.ui.editFailed"),
+        stageErrorMessage(reason, () => t("editors.stage.ui.editFailed")),
       );
     }
   };
@@ -2438,7 +2335,7 @@ export function DirectorStage({
     setHistoryState(base);
     setTime((current) => Math.min(current, base.present.duration));
     setPlaying(false);
-    playingRef.current = false;
+
     setRendered(null);
     setInserted(false);
     setError("");
@@ -2494,7 +2391,7 @@ export function DirectorStage({
             !sameLocalStage(applied.stage,next.present))
           retainMovementDraft();
         installHistory({...next,present:applied.stage},direction);
-      }).catch(error=>setError(error instanceof Error?error.message:String(error))).finally(()=>setConversionHistoryBusy(false));
+      }).catch(error=>setError(stageErrorMessage(error, () => String(error)))).finally(()=>setConversionHistoryBusy(false));
       return;
     }
     installHistory(next, direction);
@@ -2795,7 +2692,7 @@ export function DirectorStage({
       setError(
         t("editors.stage.ui.webglInit", {
           reason:
-            reason instanceof Error ? reason.message : String(reason),
+            stageErrorMessage(reason, () => String(reason)),
         }),
       );
       return;
@@ -3147,7 +3044,7 @@ export function DirectorStage({
     // the camera and viewpoint translation endpoints below.
     const orbitStart = () => {
       setPlaying(false);
-      playingRef.current = false;
+
     };
     controls.addEventListener("start", orbitStart);
     let dragTarget: THREE.Object3D | null = null;
@@ -3161,7 +3058,7 @@ export function DirectorStage({
           // The same pointerdown also started an orbit gesture, so the drag
           // pauses playback as an orbit does.
           setPlaying(false);
-          playingRef.current = false;
+
           controls.enabled = false;
           for (const sibling of siblings) sibling.enabled = false;
           return;
@@ -4318,13 +4215,7 @@ export function DirectorStage({
             position: at
               ? { x: at.x, y: placementY, z: at.z }
               : { x: current.objects.length * 1.3, y: placementY, z: 0 },
-            rotation: { x: 0, y: 0, z: 0 },
-            scale: { x: 1, y: 1, z: 1 },
-            visible: true,
-            locked: false,
-            opacity: 1,
-            keyframes: [],
-            motionClips: [],
+            ...stageObjectDefaults(),
             ...(thumbnailCapture ? { thumbnailCapture } : {}),
           },
         ],
@@ -4786,9 +4677,7 @@ export function DirectorStage({
       setAssetNotice(t("editors.stage.ui.stillCaptured"));
     } catch (reason) {
       setError(
-        reason instanceof Error
-          ? reason.message
-          : t("editors.stage.ui.screenshotFailed"),
+        stageErrorMessage(reason, () => t("editors.stage.ui.screenshotFailed")),
       );
     } finally {
       setStillSaving(false);
@@ -4867,9 +4756,7 @@ export function DirectorStage({
           // A failed publish must not block the remaining stills, but the
           // reason stays visible instead of disappearing silently.
           setError(
-            reason instanceof Error
-              ? reason.message
-              : t("editors.stage.ui.addCanvasFailed"),
+            stageErrorMessage(reason, () => t("editors.stage.ui.addCanvasFailed")),
           );
         }
       }
@@ -4878,9 +4765,7 @@ export function DirectorStage({
       );
     } catch (reason) {
       setError(
-        reason instanceof Error
-          ? reason.message
-          : t("editors.stage.ui.addCanvasFailed"),
+        stageErrorMessage(reason, () => t("editors.stage.ui.addCanvasFailed")),
       );
     }
   };
@@ -4948,9 +4833,7 @@ export function DirectorStage({
     } catch (reason) {
       if (active.current)
         setError(
-          reason instanceof Error
-            ? reason.message
-            : t("editors.stage.ui.importFailed"),
+          stageErrorMessage(reason, () => t("editors.stage.ui.importFailed")),
         );
     }
   };
@@ -5010,7 +4893,7 @@ export function DirectorStage({
         id,
         kind: "gltf",
         name,
-        color: "#b8c5ff",
+        color: defaultStageObjectColor("gltf"),
         role: assetRole,
         format: probed.format,
         source,
@@ -5020,13 +4903,7 @@ export function DirectorStage({
         ),
         hasAnimation: loaded.animations.length > 0,
         position: { x: 0, y: importedGroundY, z: 0 },
-        rotation: { x: 0, y: 0, z: 0 },
-        scale: { x: 1, y: 1, z: 1 },
-        visible: true,
-        locked: false,
-        opacity: 1,
-        keyframes: [],
-        motionClips: [],
+        ...stageObjectDefaults(),
       };
       const thumbnailCapture = renderStageObjectThumbnailNow(
         importedObject,
@@ -5043,13 +4920,7 @@ export function DirectorStage({
               y: importedGroundY,
               z: 0,
             },
-            rotation: { x: 0, y: 0, z: 0 },
-            scale: { x: 1, y: 1, z: 1 },
-            visible: true,
-            locked: false,
-            opacity: 1,
-            keyframes: [],
-            motionClips: [],
+            ...stageObjectDefaults(),
             ...(thumbnailCapture ? { thumbnailCapture } : {}),
           },
         ],
@@ -5071,9 +4942,7 @@ export function DirectorStage({
         ownedAssetUrls.current.delete(source);
       }
       setError(
-        reason instanceof Error
-          ? reason.message
-          : t("editors.stage.ui.assetLoadFailed", { name: file.name }),
+        stageErrorMessage(reason, () => t("editors.stage.ui.assetLoadFailed", { name: file.name })),
       );
     }
   };
@@ -5095,9 +4964,7 @@ export function DirectorStage({
     } catch (reason) {
       if (!active.current) return;
       setBackgroundNotice(
-        reason instanceof Error
-          ? reason.message
-          : t("editors.stage.ui.backgroundImportFailed", { name: file.name }),
+        stageErrorMessage(reason, () => t("editors.stage.ui.backgroundImportFailed", { name: file.name })),
       );
     } finally {
       if (active.current) setBackgroundImporting(false);
@@ -5253,9 +5120,7 @@ export function DirectorStage({
     } catch (reason) {
       if (active.current && !controller.signal.aborted)
         setError(
-          reason instanceof Error
-            ? reason.message
-            : t("editors.stage.ui.exportFailed"),
+          stageErrorMessage(reason, () => t("editors.stage.ui.exportFailed")),
         );
     } finally {
       for (const { helper, inScene } of helpers)
@@ -5303,9 +5168,7 @@ export function DirectorStage({
     } catch (reason) {
       if (active.current && !controller.signal.aborted)
         setError(
-          reason instanceof Error
-            ? reason.message
-            : t("editors.stage.ui.addCanvasFailed"),
+          stageErrorMessage(reason, () => t("editors.stage.ui.addCanvasFailed")),
         );
     } finally {
       if (active.current) setRenderProgress(null);
@@ -5394,9 +5257,7 @@ export function DirectorStage({
     } catch (reason) {
       if (active.current)
         setError(
-          reason instanceof Error
-            ? reason.message
-            : t("editors.stage.ui.editFailed"),
+          stageErrorMessage(reason, () => t("editors.stage.ui.editFailed")),
         );
     } finally {
       storyboardAppendingRef.current = false;
@@ -5489,7 +5350,7 @@ export function DirectorStage({
       }
     } catch (reason) {
       if (active.current) {
-        setError(reason instanceof Error ? reason.message : t("editors.stage.ui.editFailed"));
+        setError(stageErrorMessage(reason, () => t("editors.stage.ui.editFailed")));
         // Nothing was saved. The blocks are back in their stored order, and the
         // playhead goes back with them, to where it stood before the drag ended.
         if (playheadBefore !== undefined) setTime(playheadBefore);
@@ -5692,15 +5553,7 @@ export function DirectorStage({
         style={
           {
             "--stage-aspect": String(outputSize.width / outputSize.height),
-            // Use the shared stylesheet defaults until the user resizes.
-            ...(stageLayout.leftWidth !== LAYOUT_LIMITS.left.fallback
-              ? { "--stage-left-width": `${stageLayout.leftWidth}px` }
-              : {}),
-            ...(stageLayout.rightWidth !== LAYOUT_LIMITS.right.fallback
-              ? { "--stage-right-width": `${stageLayout.rightWidth}px` }
-              : {}),
-            "--stage-bottom-height": `${stageLayout.timelineHeight}px`,
-            "--stage-timeline-min-height": `${LAYOUT_LIMITS.timeline.min}px`,
+            ...layoutCssVariables(stageLayout),
           } as React.CSSProperties
         }
         onPointerDown={(event) => {
@@ -6620,21 +6473,14 @@ export function DirectorStage({
             </div>
           )}
         </aside>
-        <div
-          className="cw-stage-layout-resizer is-left"
-          role="separator"
-          aria-orientation="vertical"
-          aria-label={t("editors.stage.ui.leftPanelWidthAria")}
-          aria-valuemin={LAYOUT_LIMITS.left.min}
-          aria-valuemax={maximumSidePanelWidth("left")}
-          aria-valuenow={Math.round(stageLayout.leftWidth)}
-          data-testid="director-stage-left-resizer"
-          tabIndex={0}
-          onPointerDown={(event) => beginLayoutResize("left", event)}
-          onPointerMove={(event) => updateLayoutResize("left", event)}
-          onPointerUp={endLayoutResize}
-          onPointerCancel={endLayoutResize}
-          onKeyDown={(event) => nudgeLayoutResize("left", event)}
+        <StageLayoutResizer
+          target="left"
+          label={t("editors.stage.ui.leftPanelWidthAria")}
+          range={resizeRange("left")}
+          onBegin={beginLayoutResize}
+          onMove={updateLayoutResize}
+          onEnd={endLayoutResize}
+          onNudge={nudgeLayoutResize}
         />
         <aside className="cw-stage-right">
               {sceneTree}
@@ -7053,39 +6899,25 @@ export function DirectorStage({
             </div>
           </section>
         </aside>
-        <div
-          className="cw-stage-layout-resizer is-right"
-          role="separator"
-          aria-orientation="vertical"
-          aria-label={t("editors.stage.ui.rightPanelWidthAria")}
-          aria-valuemin={LAYOUT_LIMITS.right.min}
-          aria-valuemax={maximumSidePanelWidth("right")}
-          aria-valuenow={Math.round(stageLayout.rightWidth)}
-          data-testid="director-stage-right-resizer"
-          tabIndex={0}
-          onPointerDown={(event) => beginLayoutResize("right", event)}
-          onPointerMove={(event) => updateLayoutResize("right", event)}
-          onPointerUp={endLayoutResize}
-          onPointerCancel={endLayoutResize}
-          onKeyDown={(event) => nudgeLayoutResize("right", event)}
+        <StageLayoutResizer
+          target="right"
+          label={t("editors.stage.ui.rightPanelWidthAria")}
+          range={resizeRange("right")}
+          onBegin={beginLayoutResize}
+          onMove={updateLayoutResize}
+          onEnd={endLayoutResize}
+          onNudge={nudgeLayoutResize}
         />
         {previewMode === "dynamic" && (
           <footer className="cw-stage-bottom">
-          <div
-            className="cw-stage-timeline-resizer"
-            role="separator"
-            aria-orientation="horizontal"
-            aria-label={t("editors.stage.ui.timelineHeightAria")}
-            aria-valuemin={140}
-            aria-valuemax={460}
-            aria-valuenow={Math.round(stageLayout.timelineHeight)}
-            data-testid="director-stage-timeline-resizer"
-            tabIndex={0}
-            onPointerDown={(event) => beginLayoutResize("timeline", event)}
-            onPointerMove={(event) => updateLayoutResize("timeline", event)}
-            onPointerUp={endLayoutResize}
-            onPointerCancel={endLayoutResize}
-            onKeyDown={(event) => nudgeLayoutResize("timeline", event)}
+          <StageLayoutResizer
+            target="timeline"
+            label={t("editors.stage.ui.timelineHeightAria")}
+            range={resizeRange("timeline")}
+            onBegin={beginLayoutResize}
+            onMove={updateLayoutResize}
+            onEnd={endLayoutResize}
+            onNudge={nudgeLayoutResize}
           />
           <div className="cw-stage-timeline-shell">
           <div className="cw-stage-transport">
@@ -7176,11 +7008,7 @@ export function DirectorStage({
             }
             onClick={(event) => {
               if (event.target !== event.currentTarget) return;
-              const bounds = event.currentTarget.getBoundingClientRect();
-              setPlayhead(
-                ((event.clientX - bounds.left) / Math.max(bounds.width, 1)) *
-                  timeline.duration,
-              );
+              setPlayheadFromTimelineX(event.clientX, event.currentTarget);
             }}
           >
             <div className="cw-stage-track-ruler">
@@ -7430,12 +7258,7 @@ export function DirectorStage({
                         className="cw-stage-track-lane"
                         role="presentation"
                         onClick={(event) => {
-                          const bounds = event.currentTarget.getBoundingClientRect();
-                          setPlayhead(
-                            ((event.clientX - bounds.left) /
-                              Math.max(bounds.width, 1)) *
-                              timeline.duration,
-                          );
+                          setPlayheadFromTimelineX(event.clientX, event.currentTarget);
                         }}
                       >
                         {track.kind === "shots" && (
