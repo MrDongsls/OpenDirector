@@ -50,6 +50,7 @@
       "tests/test_desktop_host.py",
       "tests/test_directory_links.py",
       "tests/test_director_agent_chain.py",
+      "tests/test_director_agent_layout.py",
       "tests/test_director_stage_assets.py",
       "tests/test_endpoint_closure.py",
       "tests/test_execution_files.py",
