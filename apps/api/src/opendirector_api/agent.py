@@ -205,6 +205,15 @@ def conversation_title(value):
                 (value.get('draft') or '').strip().split('\n')[0][:48] or None)
 
 
+def conversation_summary(value):
+    """One conversation as the history list shows it: a summary, never its messages."""
+    return {'id': value['conversationId'],
+            'title': conversation_title(value),
+            'titleCustom': bool((value.get('title') or '').strip()),
+            'messageCount': len(value['messages']),
+            'hasDraft': bool((value.get('draft') or '').strip() or value.get('assets') or value.get('skills'))}
+
+
 def _monotonic() -> float:
     # Own indirection so turn timing never shares a patch point with other users of `time` in this module.
     return time.monotonic()
@@ -451,29 +460,29 @@ class Conversations:
             durable_json(file, value)
         return cancelled
 
+    def _load(self, file: Path, project_id: UUID) -> dict:
+        """The stored active conversation, with the id it is known by."""
+        current = read_json(file) if file.is_file() else {'messages': [], **Draft().model_dump(mode='json')}
+        current['conversationId'] = current.get('conversationId') or str(uuid5(project_id, 'assistant'))
+        return current
+
+    def _conversation(self, current: dict, archived: list, requested: str) -> dict | None:
+        """The conversation addressed by an id, including ids it was created under."""
+        return next((item for item in [current, *archived]
+                     if item['conversationId'] == requested or requested in reused_ids(item)), None)
+
+    def _publish(self, file: Path, current: dict, archived: list) -> None:
+        """Write the active conversation and the order of the archived ones."""
+        durable_json(file, {**current, 'archivedConversations': archived})
+
     def list(self, project_id: UUID) -> dict:
         directory = self.path(project_id)
         file = child(child(directory, 'agent-runs'), 'conversation.json')
         with self.projects.local.transaction():
-            current = read_json(file) if file.exists() else {'messages': [], **Draft().model_dump()}
-            current['conversationId'] = current.get('conversationId') or str(uuid5(project_id, 'assistant'))
-            return {'activeId': current['conversationId'], 'items': [
-                {'id': item['conversationId'],
-                 'title': conversation_title(item),
-                 'titleCustom': bool((item.get('title') or '').strip()),
-                 'messageCount': len(item['messages']),
-                 'hasDraft': bool((item.get('draft') or '').strip() or item.get('assets') or item.get('skills'))}
-                for item in [current, *current.get('archivedConversations', [])]]}
-
-    def active_id(self, project_id: UUID) -> str:
-        """The conversation an implicit message would be written to right now.
-
-        Messages may arrive without a conversationId; queue() and update() then
-        target the persisted active conversation. Callers that must know which
-        conversation that is before admitting the write resolve it here, so the
-        decision uses the same target the write will.
-        """
-        return self.list(project_id)['activeId']
+            current = self._load(file, project_id)
+            return {'activeId': current['conversationId'],
+                    'items': [conversation_summary(item)
+                              for item in [current, *current.get('archivedConversations', [])]]}
 
     def delete(self, project_id: UUID, conversation_id: UUID, session: str) -> dict:
         """Remove one conversation for good, promoting another when it was the active one.
@@ -487,14 +496,10 @@ class Conversations:
             self.projects._recover()
             directory, _ = self.projects._find(db, project_id)
             self.projects._lease(db, project_id, directory, session, browser_only=True)
-            folder = child(directory, 'agent-runs')
-            file = child(folder, 'conversation.json')
-            current = read_json(file) if file.is_file() else {'messages': [], **Draft().model_dump(mode='json')}
-            current['conversationId'] = current.get('conversationId') or str(uuid5(project_id, 'assistant'))
+            file = child(child(directory, 'agent-runs'), 'conversation.json')
+            current = self._load(file, project_id)
             archived = current.pop('archivedConversations', [])
-            requested = str(conversation_id)
-            found = next((item for item in [current, *archived]
-                          if item['conversationId'] == requested or requested in reused_ids(item)), None)
+            found = self._conversation(current, archived, str(conversation_id))
             if found is None:
                 raise ProjectError('对话不存在。', 404)
             remaining = [item for item in archived if item is not found]
@@ -502,15 +507,11 @@ class Conversations:
                 if remaining:
                     current, remaining = remaining[0], remaining[1:]
                 else:
-                    current = {'messages': [], **Draft().model_dump(mode='json')}
-                    current['conversationId'] = str(uuid4())
-            durable_json(file, {**current, 'archivedConversations': remaining})
-            items = [{'id': item['conversationId'], 'title': conversation_title(item),
-                      'titleCustom': bool((item.get('title') or '').strip()),
-                      'messageCount': len(item['messages']),
-                      'hasDraft': bool((item.get('draft') or '').strip() or item.get('assets') or item.get('skills'))}
-                     for item in [current, *remaining]]
-        return {'activeId': current['conversationId'], 'items': items}
+                    current = {'messages': [], **Draft().model_dump(mode='json'),
+                               'conversationId': str(uuid4())}
+            self._publish(file, current, remaining)
+        return {'activeId': current['conversationId'],
+                'items': [conversation_summary(item) for item in [current, *remaining]]}
 
     def rename(self, project_id: UUID, conversation_id: UUID, title: str | None, session: str) -> dict:
         """Store a title the user chose; clearing it restores the derived one."""
@@ -519,22 +520,17 @@ class Conversations:
             directory, _ = self.projects._find(db, project_id)
             self.projects._lease(db, project_id, directory, session, browser_only=True)
             file = child(child(directory, 'agent-runs'), 'conversation.json')
-            current = read_json(file) if file.is_file() else {'messages': [], **Draft().model_dump(mode='json')}
-            current['conversationId'] = current.get('conversationId') or str(uuid5(project_id, 'assistant'))
+            current = self._load(file, project_id)
             archived = current.get('archivedConversations', [])
-            requested = str(conversation_id)
-            found = next((item for item in [current, *archived]
-                          if item['conversationId'] == requested or requested in reused_ids(item)), None)
+            found = self._conversation(current, archived, str(conversation_id))
             if found is None:
                 raise ProjectError('对话不存在。', 404)
-            custom = (title or '').strip()
-            if custom:
-                found['title'] = custom
+            if (title or '').strip():
+                found['title'] = title.strip()
             else:
                 found.pop('title', None)
-            durable_json(file, {**current, 'archivedConversations': archived})
-        return {'id': found['conversationId'], 'title': conversation_title(found),
-                'titleCustom': bool(custom)}
+            self._publish(file, current, archived)
+        return conversation_summary(found)
 
     def trace(self, project_id: UUID, conversation_id: UUID, running: UUID | None = None) -> dict:
         """Executed turns of one conversation, read-only: no lease, no activation, no log bodies.
@@ -601,14 +597,12 @@ class Conversations:
             folder = child(directory, 'agent-runs')
             folder.mkdir(exist_ok=True)
             file = child(folder, 'conversation.json')
-            current = read_json(file) if file.exists() else {'messages': [], **Draft().model_dump(mode='json')}
-            current['conversationId'] = current.get('conversationId') or str(uuid5(project_id, 'assistant'))
+            current = self._load(file, project_id)
             archives = current.pop('archivedConversations', [])
             requested = str(conversation_id)
             if current['conversationId'] == requested or requested in reused_ids(current):
                 return with_trace_sources(public_conversation(current), directory)
-            target = next((item for item in archives
-                           if item['conversationId'] == requested or requested in reused_ids(item)), None)
+            target = self._conversation(current, archives, requested)
             if target is None:
                 if not create:
                     raise ProjectError('对话不存在。', 404)
@@ -617,13 +611,13 @@ class Conversations:
                     if requested not in aliases:
                         aliases.append(requested)
                     current['reusedCreateIds'] = aliases
-                    durable_json(file, {**current, 'archivedConversations': archives})
+                    self._publish(file, current, archives)
                     return with_trace_sources(public_conversation(current), directory)
                 target = {'messages': [], **Draft().model_dump(mode='json'),
                           **{key: current[key] for key in ('runtime', 'runtimeModel', 'harnessModels', 'thinking', 'builtinModelThinking', 'modelSelections') if key in current},
                           'conversationId': requested}
             archives = [item for item in archives if item['conversationId'] != target['conversationId']]
-            durable_json(file, {**target, 'archivedConversations': [current, *archives]})
+            self._publish(file, target, [current, *archives])
         return with_trace_sources(public_conversation(target), directory)
 
 
@@ -791,24 +785,19 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None) -
     async def assert_not_deleting(project_id: UUID, value: Turn) -> None:
         """Refuse a message whose conversation a DELETE in flight is removing.
 
-        Turn.conversationId is optional, and both queue() and update() fall back
-        to the persisted active conversation when it is absent. The target is
-        therefore resolved here in the same order the write will use it: the
-        explicit id, then the running chain, then the persisted active one. The
-        last step matters because a delete keeps its mark while no chain exists,
-        and that is exactly when an implicit message would reach the conversation
-        being removed.
+        Turn.conversationId is optional and both queue() and update() then target
+        the persisted active conversation, so the target is resolved the same way
+        here. A delete keeps its mark after the running chain retired, which is
+        exactly when an implicit message would reach the removed conversation.
         """
-        if not any(project == project_id for project, _ in deleting):
-            # Nothing is being deleted in this project, so no read is needed.
+        removed = {conversation for project, conversation in deleting if project == project_id}
+        if not removed:
             return
-        effective = value.conversationId
-        if effective is None:
-            chain = active.get(project_id)
-            effective = chain.conversation_id if chain is not None else None
-        if effective is None:
-            effective = await asyncio.to_thread(conversations.active_id, project_id)
-        if (project_id, str(effective)) in deleting:
+        chain = active.get(project_id)
+        target = value.conversationId or (chain.conversation_id if chain is not None else None)
+        if target is None:
+            target = (await asyncio.to_thread(conversations.list, project_id))['activeId']
+        if str(target) in removed:
             raise ProjectError('这条对话正在删除，请稍后重试。', 409)
 
     @router.get('')

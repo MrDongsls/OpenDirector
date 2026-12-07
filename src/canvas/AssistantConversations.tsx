@@ -55,11 +55,11 @@ export function AssistantConversations({
   const root = useRef<HTMLDivElement>(null);
   const search = useRef<HTMLInputElement>(null);
   const listId = useId();
-  /** Row currently being renamed, and its unsaved title. */
-  const [editingId, setEditingId] = useState<string | null>(null);
-  const [draftTitle, setDraftTitle] = useState("");
-  /** Row awaiting a second click before it is deleted. */
-  const [confirmingId, setConfirmingId] = useState<string | null>(null);
+  /** The one row that is renaming or asking to delete, and its unsaved title. */
+  type RowEdit =
+    | { id: string; mode: "rename"; draft: string }
+    | { id: string; mode: "delete" };
+  const [row, setRow] = useState<RowEdit | null>(null);
   const oppositeSide = placement?.side === "left" ? "right" : "left";
   const floatControl = placement?.floating
     ? dockControls[placement.side]
@@ -287,7 +287,7 @@ export function AssistantConversations({
                 const active = item.id === activeId;
                 const count = active ? messageCount : item.messageCount;
                 const rowBusy = threadBusy === item.id;
-                if (editingId === item.id) {
+                if (row?.id === item.id && row.mode === "rename") {
                   return (
                     <form
                       key={item.id}
@@ -295,8 +295,8 @@ export function AssistantConversations({
                       onSubmit={(event) => {
                         event.preventDefault();
                         if (rowBusy) return;
-                        void onRename(item.id, draftTitle.trim()).then((ok) => {
-                          if (ok) setEditingId(null);
+                        void onRename(item.id, row.draft.trim()).then((ok) => {
+                          if (ok) setRow(null);
                         });
                       }}
                     >
@@ -307,12 +307,14 @@ export function AssistantConversations({
                         aria-label={t("assistant.sessions.renameLabel")}
                         placeholder={t("assistant.sessions.renamePlaceholder")}
                         maxLength={200}
-                        value={draftTitle}
-                        onChange={(event) => setDraftTitle(event.target.value)}
+                        value={row.draft}
+                        onChange={(event) =>
+                          setRow({ ...row, draft: event.target.value })
+                        }
                         onKeyDown={(event) => {
                           if (event.key === "Escape") {
                             event.preventDefault();
-                            setEditingId(null);
+                            setRow(null);
                           }
                         }}
                       />
@@ -323,10 +325,7 @@ export function AssistantConversations({
                       >
                         {t("assistant.sessions.renameSave")}
                       </button>
-                      <button
-                        type="button"
-                        onClick={() => setEditingId(null)}
-                      >
+                      <button type="button" onClick={() => setRow(null)}>
                         {t("assistant.sessions.renameCancel")}
                       </button>
                     </form>
@@ -337,7 +336,9 @@ export function AssistantConversations({
                     key={item.id}
                     className="cw-assistant-session-item"
                     data-active={active || undefined}
-                    data-confirming={confirmingId === item.id || undefined}
+                    data-confirming={
+                      (row?.id === item.id && row.mode === "delete") || undefined
+                    }
                   >
                     <button
                       type="button"
@@ -366,7 +367,7 @@ export function AssistantConversations({
                       )}
                     </button>
                     <span className="cw-assistant-session-actions">
-                      {confirmingId === item.id ? (
+                      {row?.id === item.id && row.mode === "delete" ? (
                         <>
                           <span className="cw-assistant-session-confirm">
                             {t("assistant.sessions.deleteConfirm")}
@@ -378,7 +379,7 @@ export function AssistantConversations({
                             disabled={!!disabledReason || rowBusy}
                             onClick={() => {
                               void onDelete(item.id).then((ok) => {
-                                if (ok) setConfirmingId(null);
+                                if (ok) setRow(null);
                               });
                             }}
                           >
@@ -388,7 +389,7 @@ export function AssistantConversations({
                             type="button"
                             className="cw-assistant-session-action"
                             label={t("assistant.sessions.renameCancel")}
-                            onClick={() => setConfirmingId(null)}
+                            onClick={() => setRow(null)}
                           >
                             <CanvasIcon name="close" size={14} />
                           </TooltipButton>
@@ -400,11 +401,13 @@ export function AssistantConversations({
                             className="cw-assistant-session-action"
                             label={t("assistant.sessions.rename")}
                             disabled={!!disabledReason || rowBusy}
-                            onClick={() => {
-                              setConfirmingId(null);
-                              setDraftTitle(item.title ?? "");
-                              setEditingId(item.id);
-                            }}
+                            onClick={() =>
+                              setRow({
+                                id: item.id,
+                                mode: "rename",
+                                draft: item.title ?? "",
+                              })
+                            }
                           >
                             <CanvasIcon name="pencil" size={14} />
                           </TooltipButton>
@@ -413,10 +416,7 @@ export function AssistantConversations({
                             className="cw-assistant-session-action"
                             label={t("assistant.sessions.delete")}
                             disabled={!!disabledReason || rowBusy}
-                            onClick={() => {
-                              setEditingId(null);
-                              setConfirmingId(item.id);
-                            }}
+                            onClick={() => setRow({ id: item.id, mode: "delete" })}
                           >
                             <CanvasIcon name="trash" size={14} />
                           </TooltipButton>

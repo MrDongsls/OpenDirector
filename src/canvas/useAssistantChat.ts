@@ -762,6 +762,21 @@ export function useAssistantChat(
     }
     return accepted;
   };
+  /** Activate a conversation and make it the one the panel shows. */
+  const openConversation = async (id: string, create = false): Promise<boolean> => {
+    const saved = restoreConversation(
+      projectId,
+      await activateConversation(projectId, id, create),
+    );
+    if (!alive.current) return false;
+    knownAssets.current.clear();
+    current.current = saved;
+    rememberChat(projectId, saved);
+    setValue(saved);
+    setThinkingNow(false);
+    void refreshConversations();
+    return true;
+  };
   const changeConversation = async (
     id?: string,
     create = false,
@@ -775,18 +790,12 @@ export function useAssistantChat(
     setChanging(true);
     setLoadedMode(null);
     setError("");
+    let opened = false;
     try {
       rememberChat(projectId, current.current);
       await flushChatDraft(projectId);
-      const saved = restoreConversation(projectId, await activateConversation(projectId, id, create));
-      if (!alive.current) return false;
-      knownAssets.current.clear();
-      current.current = saved;
-      rememberChat(projectId, saved);
-      setValue(saved);
-      setThinkingNow(false);
-      void refreshConversations();
-      return true;
+      opened = await openConversation(id, create);
+      return opened;
     } catch (reason) {
       if (alive.current) setError(errorMessage(reason));
       return false;
@@ -807,15 +816,7 @@ export function useAssistantChat(
       const saved = await renameConversation(projectId, id, title.trim());
       if (!alive.current || saved.id !== id) return false;
       setThreads((list) =>
-        list.map((item) =>
-          item.id === id
-            ? {
-                ...item,
-                title: saved.title,
-                titleCustom: saved.titleCustom,
-              }
-            : item,
-        ),
+        list.map((item) => (item.id === id ? saved : item)),
       );
       return true;
     } catch (reason) {
@@ -832,14 +833,8 @@ export function useAssistantChat(
     setThreadBusy(id);
     setThreadsError("");
     try {
-      if (removingActive && turnId.current) {
-        // Deleting a conversation that is still generating stops it first.
-        try {
-          await stopChat(projectId, turnId.current);
-        } catch {
-          // The delete route stops the turn on the server as well.
-        }
-      }
+      // The delete route stops a generating turn itself, so the client only has
+      // to let go of the stream it was reading.
       const next = await deleteConversation(projectId, id);
       if (!alive.current) return false;
       setThreads(next.items);
@@ -850,24 +845,15 @@ export function useAssistantChat(
       setSending(false);
       setStarted(false);
       setStopping(false);
-      setThinkingNow(false);
+      // The deleted conversation cannot come back, so a failed load leaves the
+      // composer locked instead of re-enabling it over that thread.
       switching.current = true;
       setChanging(true);
       setLoadedMode(null);
-      let restored = false;
+      let opened = false;
       try {
-        const saved = restoreConversation(
-          projectId,
-          await activateConversation(projectId, next.activeId),
-        );
-        if (!alive.current) return false;
-        knownAssets.current.clear();
-        current.current = saved;
-        rememberChat(projectId, saved);
-        setValue(saved);
-        void refreshConversations();
-        restored = true;
-        return true;
+        opened = await openConversation(next.activeId);
+        return opened;
       } catch (reason) {
         if (alive.current)
           setError(
@@ -878,11 +864,7 @@ export function useAssistantChat(
         switching.current = false;
         if (alive.current) {
           setChanging(false);
-          // The delete succeeded but the next conversation could not be
-          // loaded, so `current.current` still names the deleted one. Leave
-          // the composer disabled; the load-error retry re-reads whichever
-          // conversation the server now has active.
-          if (restored) setLoadedMode(mode);
+          if (opened) setLoadedMode(mode);
         }
       }
     } catch (reason) {

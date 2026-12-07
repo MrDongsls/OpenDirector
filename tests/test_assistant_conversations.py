@@ -1399,8 +1399,10 @@ def test_rename_stores_a_custom_title_and_clearing_it_restores_the_derived_one(a
 
     renamed = rename(client, path, cid, '  重命名后的计划  ')
     assert renamed.status_code == 200, renamed.text
-    assert renamed.json() == {'id': cid, 'title': '重命名后的计划', 'titleCustom': True}
     item, = listing_items(client, path)
+    assert renamed.json() == item, 'A rename returns the row the list shows'
+    assert (item['id'], item['title'], item['titleCustom']) == (
+        cid, '重命名后的计划', True)
     assert (item['id'], item['title'], item['titleCustom']) == (cid, '重命名后的计划', True)
 
     # A later draft edit must not overwrite what the user chose.
@@ -1411,7 +1413,7 @@ def test_rename_stores_a_custom_title_and_clearing_it_restores_the_derived_one(a
 
     cleared = rename(client, path, cid, '')
     assert cleared.status_code == 200, cleared.text
-    assert cleared.json() == {'id': cid, 'title': '换一个草稿', 'titleCustom': False}
+    assert (cleared.json()['title'], cleared.json()['titleCustom']) == ('换一个草稿', False)
     item, = listing_items(client, path)
     assert (item['title'], item['titleCustom']) == ('换一个草稿', False)
 
@@ -1553,11 +1555,14 @@ def test_delete_a_generating_conversation_stops_the_run_first(assistant, monkeyp
     assert current['messages'] == []
 
 
-def test_a_message_sent_while_the_delete_waits_is_refused(assistant, monkeypatch):
-    """A message that arrives during the delete is refused, not queued and then lost."""
+def test_messages_for_a_conversation_being_deleted_are_refused(assistant, monkeypatch):
+    """A message that arrives during the delete is refused, with or without an id.
+
+    Turn.conversationId is optional: queue() would otherwise default it and write
+    the message into the conversation that is about to disappear.
+    """
     client, path, _ = assistant
-    started = threading.Event()
-    stopping = threading.Event()
+    started, stopping = threading.Event(), threading.Event()
     release = threading.Event()
 
     async def stream(self, run):
@@ -1567,8 +1572,8 @@ def test_a_message_sent_while_the_delete_waits_is_refused(assistant, monkeypatch
             await asyncio.Event().wait()
         except asyncio.CancelledError:
             # The delete has already marked the conversation and is waiting for
-            # this turn to stop. Hold that window open, so the concurrent
-            # message is decided while the conversation still exists.
+            # this turn to stop. Hold that window open, so both messages are
+            # decided while the conversation still exists.
             stopping.set()
             await asyncio.to_thread(release.wait, 5)
             raise
@@ -1582,60 +1587,17 @@ def test_a_message_sent_while_the_delete_waits_is_refused(assistant, monkeypatch
         deleting = pool.submit(client.delete, path + f'/conversations/{cid}')
         assert stopping.wait(5)
         try:
-            refused = client.post(path + '/messages', json={
-                'id': str(uuid4()), 'runtime': 'default', 'conversationId': cid, 'text': '趁乱插一句'})
-            assert refused.status_code == 409, refused.text
+            for addressed in ({'conversationId': cid}, {}):
+                refused = client.post(path + '/messages', json={
+                    'id': str(uuid4()), 'runtime': 'default', 'text': '趁乱插一句', **addressed})
+                assert refused.status_code == 409, refused.text
         finally:
             release.set()
         deleted = deleting.result(timeout=10)
-        assert deleted.status_code == 200, deleted.text
         assert running.result(timeout=10).status_code == 200
-
+    assert deleted.status_code == 200, deleted.text
     assert cid not in {item['id'] for item in deleted.json()['items']}
     assert '趁乱插一句' not in json.dumps(deleted.json(), ensure_ascii=False)
-    assert client.get(path).json()['messages'] == []
-
-
-def test_a_message_sent_while_the_delete_waits_with_implicit_id_is_refused(assistant, monkeypatch):
-    """A message without an explicit conversationId during the delete is refused too.
-
-    Turn.conversationId is optional: queue() would otherwise default it and write
-    the message into the conversation that is about to disappear.
-    """
-    client, path, _ = assistant
-    started = threading.Event()
-    stopping = threading.Event()
-    release = threading.Event()
-
-    async def stream(self, run):
-        yield {'type': 'delta', 'text': '还在回答'}
-        started.set()
-        try:
-            await asyncio.Event().wait()
-        except asyncio.CancelledError:
-            stopping.set()
-            await asyncio.to_thread(release.wait, 5)
-            raise
-
-    monkeypatch.setattr(agent.AgentRuntimes, 'stream', stream)
-    cid = client.get(path).json()['conversationId']
-    with ThreadPoolExecutor() as pool:
-        running = pool.submit(client.post, path + '/turns', json={
-            'id': str(uuid4()), 'runtime': 'default', 'conversationId': cid, 'text': '先回答'})
-        assert started.wait(5)
-        deleting = pool.submit(client.delete, path + f'/conversations/{cid}')
-        assert stopping.wait(5)
-        try:
-            refused = client.post(path + '/messages', json={
-                'id': str(uuid4()), 'runtime': 'default', 'text': '趁乱插一句'})
-            assert refused.status_code == 409, refused.text
-        finally:
-            release.set()
-        deleted = deleting.result(timeout=10)
-        assert deleted.status_code == 200, deleted.text
-        assert running.result(timeout=10).status_code == 200
-
-    assert cid not in {item['id'] for item in deleted.json()['items']}
     assert client.get(path).json()['messages'] == []
 
 

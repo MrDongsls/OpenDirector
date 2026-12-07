@@ -238,7 +238,7 @@ export const activateConversation = (
     create ? json("POST", { id }) : json("POST", {}),
   ).then(normalizeConversation);
 export const renameConversation = (projectId: string, id: string, title: string) =>
-  request<{ id: string; title: string | null; titleCustom: boolean }>(
+  request<ConversationSummary>(
     path(projectId) + `/conversations/${id}/title`,
     json("PUT", { title }),
   );
