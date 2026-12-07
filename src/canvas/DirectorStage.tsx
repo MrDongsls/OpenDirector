@@ -113,6 +113,10 @@ import type {
   DirectorStageCameraPreset,
   DirectorStageResizeTarget,
   DirectorStageViewAction,
+  DirectorStageViewFlag,
+  DirectorStageTreeGroup,
+  DirectorStageGizmo,
+  DirectorStagePreviewMode,
 } from "./directorStageViewState";
 import {
   commitStageHistory,
@@ -1648,6 +1652,7 @@ export function DirectorStage({
   const exportFps = viewState.exportDialog.fps;
   const activeGizmo = viewState.activeGizmo;
   const stageLayout = viewState.layout;
+  // View action payloads live here; callers choose intent without rebuilding them.
   const setView = (action: DirectorStageViewAction) => dispatchView(action);
   const setSelected = (objectId: string | null) =>
     setView({ type: "selectObject", objectId });
@@ -1686,6 +1691,37 @@ export function DirectorStage({
   const setExportFps = (fps: number) => setView({ type: "setExportFps", fps });
   const setDrawerOpen = (open: boolean) => setView({ type: "setDrawer", open });
   const setHelpOpen = (open: boolean) => setView({ type: "setHelp", open });
+  const setStoryboardSelection = (blockId: string | null) =>
+    setView({ type: "selectStoryboardBlock", blockId });
+  const setPreviewSourceView = (source: StagePreviewSource) =>
+    setView({ type: "setPreviewSource", source });
+  const setLayoutSizeView = (target: DirectorStageResizeTarget, value: number) =>
+    setView({ type: "setLayoutSize", target, value });
+  const setGizmo = (gizmo: DirectorStageGizmo) => setView({ type: "setGizmo", gizmo });
+  const setPreviewMode = (mode: DirectorStagePreviewMode) => setView({ type: "setPreviewMode", mode });
+  const toggleViewMenu = () => setView({ type: "toggleViewMenu" });
+  const setViewFlag = (flag: DirectorStageViewFlag, enabled: boolean) =>
+    setView({ type: "setViewFlag", flag, enabled });
+  const toggleViewFlag = (flag: DirectorStageViewFlag) => setView({ type: "toggleViewFlag", flag });
+  const toggleTreeGroup = (group: DirectorStageTreeGroup) => setView({ type: "toggleTreeGroup", group });
+  const toggleCameraPreview = () => setView({ type: "toggleCameraPreview" });
+  const toggleViewfinder = () => setView({ type: "toggleViewfinder" });
+  const openSplit = (cameraId: string | null) => setView({ type: "openSplit", cameraId });
+  const closeSplit = () => setView({ type: "closeSplit" });
+  const toggleHelp = () => setView({ type: "toggleHelp" });
+  const toggleDrawer = () => setView({ type: "toggleDrawer" });
+  const clearStillSelection = () => setView({ type: "clearStillSelection" });
+  const setStillSelection = (stillIds: readonly string[]) => setView({ type: "setStillSelection", stillIds });
+  const openExportDialog = (source: string, clarity: number, fps: number) =>
+    setView({ type: "openExport", source, clarity, fps });
+  const closeExport = () => setView({ type: "closeExport" });
+  /** Selects a camera and the end of it being edited, its body or its viewpoint. */
+  const selectCameraEndpoint = (
+    cameraId: string,
+    endpoint: StageCameraEndpointKind,
+  ) => setView({ type: "selectCameraEndpoint", cameraId, endpoint });
+  const toggleStill = (id: string) =>
+    setView({ type: "toggleStillSelection", stillId: id });
   const [error, setError] = useState(""),
     [playing, setPlaying] = useState(false),
     [time, setTime] = useState(0),
@@ -1942,7 +1978,7 @@ export function DirectorStage({
   const resizeRange = (target: DirectorStageResizeTarget) =>
     layoutResizeRange(stageLayout, target, consoleRef.current?.clientWidth);
   const setLayoutSize = (target: DirectorStageResizeTarget, value: number) => {
-    setView({ type: "setLayoutSize", target, value: constrainLayoutResize(stageLayout, target, value, consoleRef.current?.clientWidth) });
+    setLayoutSizeView(target, constrainLayoutResize(stageLayout, target, value, consoleRef.current?.clientWidth));
   };
   const beginLayoutResize = (
     target: DirectorStageResizeTarget,
@@ -2029,7 +2065,7 @@ export function DirectorStage({
   }>());
   const installPreviewSource = (source: StagePreviewSource) => {
     previewSourceRef.current = source;
-    setView({ type: "setPreviewSource", source });
+    setPreviewSourceView(source);
   };
   const choosePreviewSource = (source: StagePreviewSource) => {
     previewChoiceRevision.current += 1;
@@ -2093,7 +2129,7 @@ export function DirectorStage({
   /** Selecting a block also selects its camera, ephemerally. It moves no playhead and
    * writes neither the persisted active camera nor the preview source. */
   const selectStoryboardBlock = (blockId: string, cameraId: string) => {
-    setView({ type: "selectStoryboardBlock", blockId });
+    setStoryboardSelection(blockId);
     setSelectedCamera(cameraId);
   };
   /** The block the playhead is on, derived on every render. It is never stored: a
@@ -2269,7 +2305,7 @@ export function DirectorStage({
       selectedBlock !== null &&
       !next.present.shots.some((shot) => shot.id === selectedBlock)
     )
-      setView({ type: "selectStoryboardBlock", blockId: null });
+      setStoryboardSelection(null);
     const selectedCamera = selectedCameraRef.current;
     if (selectedCamera && !next.present.cameras.some((camera) => camera.id === selectedCamera))
       setSelectedCamera(next.present.cameras[0]?.id ?? null);
@@ -2447,11 +2483,6 @@ export function DirectorStage({
       ),
     );
   };
-  /** Selects a camera and the end of it being edited, its body or its viewpoint. */
-  const selectCameraEndpoint = (
-    cameraId: string,
-    endpoint: StageCameraEndpointKind,
-  ) => setView({ type: "selectCameraEndpoint", cameraId, endpoint });
   const previewCamera = (patch: Partial<StageCamera>) => {
     if (!selectedCameraId) return;
     previewValueEdit((current) =>
@@ -2635,15 +2666,15 @@ export function DirectorStage({
       )
         return;
       if (event.key === "1") {
-        setView({ type: "setGizmo", gizmo: "translate" });
+        setGizmo("translate");
         return;
       }
       if (event.key === "2") {
-        setView({ type: "setGizmo", gizmo: "rotate" });
+        setGizmo("rotate");
         return;
       }
       if (event.key === "3") {
-        setView({ type: "setGizmo", gizmo: "scale" });
+        setGizmo("scale");
         return;
       }
       if (event.key.toLowerCase() === "g") {
@@ -2687,7 +2718,7 @@ export function DirectorStage({
   // preset has nowhere to go and is cancelled rather than left waiting.
   useEffect(() => {
     if (!hasSubjects && viewState.interactionMode.kind === "cameraPreset")
-      setView({ type: "cancelCameraPreset" });
+      setPendingCameraPreset(null);
   }, [hasSubjects, viewState.interactionMode]);
 
   useEffect(() => {
@@ -4470,7 +4501,7 @@ export function DirectorStage({
       start,duration:Math.min(3,available),startingPose:pose,
       parameters:cameraMoveDefaultParameters(presetId,pose,temporary?undefined:sampleStageCameraUp(current,targetId,start)),
     },1);
-    setView({ type: "setPreviewMode", mode: "dynamic" });
+    setPreviewMode("dynamic");
     setMovementPreview({ time: recipe.start, step: 0 });
     setMovementSeek(null);
     setMovementDraft({cameraId:targetId,mainTime:timeRef.current,clip:recipe,camera:temporary});
@@ -4710,13 +4741,11 @@ export function DirectorStage({
   const selectedStillItems = stills.filter((item) =>
     selectedStills.has(item.id),
   );
-  const toggleStill = (id: string) =>
-    setView({ type: "toggleStillSelection", stillId: id });
   const deleteSelectedStills = () => {
     setStills((current) =>
       current.filter((item) => !selectedStills.has(item.id)),
     );
-    setView({ type: "clearStillSelection" });
+    clearStillSelection();
   };
   const downloadSelectedStills = async () => {
     for (const item of selectedStillItems) {
@@ -4794,18 +4823,17 @@ export function DirectorStage({
     // Without one it opens on the camera being previewed, as it did when choosing a
     // camera to edit still wrote the stored active camera.
     const resolved = resolvedPreviewSource;
-    setView({
-      type: "openExport",
-      source: stageRef.current.shots.length
+    // Seed the dialog from the persisted document once. Submit reads the
+    // dialog state so a user's later FPS choice remains authoritative.
+    openExportDialog(
+      stageRef.current.shots.length
         ? "storyboard"
         : resolved.kind === "camera"
           ? resolved.cameraId
           : stageRef.current.activeCameraId,
-      clarity: exportClarity,
-      // Seed the dialog from the persisted document once. Submit reads the
-      // dialog state so a user's later FPS choice remains authoritative.
-      fps: stage.fps,
-    });
+      exportClarity,
+      stage.fps,
+    );
   };
   /** mm:ss.d clock matching the export dialog of the reference console.
    * Arithmetic on total tenths so a rounded 59.96s renders 01:00.0, never
@@ -5437,7 +5465,7 @@ export function DirectorStage({
               <button
                 className="cw-stage-tree-head"
                 aria-expanded={treeGroups[group]}
-                onClick={() => setView({ type: "toggleTreeGroup", group })}
+                onClick={() => toggleTreeGroup(group)}
               >
                 <span
                   className="cw-stage-tree-chevron"
@@ -5481,7 +5509,7 @@ export function DirectorStage({
             <button
               className="cw-stage-tree-head"
               aria-expanded={treeGroups.cameras}
-              onClick={() => setView({ type: "toggleTreeGroup", group: "cameras" })}
+              onClick={() => toggleTreeGroup("cameras")}
             >
               <span
                 className="cw-stage-tree-chevron"
@@ -5519,7 +5547,7 @@ export function DirectorStage({
                           name: rig.name,
                         })}
                         onClick={() => {
-                          setView({ type: "openSplit", cameraId: rig.id });
+                          openSplit(rig.id);
                         }}
                       >
                         ↗
@@ -5639,7 +5667,7 @@ export function DirectorStage({
           data-tool="select"
           title={t("editors.stage.ui.gizmoSelect")}
           aria-pressed={activeGizmo === "select"}
-          onClick={() => setView({ type: "setGizmo", gizmo: "select" })}
+          onClick={() => setGizmo("select")}
         >
           {t("editors.stage.ui.gizmoSelect")}
         </button>
@@ -5657,7 +5685,7 @@ export function DirectorStage({
             )}
             aria-pressed={activeGizmo === axis}
             onClick={() =>
-              setView({ type: "setGizmo", gizmo: axis })
+              setGizmo(axis)
             }
           >
             {t(
@@ -5688,7 +5716,7 @@ export function DirectorStage({
             title={t("editors.stage.ui.viewSettings")}
             aria-label={t("editors.stage.ui.viewSettingsRail")}
             aria-expanded={viewMenu}
-            onClick={() => setView({ type: "toggleViewMenu" })}
+            onClick={() => toggleViewMenu()}
           >
             {t("editors.stage.ui.viewSettings")}
           </button>
@@ -5722,11 +5750,7 @@ export function DirectorStage({
                     type="checkbox"
                     checked={viewFlags[flag]}
                     onChange={(event) =>
-                      setView({
-                        type: "setViewFlag",
-                        flag,
-                        enabled: event.target.checked,
-                      })
+                      setViewFlag(flag, event.target.checked)
                     }
                   />
                   {t(`editors.stage.ui.${label}` as never)}
@@ -5861,7 +5885,7 @@ export function DirectorStage({
               ? "editors.stage.ui.collapseCameraPreview"
               : "editors.stage.ui.expandCameraPreview")}
             disabled={renderProgress !== null}
-            onClick={() => setView({ type: "toggleCameraPreview" })}
+            onClick={() => toggleCameraPreview()}
           >
             <span aria-hidden="true" />
           </button>
@@ -5925,7 +5949,7 @@ export function DirectorStage({
             ))}
             <button
               className="cw-stage-row-action"
-              onClick={() => setView({ type: "closeSplit" })}
+              onClick={() => closeSplit()}
             >
               {t("editors.stage.ui.splitExit")}
             </button>
@@ -5956,12 +5980,9 @@ export function DirectorStage({
                   !!stills.length && selectedStills.size === stills.length
                 }
                 onChange={(event) =>
-                  setView({
-                    type: "setStillSelection",
-                    stillIds: event.target.checked
-                      ? stills.map((item) => item.id)
-                      : [],
-                  })
+                  setStillSelection(event.target.checked
+                    ? stills.map((item) => item.id)
+                    : [])
                 }
               />
               {t("editors.stage.ui.selectAllStills")}
@@ -6062,7 +6083,7 @@ export function DirectorStage({
               data-icon="?"
               title={t("editors.stage.ui.shortcuts")}
               aria-label={t("editors.stage.ui.shortcuts")}
-              onClick={() => setView({ type: "toggleHelp" })}
+              onClick={() => toggleHelp()}
             >
               {t("editors.stage.ui.shortcuts")}
             </button>
@@ -6121,7 +6142,7 @@ export function DirectorStage({
               aria-pressed={previewMode === "static"}
               disabled={movementDraft !== null}
               onClick={() => {
-                setView({ type: "setPreviewMode", mode: "static" });
+                setPreviewMode("static");
                 setPlaying(false);
               }}
             >
@@ -6131,7 +6152,7 @@ export function DirectorStage({
               type="button"
               aria-pressed={previewMode === "dynamic"}
               onClick={() => {
-                setView({ type: "setPreviewMode", mode: "dynamic" });
+                setPreviewMode("dynamic");
                 setPlaying(false);
               }}
             >
@@ -6161,7 +6182,7 @@ export function DirectorStage({
             title={t("editors.stage.ui.shotMaterials") + (stills.length ? ` (${stills.length})` : "")}
             aria-label={t("editors.stage.ui.shotMaterials")}
             aria-expanded={drawerOpen}
-            onClick={() => setView({ type: "toggleDrawer" })}
+            onClick={() => toggleDrawer()}
           >
             <svg viewBox="0 0 16 16" aria-hidden="true">
               <path d="M5 2.5h7a1.5 1.5 0 0 1 1.5 1.5v7" />
@@ -6176,7 +6197,7 @@ export function DirectorStage({
             aria-pressed={viewfinder}
             onClick={() => {
               if (!viewfinder) liveFov.current = null;
-              setView({ type: "toggleViewfinder" });
+              toggleViewfinder();
             }}
           >
             {t("editors.stage.ui.viewfinder")}
@@ -6187,7 +6208,7 @@ export function DirectorStage({
             aria-label={t("editors.stage.ui.aspectMask")}
             aria-pressed={viewFlags.aspectMask}
             onClick={() =>
-              setView({ type: "toggleViewFlag", flag: "aspectMask" })
+              toggleViewFlag("aspectMask")
             }
           >
             {t("editors.stage.ui.aspectMask")}
@@ -6944,7 +6965,7 @@ export function DirectorStage({
               aria-label={playing ? t("editors.stage.ui.pause") : t("editors.stage.ui.playAction")}
               title={playing ? t("editors.stage.ui.pause") : t("editors.stage.ui.playAction")}
               onClick={() => {
-                setView({ type: "setPreviewMode", mode: "dynamic" });
+                setPreviewMode("dynamic");
                 if (time >= stage.duration) setTime(0);
                 setPlaying((current) => !current);
               }}
@@ -7562,7 +7583,7 @@ export function DirectorStage({
             tabIndex={-1}
             aria-label={t("editors.stage.ui.exportVideo")}
             onKeyDown={(event) =>
-              trapNestedDialog(event, () => setView({ type: "closeExport" }))
+              trapNestedDialog(event, () => closeExport())
             }
           >
             <form
@@ -7574,7 +7595,7 @@ export function DirectorStage({
                   fpsField instanceof HTMLSelectElement
                     ? Number(fpsField.value)
                     : exportFps;
-                setView({ type: "closeExport" });
+                closeExport();
                 void renderVideo(exportSource, exportClarity, selectedFps);
               }}
             >
@@ -7583,7 +7604,7 @@ export function DirectorStage({
                 <button
                   type="button"
                   aria-label={t("editors.stage.ui.exportCancel")}
-                  onClick={() => setView({ type: "closeExport" })}
+                  onClick={() => closeExport()}
                 >
                   ×
                 </button>
@@ -7672,7 +7693,7 @@ export function DirectorStage({
               <footer className="cw-stage-export-actions">
                 <button
                   type="button"
-                  onClick={() => setView({ type: "closeExport" })}
+                  onClick={() => closeExport()}
                 >
                   {t("editors.stage.ui.exportCancel")}
                 </button>
