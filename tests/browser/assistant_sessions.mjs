@@ -452,6 +452,73 @@ try {
   await until(() => api(path), (value) => value.messages.length === edited.messages.length + 2 &&
     value.messages.at(-1)?.status === "complete", "Complete the manually submitted turn");
 
+  // Deleting the active conversation must not unlock the composer while the panel
+  // still shows the deleted thread. Fail the promote step once, then let the
+  // load-error retry recover through the server's new active conversation.
+  await history.click();
+  await picker.locator(".cw-assistant-session-row").first().waitFor();
+  const activeBefore = await until(
+    () => api(path),
+    (value) => !!value.conversationId,
+    "Read the active conversation before deleting it",
+  );
+  const listedBefore = await api(path + "/conversations");
+  const activeItem = picker.locator(".cw-assistant-session-item[data-active]");
+  await activeItem.hover();
+  await activeItem.locator(".cw-assistant-session-action").last().click();
+  await activeItem.locator(".cw-assistant-session-confirm").waitFor();
+  let activateAttempts = 0;
+  const activatePattern = /\/assistant\/conversations\/[^/]+\/activate$/;
+  await page.route(activatePattern, async (route) => {
+    activateAttempts += 1;
+    await route.fulfill({ status: 500, json: { detail: "activate failed" } });
+  });
+  await activeItem.locator(".cw-assistant-session-action.is-danger").click();
+  const listedAfter = await until(
+    () => api(path + "/conversations"),
+    (value) => value.items.length === listedBefore.items.length - 1,
+    "Deleting the active conversation must persist",
+  );
+  assert.ok(
+    !listedAfter.items.some((item) => item.id === activeBefore.conversationId),
+    "The deleted conversation must be gone from the server list",
+  );
+  await until(
+    () => activateAttempts,
+    (value) => value === 1,
+    "Deleting the active conversation must attempt to promote exactly one replacement",
+  );
+  // Close history so the panel's load error and composer state are observable.
+  await page.keyboard.press("Escape");
+  if (await picker.isVisible()) await history.click();
+  const loadError = panel.getByRole("alert").filter({ hasText: "读取对话失败" });
+  await loadError.waitFor();
+  assert.equal(
+    await editor.getAttribute("aria-disabled"),
+    "true",
+    "The composer must stay disabled while the deleted conversation is still shown",
+  );
+  assert.ok(
+    await send.isDisabled(),
+    "Sending must stay blocked after the promote step failed",
+  );
+  const reload = panel.getByRole("button", { name: "重新加载", exact: true });
+  await reload.waitFor();
+  await page.unroute(activatePattern);
+  await reload.click();
+  await until(
+    () => editor.getAttribute("aria-disabled"),
+    (value) => value !== "true",
+    "Reloading must re-enable the composer once the promoted conversation loads",
+  );
+  await loadError.waitFor({ state: "detached" });
+  const promoted = await until(
+    () => api(path),
+    (value) => !!value.conversationId && value.conversationId !== activeBefore.conversationId,
+    "The server must promote another conversation",
+  );
+  assert.ok(promoted.conversationId);
+
   // History stays inside a narrow assistant, closes outside, and all header controls fit.
   await panel.evaluate((element) =>
     element.style.setProperty("--assistant-width", "300px"),

@@ -854,6 +854,7 @@ export function useAssistantChat(
       switching.current = true;
       setChanging(true);
       setLoadedMode(null);
+      let restored = false;
       try {
         const saved = restoreConversation(
           projectId,
@@ -865,15 +866,23 @@ export function useAssistantChat(
         rememberChat(projectId, saved);
         setValue(saved);
         void refreshConversations();
+        restored = true;
         return true;
       } catch (reason) {
-        if (alive.current) setError(errorMessage(reason));
+        if (alive.current)
+          setError(
+            t("assistant.error.conversation", { detail: errorMessage(reason) }),
+          );
         return false;
       } finally {
         switching.current = false;
         if (alive.current) {
           setChanging(false);
-          setLoadedMode(mode);
+          // The delete succeeded but the next conversation could not be
+          // loaded, so `current.current` still names the deleted one. Leave
+          // the composer disabled; the load-error retry re-reads whichever
+          // conversation the server now has active.
+          if (restored) setLoadedMode(mode);
         }
       }
     } catch (reason) {
