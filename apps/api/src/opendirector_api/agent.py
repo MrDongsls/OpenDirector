@@ -195,6 +195,16 @@ def reused_ids(value):
     return [str(item) for item in (value.get('reusedCreateIds') or [])]
 
 
+def conversation_title(value):
+    """A title the user set wins; otherwise the one derived from the first message."""
+    custom = (value.get('title') or '').strip()
+    if custom:
+        return custom
+    return next((message['text'].strip().split('\n')[0][:48] or None
+                 for message in value.get('messages', []) if message['role'] == 'user'),
+                (value.get('draft') or '').strip().split('\n')[0][:48] or None)
+
+
 def _monotonic() -> float:
     # Own indirection so turn timing never shares a patch point with other users of `time` in this module.
     return time.monotonic()
@@ -449,12 +459,75 @@ class Conversations:
             current['conversationId'] = current.get('conversationId') or str(uuid5(project_id, 'assistant'))
             return {'activeId': current['conversationId'], 'items': [
                 {'id': item['conversationId'],
-                 'title': next((message['text'].strip().split('\n')[0][:48] or None
-                                for message in item['messages'] if message['role'] == 'user'),
-                               (item.get('draft') or '').strip().split('\n')[0][:48] or None),
+                 'title': conversation_title(item),
+                 'titleCustom': bool((item.get('title') or '').strip()),
                  'messageCount': len(item['messages']),
                  'hasDraft': bool((item.get('draft') or '').strip() or item.get('assets') or item.get('skills'))}
                 for item in [current, *current.get('archivedConversations', [])]]}
+
+    def delete(self, project_id: UUID, conversation_id: UUID, session: str) -> dict:
+        """Remove one conversation for good, promoting another when it was the active one.
+
+        Nothing else goes away: accepted jobs, assets and receipts belong to the
+        project. Only the removed turns' trace files are cleaned up with it.
+        """
+        with self.projects.local.transaction() as db:
+            self.projects._recover()
+            directory, _ = self.projects._find(db, project_id)
+            self.projects._lease(db, project_id, directory, session, browser_only=True)
+            folder = child(directory, 'agent-runs')
+            file = child(folder, 'conversation.json')
+            current = read_json(file) if file.is_file() else {'messages': [], **Draft().model_dump(mode='json')}
+            current['conversationId'] = current.get('conversationId') or str(uuid5(project_id, 'assistant'))
+            archived = current.pop('archivedConversations', [])
+            requested = str(conversation_id)
+            found = next((item for item in [current, *archived]
+                          if item['conversationId'] == requested or requested in reused_ids(item)), None)
+            if found is None:
+                raise ProjectError('对话不存在。', 404)
+            remaining = [item for item in archived if item is not found]
+            if found is current:
+                if remaining:
+                    current, remaining = remaining[0], remaining[1:]
+                else:
+                    current = {'messages': [], **Draft().model_dump(mode='json')}
+                    current['conversationId'] = str(uuid4())
+            durable_json(file, {**current, 'archivedConversations': remaining})
+            items = [{'id': item['conversationId'], 'title': conversation_title(item),
+                      'titleCustom': bool((item.get('title') or '').strip()),
+                      'messageCount': len(item['messages']),
+                      'hasDraft': bool((item.get('draft') or '').strip() or item.get('assets') or item.get('skills'))}
+                     for item in [current, *remaining]]
+        for message in found.get('messages', []):
+            if message.get('role') == 'user':
+                for path in folder.glob(f"{message['id']}.*.jsonl"):
+                    with suppress(OSError):
+                        path.unlink()
+        return {'activeId': current['conversationId'], 'items': items}
+
+    def rename(self, project_id: UUID, conversation_id: UUID, title: str | None, session: str) -> dict:
+        """Store a title the user chose; clearing it restores the derived one."""
+        with self.projects.local.transaction() as db:
+            self.projects._recover()
+            directory, _ = self.projects._find(db, project_id)
+            self.projects._lease(db, project_id, directory, session, browser_only=True)
+            file = child(child(directory, 'agent-runs'), 'conversation.json')
+            current = read_json(file) if file.is_file() else {'messages': [], **Draft().model_dump(mode='json')}
+            current['conversationId'] = current.get('conversationId') or str(uuid5(project_id, 'assistant'))
+            archived = current.get('archivedConversations', [])
+            requested = str(conversation_id)
+            found = next((item for item in [current, *archived]
+                          if item['conversationId'] == requested or requested in reused_ids(item)), None)
+            if found is None:
+                raise ProjectError('对话不存在。', 404)
+            custom = (title or '').strip()
+            if custom:
+                found['title'] = custom
+            else:
+                found.pop('title', None)
+            durable_json(file, {**current, 'archivedConversations': archived})
+        return {'id': found['conversationId'], 'title': conversation_title(found),
+                'titleCustom': bool(custom)}
 
     def trace(self, project_id: UUID, conversation_id: UUID, running: UUID | None = None) -> dict:
         """Executed turns of one conversation, read-only: no lease, no activation, no log bodies.
@@ -539,8 +612,6 @@ class Conversations:
                     current['reusedCreateIds'] = aliases
                     durable_json(file, {**current, 'archivedConversations': archives})
                     return with_trace_sources(public_conversation(current), directory)
-                if len(archives) >= 99:
-                    raise ProjectError('项目对话已达 100 个，暂不能继续新建。', 409)
                 target = {'messages': [], **Draft().model_dump(mode='json'),
                           **{key: current[key] for key in ('runtime', 'runtimeModel', 'harnessModels', 'thinking', 'builtinModelThinking', 'modelSelections') if key in current},
                           'conversationId': requested}
@@ -551,6 +622,11 @@ class Conversations:
 
 class ConversationCreate(BaseModel):
     id: UUID
+
+
+class ConversationTitle(BaseModel):
+    # An empty title clears the override and restores the derived one.
+    title: Annotated[str, Field(max_length=200)] = ''
 
 
 class RunEvents:
@@ -725,6 +801,35 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None) -
     @router.post('/conversations/{conversation_id}/activate')
     async def activate_conversation(project_id: UUID, conversation_id: UUID, x_opendirector_session: UUID = Header()):
         return await change_conversation(project_id, conversation_id, x_opendirector_session)
+
+    @router.put('/conversations/{conversation_id}/title')
+    async def rename_conversation(project_id: UUID, conversation_id: UUID, value: ConversationTitle,
+                                  x_opendirector_session: UUID = Header()):
+        return await asyncio.to_thread(conversations.rename, project_id, conversation_id, value.title,
+                                       str(x_opendirector_session))
+
+    @router.delete('/conversations/{conversation_id}')
+    async def delete_conversation(project_id: UUID, conversation_id: UUID, x_opendirector_session: UUID = Header()):
+        session = str(x_opendirector_session)
+        await asyncio.to_thread(conversations.path, project_id, session)
+        chain = active.get(project_id)
+        if chain is not None and (chain.conversation_id is None
+                                  or str(chain.conversation_id) == str(conversation_id)):
+            # Deleting a conversation that is still generating stops it first, like Stop does.
+            chain.stopped = True
+            with CancelScope(shield=True):
+                if chain.task is not None and not chain.task.cancelling():
+                    chain.task.cancel()
+                if chain.task is not None:
+                    with suppress(asyncio.CancelledError):
+                        await chain.task
+            async with admission.setdefault(project_id, asyncio.Lock()):
+                await asyncio.to_thread(conversations.cancel_queued, project_id, session)
+        async with admission.setdefault(project_id, asyncio.Lock()):
+            running = active.get(project_id)
+            if running is not None and str(running.conversation_id) == str(conversation_id):
+                raise ProjectError('对话正在生成，请稍后重试。', 409)
+            return await asyncio.to_thread(conversations.delete, project_id, conversation_id, session)
 
     @router.put('/draft')
     async def draft(project_id: UUID, value: Draft, x_opendirector_session: UUID = Header()):

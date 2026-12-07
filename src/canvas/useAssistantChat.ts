@@ -10,6 +10,8 @@ import {
   conversation,
   conversations,
   activateConversation,
+  deleteConversation,
+  renameConversation,
   type ConversationSummary,
   chatRuntimeInventory,
   chatRuntimeStatus,
@@ -117,6 +119,7 @@ export function useAssistantChat(
   const [threadsLoading, setThreadsLoading] = useState(false);
   const [threadsError, setThreadsError] = useState("");
   const [changing, setChanging] = useState(false);
+  const [threadBusy, setThreadBusy] = useState<string | null>(null);
   const [editing, setEditing] = useState<ChatEditing | null>(null);
   const switching = useRef(false);
   const [error, setError] = useState("");
@@ -795,6 +798,90 @@ export function useAssistantChat(
       }
     }
   };
+  const renameThread = async (id: string, title: string): Promise<boolean> => {
+    if (!canWrite.current || !loaded || threadBusy !== null) return false;
+    setThreadBusy(id);
+    setThreadsError("");
+    try {
+      const saved = await renameConversation(projectId, id, title.trim());
+      if (!alive.current || saved.id !== id) return false;
+      setThreads((list) =>
+        list.map((item) =>
+          item.id === id
+            ? {
+                ...item,
+                title: saved.title,
+                titleCustom: saved.titleCustom,
+              }
+            : item,
+        ),
+      );
+      return true;
+    } catch (reason) {
+      if (alive.current) setThreadsError(errorMessage(reason));
+      return false;
+    } finally {
+      if (alive.current) setThreadBusy(null);
+    }
+  };
+  const deleteThread = async (id: string): Promise<boolean> => {
+    if (!canWrite.current || !loaded || threadBusy !== null || switching.current)
+      return false;
+    const removingActive = current.current.conversationId === id;
+    setThreadBusy(id);
+    setThreadsError("");
+    try {
+      if (removingActive && turnId.current) {
+        // Deleting a conversation that is still generating stops it first.
+        try {
+          await stopChat(projectId, turnId.current);
+        } catch {
+          // The delete route stops the turn on the server as well.
+        }
+      }
+      const next = await deleteConversation(projectId, id);
+      if (!alive.current) return false;
+      setThreads(next.items);
+      if (!removingActive) return true;
+      controller.current?.abort();
+      controller.current = null;
+      turnId.current = null;
+      setSending(false);
+      setStarted(false);
+      setStopping(false);
+      setThinkingNow(false);
+      switching.current = true;
+      setChanging(true);
+      setLoadedMode(null);
+      try {
+        const saved = restoreConversation(
+          projectId,
+          await activateConversation(projectId, next.activeId),
+        );
+        if (!alive.current) return false;
+        knownAssets.current.clear();
+        current.current = saved;
+        rememberChat(projectId, saved);
+        setValue(saved);
+        void refreshConversations();
+        return true;
+      } catch (reason) {
+        if (alive.current) setError(errorMessage(reason));
+        return false;
+      } finally {
+        switching.current = false;
+        if (alive.current) {
+          setChanging(false);
+          setLoadedMode(mode);
+        }
+      }
+    } catch (reason) {
+      if (alive.current) setThreadsError(errorMessage(reason));
+      return false;
+    } finally {
+      if (alive.current) setThreadBusy(null);
+    }
+  };
   const stop = async () => {
     if (!canWrite.current || !turnId.current || stopping) return;
     setStopping(true);
@@ -844,6 +931,9 @@ export function useAssistantChat(
     refreshConversations,
     changing,
     changeConversation,
+    threadBusy,
+    renameThread,
+    deleteThread,
     error,
     setError,
     agent,

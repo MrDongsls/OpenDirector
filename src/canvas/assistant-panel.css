@@ -213,6 +213,22 @@
 .cw-assistant-session-details strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 500; }
 .cw-assistant-session-details small { color: var(--chat-muted); font-size: 11px; }
 .cw-assistant-session-current { display: flex; align-items: center; flex-shrink: 0; gap: 3px; color: var(--chat-muted); font-size: 11px; }
+.cw-assistant-session-item { display: flex; align-items: center; gap: 2px; border-radius: 9px; }
+.cw-assistant-session-item:hover, .cw-assistant-session-item:focus-within { background: var(--chat-hover); }
+.cw-assistant-session-item .cw-assistant-session-row { flex: 1; min-width: 0; }
+.cw-assistant-session-actions { display: flex; align-items: center; flex-shrink: 0; gap: 2px; padding-right: 4px; opacity: 0; transition: opacity 120ms ease; }
+.cw-assistant-session-item:hover .cw-assistant-session-actions,
+.cw-assistant-session-item:focus-within .cw-assistant-session-actions,
+.cw-assistant-session-item[data-active] .cw-assistant-session-actions { opacity: 1; }
+.cw-assistant-session-action { flex-shrink: 0; padding: 3px 6px; border-radius: 6px; color: var(--chat-muted); font-size: 11px; white-space: nowrap; }
+.cw-assistant-session-action:hover:not(:disabled) { background: var(--chat-border); color: var(--chat-text); }
+.cw-assistant-session-action.is-danger:hover:not(:disabled) { color: var(--chat-danger, #e5534b); }
+.cw-assistant-session-action:disabled { opacity: 0.45; cursor: default; }
+.cw-assistant-session-confirm { flex-shrink: 0; color: var(--chat-muted); font-size: 11px; white-space: nowrap; }
+.cw-assistant-session-rename { display: flex; align-items: center; gap: 4px; padding: 6px; border-radius: 9px; background: var(--chat-hover); }
+.cw-assistant-session-rename-input { flex: 1; min-width: 0; padding: 5px 7px; border: 1px solid var(--chat-border); border-radius: 6px; background: transparent; color: var(--chat-text); font: inherit; font-size: 12px; }
+.cw-assistant-session-rename button { flex-shrink: 0; padding: 4px 7px; border-radius: 6px; color: var(--chat-muted); font-size: 11px; }
+.cw-assistant-session-rename-save { color: var(--chat-text); font-weight: 500; }
 .cw-assistant-session-notice { margin: 6px; color: var(--chat-muted); font-size: 12px; line-height: 1.6; }
 .cw-assistant-session-notice p { margin: 0 0 8px; }
 .cw-assistant-panel .cw-assistant-session-notice button { padding: 4px 10px; border: 1px solid var(--chat-border); border-radius: 6px; color: var(--chat-text); }

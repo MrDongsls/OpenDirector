@@ -475,10 +475,13 @@ export function AssistantPanel({
         error={chat.threadsError}
         disabledReason={sessionDisabledReason}
         changing={chat.changing}
+        threadBusy={chat.threadBusy}
         onRefresh={() =>
           void chat.refreshConversations(chat.loaded && !chat.changing)
         }
         onChange={changeConversation}
+        onRename={chat.renameThread}
+        onDelete={chat.deleteThread}
         onClose={onClose}
         collapsible={collapsible}
         placement={collapsible && !layout.mobile ? layout : undefined}

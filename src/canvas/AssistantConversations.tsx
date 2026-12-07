@@ -21,8 +21,11 @@ export function AssistantConversations({
   error,
   disabledReason,
   changing,
+  threadBusy = null,
   onRefresh,
   onChange,
+  onRename,
+  onDelete,
   onClose,
   collapsible = true,
   placement,
@@ -36,8 +39,12 @@ export function AssistantConversations({
   error: string;
   disabledReason: string;
   changing: boolean;
+  /** Conversation whose rename/delete request is still in flight. */
+  threadBusy?: string | null;
   onRefresh: () => void;
   onChange: (id?: string, create?: boolean) => Promise<boolean>;
+  onRename: (id: string, title: string) => Promise<boolean>;
+  onDelete: (id: string) => Promise<boolean>;
   onClose: () => void;
   collapsible?: boolean;
   placement?: Pick<AssistantLayout, "floating" | "toggleFloating" | "moveHandle" | "side" | "dockTo">;
@@ -48,6 +55,11 @@ export function AssistantConversations({
   const root = useRef<HTMLDivElement>(null);
   const search = useRef<HTMLInputElement>(null);
   const listId = useId();
+  /** Row currently being renamed, and its unsaved title. */
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [draftTitle, setDraftTitle] = useState("");
+  /** Row awaiting a second click before it is deleted. */
+  const [confirmingId, setConfirmingId] = useState<string | null>(null);
   const oppositeSide = placement?.side === "left" ? "right" : "left";
   const floatControl = placement?.floating
     ? dockControls[placement.side]
@@ -271,34 +283,139 @@ export function AssistantConversations({
               {shown.map((item) => {
                 const active = item.id === activeId;
                 const count = active ? messageCount : item.messageCount;
+                const rowBusy = threadBusy === item.id;
+                if (editingId === item.id) {
+                  return (
+                    <form
+                      key={item.id}
+                      className="cw-assistant-session-rename"
+                      onSubmit={(event) => {
+                        event.preventDefault();
+                        if (rowBusy) return;
+                        void onRename(item.id, draftTitle.trim()).then((ok) => {
+                          if (ok) setEditingId(null);
+                        });
+                      }}
+                    >
+                      <input
+                        // Focus follows the intent: the row was just opened for editing.
+                        autoFocus
+                        className="cw-assistant-session-rename-input"
+                        aria-label={t("assistant.sessions.renameLabel")}
+                        placeholder={t("assistant.sessions.renamePlaceholder")}
+                        maxLength={200}
+                        value={draftTitle}
+                        onChange={(event) => setDraftTitle(event.target.value)}
+                        onKeyDown={(event) => {
+                          if (event.key === "Escape") {
+                            event.preventDefault();
+                            setEditingId(null);
+                          }
+                        }}
+                      />
+                      <button
+                        type="submit"
+                        className="cw-assistant-session-rename-save"
+                        disabled={rowBusy}
+                      >
+                        {t("assistant.sessions.renameSave")}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setEditingId(null)}
+                      >
+                        {t("assistant.sessions.renameCancel")}
+                      </button>
+                    </form>
+                  );
+                }
                 return (
-                  <button
+                  <div
                     key={item.id}
-                    type="button"
-                    className="cw-assistant-session-row"
-                    aria-current={active || undefined}
-                    disabled={!!disabledReason}
-                    title={titleText(item)}
-                    onClick={() => void choose(item.id)}
+                    className="cw-assistant-session-item"
+                    data-active={active || undefined}
                   >
-                    <span className="cw-assistant-session-details">
-                      <strong>{titleText(item)}</strong>
-                      <small>
-                        {count
-                          ? t("assistant.sessions.messageCount", { count })
-                          : t("assistant.sessions.noMessages")}
-                        {(active ? hasDraft : item.hasDraft)
-                          ? ` · ${t("assistant.sessions.hasDraft")}`
-                          : ""}
-                      </small>
-                    </span>
-                    {active && (
-                      <span className="cw-assistant-session-current">
-                        <CanvasIcon name="check" size={14} />
-                        {t("assistant.sessions.current")}
+                    <button
+                      type="button"
+                      className="cw-assistant-session-row"
+                      aria-current={active || undefined}
+                      disabled={!!disabledReason || rowBusy}
+                      title={titleText(item)}
+                      onClick={() => void choose(item.id)}
+                    >
+                      <span className="cw-assistant-session-details">
+                        <strong>{titleText(item)}</strong>
+                        <small>
+                          {count
+                            ? t("assistant.sessions.messageCount", { count })
+                            : t("assistant.sessions.noMessages")}
+                          {(active ? hasDraft : item.hasDraft)
+                            ? ` · ${t("assistant.sessions.hasDraft")}`
+                            : ""}
+                        </small>
                       </span>
-                    )}
-                  </button>
+                      {active && (
+                        <span className="cw-assistant-session-current">
+                          <CanvasIcon name="check" size={14} />
+                          {t("assistant.sessions.current")}
+                        </span>
+                      )}
+                    </button>
+                    <span className="cw-assistant-session-actions">
+                      {confirmingId === item.id ? (
+                        <>
+                          <span className="cw-assistant-session-confirm">
+                            {t("assistant.sessions.deleteConfirm")}
+                          </span>
+                          <button
+                            type="button"
+                            className="cw-assistant-session-action is-danger"
+                            disabled={rowBusy}
+                            onClick={() => {
+                              void onDelete(item.id).then((ok) => {
+                                if (ok) setConfirmingId(null);
+                              });
+                            }}
+                          >
+                            {t("assistant.sessions.deleteConfirmYes")}
+                          </button>
+                          <button
+                            type="button"
+                            className="cw-assistant-session-action"
+                            onClick={() => setConfirmingId(null)}
+                          >
+                            {t("assistant.sessions.renameCancel")}
+                          </button>
+                        </>
+                      ) : (
+                        <>
+                          <button
+                            type="button"
+                            className="cw-assistant-session-action"
+                            disabled={!!disabledReason || rowBusy}
+                            onClick={() => {
+                              setConfirmingId(null);
+                              setDraftTitle(item.title ?? "");
+                              setEditingId(item.id);
+                            }}
+                          >
+                            {t("assistant.sessions.rename")}
+                          </button>
+                          <button
+                            type="button"
+                            className="cw-assistant-session-action"
+                            disabled={!!disabledReason || rowBusy}
+                            onClick={() => {
+                              setEditingId(null);
+                              setConfirmingId(item.id);
+                            }}
+                          >
+                            {t("assistant.sessions.delete")}
+                          </button>
+                        </>
+                      )}
+                    </span>
+                  </div>
                 );
               })}
               {!shown.length && (
