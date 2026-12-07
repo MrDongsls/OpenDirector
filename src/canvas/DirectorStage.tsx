@@ -1,3 +1,4 @@
+import { cycleTabFocus, EDITOR_FOCUS_SELECTOR } from "./cycleTabFocus.ts";
 import { completeStageMovementDelivery, type StageMovementDelivery } from "./stageMovementDelivery.ts";
 import { removeStageCenterHandle } from "./stageGeometryControls.ts";
 import { CreationEditSupersededError, CreationPriorOperationResolvedError } from "../backend/creationClient.ts";
@@ -1805,7 +1806,7 @@ export function DirectorStage({
     const frame = requestAnimationFrame(() => {
       const root = nestedDialogRef.current;
       const first = root?.querySelector<HTMLElement>(
-        'button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled]), [tabindex="0"]',
+        EDITOR_FOCUS_SELECTOR,
       );
       (first ?? root)?.focus();
     });
@@ -1825,31 +1826,7 @@ export function DirectorStage({
       return;
     }
     if (event.key !== "Tab") return;
-    const root = nestedDialogRef.current;
-    const elements = [
-      ...(root?.querySelectorAll<HTMLElement>(
-        'button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled]), [tabindex="0"]',
-      ) ?? []),
-    ];
-    const first = elements[0];
-    const last = elements.at(-1);
-    if (!first || !last) {
-      event.preventDefault();
-      return;
-    }
-    if (
-      event.shiftKey &&
-      (document.activeElement === first || document.activeElement === root)
-    ) {
-      event.preventDefault();
-      last.focus();
-    } else if (
-      !event.shiftKey &&
-      (document.activeElement === last || document.activeElement === root)
-    ) {
-      event.preventDefault();
-      first.focus();
-    }
+    cycleTabFocus(event, nestedDialogRef.current);
   };
   useEffect(() => {
     const previous =
@@ -5619,33 +5596,7 @@ export function DirectorStage({
             else requestClose();
           }
           if (event.key === "Tab") {
-            const elements = [
-              ...(consoleRef.current?.querySelectorAll<HTMLElement>(
-                'button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled]), [tabindex="0"]',
-              ) ?? []),
-            ];
-            const first = elements[0],
-              last = elements.at(-1);
-            if (!first || !last) {
-              event.preventDefault();
-              return;
-            }
-            if (
-              event.shiftKey &&
-              (document.activeElement === first ||
-                document.activeElement === consoleRef.current)
-            ) {
-              event.preventDefault();
-              last.focus();
-            }
-            if (
-              !event.shiftKey &&
-              (document.activeElement === last ||
-                document.activeElement === consoleRef.current)
-            ) {
-              event.preventDefault();
-              first.focus();
-            }
+            cycleTabFocus(event, consoleRef.current);
           }
         }}
       >

@@ -1,3 +1,4 @@
+import { cycleTabFocus } from "./cycleTabFocus.ts";
 import { useContext, useEffect, useId, useRef } from "react";
 import type { ReactNode } from "react";
 import { useT } from "../i18n/I18nProvider.tsx";
@@ -107,33 +108,7 @@ export function EditorModal({
             closeRef.current();
           }
           if (event.key === "Tab") {
-            const elements = [
-              ...(ref.current?.querySelectorAll<HTMLElement>(
-                'button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled]), [tabindex="0"]',
-              ) ?? []),
-            ];
-            const first = elements[0],
-              last = elements.at(-1);
-            if (!first || !last) {
-              event.preventDefault();
-              return;
-            }
-            if (
-              event.shiftKey &&
-              (document.activeElement === first ||
-                document.activeElement === ref.current)
-            ) {
-              event.preventDefault();
-              last.focus();
-            }
-            if (
-              !event.shiftKey &&
-              (document.activeElement === last ||
-                document.activeElement === ref.current)
-            ) {
-              event.preventDefault();
-              first.focus();
-            }
+            cycleTabFocus(event, ref.current);
           }
         }}
       >
