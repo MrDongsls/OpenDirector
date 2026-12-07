@@ -1489,6 +1489,44 @@ def test_delete_an_unknown_conversation_is_not_found(assistant):
     assert client.delete(path + f'/conversations/{uuid4()}').status_code == 404
 
 
+def test_deleting_a_conversation_keeps_its_traces_and_project_assets(assistant, tmp_path):
+    """#247: delete removes the conversation, not the execution evidence.
+
+    Turn traces stay readable and project assets stay registered; only the
+    conversation record goes away.
+    """
+    from io import BytesIO
+    from PIL import Image
+
+    client, path, _ = assistant
+    base = path.removesuffix('/assistant')
+    handle = str(uuid4())
+    image = BytesIO()
+    Image.new('RGB', (9, 5), 'navy').save(image, format='PNG')
+    uploaded = client.put(base + '/uploads/' + handle, content=image.getvalue(),
+        headers={'X-Asset-Name': 'kept.png'})
+    assert uploaded.status_code == 200, uploaded.text
+    imported = client.post(base + '/commands', json={'type': 'asset.import',
+        'commandId': str(uuid4()), 'projectId': base.rsplit('/', 1)[-1],
+        'payload': {'uploadHandle': handle, 'name': 'kept.png', 'expectedKind': 'image'}})
+    assert imported.status_code == 200, imported.text
+    asset_id = imported.json()['changed'][0]['id']
+    cid = client.get(path).json()['conversationId']
+    frames(send(client, path, cid, '留证据'))
+    disk = next(tmp_path.glob('**/agent-runs/conversation.json'))
+    turn = json.loads(disk.read_text(encoding='utf-8'))['messages'][0]['id']
+    trace = disk.parent / f'{turn}.codex.jsonl'
+    trace.write_text(json.dumps({'native': {'type': 'item.completed'}}), encoding='utf-8')
+
+    deleted = client.delete(path + f'/conversations/{cid}')
+    assert deleted.status_code == 200, deleted.text
+    assert trace.is_file(), 'A deleted conversation keeps its per-turn traces'
+    kept = client.get(path + f'/traces/{turn}/codex')
+    assert kept.status_code == 200, kept.text
+    assert 'item.completed' in kept.text
+    assert [asset['id'] for asset in client.get(base).json()['assets']] == [asset_id]
+
+
 def test_delete_a_generating_conversation_stops_the_run_first(assistant, monkeypatch):
     """Deleting the conversation that is still answering stops the turn instead of 409ing."""
     client, path, _ = assistant

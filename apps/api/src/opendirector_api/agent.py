@@ -479,7 +479,9 @@ class Conversations:
         """Remove one conversation for good, promoting another when it was the active one.
 
         Nothing else goes away: accepted jobs, assets and receipts belong to the
-        project. Only the removed turns' trace files are cleaned up with it.
+        project, and the per-turn trace files stay, so the execution evidence of a
+        deleted conversation can still be read. Harness session directories keep
+        their own cleanup.
         """
         with self.projects.local.transaction() as db:
             self.projects._recover()
@@ -508,11 +510,6 @@ class Conversations:
                       'messageCount': len(item['messages']),
                       'hasDraft': bool((item.get('draft') or '').strip() or item.get('assets') or item.get('skills'))}
                      for item in [current, *remaining]]
-        for message in found.get('messages', []):
-            if message.get('role') == 'user':
-                for path in folder.glob(f"{message['id']}.*.jsonl"):
-                    with suppress(OSError):
-                        path.unlink()
         return {'activeId': current['conversationId'], 'items': items}
 
     def rename(self, project_id: UUID, conversation_id: UUID, title: str | None, session: str) -> dict:
