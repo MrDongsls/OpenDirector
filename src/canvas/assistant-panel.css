@@ -214,17 +214,22 @@
 .cw-assistant-session-details small { color: var(--chat-muted); font-size: 11px; }
 .cw-assistant-session-current { display: flex; align-items: center; flex-shrink: 0; gap: 3px; color: var(--chat-muted); font-size: 11px; }
 .cw-assistant-session-item { display: flex; align-items: center; gap: 2px; border-radius: 9px; }
-.cw-assistant-session-item:hover, .cw-assistant-session-item:focus-within { background: var(--chat-hover); }
+.cw-assistant-session-item:hover,
+.cw-assistant-session-item:has(.cw-assistant-session-row:focus-visible) { background: var(--chat-hover); }
 .cw-assistant-session-item .cw-assistant-session-row { flex: 1; min-width: 0; }
-.cw-assistant-session-actions { display: flex; align-items: center; flex-shrink: 0; gap: 2px; padding-right: 4px; opacity: 0; transition: opacity 120ms ease; }
+.cw-assistant-session-actions { display: flex; align-items: center; flex-shrink: 0; gap: 2px; padding-right: 4px; opacity: 0; pointer-events: none; transition: opacity 120ms ease; }
+/* Reveal the controls on hover, on keyboard focus inside them, or while a delete
+   confirmation is pending. :focus-within is avoided on purpose: it kept the
+   controls of the last clicked row on screen, which read as always visible. */
 .cw-assistant-session-item:hover .cw-assistant-session-actions,
-.cw-assistant-session-item:focus-within .cw-assistant-session-actions,
-.cw-assistant-session-item[data-active] .cw-assistant-session-actions { opacity: 1; }
-.cw-assistant-session-action { flex-shrink: 0; padding: 3px 6px; border-radius: 6px; color: var(--chat-muted); font-size: 11px; white-space: nowrap; }
+.cw-assistant-session-item:has(.cw-assistant-session-actions :focus-visible) .cw-assistant-session-actions,
+.cw-assistant-session-item[data-confirming] .cw-assistant-session-actions { opacity: 1; pointer-events: auto; }
+.cw-assistant-session-action { display: flex; flex-shrink: 0; align-items: center; justify-content: center; width: 24px; height: 24px; padding: 0; border-radius: 6px; color: var(--chat-muted); }
 .cw-assistant-session-action:hover:not(:disabled) { background: var(--chat-border); color: var(--chat-text); }
-.cw-assistant-session-action.is-danger:hover:not(:disabled) { color: var(--chat-danger, #e5534b); }
+.cw-assistant-session-action.is-danger { color: var(--chat-danger, #e5534b); }
+.cw-assistant-session-action.is-danger:hover:not(:disabled) { background: var(--chat-border); color: var(--chat-danger, #e5534b); }
 .cw-assistant-session-action:disabled { opacity: 0.45; cursor: default; }
-.cw-assistant-session-confirm { flex-shrink: 0; color: var(--chat-muted); font-size: 11px; white-space: nowrap; }
+.cw-assistant-session-confirm { flex-shrink: 0; color: var(--chat-danger, #e5534b); font-size: 11px; white-space: nowrap; }
 .cw-assistant-session-rename { display: flex; align-items: center; gap: 4px; padding: 6px; border-radius: 9px; background: var(--chat-hover); }
 .cw-assistant-session-rename-input { flex: 1; min-width: 0; padding: 5px 7px; border: 1px solid var(--chat-border); border-radius: 6px; background: transparent; color: var(--chat-text); font: inherit; font-size: 12px; }
 .cw-assistant-session-rename button { flex-shrink: 0; padding: 4px 7px; border-radius: 6px; color: var(--chat-muted); font-size: 11px; }

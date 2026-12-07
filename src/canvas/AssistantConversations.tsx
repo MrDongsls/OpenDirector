@@ -334,6 +334,7 @@ export function AssistantConversations({
                     key={item.id}
                     className="cw-assistant-session-item"
                     data-active={active || undefined}
+                    data-confirming={confirmingId === item.id || undefined}
                   >
                     <button
                       type="button"
@@ -367,9 +368,10 @@ export function AssistantConversations({
                           <span className="cw-assistant-session-confirm">
                             {t("assistant.sessions.deleteConfirm")}
                           </span>
-                          <button
+                          <TooltipButton
                             type="button"
                             className="cw-assistant-session-action is-danger"
+                            label={t("assistant.sessions.deleteConfirmYes")}
                             disabled={rowBusy}
                             onClick={() => {
                               void onDelete(item.id).then((ok) => {
@@ -377,21 +379,23 @@ export function AssistantConversations({
                               });
                             }}
                           >
-                            {t("assistant.sessions.deleteConfirmYes")}
-                          </button>
-                          <button
+                            <CanvasIcon name="trash" size={14} />
+                          </TooltipButton>
+                          <TooltipButton
                             type="button"
                             className="cw-assistant-session-action"
+                            label={t("assistant.sessions.renameCancel")}
                             onClick={() => setConfirmingId(null)}
                           >
-                            {t("assistant.sessions.renameCancel")}
-                          </button>
+                            <CanvasIcon name="close" size={14} />
+                          </TooltipButton>
                         </>
                       ) : (
                         <>
-                          <button
+                          <TooltipButton
                             type="button"
                             className="cw-assistant-session-action"
+                            label={t("assistant.sessions.rename")}
                             disabled={!!disabledReason || rowBusy}
                             onClick={() => {
                               setConfirmingId(null);
@@ -399,19 +403,20 @@ export function AssistantConversations({
                               setEditingId(item.id);
                             }}
                           >
-                            {t("assistant.sessions.rename")}
-                          </button>
-                          <button
+                            <CanvasIcon name="pencil" size={14} />
+                          </TooltipButton>
+                          <TooltipButton
                             type="button"
                             className="cw-assistant-session-action"
+                            label={t("assistant.sessions.delete")}
                             disabled={!!disabledReason || rowBusy}
                             onClick={() => {
                               setEditingId(null);
                               setConfirmingId(item.id);
                             }}
                           >
-                            {t("assistant.sessions.delete")}
-                          </button>
+                            <CanvasIcon name="trash" size={14} />
+                          </TooltipButton>
                         </>
                       )}
                     </span>
