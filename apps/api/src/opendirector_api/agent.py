@@ -465,6 +465,16 @@ class Conversations:
                  'hasDraft': bool((item.get('draft') or '').strip() or item.get('assets') or item.get('skills'))}
                 for item in [current, *current.get('archivedConversations', [])]]}
 
+    def active_id(self, project_id: UUID) -> str:
+        """The conversation an implicit message would be written to right now.
+
+        Messages may arrive without a conversationId; queue() and update() then
+        target the persisted active conversation. Callers that must know which
+        conversation that is before admitting the write resolve it here, so the
+        decision uses the same target the write will.
+        """
+        return self.list(project_id)['activeId']
+
     def delete(self, project_id: UUID, conversation_id: UUID, session: str) -> dict:
         """Remove one conversation for good, promoting another when it was the active one.
 
@@ -780,6 +790,29 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None) -
     deleting: set[tuple[UUID, str]] = set()
     # Upper bound on waiting for a stopped turn so a delete never hangs forever.
     stop_timeout = 5.0
+
+    async def assert_not_deleting(project_id: UUID, value: Turn) -> None:
+        """Refuse a message whose conversation a DELETE in flight is removing.
+
+        Turn.conversationId is optional, and both queue() and update() fall back
+        to the persisted active conversation when it is absent. The target is
+        therefore resolved here in the same order the write will use it: the
+        explicit id, then the running chain, then the persisted active one. The
+        last step matters because a delete keeps its mark while no chain exists,
+        and that is exactly when an implicit message would reach the conversation
+        being removed.
+        """
+        if not any(project == project_id for project, _ in deleting):
+            # Nothing is being deleted in this project, so no read is needed.
+            return
+        effective = value.conversationId
+        if effective is None:
+            chain = active.get(project_id)
+            effective = chain.conversation_id if chain is not None else None
+        if effective is None:
+            effective = await asyncio.to_thread(conversations.active_id, project_id)
+        if (project_id, str(effective)) in deleting:
+            raise ProjectError('这条对话正在删除，请稍后重试。', 409)
 
     @router.get('')
     async def conversation(project_id: UUID):
@@ -1290,6 +1323,7 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None) -
         async with admission.setdefault(project_id, asyncio.Lock()):
             if project_id in active:
                 raise ProjectError('当前工程已有回复正在执行。', 409)
+            await assert_not_deleting(project_id, value)
             plan = await prepare(project_id, value, session, accept_language)
             run_session = str(uuid4())
             try:
@@ -1315,18 +1349,7 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None) -
         """
         session = str(x_opendirector_session)
         async with admission.setdefault(project_id, asyncio.Lock()):
-            # Turn.conversationId is optional: a message sent with the existing
-            # implicit-active contract arrives without an id, and queue() would
-            # otherwise write it into the conversation that is about to be
-            # deleted. Resolve the effective target under the same lock and
-            # guard it uniformly, including the implicit-active case.
-            effective = value.conversationId
-            if effective is None:
-                chain = active.get(project_id)
-                if chain is not None:
-                    effective = chain.conversation_id
-            if effective is not None and (project_id, str(effective)) in deleting:
-                raise ProjectError('这条对话正在删除，请稍后重试。', 409)
+            await assert_not_deleting(project_id, value)
             plan = await prepare(project_id, value, session, accept_language)
             chain = active.get(project_id)
             if chain is not None:

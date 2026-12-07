@@ -1599,3 +1599,52 @@ def test_a_message_sent_while_the_delete_waits_with_implicit_id_is_refused(assis
 
     assert cid not in {item['id'] for item in deleted.json()['items']}
     assert client.get(path).json()['messages'] == []
+
+
+@pytest.mark.parametrize('endpoint', ['/messages', '/turns'])
+def test_a_message_sent_while_the_delete_waits_after_the_chain_retired_is_refused(
+        assistant, monkeypatch, endpoint):
+    """The delete mark outlives the running chain, so the guard cannot depend on one.
+
+    With no chain left in the active slot, the message reaches the persisted
+    active conversation, which is the conversation the delete is removing.
+    """
+    client, path, _ = assistant
+    started, waiting = threading.Event(), threading.Event()
+    release = threading.Event()
+
+    async def stream(self, run):
+        yield {'type': 'delta', 'text': '还在回答'}
+        started.set()
+        await asyncio.Event().wait()
+
+    def held_cancel_queued(self, project_id, session=None):
+        # The store call runs in a worker thread while the delete keeps the
+        # admission lock, after the stopped chain already left the active slot.
+        waiting.set()
+        assert release.wait(5)
+        return []
+
+    monkeypatch.setattr(agent.AgentRuntimes, 'stream', stream)
+    monkeypatch.setattr(agent.Conversations, 'cancel_queued', held_cancel_queued)
+    cid = client.get(path).json()['conversationId']
+    with ThreadPoolExecutor() as pool:
+        running = pool.submit(client.post, path + '/turns', json={
+            'id': str(uuid4()), 'runtime': 'default', 'conversationId': cid, 'text': '先回答'})
+        assert started.wait(5)
+        deleting = pool.submit(client.delete, path + f'/conversations/{cid}')
+        assert waiting.wait(5)
+        sending = pool.submit(client.post, path + endpoint, json={
+            'id': str(uuid4()), 'runtime': 'default', 'text': '趁乱插一句'})
+        # The message has to be waiting on the lock before the delete proceeds.
+        time.sleep(0.2)
+        release.set()
+        refused = sending.result(timeout=10)
+        deleted = deleting.result(timeout=10)
+        assert running.result(timeout=10).status_code == 200
+    assert refused.status_code == 409, refused.text
+    # The delete mark, not the running-turn refusal: no chain is running.
+    assert '正在删除' in refused.text, refused.text
+    assert deleted.status_code == 200, deleted.text
+    assert cid not in {item['id'] for item in deleted.json()['items']}
+    assert client.get(path).json()['messages'] == []
