@@ -1556,3 +1556,46 @@ def test_a_message_sent_while_the_delete_waits_is_refused(assistant, monkeypatch
     assert cid not in {item['id'] for item in deleted.json()['items']}
     assert '趁乱插一句' not in json.dumps(deleted.json(), ensure_ascii=False)
     assert client.get(path).json()['messages'] == []
+
+
+def test_a_message_sent_while_the_delete_waits_with_implicit_id_is_refused(assistant, monkeypatch):
+    """A message without an explicit conversationId during the delete is refused too.
+
+    Turn.conversationId is optional: queue() would otherwise default it and write
+    the message into the conversation that is about to disappear.
+    """
+    client, path, _ = assistant
+    started = threading.Event()
+    stopping = threading.Event()
+    release = threading.Event()
+
+    async def stream(self, run):
+        yield {'type': 'delta', 'text': '还在回答'}
+        started.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            stopping.set()
+            await asyncio.to_thread(release.wait, 5)
+            raise
+
+    monkeypatch.setattr(agent.AgentRuntimes, 'stream', stream)
+    cid = client.get(path).json()['conversationId']
+    with ThreadPoolExecutor() as pool:
+        running = pool.submit(client.post, path + '/turns', json={
+            'id': str(uuid4()), 'runtime': 'default', 'conversationId': cid, 'text': '先回答'})
+        assert started.wait(5)
+        deleting = pool.submit(client.delete, path + f'/conversations/{cid}')
+        assert stopping.wait(5)
+        try:
+            refused = client.post(path + '/messages', json={
+                'id': str(uuid4()), 'runtime': 'default', 'text': '趁乱插一句'})
+            assert refused.status_code == 409, refused.text
+        finally:
+            release.set()
+        deleted = deleting.result(timeout=10)
+        assert deleted.status_code == 200, deleted.text
+        assert running.result(timeout=10).status_code == 200
+
+    assert cid not in {item['id'] for item in deleted.json()['items']}
+    assert client.get(path).json()['messages'] == []

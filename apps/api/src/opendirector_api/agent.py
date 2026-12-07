@@ -1315,8 +1315,17 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None) -
         """
         session = str(x_opendirector_session)
         async with admission.setdefault(project_id, asyncio.Lock()):
-            if value.conversationId is not None \
-                    and (project_id, str(value.conversationId)) in deleting:
+            # Turn.conversationId is optional: a message sent with the existing
+            # implicit-active contract arrives without an id, and queue() would
+            # otherwise write it into the conversation that is about to be
+            # deleted. Resolve the effective target under the same lock and
+            # guard it uniformly, including the implicit-active case.
+            effective = value.conversationId
+            if effective is None:
+                chain = active.get(project_id)
+                if chain is not None:
+                    effective = chain.conversation_id
+            if effective is not None and (project_id, str(effective)) in deleting:
                 raise ProjectError('这条对话正在删除，请稍后重试。', 409)
             plan = await prepare(project_id, value, session, accept_language)
             chain = active.get(project_id)
