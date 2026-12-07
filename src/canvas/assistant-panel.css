@@ -212,18 +212,52 @@
 .cw-assistant-session-details { display: flex; flex: 1; min-width: 0; flex-direction: column; gap: 4px; }
 .cw-assistant-session-details strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 500; }
 .cw-assistant-session-details small { color: var(--chat-muted); font-size: 11px; }
-.cw-assistant-session-current { display: flex; align-items: center; flex-shrink: 0; gap: 3px; color: var(--chat-muted); font-size: 11px; }
-.cw-assistant-session-item { display: flex; align-items: center; gap: 2px; border-radius: 9px; }
+.cw-assistant-session-current { display: flex; align-items: center; flex-shrink: 0; gap: 3px; color: var(--chat-muted); font-size: 11px; transition: opacity 120ms ease; }
+.cw-assistant-session-item { position: relative; display: flex; align-items: center; border-radius: 9px; }
 .cw-assistant-session-item:hover,
-.cw-assistant-session-item:has(.cw-assistant-session-row:focus-visible) { background: var(--chat-hover); }
+.cw-assistant-session-item:has(.cw-assistant-session-row:focus-visible),
+.cw-assistant-session-item[data-confirming] { background: var(--chat-hover); }
 .cw-assistant-session-item .cw-assistant-session-row { flex: 1; min-width: 0; }
-.cw-assistant-session-actions { display: flex; align-items: center; flex-shrink: 0; gap: 2px; padding-right: 4px; opacity: 0; pointer-events: none; transition: opacity 120ms ease; }
+.cw-assistant-session-actions {
+  position: absolute;
+  top: 50%;
+  right: 4px;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px 2px 3px 16px;
+  border-radius: 7px;
+  background: linear-gradient(to right, transparent, var(--chat-hover) 16px);
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(-50%);
+  transition: opacity 120ms ease;
+}
 /* Reveal the controls on hover, on keyboard focus inside them, or while a delete
    confirmation is pending. :focus-within is avoided on purpose: it kept the
    controls of the last clicked row on screen, which read as always visible. */
 .cw-assistant-session-item:hover .cw-assistant-session-actions,
 .cw-assistant-session-item:has(.cw-assistant-session-actions :focus-visible) .cw-assistant-session-actions,
-.cw-assistant-session-item[data-confirming] .cw-assistant-session-actions { opacity: 1; pointer-events: auto; }
+.cw-assistant-session-item[data-confirming] .cw-assistant-session-actions { opacity: 1; }
+/* Only the controls themselves capture the pointer; the padding strip stays
+   click-through so the row underneath keeps its full clickable width. */
+.cw-assistant-session-item:hover .cw-assistant-session-actions > *,
+.cw-assistant-session-item:has(.cw-assistant-session-actions :focus-visible) .cw-assistant-session-actions > *,
+.cw-assistant-session-item[data-confirming] .cw-assistant-session-actions > * { pointer-events: auto; }
+.cw-assistant-session-item:hover .cw-assistant-session-current,
+.cw-assistant-session-item:has(.cw-assistant-session-actions :focus-visible) .cw-assistant-session-current,
+.cw-assistant-session-item[data-confirming] .cw-assistant-session-current { opacity: 0; }
+/* Touch screens never hover, so pin the controls there instead. */
+@media (hover: none) {
+  .cw-assistant-session-actions { opacity: 1; }
+  .cw-assistant-session-actions > * { pointer-events: auto; }
+  .cw-assistant-session-current { opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cw-assistant-session-actions,
+  .cw-assistant-session-current { transition: none; }
+}
 .cw-assistant-session-action { display: flex; flex-shrink: 0; align-items: center; justify-content: center; width: 24px; height: 24px; padding: 0; border-radius: 6px; color: var(--chat-muted); }
 .cw-assistant-session-action:hover:not(:disabled) { background: var(--chat-border); color: var(--chat-text); }
 .cw-assistant-session-action.is-danger { color: var(--chat-danger, #e5534b); }
