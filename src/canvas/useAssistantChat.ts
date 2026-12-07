@@ -799,7 +799,8 @@ export function useAssistantChat(
     }
   };
   const renameThread = async (id: string, title: string): Promise<boolean> => {
-    if (!canWrite.current || !loaded || threadBusy !== null) return false;
+    if (!canWrite.current || !loaded || threadBusy !== null || switching.current)
+      return false;
     setThreadBusy(id);
     setThreadsError("");
     try {

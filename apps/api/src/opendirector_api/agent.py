@@ -13,7 +13,7 @@ from datetime import datetime, timezone
 from typing import Annotated, Literal
 from uuid import UUID, uuid4, uuid5
 
-from anyio import CancelScope
+from anyio import CancelScope, fail_after
 from fastapi import APIRouter, Header, Query
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, JsonValue
@@ -773,6 +773,13 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None) -
     if active is None:
         active = {}
     admission: dict[UUID, asyncio.Lock] = {}
+    # Conversations whose DELETE is in flight, keyed with their project. A message
+    # admitted while a delete waits for its turn to stop would be queued into a
+    # conversation that is about to disappear, so /messages refuses it inside the
+    # same lock the delete registers itself under.
+    deleting: set[tuple[UUID, str]] = set()
+    # Upper bound on waiting for a stopped turn so a delete never hangs forever.
+    stop_timeout = 5.0
 
     @router.get('')
     async def conversation(project_id: UUID):
@@ -812,24 +819,36 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None) -
     async def delete_conversation(project_id: UUID, conversation_id: UUID, x_opendirector_session: UUID = Header()):
         session = str(x_opendirector_session)
         await asyncio.to_thread(conversations.path, project_id, session)
-        chain = active.get(project_id)
-        if chain is not None and (chain.conversation_id is None
-                                  or str(chain.conversation_id) == str(conversation_id)):
-            # Deleting a conversation that is still generating stops it first, like Stop does.
-            chain.stopped = True
-            with CancelScope(shield=True):
-                if chain.task is not None and not chain.task.cancelling():
-                    chain.task.cancel()
-                if chain.task is not None:
-                    with suppress(asyncio.CancelledError):
-                        await chain.task
-            async with admission.setdefault(project_id, asyncio.Lock()):
-                await asyncio.to_thread(conversations.cancel_queued, project_id, session)
+        gate = (project_id, str(conversation_id))
         async with admission.setdefault(project_id, asyncio.Lock()):
-            running = active.get(project_id)
-            if running is not None and str(running.conversation_id) == str(conversation_id):
-                raise ProjectError('对话正在生成，请稍后重试。', 409)
-            return await asyncio.to_thread(conversations.delete, project_id, conversation_id, session)
+            # Registered under the lock /messages admits with: a message that wins
+            # the lock from here on is refused, never queued into a conversation
+            # this request is about to remove. The wait for the turn to stop runs
+            # outside the lock because finishing a turn takes that lock itself.
+            deleting.add(gate)
+        try:
+            chain = active.get(project_id)
+            if chain is not None and (chain.conversation_id is None
+                                      or str(chain.conversation_id) == str(conversation_id)):
+                # Deleting a conversation that is still generating stops it first, like Stop does.
+                chain.stopped = True
+                with CancelScope(shield=True):
+                    if chain.task is not None and not chain.task.cancelling():
+                        chain.task.cancel()
+                    if chain.task is not None:
+                        # Bounded: a turn that ignores cancellation must not keep
+                        # the request open forever.
+                        with suppress(asyncio.CancelledError, TimeoutError), fail_after(stop_timeout):
+                            await chain.task
+                async with admission.setdefault(project_id, asyncio.Lock()):
+                    await asyncio.to_thread(conversations.cancel_queued, project_id, session)
+            async with admission.setdefault(project_id, asyncio.Lock()):
+                running = active.get(project_id)
+                if running is not None and str(running.conversation_id) == str(conversation_id):
+                    raise ProjectError('对话正在生成，请稍后重试。', 409)
+                return await asyncio.to_thread(conversations.delete, project_id, conversation_id, session)
+        finally:
+            deleting.discard(gate)
 
     @router.put('/draft')
     async def draft(project_id: UUID, value: Draft, x_opendirector_session: UUID = Header()):
@@ -1296,6 +1315,9 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None) -
         """
         session = str(x_opendirector_session)
         async with admission.setdefault(project_id, asyncio.Lock()):
+            if value.conversationId is not None \
+                    and (project_id, str(value.conversationId)) in deleting:
+                raise ProjectError('这条对话正在删除，请稍后重试。', 409)
             plan = await prepare(project_id, value, session, accept_language)
             chain = active.get(project_id)
             if chain is not None:

@@ -372,7 +372,7 @@ export function AssistantConversations({
                             type="button"
                             className="cw-assistant-session-action is-danger"
                             label={t("assistant.sessions.deleteConfirmYes")}
-                            disabled={rowBusy}
+                            disabled={!!disabledReason || rowBusy}
                             onClick={() => {
                               void onDelete(item.id).then((ok) => {
                                 if (ok) setConfirmingId(null);
