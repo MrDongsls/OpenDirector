@@ -4,6 +4,7 @@ from contextlib import aclosing, suppress
 from dataclasses import dataclass, replace
 import json
 import logging
+import shutil
 from os import fstat
 from os.path import join, normpath
 from pathlib import Path
@@ -489,14 +490,15 @@ class Conversations:
 
         Nothing else goes away: accepted jobs, assets and receipts belong to the
         project, and the per-turn trace files stay, so the execution evidence of a
-        deleted conversation can still be read. Harness session directories keep
-        their own cleanup.
+        deleted conversation can still be read. The harness session directories
+        are meaningless without the conversation, so they go with it.
         """
         with self.projects.local.transaction() as db:
             self.projects._recover()
             directory, _ = self.projects._find(db, project_id)
             self.projects._lease(db, project_id, directory, session, browser_only=True)
-            file = child(child(directory, 'agent-runs'), 'conversation.json')
+            runs = child(directory, 'agent-runs')
+            file = child(runs, 'conversation.json')
             current = self._load(file, project_id)
             archived = current.pop('archivedConversations', [])
             found = self._conversation(current, archived, str(conversation_id))
@@ -510,6 +512,11 @@ class Conversations:
                     current = {'messages': [], **Draft().model_dump(mode='json'),
                                'conversationId': str(uuid4())}
             self._publish(file, current, remaining)
+        # Harness sessions remember a conversation's own messages; without the
+        # conversation they are dead weight. Traces stay: they are the evidence.
+        for sessions in runs.glob('*-sessions'):
+            for name in {found['conversationId'], *reused_ids(found)}:
+                shutil.rmtree(sessions / name, ignore_errors=True)
         return {'activeId': current['conversationId'],
                 'items': [conversation_summary(item) for item in [current, *remaining]]}
 
@@ -519,7 +526,8 @@ class Conversations:
             self.projects._recover()
             directory, _ = self.projects._find(db, project_id)
             self.projects._lease(db, project_id, directory, session, browser_only=True)
-            file = child(child(directory, 'agent-runs'), 'conversation.json')
+            runs = child(directory, 'agent-runs')
+            file = child(runs, 'conversation.json')
             current = self._load(file, project_id)
             archived = current.get('archivedConversations', [])
             found = self._conversation(current, archived, str(conversation_id))

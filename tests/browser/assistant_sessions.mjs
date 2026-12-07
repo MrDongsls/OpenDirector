@@ -225,6 +225,13 @@ try {
   assert.equal(
     await picker.locator(".cw-assistant-session-row:enabled").count(),
     0,
+    "Switching stays closed while a reply runs",
+  );
+  assert.ok(
+    (await picker
+      .locator(".cw-assistant-session-item .cw-assistant-session-action:enabled")
+      .count()) > 0,
+    "Rename and delete stay available while a reply runs",
   );
   await page.keyboard.press("Escape");
   assert.ok(await panel.isVisible());
@@ -611,6 +618,51 @@ try {
     (value) => value?.includes("空白会话标题") ?? false,
     "The session header must show the custom title of an empty conversation",
   );
+
+  // A generating conversation can be renamed and deleted from the list: the
+  // delete route stops the turn itself, like the surveyed platform.
+  await api("/creation-test-assistant-gate", { open: false });
+  await editor.fill("生成中删除");
+  await send.click();
+  await panel.getByText("已收到创作要求。", { exact: true }).waitFor();
+  const before = (await api(path + "/conversations")).items.length;
+  if (!(await picker.isVisible())) await history.click();
+  const streamingRow = picker.locator(".cw-assistant-session-item[data-active]");
+  await streamingRow.waitFor();
+  assert.equal(
+    await streamingRow.locator(".cw-assistant-session-row").isDisabled(),
+    true,
+    "The row itself stays closed while its reply runs",
+  );
+  await streamingRow.hover();
+  await streamingRow.getByRole("button", { name: "重命名", exact: true }).click();
+  await picker.locator(".cw-assistant-session-rename-input").fill("生成中改名");
+  await picker.getByRole("button", { name: "保存", exact: true }).click();
+  await until(
+    () => api(path + "/conversations"),
+    (value) => value.items.some((item) => item.title === "生成中改名" && item.titleCustom),
+    "Renaming must not wait for the reply to finish",
+  );
+  await streamingRow.hover();
+  await streamingRow.getByRole("button", { name: "删除", exact: true }).click();
+  await picker.locator(".cw-assistant-session-confirm").waitFor();
+  await streamingRow.locator(".cw-assistant-session-action.is-danger").click();
+  await until(
+    () => api(path + "/conversations"),
+    (value) => value.items.length === (before === 1 ? 1 : before - 1),
+    "Deleting the generating conversation must remove it",
+  );
+  await until(
+    () => api(path),
+    (value) => value.activeTurnId === undefined && !value.messages.some((item) => item.status === "streaming"),
+    "Its turn must be recorded as stopped",
+  );
+  await until(
+    () => editor.getAttribute("aria-disabled"),
+    (value) => value !== "true",
+    "The composer must come back after the generating conversation is gone",
+  );
+  await api("/creation-test-assistant-gate", { open: true });
 
   // History stays inside a narrow assistant, closes outside, and all header controls fit.
   await panel.evaluate((element) =>

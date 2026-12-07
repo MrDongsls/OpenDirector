@@ -20,6 +20,8 @@ export function AssistantConversations({
   loading,
   error,
   disabledReason,
+  /** Row actions have their own gate: a running reply still allows rename/delete. */
+  actionDisabledReason = disabledReason,
   changing,
   threadBusy = null,
   onRefresh,
@@ -38,6 +40,7 @@ export function AssistantConversations({
   loading: boolean;
   error: string;
   disabledReason: string;
+  actionDisabledReason?: string;
   changing: boolean;
   /** Conversation whose rename/delete request is still in flight. */
   threadBusy?: string | null;
@@ -376,7 +379,7 @@ export function AssistantConversations({
                             type="button"
                             className="cw-assistant-session-action is-danger"
                             label={t("assistant.sessions.deleteConfirmYes")}
-                            disabled={!!disabledReason || rowBusy}
+                            disabled={!!actionDisabledReason || rowBusy}
                             onClick={() => {
                               void onDelete(item.id).then((ok) => {
                                 if (ok) setRow(null);
@@ -400,7 +403,7 @@ export function AssistantConversations({
                             type="button"
                             className="cw-assistant-session-action"
                             label={t("assistant.sessions.rename")}
-                            disabled={!!disabledReason || rowBusy}
+                            disabled={!!actionDisabledReason || rowBusy}
                             onClick={() =>
                               setRow({
                                 id: item.id,
@@ -415,7 +418,7 @@ export function AssistantConversations({
                             type="button"
                             className="cw-assistant-session-action"
                             label={t("assistant.sessions.delete")}
-                            disabled={!!disabledReason || rowBusy}
+                            disabled={!!actionDisabledReason || rowBusy}
                             onClick={() => setRow({ id: item.id, mode: "delete" })}
                           >
                             <CanvasIcon name="trash" size={14} />

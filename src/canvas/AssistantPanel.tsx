@@ -199,6 +199,17 @@ export function AssistantPanel({
         : chat.adding || checkingReferences
           ? t("assistant.sessions.disabled.adding")
           : "";
+  // Renaming or deleting stays available while a reply runs: the delete route
+  // stops that turn itself, and the row is not being switched.
+  const sessionActionDisabledReason = readOnly
+    ? t("canvas.workspace.preview.mode")
+    : chat.changing
+      ? t("assistant.sessions.disabled.switching")
+      : !chat.loaded
+        ? t("assistant.sessions.disabled.loading")
+        : chat.adding || checkingReferences
+          ? t("assistant.sessions.disabled.adding")
+          : "";
   const changeConversation = async (id?: string, create = false) => {
     if (sessionDisabledReason) return false;
     confirming.current?.abort();
@@ -474,6 +485,7 @@ export function AssistantPanel({
         loading={chat.threadsLoading}
         error={chat.threadsError}
         disabledReason={sessionDisabledReason}
+        actionDisabledReason={sessionActionDisabledReason}
         changing={chat.changing}
         threadBusy={chat.threadBusy}
         onRefresh={() =>

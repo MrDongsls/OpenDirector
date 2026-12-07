@@ -1492,11 +1492,12 @@ def test_delete_an_unknown_conversation_is_not_found(assistant):
 
 
 def test_deleting_a_conversation_keeps_its_traces_and_project_assets(assistant, tmp_path):
-    """#247: delete removes the conversation, not the execution evidence.
+    """#247: delete removes the conversation and its harness sessions only.
 
     Turn traces stay readable and project assets stay registered; only the
-    conversation record goes away.
+    conversation record and its harness session directories go away.
     """
+
     from io import BytesIO
     from PIL import Image
 
@@ -1519,10 +1520,14 @@ def test_deleting_a_conversation_keeps_its_traces_and_project_assets(assistant, 
     turn = json.loads(disk.read_text(encoding='utf-8'))['messages'][0]['id']
     trace = disk.parent / f'{turn}.codex.jsonl'
     trace.write_text(json.dumps({'native': {'type': 'item.completed'}}), encoding='utf-8')
+    harness = disk.parent / 'codex-sessions' / cid
+    harness.mkdir(parents=True)
+    (harness / 'session.json').write_text('{}', encoding='utf-8')
 
     deleted = client.delete(path + f'/conversations/{cid}')
     assert deleted.status_code == 200, deleted.text
     assert trace.is_file(), 'A deleted conversation keeps its per-turn traces'
+    assert not harness.exists(), 'Its harness session directory goes with the conversation'
     kept = client.get(path + f'/traces/{turn}/codex')
     assert kept.status_code == 200, kept.text
     assert 'item.completed' in kept.text
