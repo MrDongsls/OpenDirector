@@ -7,7 +7,7 @@ import { stageWithCameraMove, cameraMoveDefaultParameters, cameraMoveWithAmplitu
 import { StageCameraMoveEditor } from "./StageCameraMoveEditor.tsx";
 import { type CameraMoveClip } from "./stageCameraMoves.ts";
 import { StagePanelHeading, StagePanelSearch } from "./DirectorStageChrome";
-import { useEditorCommit, type EditorApplyResult } from "./useEditorCommit";
+import { useEditorCommit } from "./useEditorCommit";
 import {
   Fragment,
   useEffect,
@@ -197,39 +197,48 @@ import {
 } from "./stageStoryboardThumbnailRender.ts";
 import { stageStoryboardThumbnailSize } from "./stageStoryboardThumbnail.ts";
 
+/** Host delivery contract:
+ * - Apply resolves true after persistence and baseline refresh, or rejects;
+ *   React may not have installed the refreshed document when it resolves.
+ * - After Apply, append passes savedDraft so the host skips another canvas flush.
+ * - Prepare commits the stage/stills and returns a publisher bound to that source;
+ *   publishing retains its boolean acknowledgement separately from saving.
+ * - Storyboard edits keep their receipt/before/draft protocol; camera operations
+ *   keep their accepted before/stage, review and history identities.
+ */
 export interface DirectorStageProps {
-  onPreviewCameraMove?: (input: CameraMoveRequest) => Promise<CameraMovePreflight>;
-  onApplyCameraMove?: (input: CameraMoveRequest) => Promise<{stage:LocalStageDocument;before:LocalStageDocument;commandId?:string}>;
+  onPreviewCameraMove: (input: CameraMoveRequest) => Promise<CameraMovePreflight>;
+  onApplyCameraMove: (input: CameraMoveRequest) => Promise<{stage:LocalStageDocument;before:LocalStageDocument;commandId?:string}>;
   node: CanvasNode;
   onApply: (
     stage: LocalStageDocument,
     stills?: StageStillItem[],
-  ) => EditorApplyResult;
+  ) => Promise<true>;
   onClose: () => void;
   onRender: (result: LinkedMediaResult) => boolean | Promise<boolean>;
-  onPrepareRender?: (
+  onPrepareRender: (
     stage: LocalStageDocument,
     stills?: StageStillItem[],
     directorPlan?: DirectorOutputPlanInput,
   ) => Promise<(result: LinkedMediaResult) => Promise<boolean>>;
   /** Appends an existing camera to the open stage's Storyboard through the shared
    * `director.storyboard.append` command and returns the block as the server stored it. */
-  onAppendStoryboard?: (input: {
+  onAppendStoryboard: (input: {
     cameraId: string;
     blockId: string;
     /** An unsaved draft was just committed through `onApply` before this call. */
     savedDraft?: boolean;
   }) => Promise<StageShot>;
-  onEditStoryboard?: (input: StageCutEdit & {
+  onEditStoryboard: (input: StageCutEdit & {
     before: readonly StageShot[];
     draft?: Pick<CanvasNodeData, "localStage" | "stills">;
   }) => Promise<StageCutReceipt>;
   /** Whether a pinned asset is registered in the currently open project;
    * stage JSON imports reject objects pinning assets it reports as absent. */
-  isRegisteredAsset?: (asset: AssetRef) => boolean;
-  backgroundAssets?: readonly Asset[];
-  resolveAssetUrl?: (asset: AssetRef) => Promise<string>;
-  onImportBackground?: (file: File) => Promise<AssetRef>;
+  isRegisteredAsset: (asset: AssetRef) => boolean;
+  backgroundAssets: readonly Asset[];
+  resolveAssetUrl: (asset: AssetRef) => Promise<string>;
+  onImportBackground: (file: File) => Promise<AssetRef>;
 }
 
 const STAGE_TIMELINE_RULER_HEIGHT = 27;
@@ -407,11 +416,11 @@ function applyStageEnvironment(
 async function applyStageBackground(
   scene: THREE.Scene,
   descriptor: StageEnvironmentDescriptor,
-  resolveAssetUrl?: (asset: AssetRef) => Promise<string>,
+  resolveAssetUrl: (asset: AssetRef) => Promise<string>,
   isCurrent: () => boolean = () => true,
 ) {
   scene.background = new THREE.Color(descriptor.backgroundColor);
-  if (!descriptor.backgroundAsset || !resolveAssetUrl) return false;
+  if (!descriptor.backgroundAsset) return false;
   try {
     const url = await resolveAssetUrl(descriptor.backgroundAsset);
     const texture = await new THREE.TextureLoader().loadAsync(url);
@@ -1234,15 +1243,14 @@ function StageBackgroundPreview({
   resolveAssetUrl,
 }: {
   asset: Asset;
-  resolveAssetUrl?: (asset: AssetRef) => Promise<string>;
+  resolveAssetUrl: (asset: AssetRef) => Promise<string>;
 }) {
   const [source, setSource] = useState("");
   const { id, revision, fingerprint, kind } = asset;
   useEffect(() => {
     let active = true;
     setSource("");
-    if (resolveAssetUrl)
-      void resolveAssetUrl({ assetId: id, revision, fingerprint, kind })
+    void resolveAssetUrl({ assetId: id, revision, fingerprint, kind })
         .then((url) => {
           if (active) setSource(url);
         })
@@ -1299,7 +1307,7 @@ function StageEnvironmentControls({
   onValueDragCancel,
 }: {
   stage: LocalStageDocument;
-  backgroundAssets?: readonly Asset[];
+  backgroundAssets: readonly Asset[];
   includeBackgroundAsset?: boolean;
   onApplyPreset: (preset: (typeof STAGE_ENVIRONMENT_PRESETS)[number]["preset"]) => void;
   onEdit: StageEdit;
@@ -1344,11 +1352,11 @@ function StageEnvironmentControls({
           <select aria-label={t("editors.stage.ui.backgroundAsset")}
             value={stage.environment.backgroundAsset?.assetId ?? ""}
             onChange={(event) => {
-              const selected = backgroundAssets?.find((asset) => asset.id === event.target.value);
+              const selected = backgroundAssets.find((asset) => asset.id === event.target.value);
               editEnvironment({ backgroundAsset: selected ? assetReference(selected) : null });
             }}>
             <option value="">{t("editors.stage.ui.backgroundAssetFallback")}</option>
-            {(backgroundAssets ?? []).map((asset) => <option key={asset.id} value={asset.id}>{asset.name}</option>)}
+            {backgroundAssets.map((asset) => <option key={asset.id} value={asset.id}>{asset.name}</option>)}
           </select>
         </InspectorPropertyRow>
       )}
@@ -1555,10 +1563,10 @@ export function DirectorStage({
     }
   };
   const onApply: DirectorStageProps["onApply"] = (...args) => observeMovementDelivery(() => deliverApply(...args));
-  const onPrepareRender = deliverPrepareRender ? (...args: Parameters<NonNullable<DirectorStageProps["onPrepareRender"]>>) => observeMovementDelivery(() => deliverPrepareRender(...args)) : undefined;
-  const onAppendStoryboard = deliverAppendStoryboard ? (...args: Parameters<NonNullable<DirectorStageProps["onAppendStoryboard"]>>) => observeMovementDelivery(() => deliverAppendStoryboard(...args)) : undefined;
-  const onEditStoryboard = deliverEditStoryboard ? (...args: Parameters<NonNullable<DirectorStageProps["onEditStoryboard"]>>) => observeMovementDelivery(() => deliverEditStoryboard(...args)) : undefined;
-  const onApplyCameraMove = deliverApplyCameraMove ? (...args: Parameters<NonNullable<DirectorStageProps["onApplyCameraMove"]>>) => observeMovementDelivery(() => deliverApplyCameraMove(...args)) : undefined;
+  const onPrepareRender = (...args: Parameters<DirectorStageProps["onPrepareRender"]>) => observeMovementDelivery(() => deliverPrepareRender(...args));
+  const onAppendStoryboard = (...args: Parameters<DirectorStageProps["onAppendStoryboard"]>) => observeMovementDelivery(() => deliverAppendStoryboard(...args));
+  const onEditStoryboard = (...args: Parameters<DirectorStageProps["onEditStoryboard"]>) => observeMovementDelivery(() => deliverEditStoryboard(...args));
+  const onApplyCameraMove = (...args: Parameters<DirectorStageProps["onApplyCameraMove"]>) => observeMovementDelivery(() => deliverApplyCameraMove(...args));
   const [historyState, setHistoryState] = useState(() =>
     createStageHistory(
       materializeStageThumbnails(
@@ -2388,7 +2396,7 @@ export function DirectorStage({
     const navigationBasis=history.current;
     const next=navigateStageHistory(navigationBasis,direction);
     const conversion=conversionHistory.current.find(entry=>sameLocalStage(history.current.present,direction==='undo'?entry.after:entry.before) && sameLocalStage(next.present,direction==='undo'?entry.before:entry.after));
-    if(conversion && onApplyCameraMove){
+    if(conversion){
       setConversionHistoryBusy(true);
       void onApplyCameraMove({stage:history.current.present,cameraId:conversion.cameraId,clip:conversion.clip,applyStartingComposition:false,history:{direction,commandId:conversion.commandId}}).then(applied=>{
         completeMovementDelivery({
@@ -3911,7 +3919,7 @@ export function DirectorStage({
     const isCurrent = () =>
       !cancelled && runtime.current === current && stageEnvironmentRef.current === stageEnvironment;
     // A background image is a texture the scene loads after the colour is in.
-    const loadsTexture = Boolean(stageEnvironment.backgroundAsset) && Boolean(resolveAssetUrl);
+    const loadsTexture = Boolean(stageEnvironment.backgroundAsset);
     void applyStageBackground(current.scene, stageEnvironment, resolveAssetUrl, isCurrent).then((available) => {
       if (!isCurrent()) return;
       // Until the texture arrives the scene shows the plain colour, so a picture
@@ -4127,7 +4135,7 @@ export function DirectorStage({
   ];
   const visibleBackgroundAssets = useMemo(() => {
     const query = assetQuery.trim().toLocaleLowerCase();
-    return (backgroundAssets ?? []).filter((asset) => {
+    return backgroundAssets.filter((asset) => {
       const width = asset.metadata.width;
       const height = asset.metadata.height;
       const panoramic =
@@ -4420,8 +4428,7 @@ export function DirectorStage({
         // load again, so a picture made either side of a still is made once more.
         if (
           stillBackgroundIsCurrent() &&
-          Boolean(restoredEnvironment.backgroundAsset) &&
-          Boolean(resolveAssetUrl)
+          Boolean(restoredEnvironment.backgroundAsset)
         )
           sceneGained();
       });
@@ -4665,8 +4672,7 @@ export function DirectorStage({
       setMovementDraft(null);
       return;
     }
-    if ((await onApply(next, stills)) === false)
-      throw new Error(t("editors.commit.notSaved"));
+    await onApply(next, stills);
     completeMovementDelivery({
       stage: next,
       history: () => commitStageHistory(history.current, next),
@@ -4732,12 +4738,10 @@ export function DirectorStage({
       // stage and stills draft, establish the linked publication). Reusing an
       // MP4-era publication would freeze a document without captures made
       // since that render, and the fingerprint gate rejects those stills.
-      const publisher = onPrepareRender
-        ? await onPrepareRender(
-            parseLocalStageValue(stageRef.current, t),
-            stills,
-          )
-        : onRender;
+      const publisher = await onPrepareRender(
+        parseLocalStageValue(stageRef.current, t),
+        stills,
+      );
       // What just committed is the new baseline for the close guard and the
       // auto-poster rule. Do not advance it when preparation failed.
       committedStills.current = stills;
@@ -4827,9 +4831,7 @@ export function DirectorStage({
       const contents = await file.text();
       if (storyboardAppendingRef.current || storyboardEditPendingRef.current || stageRef.current !== starting) return;
       const next = parseImportedStageValue(JSON.parse(contents), t);
-      const foreign = isRegisteredAsset
-        ? unregisteredStageAssets(next, isRegisteredAsset)
-        : [];
+      const foreign = unregisteredStageAssets(next, isRegisteredAsset);
       if (foreign.length)
         throw new Error(
           t("editors.stage.ui.importForeignAssets", {
@@ -4962,7 +4964,7 @@ export function DirectorStage({
   };
 
   const importBackground = async (file: File) => {
-    if (!onImportBackground || backgroundImporting) return;
+    if (backgroundImporting) return;
     setBackgroundImporting(true);
     setBackgroundNotice(t("editors.stage.ui.backgroundImporting"));
     try {
@@ -5030,9 +5032,7 @@ export function DirectorStage({
       // The render's publication freezes the stage AND the stills draft:
       // captures made before this render are pinned with it, and the
       // committed baselines advance so the close guard stops nagging.
-      renderPublisher.current = onPrepareRender
-        ? await onPrepareRender(exportStage, stills, directorPlan)
-        : onRender;
+      renderPublisher.current = await onPrepareRender(exportStage, stills, directorPlan);
       committedStills.current = stills;
       committedStage.current = exportStage;
       controller.signal.throwIfAborted();
@@ -5228,7 +5228,7 @@ export function DirectorStage({
    */
   const appendStoryboardCamera = async (cameraId: string) => {
     setStoryboardChooserOpen(false);
-    if (!onAppendStoryboard || storyboardAppendingRef.current || storyboardBusyNow() ||
+    if (storyboardAppendingRef.current || storyboardBusyNow() ||
         valueDragBase.current || commit.saving || renderProgress !== null) return;
     storyboardAppendingRef.current = true;
     setStoryboardAppending(true);
@@ -5239,8 +5239,7 @@ export function DirectorStage({
         // What is sent is what becomes the committed baseline, even if the draft
         // moves on while the save is in flight.
         const saved = stageRef.current;
-        if ((await onApply(parseLocalStageValue(saved, t), stills)) === false)
-          throw new Error(t("editors.commit.notSaved"));
+        await onApply(parseLocalStageValue(saved, t), stills);
         committedStills.current = stills;
         committedStage.current = saved;
       }
@@ -5283,7 +5282,7 @@ export function DirectorStage({
     block: StageShot | undefined,
     before: readonly StageShot[],
   ) => {
-    if (!onEditStoryboard || storyboardEditPendingRef.current ||
+    if (storyboardEditPendingRef.current ||
         storyboardAppendingRef.current || !sameStageStoryboard(stageRef.current.shots, before)) {
       previewStoryboard(null);
       return;
@@ -6427,7 +6426,7 @@ export function DirectorStage({
                 <button
                   type="button"
                   className="cw-stage-background-add"
-                  disabled={!onImportBackground || backgroundImporting}
+                  disabled={backgroundImporting}
                   onClick={() => backgroundInput.current?.click()}
                 >
                   <span aria-hidden="true">＋</span>
@@ -6477,7 +6476,7 @@ export function DirectorStage({
                       <StageBackgroundImageIcon />
                     </span>
                     <p>
-                      {(backgroundAssets ?? []).length
+                      {backgroundAssets.length
                         ? t("editors.stage.ui.backgroundNoMatches")
                         : t("editors.stage.ui.backgroundEmpty")}
                     </p>
@@ -6791,7 +6790,7 @@ export function DirectorStage({
               <div className="cw-stage-camera-actions">
                 <button
                   disabled={
-                    stage.cameras.length <= 1 || !onEditStoryboard ||
+                    stage.cameras.length <= 1 ||
                     storyboardBusy || storyboardAppending || commit.saving ||
                     renderProgress !== null
                   }
@@ -6970,7 +6969,7 @@ export function DirectorStage({
                 type="number"
                 min={0.001}
                 step="any"
-                disabled={!onEditStoryboard || storyboardBusy ||
+                disabled={storyboardBusy ||
                   storyboardAppending || commit.saving}
                 value={durationInput ?? stage.duration}
                 onChange={(event) => setDurationInput(event.target.value)}
@@ -7285,7 +7284,7 @@ export function DirectorStage({
                             activeBlockId={activeStoryboardBlockId}
                             onSelect={selectStoryboardBlock}
                             displayedShots={storyboardPreview}
-                            editable={Boolean(onEditStoryboard) && !storyboardAppending &&
+                            editable={!storyboardAppending &&
                               !storyboardEditPending && !commit.saving && (!storyboard.cannotAppendReason || storyboard.cannotAppendReason === "storyboard_exhausted") &&
                               renderProgress === null}
                             onDraggingChange={dragStoryboard}
@@ -7737,12 +7736,12 @@ export function DirectorStage({
             onPreview={setMovementPreview}
             capture={captureMovement}
             onClose={() => setMovementDraft(null)}
-            onReview={!movementDraft.camera && onPreviewCameraMove ? (clip,applyStartingComposition) => onPreviewCameraMove({stage:stageRef.current,cameraId:movementDraft.cameraId,clip,applyStartingComposition}) : undefined}
+            onReview={!movementDraft.camera ? (clip,applyStartingComposition) => onPreviewCameraMove({stage:stageRef.current,cameraId:movementDraft.cameraId,clip,applyStartingComposition}) : undefined}
             onApply={async (clip, applyStartingComposition, replacementReview?: CameraMoveReview, alignedNeighbors: CameraMoveClip[] = []) => {
               if(movementDraft.camera) {
                 const basis=stageRef.current;
                 const next=parseLocalStageValue({...basis,cameras:[...basis.cameras,{...movementDraft.camera,pose:clip.startingPose,moveClips:[clip]}],activeCameraId:movementDraft.cameraId,cameraSource:"camera"},t);
-                if((await onApply(next,stills))===false)throw new Error(t("editors.commit.notSaved"));
+                await onApply(next,stills);
                 completeMovementDelivery({
                   stage: next,
                   checkDraft: () => { if(!sameLocalStage(stageRef.current,basis))retainMovementDraft(); },
@@ -7754,7 +7753,7 @@ export function DirectorStage({
                 });
                 return;
               }
-              if(replacementReview && onApplyCameraMove) {
+              if(replacementReview) {
                 const basis=stageRef.current;
                 const applied=await onApplyCameraMove({stage:basis,cameraId:movementDraft.cameraId,clip,applyStartingComposition,replacementReview});
                 const next=applied.stage;
@@ -7776,7 +7775,7 @@ export function DirectorStage({
                 clip,
               ], applyStartingComposition ? clip : undefined);
             }}
-            onConvert={onApplyCameraMove && stage.cameras.some(c=>c.id===movementDraft.cameraId && c.moveClips?.some(m=>m.id===movementDraft.clip.id)) ? async () => {
+            onConvert={stage.cameras.some(c=>c.id===movementDraft.cameraId && c.moveClips?.some(m=>m.id===movementDraft.clip.id)) ? async () => {
               const saved=stageRef.current.cameras.find(c=>c.id===movementDraft.cameraId)!.moveClips!.find(m=>m.id===movementDraft.clip.id)!;
               const basis=stageRef.current;
               const applied=await onApplyCameraMove({stage:basis,cameraId:movementDraft.cameraId,clip:saved,applyStartingComposition:false,convert:true});

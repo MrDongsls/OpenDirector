@@ -267,7 +267,7 @@ export function useWorkspaceEditor(rt: WorkspaceRuntime, readOnly: boolean) {
     editorSession.current = null;
     editorOrigin.current = null;
   };
-  const commitEditorData = async (data: Partial<CanvasNodeData>) => {
+  const commitEditorData = async (data: Partial<CanvasNodeData>): Promise<true> => {
     if (editorSaving.current && backgroundMotionCommitRef.current) {
       await motionWriteQueueRef.current.catch(() => undefined);
     }
