@@ -197,7 +197,6 @@ def reused_ids(value):
 
 
 def conversation_title(value):
-    """A title the user set wins; otherwise the one derived from the first message."""
     custom = (value.get('title') or '').strip()
     if custom:
         return custom
@@ -207,7 +206,6 @@ def conversation_title(value):
 
 
 def conversation_summary(value):
-    """One conversation as the history list shows it: a summary, never its messages."""
     return {'id': value['conversationId'],
             'title': conversation_title(value),
             'titleCustom': bool((value.get('title') or '').strip()),
@@ -462,18 +460,15 @@ class Conversations:
         return cancelled
 
     def _load(self, file: Path, project_id: UUID) -> dict:
-        """The stored active conversation, with the id it is known by."""
         current = read_json(file) if file.is_file() else {'messages': [], **Draft().model_dump(mode='json')}
         current['conversationId'] = current.get('conversationId') or str(uuid5(project_id, 'assistant'))
         return current
 
     def _conversation(self, current: dict, archived: list, requested: str) -> dict | None:
-        """The conversation addressed by an id, including ids it was created under."""
         return next((item for item in [current, *archived]
                      if item['conversationId'] == requested or requested in reused_ids(item)), None)
 
     def _publish(self, file: Path, current: dict, archived: list) -> None:
-        """Write the active conversation and the order of the archived ones."""
         durable_json(file, {**current, 'archivedConversations': archived})
 
     def list(self, project_id: UUID) -> dict:
@@ -486,13 +481,6 @@ class Conversations:
                               for item in [current, *current.get('archivedConversations', [])]]}
 
     def delete(self, project_id: UUID, conversation_id: UUID, session: str) -> dict:
-        """Remove one conversation for good, promoting another when it was the active one.
-
-        Nothing else goes away: accepted jobs, assets and receipts belong to the
-        project, and the per-turn trace files stay, so the execution evidence of a
-        deleted conversation can still be read. The harness session directories
-        are meaningless without the conversation, so they go with it.
-        """
         with self.projects.local.transaction() as db:
             self.projects._recover()
             directory, _ = self.projects._find(db, project_id)
@@ -512,8 +500,6 @@ class Conversations:
                     current = {'messages': [], **Draft().model_dump(mode='json'),
                                'conversationId': str(uuid4())}
             self._publish(file, current, remaining)
-        # Harness sessions remember a conversation's own messages; without the
-        # conversation they are dead weight. Traces stay: they are the evidence.
         for sessions in runs.glob('*-sessions'):
             for name in {found['conversationId'], *reused_ids(found)}:
                 shutil.rmtree(sessions / name, ignore_errors=True)
@@ -521,7 +507,6 @@ class Conversations:
                 'items': [conversation_summary(item) for item in [current, *remaining]]}
 
     def rename(self, project_id: UUID, conversation_id: UUID, title: str | None, session: str) -> dict:
-        """Store a title the user chose; clearing it restores the derived one."""
         with self.projects.local.transaction() as db:
             self.projects._recover()
             directory, _ = self.projects._find(db, project_id)
@@ -634,7 +619,6 @@ class ConversationCreate(BaseModel):
 
 
 class ConversationTitle(BaseModel):
-    # An empty title clears the override and restores the derived one.
     title: Annotated[str, Field(max_length=200)] = ''
 
 
@@ -782,22 +766,10 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None) -
     if active is None:
         active = {}
     admission: dict[UUID, asyncio.Lock] = {}
-    # Conversations whose DELETE is in flight, keyed with their project. A message
-    # admitted while a delete waits for its turn to stop would be queued into a
-    # conversation that is about to disappear, so /messages refuses it inside the
-    # same lock the delete registers itself under.
     deleting: set[tuple[UUID, str]] = set()
-    # Upper bound on waiting for a stopped turn so a delete never hangs forever.
     stop_timeout = 5.0
 
     async def assert_not_deleting(project_id: UUID, value: Turn) -> None:
-        """Refuse a message whose conversation a DELETE in flight is removing.
-
-        Turn.conversationId is optional and both queue() and update() then target
-        the persisted active conversation, so the target is resolved the same way
-        here. A delete keeps its mark after the running chain retired, which is
-        exactly when an implicit message would reach the removed conversation.
-        """
         removed = {conversation for project, conversation in deleting if project == project_id}
         if not removed:
             return
@@ -848,23 +820,16 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None) -
         await asyncio.to_thread(conversations.path, project_id, session)
         gate = (project_id, str(conversation_id))
         async with admission.setdefault(project_id, asyncio.Lock()):
-            # Registered under the lock /messages admits with: a message that wins
-            # the lock from here on is refused, never queued into a conversation
-            # this request is about to remove. The wait for the turn to stop runs
-            # outside the lock because finishing a turn takes that lock itself.
             deleting.add(gate)
         try:
             chain = active.get(project_id)
             if chain is not None and (chain.conversation_id is None
                                       or str(chain.conversation_id) == str(conversation_id)):
-                # Deleting a conversation that is still generating stops it first, like Stop does.
                 chain.stopped = True
                 with CancelScope(shield=True):
                     if chain.task is not None and not chain.task.cancelling():
                         chain.task.cancel()
                     if chain.task is not None:
-                        # Bounded: a turn that ignores cancellation must not keep
-                        # the request open forever.
                         with suppress(asyncio.CancelledError, TimeoutError), fail_after(stop_timeout):
                             await chain.task
                 async with admission.setdefault(project_id, asyncio.Lock()):

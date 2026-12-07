@@ -833,8 +833,6 @@ export function useAssistantChat(
     setThreadBusy(id);
     setThreadsError("");
     try {
-      // The delete route stops a generating turn itself, so the client only has
-      // to let go of the stream it was reading.
       const next = await deleteConversation(projectId, id);
       if (!alive.current) return false;
       setThreads(next.items);
@@ -845,8 +843,6 @@ export function useAssistantChat(
       setSending(false);
       setStarted(false);
       setStopping(false);
-      // The deleted conversation cannot come back, so a failed load leaves the
-      // composer locked instead of re-enabling it over that thread.
       switching.current = true;
       setChanging(true);
       setLoadedMode(null);

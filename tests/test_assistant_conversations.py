@@ -517,7 +517,6 @@ def test_non_string_draft_content_text_does_not_500_on_new(assistant):
 
 def test_empty_current_session_can_be_reused_when_history_is_full(assistant):
 
-    """New should not 409 when the active session is empty, and history is uncapped."""
     client, path, _ = assistant
     current_id = client.get(path).json()['conversationId']
     for index in range(99):
@@ -1390,7 +1389,6 @@ def listing_items(client, path):
 
 
 def test_rename_stores_a_custom_title_and_clearing_it_restores_the_derived_one(assistant):
-    """A title the user typed outlives draft edits; clearing it falls back to the draft."""
     client, path, _ = assistant
     cid = client.get(path).json()['conversationId']
     assert client.put(path + '/draft', json={'conversationId': cid,
@@ -1405,7 +1403,6 @@ def test_rename_stores_a_custom_title_and_clearing_it_restores_the_derived_one(a
         cid, '重命名后的计划', True)
     assert (item['id'], item['title'], item['titleCustom']) == (cid, '重命名后的计划', True)
 
-    # A later draft edit must not overwrite what the user chose.
     assert client.put(path + '/draft', json={'conversationId': cid,
         'draft': '换一个草稿'}).status_code == 200
     item, = listing_items(client, path)
@@ -1492,11 +1489,6 @@ def test_delete_an_unknown_conversation_is_not_found(assistant):
 
 
 def test_deleting_a_conversation_keeps_its_traces_and_project_assets(assistant, tmp_path):
-    """#247: delete removes the conversation and its harness sessions only.
-
-    Turn traces stay readable and project assets stay registered; only the
-    conversation record and its harness session directories go away.
-    """
 
     from io import BytesIO
     from PIL import Image
@@ -1535,7 +1527,6 @@ def test_deleting_a_conversation_keeps_its_traces_and_project_assets(assistant, 
 
 
 def test_delete_a_generating_conversation_stops_the_run_first(assistant, monkeypatch):
-    """Deleting the conversation that is still answering stops the turn instead of 409ing."""
     client, path, _ = assistant
     started = threading.Event()
     async def stream(self, run):
@@ -1561,11 +1552,6 @@ def test_delete_a_generating_conversation_stops_the_run_first(assistant, monkeyp
 
 
 def test_messages_for_a_conversation_being_deleted_are_refused(assistant, monkeypatch):
-    """A message that arrives during the delete is refused, with or without an id.
-
-    Turn.conversationId is optional: queue() would otherwise default it and write
-    the message into the conversation that is about to disappear.
-    """
     client, path, _ = assistant
     started, stopping = threading.Event(), threading.Event()
     release = threading.Event()
@@ -1576,9 +1562,6 @@ def test_messages_for_a_conversation_being_deleted_are_refused(assistant, monkey
         try:
             await asyncio.Event().wait()
         except asyncio.CancelledError:
-            # The delete has already marked the conversation and is waiting for
-            # this turn to stop. Hold that window open, so both messages are
-            # decided while the conversation still exists.
             stopping.set()
             await asyncio.to_thread(release.wait, 5)
             raise
@@ -1609,11 +1592,6 @@ def test_messages_for_a_conversation_being_deleted_are_refused(assistant, monkey
 @pytest.mark.parametrize('endpoint', ['/messages', '/turns'])
 def test_a_message_sent_while_the_delete_waits_after_the_chain_retired_is_refused(
         assistant, monkeypatch, endpoint):
-    """The delete mark outlives the running chain, so the guard cannot depend on one.
-
-    With no chain left in the active slot, the message reaches the persisted
-    active conversation, which is the conversation the delete is removing.
-    """
     client, path, _ = assistant
     started, waiting = threading.Event(), threading.Event()
     release = threading.Event()
@@ -1624,8 +1602,6 @@ def test_a_message_sent_while_the_delete_waits_after_the_chain_retired_is_refuse
         await asyncio.Event().wait()
 
     def held_cancel_queued(self, project_id, session=None):
-        # The store call runs in a worker thread while the delete keeps the
-        # admission lock, after the stopped chain already left the active slot.
         waiting.set()
         assert release.wait(5)
         return []
@@ -1641,14 +1617,12 @@ def test_a_message_sent_while_the_delete_waits_after_the_chain_retired_is_refuse
         assert waiting.wait(5)
         sending = pool.submit(client.post, path + endpoint, json={
             'id': str(uuid4()), 'runtime': 'default', 'text': '趁乱插一句'})
-        # The message has to be waiting on the lock before the delete proceeds.
         time.sleep(0.2)
         release.set()
         refused = sending.result(timeout=10)
         deleted = deleting.result(timeout=10)
         assert running.result(timeout=10).status_code == 200
     assert refused.status_code == 409, refused.text
-    # The delete mark, not the running-turn refusal: no chain is running.
     assert '正在删除' in refused.text, refused.text
     assert deleted.status_code == 200, deleted.text
     assert cid not in {item['id'] for item in deleted.json()['items']}

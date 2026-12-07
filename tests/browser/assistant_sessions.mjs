@@ -307,8 +307,6 @@ try {
   );
   assert.ok(await panel.isVisible());
 
-  // Renaming: a custom title wins over the derived one, survives a reload, and
-  // clearing it restores the derived title instead of leaving an empty one.
   const sessions = () => api(path + "/conversations");
   await history.click();
   await picker.locator(".cw-assistant-session-row").first().waitFor();
@@ -516,9 +514,6 @@ try {
   await until(() => api(path), (value) => value.messages.length === edited.messages.length + 2 &&
     value.messages.at(-1)?.status === "complete", "Complete the manually submitted turn");
 
-  // Deleting the active conversation must not unlock the composer while the panel
-  // still shows the deleted thread. Fail the promote step once, then let the
-  // load-error retry recover through the server's new active conversation.
   await history.click();
   await picker.locator(".cw-assistant-session-row").first().waitFor();
   const activeBefore = await until(
@@ -552,7 +547,6 @@ try {
     (value) => value === 1,
     "Deleting the active conversation must attempt to promote exactly one replacement",
   );
-  // Close history so the panel's load error and composer state are observable.
   await page.keyboard.press("Escape");
   if (await picker.isVisible()) await history.click();
   const loadError = panel.getByRole("alert").filter({ hasText: "读取对话失败" });
@@ -583,8 +577,6 @@ try {
   );
   assert.ok(promoted.conversationId);
 
-  // An empty conversation can carry a custom title, and the session header shows
-  // that title instead of the "new conversation" placeholder (#247).
   await create.click();
   await until(
     () => api(path),
@@ -619,8 +611,6 @@ try {
     "The session header must show the custom title of an empty conversation",
   );
 
-  // A generating conversation can be renamed and deleted from the list: the
-  // delete route stops the turn itself, like the surveyed platform.
   await api("/creation-test-assistant-gate", { open: false });
   await editor.fill("生成中删除");
   await send.click();

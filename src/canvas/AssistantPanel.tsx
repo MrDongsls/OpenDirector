@@ -199,8 +199,6 @@ export function AssistantPanel({
         : chat.adding || checkingReferences
           ? t("assistant.sessions.disabled.adding")
           : "";
-  // Renaming or deleting stays available while a reply runs: the delete route
-  // stops that turn itself, and the row is not being switched.
   const sessionActionDisabledReason = readOnly
     ? t("canvas.workspace.preview.mode")
     : chat.changing

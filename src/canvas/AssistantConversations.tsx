@@ -80,8 +80,6 @@ export function AssistantConversations({
       .includes(query.trim().toLocaleLowerCase()),
   );
   const activeItem = items.find((item) => item.id === activeId);
-  // The list and the session header show the same title, so a custom title
-  // survives even while the conversation holds no messages.
   const title =
     activeItem?.title ??
     (messageCount ? titleText(activeItem) : t("assistant.sessions.new"));
@@ -304,7 +302,6 @@ export function AssistantConversations({
                       }}
                     >
                       <input
-                        // Focus follows the intent: the row was just opened for editing.
                         autoFocus
                         className="cw-assistant-session-rename-input"
                         aria-label={t("assistant.sessions.renameLabel")}
