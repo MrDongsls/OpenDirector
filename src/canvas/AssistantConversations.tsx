@@ -20,7 +20,6 @@ export function AssistantConversations({
   loading,
   error,
   disabledReason,
-  /** Row actions have their own gate: a running reply still allows rename/delete. */
   actionDisabledReason = disabledReason,
   changing,
   threadBusy = null,
@@ -42,7 +41,6 @@ export function AssistantConversations({
   disabledReason: string;
   actionDisabledReason?: string;
   changing: boolean;
-  /** Conversation whose rename/delete request is still in flight. */
   threadBusy?: string | null;
   onRefresh: () => void;
   onChange: (id?: string, create?: boolean) => Promise<boolean>;
@@ -58,7 +56,6 @@ export function AssistantConversations({
   const root = useRef<HTMLDivElement>(null);
   const search = useRef<HTMLInputElement>(null);
   const listId = useId();
-  /** The one row that is renaming or asking to delete, and its unsaved title. */
   type RowEdit =
     | { id: string; mode: "rename"; draft: string }
     | { id: string; mode: "delete" };

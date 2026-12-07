@@ -762,7 +762,6 @@ export function useAssistantChat(
     }
     return accepted;
   };
-  /** Activate a conversation and make it the one the panel shows. */
   const openConversation = async (id: string, create = false): Promise<boolean> => {
     const saved = restoreConversation(
       projectId,

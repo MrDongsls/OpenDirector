@@ -234,21 +234,15 @@
   transform: translateY(-50%);
   transition: opacity 120ms ease;
 }
-/* Reveal the controls on hover, on keyboard focus inside them, or while a delete
-   confirmation is pending. :focus-within is avoided on purpose: it kept the
-   controls of the last clicked row on screen, which read as always visible. */
 .cw-assistant-session-item:hover .cw-assistant-session-actions,
 .cw-assistant-session-item:has(.cw-assistant-session-actions :focus-visible) .cw-assistant-session-actions,
 .cw-assistant-session-item[data-confirming] .cw-assistant-session-actions { opacity: 1; }
-/* Only the controls themselves capture the pointer; the padding strip stays
-   click-through so the row underneath keeps its full clickable width. */
 .cw-assistant-session-item:hover .cw-assistant-session-actions > *,
 .cw-assistant-session-item:has(.cw-assistant-session-actions :focus-visible) .cw-assistant-session-actions > *,
 .cw-assistant-session-item[data-confirming] .cw-assistant-session-actions > * { pointer-events: auto; }
 .cw-assistant-session-item:hover .cw-assistant-session-current,
 .cw-assistant-session-item:has(.cw-assistant-session-actions :focus-visible) .cw-assistant-session-current,
 .cw-assistant-session-item[data-confirming] .cw-assistant-session-current { opacity: 0; }
-/* Touch screens never hover, so pin the controls there instead. */
 @media (hover: none) {
   .cw-assistant-session-actions { opacity: 1; }
   .cw-assistant-session-actions > * { pointer-events: auto; }

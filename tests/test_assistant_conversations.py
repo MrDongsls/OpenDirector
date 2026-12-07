@@ -1526,6 +1526,38 @@ def test_deleting_a_conversation_keeps_its_traces_and_project_assets(assistant, 
     assert [asset['id'] for asset in client.get(base).json()['assets']] == [asset_id]
 
 
+def test_a_busy_harness_directory_is_reported_and_retried(assistant, tmp_path, monkeypatch):
+    import shutil
+    from pathlib import Path
+
+    client, path, _ = assistant
+    cid = client.get(path).json()['conversationId']
+    assert client.put(path + '/draft', json={'conversationId': cid,
+        'draft': '留下清理失败'}).status_code == 200
+    disk = next(tmp_path.glob('**/agent-runs/conversation.json'))
+    harness = disk.parent / 'codex-sessions' / cid
+    harness.mkdir(parents=True)
+    (harness / 'session.json').write_text('{}', encoding='utf-8')
+    real = shutil.rmtree
+
+    def busy(target, *args, **kwargs):
+        if Path(target) == harness:
+            raise OSError('busy')
+        return real(target, *args, **kwargs)
+
+    monkeypatch.setattr(shutil, 'rmtree', busy)
+    deleted = client.delete(path + f'/conversations/{cid}')
+    assert deleted.status_code == 200, deleted.text
+    assert deleted.json()['cleanupPending'] == [f'codex-sessions/{cid}']
+    assert harness.is_dir(), 'A busy directory stays for a later retry'
+
+    monkeypatch.setattr(shutil, 'rmtree', real)
+    retried = client.delete(path + f'/conversations/{deleted.json()["activeId"]}')
+    assert retried.status_code == 200, retried.text
+    assert retried.json()['cleanupPending'] == []
+    assert not harness.exists()
+
+
 def test_delete_a_generating_conversation_stops_the_run_first(assistant, monkeypatch):
     client, path, _ = assistant
     started = threading.Event()

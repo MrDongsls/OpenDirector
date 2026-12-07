@@ -243,10 +243,11 @@ export const renameConversation = (projectId: string, id: string, title: string)
     json("PUT", { title }),
   );
 export const deleteConversation = (projectId: string, id: string) =>
-  request<{ activeId: string; items: ConversationSummary[] }>(
-    path(projectId) + `/conversations/${id}`,
-    { method: "DELETE" },
-  );
+  request<{
+    activeId: string;
+    items: ConversationSummary[];
+    cleanupPending: string[];
+  }>(path(projectId) + `/conversations/${id}`, { method: "DELETE" });
 const runtimeStatuses = new Map<AgentRuntime, { value: RuntimeInfo; expires: number }>();
 const discoveryTtlMs = 30_000;
 
