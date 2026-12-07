@@ -76,9 +76,12 @@ export function AssistantConversations({
       .toLocaleLowerCase()
       .includes(query.trim().toLocaleLowerCase()),
   );
-  const title = messageCount
-    ? titleText(items.find((item) => item.id === activeId))
-    : t("assistant.sessions.new");
+  const activeItem = items.find((item) => item.id === activeId);
+  // The list and the session header show the same title, so a custom title
+  // survives even while the conversation holds no messages.
+  const title =
+    activeItem?.title ??
+    (messageCount ? titleText(activeItem) : t("assistant.sessions.new"));
   const closeHistory = (focus = false) => {
     setOpen(false);
     if (focus)

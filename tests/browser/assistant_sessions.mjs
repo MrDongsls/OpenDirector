@@ -576,6 +576,42 @@ try {
   );
   assert.ok(promoted.conversationId);
 
+  // An empty conversation can carry a custom title, and the session header shows
+  // that title instead of the "new conversation" placeholder (#247).
+  await create.click();
+  await until(
+    () => api(path),
+    (value) => value.messages.length === 0,
+    "A new empty conversation must be active",
+  );
+  if (!(await picker.isVisible())) await history.click();
+  const emptyRow = picker.locator(".cw-assistant-session-item[data-active]");
+  await emptyRow.waitFor();
+  await emptyRow.hover();
+  await emptyRow.getByRole("button", { name: "重命名", exact: true }).click();
+  await picker.locator(".cw-assistant-session-rename-input").fill("空白会话标题");
+  await picker.getByRole("button", { name: "保存", exact: true }).click();
+  await until(
+    () => api(path + "/conversations"),
+    (value) =>
+      value.items.some(
+        (item) =>
+          item.title === "空白会话标题" && item.titleCustom && !item.messageCount,
+      ),
+    "The empty conversation must take the custom title",
+  );
+  if (await picker.isVisible()) await history.click();
+  await until(
+    () => picker.count(),
+    (value) => value === 0,
+    "The history must close before the header is read",
+  );
+  await until(
+    () => panel.getByRole("heading", { level: 2 }).textContent(),
+    (value) => value?.includes("空白会话标题") ?? false,
+    "The session header must show the custom title of an empty conversation",
+  );
+
   // History stays inside a narrow assistant, closes outside, and all header controls fit.
   await panel.evaluate((element) =>
     element.style.setProperty("--assistant-width", "300px"),
