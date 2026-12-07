@@ -13,7 +13,10 @@ from opendirector.application.creation_assets import CreationAssets
 
 from opendirector.domain.creation.assets import AssetRef
 from opendirector.domain.creation.base import CanvasItemVersion, ObjectVersion, Point
-from opendirector.domain.creation.commands import CanvasShow, DirectorStoryboardResult, Query, ReferenceWrite, SpecWrite
+from opendirector.domain.creation.commands import (
+    DIRECTOR_CAMERA_MOVE_COMMANDS, DIRECTOR_STORYBOARD_COMMANDS, DIRECTOR_STORYBOARD_MUTATION_COMMANDS,
+    CanvasShow, DirectorStoryboardResult, Query, ReferenceWrite, SpecWrite,
+)
 from opendirector.domain.creation.generation import FollowingSource, ResolvedReference
 from opendirector.domain.creation.canvas import CanvasReferenceSources, canvas_origin, FollowingReferenceSource, PinnedReferenceSource, media_card_size, node_capabilities, VideoCanvasItem
 from opendirector.domain.creation.models import ModelConfigPublic
@@ -328,8 +331,7 @@ class CreationCanvas:
             kind, payload = operation.type, operation.payload
             if kind == 'canvas.applyEdit':
                 continue
-            observes_storyboard = storyboard is not None and (
-                kind.startswith('director.storyboard.') or kind in {'director.duration.set', 'director.camera.delete'})
+            observes_storyboard = storyboard is not None and kind in DIRECTOR_STORYBOARD_COMMANDS
             if observes_storyboard:
                 document = self._get(data, 'editor_document', payload.documentId)
                 old_shots = storyboard_blocks(document['data']['shots']) if document['kind'] == 'director' else ()
@@ -677,7 +679,7 @@ class CreationCanvas:
             if obj['kind'] == 'director':
                 self._write_director(obj)
             old.update(obj)
-        elif kind in {'director.cameraMove.put', 'director.cameraMove.retime', 'director.cameraMove.delete', 'director.cameraMove.convert'}:
+        elif kind in DIRECTOR_CAMERA_MOVE_COMMANDS:
             document = self._get(data, 'editor_document', payload.documentId)
             if document['kind'] != 'director':
                 raise ContractError('role_restricted', '请选择导演台文档。', payload.documentId)
@@ -723,7 +725,7 @@ class CreationCanvas:
             if not camera['moveClips']:
                 camera.pop('moveClips', None)
             self._write_director(document)
-        elif kind in {'director.storyboard.append', 'director.storyboard.reorder', 'director.storyboard.resize', 'director.storyboard.delete', 'director.camera.delete'}:
+        elif kind in DIRECTOR_STORYBOARD_MUTATION_COMMANDS:
             document = self._get(data, 'editor_document', payload.documentId)
             if document['kind'] != 'director':
                 raise ContractError('role_restricted', '只能编辑 Director Stage 文档的分镜。', payload.documentId)

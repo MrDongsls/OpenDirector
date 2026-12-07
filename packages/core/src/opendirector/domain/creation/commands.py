@@ -1,7 +1,7 @@
 """Shared HTTP/Agent command and query schemas. No operation is executed here."""
 import json
 import shlex
-from typing import Annotated, Literal, Union
+from typing import Annotated, Literal, Union, get_args
 from uuid import UUID
 
 from pydantic import ConfigDict, Field, FiniteFloat, TypeAdapter, create_model, model_validator
@@ -508,6 +508,21 @@ DirectorStoryboardOperation = Literal[
     'director.storyboard.delete', 'director.camera.delete', 'director.duration.set',
 ]
 
+# Role-specific command families retain distinct version and mutation semantics.
+# The Storyboard result discriminator remains the contract's source of truth.
+DIRECTOR_STORYBOARD_COMMANDS = get_args(DirectorStoryboardOperation)
+DIRECTOR_CAMERA_MOVE_COMMANDS = (
+    'director.cameraMove.put', 'director.cameraMove.retime',
+    'director.cameraMove.delete', 'director.cameraMove.convert',
+)
+DIRECTOR_STORYBOARD_MUTATION_COMMANDS = tuple(
+    kind for kind in DIRECTOR_STORYBOARD_COMMANDS if kind != 'director.duration.set')
+DIRECTOR_DOCUMENT_COMMANDS = DIRECTOR_CAMERA_MOVE_COMMANDS + DIRECTOR_STORYBOARD_COMMANDS
+# Appending requires its standalone command; it is not an atomic batch operation.
+DIRECTOR_BATCH_DOCUMENT_COMMANDS = tuple(
+    kind for kind in DIRECTOR_DOCUMENT_COMMANDS if kind != 'director.storyboard.append')
+DIRECTOR_WRITE_COMMANDS = ('director.apply', *DIRECTOR_DOCUMENT_COMMANDS)
+
 
 class DirectorStoryboardResult(Contract):
     operationIndex: Annotated[int, Field(strict=True, ge=0)] = Field(description='Zero-based position in the command or batch.')
@@ -570,7 +585,7 @@ class CommandBase(Contract):
             created = {op.payload.document.id for op in payload.operations if op.type == 'editor.create'}
             required = list(dict.fromkeys(
                 ('editor_document', op.payload.documentId) for op in payload.operations
-                if op.type in {'director.cameraMove.put', 'director.cameraMove.retime', 'director.cameraMove.delete', 'director.cameraMove.convert', 'director.storyboard.reorder', 'director.storyboard.resize', 'director.storyboard.delete', 'director.camera.delete', 'director.duration.set'}
+                if op.type in DIRECTOR_BATCH_DOCUMENT_COMMANDS
                 and op.payload.documentId not in created))
         elif self.type in {'project.rename', 'project.trash', 'project.restore'}:
             required = [('project', self.projectId)]
@@ -612,7 +627,7 @@ class CommandBase(Contract):
             required = [('editor_document', payload.document.id)]
         elif self.type == 'director.apply':
             required = [('editor_document', payload.document.id)]
-        elif self.type in {'director.cameraMove.put', 'director.cameraMove.retime', 'director.cameraMove.delete', 'director.cameraMove.convert', 'director.storyboard.append', 'director.storyboard.reorder', 'director.storyboard.resize', 'director.storyboard.delete', 'director.camera.delete', 'director.duration.set'}:
+        elif self.type in DIRECTOR_DOCUMENT_COMMANDS:
             required = [('editor_document', payload.documentId)]
         return required
 
@@ -709,7 +724,7 @@ for _name, _type, _payload, _description in _COMMANDS:
 
 _BATCH_TYPES = {'canvas.createGeneration', 'canvas.show', 'canvas.move', 'canvas.update', 'canvas.layoutRuns', 'canvas.layoutPipelines', 'canvas.hide', 'canvas.materialize', 'canvas.applyEdit',
                 'canvas.configure', 'canvas.attachEditor', 'canvas.detachEditor', 'generationSpec.create', 'generationSpec.update',
-                'reference.add', 'reference.update', 'reference.restore', 'reference.remove', 'editor.create', 'editor.save', 'director.apply', 'director.cameraMove.put', 'director.cameraMove.retime', 'director.cameraMove.delete', 'director.cameraMove.convert', 'director.storyboard.reorder', 'director.storyboard.resize', 'director.storyboard.delete', 'director.camera.delete', 'director.duration.set',
+                'reference.add', 'reference.update', 'reference.restore', 'reference.remove', 'editor.create', 'editor.save', 'director.apply', *DIRECTOR_BATCH_DOCUMENT_COMMANDS,
                 'result.select', 'generationSpec.setPrompt'}
 _OPERATIONS = tuple(create_model(name + 'Operation', __base__=Contract,
                     __doc__=description, type=(Literal[kind], Field(description='Operation discriminator.')),
