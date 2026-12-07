@@ -300,6 +300,63 @@ try {
   );
   assert.ok(await panel.isVisible());
 
+  // Renaming: a custom title wins over the derived one, survives a reload, and
+  // clearing it restores the derived title instead of leaving an empty one.
+  const sessions = () => api(path + "/conversations");
+  await history.click();
+  await picker.locator(".cw-assistant-session-row").first().waitFor();
+  const listedNow = await sessions();
+  const otherId = listedNow.items.find((item) => item.id !== listedNow.activeId).id;
+  const otherRow = () =>
+    picker.locator(".cw-assistant-session-item:not([data-active])").first();
+  const renameInput = picker.locator(".cw-assistant-session-rename-input");
+  const renamedRow = () =>
+    picker
+      .locator(".cw-assistant-session-item:not([data-active])")
+      .filter({ hasText: "私藏森林分镜" });
+  await otherRow().hover();
+  await otherRow().getByRole("button", { name: "重命名", exact: true }).click();
+  await renameInput.fill("私藏森林分镜");
+  await picker.getByRole("button", { name: "保存", exact: true }).click();
+  await until(
+    () => sessions(),
+    (value) => value.items.some((item) => item.id === otherId &&
+      item.title === "私藏森林分镜" && item.titleCustom),
+    "Renaming must store the custom title",
+  );
+  await renamedRow().getByRole("button", { name: /私藏森林分镜/ }).waitFor();
+  await page.keyboard.press("Escape");
+  await page.reload();
+  await page.getByText("已保存到本机", { exact: true }).waitFor();
+  await show();
+  await history.click();
+  await renamedRow().getByRole("button", { name: /私藏森林分镜/ }).waitFor();
+  await renamedRow().hover();
+  await renamedRow().getByRole("button", { name: "重命名", exact: true }).click();
+  await renameInput.fill("");
+  await picker.getByRole("button", { name: "保存", exact: true }).click();
+  const cleared = await until(
+    () => sessions(),
+    (value) => value.items.some((item) => item.id === otherId && !item.titleCustom),
+    "Clearing the title must restore the derived one",
+  );
+  const derived = cleared.items.find((item) => item.id === otherId);
+  assert.equal(derived.title, "森林短片", "The derived title must come back, never an empty one");
+  await otherRow().hover();
+  await otherRow().getByRole("button", { name: "重命名", exact: true }).click();
+  await renameInput.fill("不应保存");
+  await picker
+    .locator(".cw-assistant-session-rename")
+    .getByRole("button", { name: "取消", exact: true })
+    .click();
+  assert.equal(
+    (await sessions()).items.find((item) => item.id === otherId).title,
+    "森林短片",
+    "Cancelling a rename must keep the current title",
+  );
+  await otherRow().getByRole("button", { name: /森林短片/ }).waitFor();
+  await page.keyboard.press("Escape");
+
   // Saving the outgoing draft is a prerequisite; failure preserves it and avoids creating a thread.
   await page.route(/\/assistant\/draft$/, (route) =>
     route.fulfill({ status: 503, json: { detail: "测试草稿保存失败" } }),
@@ -543,7 +600,7 @@ try {
   assert.equal(await picker.count(), 0);
   assert.deepEqual(errors, []);
   console.log(
-    "Assistant sessions: create, switch, drafts, attachments, model context, streaming guard, reload, retry, undo isolation and narrow layout passed.",
+    "Assistant sessions: create, switch, rename, delete, reopen, drafts, attachments, model context, streaming guard, retry, undo isolation and narrow layout passed.",
   );
 } finally {
   await api("/creation-test-assistant-gate", { open: true });
