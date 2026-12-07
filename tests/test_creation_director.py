@@ -3126,3 +3126,47 @@ def test_camera_move_retime_clamps_both_left_boundaries_at_zero(project):
         versions=[ver('editor_document', current)], documentId=identity,
         cameraId='camera-1', clipId='push-1', edge='move', time=-50, snapToFrame=False)
     assert result.status == 'noop'
+
+
+# Recorded through the public preview query before the admission refactor.
+# Keep exact results (including review hashes), not recomputed expectations.
+def _camera_move_admission_characterizations():
+    from pathlib import Path
+    return json.loads((Path(__file__).parent / 'fixtures' / 'camera_move_admission.json').read_text())['cases']
+
+
+@pytest.mark.parametrize('case', _camera_move_admission_characterizations(), ids=lambda case: case['id'])
+def test_camera_move_admission_preserves_recorded_preview_and_review_basis(project, case):
+    from copy import deepcopy
+    from uuid import UUID
+    from pydantic import TypeAdapter
+    from opendirector.application.creation_canvas import CreationCanvas
+    from opendirector.domain.creation.commands import Query
+    store, pid, session = project
+    document_id = UUID(case['expected']['documentId'])
+    document = director_document(pid, document_id)
+    document['data'] = deepcopy(case['data'])
+    assert send(store, pid, 'editor.create', session=session, document=document).status == 'applied'
+    before = store.snapshot(pid)
+    query = TypeAdapter(Query).validate_python(dict(
+        queryId=uuid4(), projectId=pid, type='director.cameraMove.preview',
+        objectId=document_id, cameraId='camera-1', clip=case['clip'],
+        applyStartingComposition=case['composition']))
+    assert CreationCanvas(store).query_snapshot(query) == case['expected']
+    assert store.snapshot(pid) == before
+    # This approval was recorded before extraction. The unchanged document version
+    # must still accept it, or reject with the same first issue without writing.
+    current = stored_stage(store, pid, document_id)
+    command = parse_command(dict(commandId=uuid4(), projectId=pid,
+        type='director.cameraMove.put', expectedVersions=[ver('editor_document', current)],
+        payload=dict(documentId=document_id, cameraId='camera-1', clip=case['clip'],
+                     applyStartingComposition=case['composition'],
+                     replacementReview=case['expected']['replacement']['review'])))
+    receipt = store.execute(command, session=session)
+    assert dict(status=receipt.status, issues=[issue.code for issue in receipt.issues],
+                data=stored_stage(store, pid, document_id).data.model_dump(mode='json')) == case['expectedWrite']
+    assert store.execute(command, session=session) == receipt
+    if receipt.status == 'rejected':
+        assert store.snapshot(pid) == before
+    reopened = CreationProjects(LocalProjects(store.local.repository)).snapshot(pid)
+    assert next(doc for doc in reopened.editorDocuments if doc.id == document_id).data == stored_stage(store, pid, document_id).data

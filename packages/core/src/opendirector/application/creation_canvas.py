@@ -1315,11 +1315,12 @@ class CreationCanvas:
             camera['moveClips'] = [clip for clip in camera.get('moveClips', []) if clip['id'] != query.clip.id]
             camera['moveClips'].append(query.clip.model_dump(mode='json'))
             issue = composition_issue or camera_move_issue(normalize_camera_moves(stage))
+            channels = controlled_channels(query.clip.model_dump(mode='json'))
             return dict(seams=seam_details(camera), rejectedClipId=None if issue is None else issue[1], impact=impact, replacement=dict(canApply=replacement_issue is None, reason=None if replacement_issue is None else replacement_issue[0], review=dict(version=document.revision,basis=basis)), documentId=str(document.id), version=document.revision, canApply=issue is None,
                         reason=None if issue is None else issue[0], affectedClipId=query.clip.id,
-                        controlledChannels=controlled_channels(query.clip.model_dump(mode='json')),
+                        controlledChannels=channels,
                         startingComposition=dict(before=previous_pose, after=camera['pose']) if query.applyStartingComposition else None,
-                        preservedChannels=[name for name in ('position','target','up') if name not in controlled_channels(query.clip.model_dump(mode='json')) and previous_pose.get(name) == camera['pose'].get(name) and previous_camera['channels'][name] == camera['channels'][name]] + (['focalLength'] if 'focalLength' not in controlled_channels(query.clip.model_dump(mode='json')) and previous_pose['fov'] == camera['pose']['fov'] and previous_camera['channels']['focalLength'] == camera['channels']['focalLength'] else []),
+                        preservedChannels=[name for name in ('position','target','up') if name not in channels and previous_pose.get(name) == camera['pose'].get(name) and previous_camera['channels'][name] == camera['channels'][name]] + (['focalLength'] if 'focalLength' not in channels and previous_pose['fov'] == camera['pose']['fov'] and previous_camera['channels']['focalLength'] == camera['channels']['focalLength'] else []),
                         coupledLens=dict(startFov=query.clip.startingPose.fov,endFov=dolly_pose(query.clip.model_dump(mode='json'),1)['fov'],unit='deg',anchor=query.clip.parameters.anchor.model_dump(mode='json'),distance=query.clip.parameters.distance) if issue is None and query.clip.presetId=='dolly-zoom' else None,
                         affectedRange=dict(start=0 if composition_changed else query.clip.start, end=stage['duration']))
         if query.type == 'director.cameraMove.get':
