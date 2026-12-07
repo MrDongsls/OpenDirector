@@ -190,6 +190,12 @@ def test_a_delete_in_flight_is_reported_in_the_interface_language() -> None:
         localized_error(request('en-US'), chinese=chinese, status=409)
         == 'This conversation is being deleted. Try again in a moment.'
     )
+    generating = '对话正在生成，请稍后重试。'
+    assert localized_error(request('zh-CN'), chinese=generating, status=409) == generating
+    assert (
+        localized_error(request('en-US'), chinese=generating, status=409)
+        == 'This conversation is still generating. Try again after it stops.'
+    )
 
 
 def test_streaming_and_background_jobs_use_the_same_language_rule() -> None:

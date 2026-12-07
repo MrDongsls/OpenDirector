@@ -332,6 +332,8 @@ def localized_error_for_language(
         return 'This motion publication is already running. Wait for its result.'
     if status == 409 and chinese == '这条对话正在删除，请稍后重试。':
         return 'This conversation is being deleted. Try again in a moment.'
+    if status == 409 and chinese == '对话正在生成，请稍后重试。':
+        return 'This conversation is still generating. Try again after it stops.'
     if code == 'reference_invalid':
         chat = re.fullmatch(r'聊天引用 ([0-9a-f-]+) 的来源或素材版本已失效，请重新选择此引用。', chinese)
         if chat:
