@@ -28,6 +28,8 @@ export const assistant = {
   "assistant.sessions.noMessages": "尚无消息",
   "assistant.sessions.hasDraft": "有草稿",
   "assistant.sessions.current": "当前",
+  "assistant.sessions.cleanupPending":
+    "会话已删除。运行会话目录仍待清理，将在下次删除时重试。",
   "assistant.sessions.noMatches": "没有找到匹配的会话",
   "assistant.sessions.empty": "暂无历史会话",
   "assistant.sessions.untitled": "新对话",

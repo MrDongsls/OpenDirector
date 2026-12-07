@@ -471,26 +471,28 @@ class Conversations:
     def _publish(self, file: Path, current: dict, archived: list) -> None:
         durable_json(file, {**current, 'archivedConversations': archived})
 
-    def _cleanup_sessions(self, runs: Path, names: set[str]) -> list[str]:
-        """Remove harness sessions, keeping the ones this process could not delete."""
-        ledger = child(runs, 'session-cleanup.json')
-        entries = set(read_json(ledger).get('pending', []) if ledger.is_file() else [])
-        for sessions in runs.glob('*-sessions'):
-            entries.update(f'{sessions.name}/{name}' for name in names)
+    def _cleanup_sessions(self, runs: Path, live: set[str]) -> list[str]:
+        """Remove harness sessions of conversations that no longer exist.
+
+        The directory tree is the record: a directory is pending exactly while a
+        session folder named after a missing conversation still exists, so the
+        next delete retries it without any bookkeeping that could fail on its own.
+        """
         pending = []
-        for entry in sorted(entries):
-            folder, _, name = entry.partition('/')
-            target = child(runs, folder) / name
-            if not target.exists():
+        for sessions in runs.glob('*-sessions'):
+            if not sessions.is_dir():
                 continue
-            try:
-                shutil.rmtree(target)
-            except OSError:
-                pending.append(entry)
-        if pending:
-            durable_json(ledger, {'pending': pending})
-        elif ledger.is_file():
-            ledger.unlink()
+            for target in sorted(sessions.iterdir()):
+                if target.name in live or not target.is_dir():
+                    continue
+                try:
+                    UUID(target.name)
+                except ValueError:
+                    continue
+                try:
+                    shutil.rmtree(target)
+                except OSError:
+                    pending.append(f'{sessions.name}/{target.name}')
         return pending
 
     def list(self, project_id: UUID) -> dict:
@@ -522,7 +524,9 @@ class Conversations:
                     current = {'messages': [], **Draft().model_dump(mode='json'),
                                'conversationId': str(uuid4())}
             self._publish(file, current, remaining)
-        pending = self._cleanup_sessions(runs, {found['conversationId'], *reused_ids(found)})
+        live = {item['conversationId'] for item in [current, *remaining]}
+        live.update(alias for item in [current, *remaining] for alias in reused_ids(item))
+        pending = self._cleanup_sessions(runs, live)
         return {'activeId': current['conversationId'], 'cleanupPending': pending,
                 'items': [conversation_summary(item) for item in [current, *remaining]]}
 

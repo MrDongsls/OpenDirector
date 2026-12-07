@@ -486,6 +486,7 @@ export function AssistantPanel({
         actionDisabledReason={sessionActionDisabledReason}
         changing={chat.changing}
         threadBusy={chat.threadBusy}
+        cleanupPending={chat.cleanupPending}
         onRefresh={() =>
           void chat.refreshConversations(chat.loaded && !chat.changing)
         }

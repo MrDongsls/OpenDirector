@@ -23,6 +23,7 @@ export function AssistantConversations({
   actionDisabledReason = disabledReason,
   changing,
   threadBusy = null,
+  cleanupPending = 0,
   onRefresh,
   onChange,
   onRename,
@@ -42,6 +43,7 @@ export function AssistantConversations({
   actionDisabledReason?: string;
   changing: boolean;
   threadBusy?: string | null;
+  cleanupPending?: number;
   onRefresh: () => void;
   onChange: (id?: string, create?: boolean) => Promise<boolean>;
   onRename: (id: string, title: string) => Promise<boolean>;
@@ -263,6 +265,11 @@ export function AssistantConversations({
           {disabledReason && (
             <p className="cw-assistant-session-notice" role="status">
               {disabledReason}
+            </p>
+          )}
+          {cleanupPending > 0 && (
+            <p className="cw-assistant-session-notice" role="status">
+              {t("assistant.sessions.cleanupPending")}
             </p>
           )}
           {error ? (

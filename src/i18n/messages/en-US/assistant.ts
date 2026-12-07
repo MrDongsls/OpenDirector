@@ -28,6 +28,8 @@ export const assistant = {
   "assistant.sessions.noMessages": "No messages",
   "assistant.sessions.hasDraft": "Draft",
   "assistant.sessions.current": "Current",
+  "assistant.sessions.cleanupPending":
+    "The conversation was deleted. Its session directories still need cleanup and will be retried on the next delete.",
   "assistant.sessions.noMatches": "No matching conversations",
   "assistant.sessions.empty": "No conversation history",
   "assistant.sessions.untitled": "New conversation",

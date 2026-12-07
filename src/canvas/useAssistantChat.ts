@@ -120,6 +120,7 @@ export function useAssistantChat(
   const [threadsError, setThreadsError] = useState("");
   const [changing, setChanging] = useState(false);
   const [threadBusy, setThreadBusy] = useState<string | null>(null);
+  const [cleanupPending, setCleanupPending] = useState(0);
   const [editing, setEditing] = useState<ChatEditing | null>(null);
   const switching = useRef(false);
   const [error, setError] = useState("");
@@ -835,6 +836,7 @@ export function useAssistantChat(
       const next = await deleteConversation(projectId, id);
       if (!alive.current) return false;
       setThreads(next.items);
+      setCleanupPending(next.cleanupPending?.length ?? 0);
       if (!removingActive) return true;
       controller.current?.abort();
       controller.current = null;
@@ -919,6 +921,7 @@ export function useAssistantChat(
     changing,
     changeConversation,
     threadBusy,
+    cleanupPending,
     renameThread,
     deleteThread,
     error,
