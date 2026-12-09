@@ -121,9 +121,6 @@
   z-index: 10;
   overflow-y: auto;
 }
-.cw-stage-left {
-  width: 230px;
-}
 .cw-stage-bottom {
   position: absolute;
   z-index: 15;
@@ -138,10 +135,7 @@
   gap: 0;
   min-height: 0;
   max-height: none;
-  padding: 0 0 6px;
   border-top: 1px solid #24232a;
-  background: #111114;
-  cursor: crosshair;
   overflow-y: auto;
   user-select: none;
 }
@@ -149,12 +143,7 @@
   display: block;
   position: sticky;
   top: 0;
-  z-index: 2;
-  min-height: 24px;
   padding: 0;
-  border-bottom: 1px solid #303036;
-  background: #1b1b1f;
-  color: #777486;
   font-size: 10px;
 }
 .cw-stage-track-ruler-scale {
@@ -162,25 +151,15 @@
   top: 0;
   right: 0;
   bottom: 0;
-  left: 132px;
 }
 .cw-stage-track-ruler-tick {
   position: absolute;
   bottom: 0;
   width: 1px;
-  height: 5px;
-  background: #3b3943;
-}
-.cw-stage-track-ruler-tick.is-major {
-  height: 10px;
-  background: #706b7b;
 }
 .cw-stage-track-ruler-label {
   position: absolute;
-  top: 2px;
   left: 50%;
-  color: #a6a1ae;
-  font-size: 10px;
   line-height: 1;
   white-space: nowrap;
   transform: translateX(-50%);
@@ -198,8 +177,6 @@
   grid-template-columns: 124px minmax(0, 1fr);
   gap: 8px;
   align-items: center;
-  min-height: 20px;
-  border-bottom: 1px solid #222127;
   background: #151519;
 }
 .cw-stage-track-group-row {
@@ -207,16 +184,10 @@
   grid-template-columns: 124px minmax(0, 1fr);
   gap: 8px;
   align-items: center;
-  min-height: 23px;
-  border-top: 1px solid #3a3941;
-  border-bottom: 1px solid #303036;
   background: #25252a;
 }
 .cw-stage-track-group-label {
   overflow: hidden;
-  color: #eceaf0;
-  font-size: 11px;
-  font-weight: 600;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -239,8 +210,6 @@
   color: #ffffff;
 }
 .cw-stage-track-group-chevron {
-  width: 10px;
-  color: #aaa5bb;
   font-size: 12px;
   line-height: 1;
   text-align: center;
@@ -260,14 +229,11 @@
 }
 .cw-stage-track-group-lane {
   height: 100%;
-  background: #202025;
 }
 .cw-stage-track-label {
   position: relative;
   overflow: hidden;
   padding-left: 22px;
-  color: #aaa7b3;
-  font-size: 10px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -283,9 +249,6 @@
 }
 .cw-stage-track-lane {
   position: relative;
-  height: 18px;
-  border-left: 1px solid #28272e;
-  background: #121216;
 }
 .cw-stage-track-interval {
   position: absolute;
@@ -319,10 +282,6 @@
 }
 .cw-stage-track-playhead {
   position: absolute;
-  top: 18px;
-  bottom: 4px;
-  width: 1px;
-  background: #f5b85b;
   pointer-events: none;
 }
 /* Unsaved-changes guard covering the fullscreen stage. */
@@ -357,7 +316,6 @@
 }
 .cw-stage-inspector {
   overflow-y: auto;
-  min-height: 0;
 }
 .cw-stage-inspector {
   min-width: 0;
@@ -383,9 +341,6 @@
  * console's right-hand capture panel. */
 .cw-stage-drawer {
   position: absolute;
-  top: 12px;
-  right: 12px;
-  z-index: 5;
   width: min(280px, 70%);
   max-height: calc(100% - 24px);
   display: flex;
@@ -582,25 +537,14 @@
   gap: 8px;
 }
 .cw-stage-gizmo {
-  display: flex;
   align-items: center;
-  gap: 6px;
-  margin-bottom: 8px;
 }
 .cw-stage-gizmo .cw-domain-note {
   margin: 0;
 }
 .cw-stage-transport {
   display: flex;
-  gap: 10px;
   align-items: center;
-  flex-wrap: wrap;
-  margin: 15px 0;
-}
-.cw-stage-transport output {
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
-  color: #c5c5d5;
 }
 .cw-stage-transport label {
   font-size: 11px;
@@ -615,10 +559,8 @@
 .cw-stage-vector {
   border: 0;
   padding: 0;
-  margin: 13px 0;
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 6px;
 }
 .cw-stage-vector legend {
   font-size: 11px;
@@ -749,14 +691,9 @@
  * aspect where that is not set. */
 .cw-stage-pipframe {
   position: absolute;
-  right: 12px;
-  top: 64px;
-  width: min(320px, 25%);
   aspect-ratio: var(--stage-pip-aspect, var(--stage-aspect, 1.7778));
-  z-index: 6;
   pointer-events: none;
   border: 1px solid #6b4fa0;
-  border-radius: 4px;
 }
 .cw-stage-pipcanvas {
   position: absolute;
@@ -961,7 +898,6 @@
   top: 0;
   height: var(--stage-topbar-height);
   min-height: var(--stage-topbar-height);
-  gap: 10px;
   flex-wrap: nowrap;
   overflow: hidden;
   padding: 0 12px;
@@ -977,7 +913,6 @@
   overflow: hidden;
   margin: 0;
   color: var(--stage-text);
-  font-size: 14px;
   font-weight: 600;
   line-height: 1.2;
   text-overflow: ellipsis;
@@ -1013,7 +948,6 @@
 }
 .cw-stage-right {
   right: 0;
-  width: var(--stage-right-width);
   border-left: 1px solid var(--stage-border);
 }
 .cw-stage-bottom {
@@ -1022,11 +956,8 @@
   bottom: 0;
   height: var(--stage-bottom-height);
   max-height: var(--stage-bottom-height);
-  gap: 8px;
   overflow-y: auto;
-  padding: 10px 16px;
   border-top: 1px solid var(--stage-border);
-  background: var(--stage-surface);
 }
 .cw-stage-layout-resizer {
   position: absolute;
@@ -1184,8 +1115,6 @@
   justify-content: center;
 }
 .cw-stage-tab-icon svg {
-  width: 16px;
-  height: 16px;
   fill: none;
   stroke: currentColor;
   stroke-linecap: round;
@@ -1615,8 +1544,6 @@
 /* Live pitch/yaw/FOV readout over the viewport, with a reset button. */
 .cw-stage-viewinfo {
   position: absolute;
-  left: 10px;
-  bottom: 8px;
   z-index: 5;
   display: flex;
   gap: 8px;
@@ -1625,7 +1552,6 @@
   border: 1px solid #494151;
   border-radius: 6px;
   color: #b9a9c9;
-  background: #19141fcc;
   font-size: 12px;
   pointer-events: none;
 }
@@ -1644,18 +1570,9 @@
 /* View-settings popover anchored under the top bar. */
 .cw-stage-viewmenu {
   position: absolute;
-  top: 56px;
-  right: 14px;
   z-index: 12;
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding: 12px;
-  border-radius: 10px;
-  background: #17181ff2;
-  box-shadow:
-    inset 0 0 0 1px #3b3d50,
-    0 10px 26px rgba(0, 0, 0, 0.45);
   font-size: 12px;
   color: #cbb9dc;
 }
@@ -1726,7 +1643,6 @@
 .cw-stage-tree {
   display: flex;
   flex-direction: column;
-  gap: 2px;
   margin-top: 10px;
 }
 .cw-stage-right-tree {
@@ -1736,11 +1652,6 @@
 }
 .cw-stage-tree-head {
   text-align: left;
-  font-size: 12px;
-  color: #b9a9c9;
-  background: none;
-  border: 0;
-  padding: 4px 2px;
 }
 .cw-stage-tree-row {
   display: flex;
@@ -1757,9 +1668,6 @@
   font-size: 12px;
 }
 .cw-stage-tree-row > button:first-child span {
-  width: 10px;
-  height: 10px;
-  border-radius: 3px;
   flex: none;
 }
 .cw-stage-tree-row > button:first-child[aria-selected="true"] {
