@@ -1,9 +1,12 @@
 import {
+  LINEAR_TRANSITION, defaultCameraUp, cameraChannelsFromKeyframes, cameraChannelsOf,
+  channelAt, lerp, transitionProgress, mixVector, sampleStageCameraRigPose,
+  sampleStageCameraRigUp,
+} from "./stageCameraSampling.ts";
+import { cameraMoveControlledChannels } from "./stageCameraMoveSampling.ts";
+export { transitionProgress, sampleStageCameraRigPose, sampleStageCameraRigUp } from "./stageCameraSampling.ts";
+import {
   cameraMoveIssue,
-  sampleCameraMove,
-  cameraMoveControlledChannels,
-  cameraMoveResumeTime,
-  sampleCameraMoveUp,
   type CameraMoveClip,
 } from "./stageCameraMoves.ts";
 import {
@@ -337,7 +340,6 @@ const imageDataUrl = (v: unknown): v is string =>
   typeof v === "string" && /^data:image\/png;base64,[A-Za-z0-9+/]+=*$/.test(v);
 const sameVector = (a: Vector3Value, b: Vector3Value) =>
   a.x === b.x && a.y === b.y && a.z === b.z;
-const LINEAR_TRANSITION: StageTransition = { kind: "linear" };
 const transition = (v: unknown): StageBezierTransition | undefined => {
   if (v == null) return undefined;
   if (
@@ -457,21 +459,6 @@ function parseCameraMoves(raw: unknown, t: Translate): CameraMoveClip[] | undefi
     };
   });
 }
-const defaultCameraUp = (): Vector3Value => ({ x: 0, y: 1, z: 0 });
-const cameraFocalLength = (camera: StageCamera) => camera.fov;
-function cameraChannelsFromKeyframes(
-  keyframes: { id: string; time: number; value: StageCamera }[],
-): StageCameraChannels {
-  return {
-    position: keyframes.map(({ id, time, value }) => ({ id, time, value: { ...value.position } })),
-    target: keyframes.map(({ id, time, value }) => ({ id, time, value: { ...value.target } })),
-    up: keyframes.map(({ id, time }) => ({ id, time, value: defaultCameraUp() })),
-    focalLength: keyframes.map(({ id, time, value }) => ({ id, time, value: cameraFocalLength(value) })),
-  };
-}
-function cameraChannelsOf(camera: StageCameraRig): StageCameraChannels {
-  return camera.channels ?? cameraChannelsFromKeyframes(camera.keyframes);
-}
 function parseCameraChannels(
   raw: unknown,
   legacy: { id: string; time: number; value: StageCamera }[],
@@ -516,12 +503,6 @@ function parseCameraChannels(
     return { ...(frame.holdIncoming ? {holdIncoming:true} : {}), ...(frame.manualBoundary ? {manualBoundary:true} : {}), ...(value ? { transition: value } : {}) };
   });
   return { position, target, up, focalLength };
-}
-function channelAt<T>(base: T, frames: { time: number; value: T; transition?: StageBezierTransition; manualBoundary?: boolean; holdIncoming?: boolean }[], time: number, mix: (a: T, b: T, amount: number) => T): T {
-  if (!frames.length) return base;
-  const left = [...frames].reverse().find((f) => f.time <= time) ?? frames[0]!;
-  const right = frames.find((f) => f.time >= time) ?? frames.at(-1)!;
-  return mix(left.value, right.value, left.time === right.time || right.holdIncoming && time < right.time ? 0 : transitionProgress(left.transition ?? LINEAR_TRANSITION, (time - left.time) / (right.time - left.time)));
 }
 function cameraKeyframesFromChannels(
   pose: StageCamera,
@@ -1193,37 +1174,10 @@ export function sameLocalStage(
       }))
   );
 }
-const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 const sameTransition = (a: StageBezierTransition | undefined, b: StageBezierTransition | undefined) =>
   a === b || (!!a && !!b && a.controlPoints.every((value, index) => value === b.controlPoints[index]));
 const sameTransformTransitions = (a: StageTransformTransitions | undefined, b: StageTransformTransitions | undefined) =>
   (["position", "rotation", "scale"] as const).every((channel) => sameTransition(a?.[channel], b?.[channel]));
-const cubic = (a: number, b: number, t: number) => {
-  const inverse = 1 - t;
-  return 3 * inverse * inverse * t * a + 3 * inverse * t * t * b + t * t * t;
-};
-export function transitionProgress(transition: StageTransition, progress: number): number {
-  const target = Math.max(0, Math.min(1, progress));
-  if (transition.kind === "linear" || target === 0 || target === 1) return target;
-  const [x1, y1, x2, y2] = transition.controlPoints;
-  let low = 0;
-  let high = 1;
-  for (let index = 0; index < 40; index += 1) {
-    const midpoint = (low + high) / 2;
-    if (cubic(x1, x2, midpoint) < target) low = midpoint;
-    else high = midpoint;
-  }
-  return cubic(y1, y2, (low + high) / 2);
-}
-const mixVector = (
-  a: Vector3Value,
-  b: Vector3Value,
-  t: number,
-): Vector3Value => ({
-  x: lerp(a.x, b.x, t),
-  y: lerp(a.y, b.y, t),
-  z: lerp(a.z, b.z, t),
-});
 function sample<T>(
   base: T,
   frames: { time: number; value: T; transition?: StageBezierTransition; manualBoundary?: boolean; holdIncoming?: boolean }[],
@@ -1241,10 +1195,6 @@ function sample<T>(
       : transitionProgress(left.transition ?? LINEAR_TRANSITION, (time - left.time) / (right.time - left.time)),
   );
 }
-/** Manual position before recipe ownership; shared with admission so first joins use actual interpolation. */
-export function sampleStageCameraManualPosition(camera: StageCameraRig, time: number): StageCamera["position"] {
-  return channelAt(camera.pose.position, cameraChannelsOf(camera).position, time, mixVector);
-}
 export function sampleStageCamera(
   stage: LocalStageDocument,
   id: string,
@@ -1254,29 +1204,6 @@ export function sampleStageCamera(
   const c = stage.cameras.find((c) => c.id === id);
   if (!c) throw new Error(t("editors.stage.error.cameraMissing"));
   return sampleStageCameraRigPose(c,time);
-}
-export function sampleStageCameraRigPose(c: StageCameraRig,time: number): StageCamera {
-  const channels = cameraChannelsOf(c);
-  // Resolve each channel's latest owner independently; target-only moves do not
-  // erase a preceding position hold. Rotation targets follow this effective position.
-  const clips = [...(c.moveClips ?? [])]
-    .sort((a, b) => b.start - a.start)
-    .filter((clip) => clip.start <= time);
-  const evaluate = (clip: CameraMoveClip, position?: StageCamera["position"]) =>
-    sampleCameraMove(clip, Math.max(0, Math.min(1, (time - clip.start) / clip.duration)), position);
-  const positionOwner = clips.find((clip) => cameraMoveControlledChannels(clip).includes("position") && time < cameraMoveResumeTime(c,clip,"position"));
-  const position = positionOwner
-    ? evaluate(positionOwner).position
-    : channelAt(c.pose.position, channels.position, time, mixVector);
-  const targetOwner = clips.find((clip) => cameraMoveControlledChannels(clip).includes("target") && time < cameraMoveResumeTime(c,clip,"target"));
-  return {
-    position,
-    target: targetOwner
-      ? evaluate(targetOwner, position).target
-      : channelAt(c.pose.target, channels.target, time, mixVector),
-    fov: clips.find(clip=>cameraMoveControlledChannels(clip).includes("focalLength") && time < cameraMoveResumeTime(c,clip,"focalLength")) ? evaluate(clips.find(clip=>cameraMoveControlledChannels(clip).includes("focalLength") && time < cameraMoveResumeTime(c,clip,"focalLength"))!).fov : channelAt(c.pose.fov, channels.focalLength, time, lerp),
-    ...(c.pose.roll ? { roll: c.pose.roll } : {}),
-  };
 }
 export function stageCameraEndpointId(
   cameraId: string,
@@ -1328,11 +1255,6 @@ export function sampleStageCameraUp(
   const c = stage.cameras.find((c) => c.id === id);
   if (!c) return defaultCameraUp();
   return sampleStageCameraRigUp(c,time);
-}
-export function sampleStageCameraRigUp(c: StageCameraRig,time: number): Vector3Value {
-  const owner = [...(c.moveClips??[])].sort((a,b)=>b.start-a.start).find(clip=>clip.start<=time && time < cameraMoveResumeTime(c,clip,"up") && cameraMoveControlledChannels(clip).includes("up"));
-  if(owner) return sampleCameraMoveUp(owner,Math.max(0,Math.min(1,(time-owner.start)/owner.duration)),sampleStageCameraRigPose(c,time));
-  return channelAt(defaultCameraUp(),cameraChannelsOf(c).up,time,mixVector);
 }
 /**
  * The Storyboard block that owns `time`, or null when none does.
