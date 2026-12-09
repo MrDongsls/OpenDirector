@@ -1,5 +1,6 @@
 import { cycleTabFocus, EDITOR_FOCUS_SELECTOR } from "./cycleTabFocus.ts";
 import { completeStageMovementDelivery, type StageMovementDelivery } from "./stageMovementDelivery.ts";
+import { createStageCommittedBaseline } from "./stageCommittedBaseline.ts";
 import { removeStageCenterHandle } from "./stageGeometryControls.ts";
 import { CreationEditSupersededError, CreationPriorOperationResolvedError } from "../backend/creationClient.ts";
 import type { CameraMoveRequest, CameraMovePreflight, CameraMoveReview } from "./stageCameraMoves.ts";
@@ -1778,7 +1779,6 @@ export function DirectorStage({
   const storyboardChooserId = useId();
   const storyboardReasonId = useId();
   const [confirmingClose, setConfirmingClose] = useState(false);
-  const loadedStage = useRef(historyState.present);
   const consoleRef = useRef<HTMLDivElement>(null);
   const pipFrameRef = useRef<HTMLDivElement>(null);
   const pipDrag = useRef<{
@@ -1907,8 +1907,9 @@ export function DirectorStage({
   /** Last state a prepare or apply committed. The unsaved-close guard and
    * the auto-poster rule must compare against this, not the mount-time
    * node props, because prepares commit mid-session. */
-  const committedStills = useRef<StageStillItem[]>(node.data.stills ?? []);
-  const committedStage = useRef<LocalStageDocument | null>(null);
+  const [committedBaseline] = useState(() =>
+    createStageCommittedBaseline(historyState.present, node.data.stills ?? []),
+  );
   const [renderedAt, setRenderedAt] = useState<{
     width: number;
     height: number;
@@ -2290,8 +2291,8 @@ export function DirectorStage({
   const completeMovementDelivery = (delivery: Omit<StageMovementDelivery, "stills">) =>
     completeStageMovementDelivery({ ...delivery, stills }, {
       recordCommitted: (savedStage, savedStills) => {
-        committedStage.current = savedStage;
-        committedStills.current = savedStills;
+        committedBaseline.recordStage(savedStage);
+        committedBaseline.recordStills(savedStills);
       },
       installHistory,
       closeDraft: () => setMovementDraft(null),
@@ -4750,8 +4751,8 @@ export function DirectorStage({
       );
       // What just committed is the new baseline for the close guard and the
       // auto-poster rule. Do not advance it when preparation failed.
-      committedStills.current = stills;
-      committedStage.current = stageRef.current;
+      committedBaseline.recordStills(stills);
+      committedBaseline.recordStage(stageRef.current);
       for (const item of selectedStillItems) {
         try {
           const abort = AbortSignal.timeout(30_000);
@@ -5038,8 +5039,8 @@ export function DirectorStage({
       // captures made before this render are pinned with it, and the
       // committed baselines advance so the close guard stops nagging.
       renderPublisher.current = await onPrepareRender(exportStage, stills, directorPlan);
-      committedStills.current = stills;
-      committedStage.current = exportStage;
+      committedBaseline.recordStills(stills);
+      committedBaseline.recordStage(exportStage);
       controller.signal.throwIfAborted();
       // Snapshot the scene only after preparation: a model whose preview
       // load lands while preparing would otherwise export as its placeholder.
@@ -5201,7 +5202,7 @@ export function DirectorStage({
       // of stills pins a poster so the canvas keeps a preview. The baseline
       // is the last committed state, not the mount-time node props, so a
       // mid-session prepare does not resurrect a deleted drawer.
-      stills.length || committedStills.current.length
+      stills.length || committedBaseline.stills.length
         ? stills
         : runtime.current
           ? [{ id: crypto.randomUUID(), capture: captureOutputStill() }]
@@ -5211,15 +5212,7 @@ export function DirectorStage({
   // must catch even when the stage itself is untouched. Both baselines
   // advance on every mid-session prepare, so a committed export stops
   // counting as unsaved.
-  const stillsDirty =
-    stills.length !== committedStills.current.length ||
-    stills.some(
-      (item, index) =>
-        item.capture !== committedStills.current[index]?.capture ||
-        item.asset?.assetId !== committedStills.current[index]?.asset?.assetId,
-    );
-  const stageBaseline = committedStage.current ?? loadedStage.current;
-  const dirty = stillsDirty || !sameLocalStage(stageBaseline, stage);
+  const dirty = committedBaseline.isDirty(stage, stills);
   const dirtyRef = useRef(false);
   dirtyRef.current = dirty;
   /**
@@ -5245,8 +5238,8 @@ export function DirectorStage({
         // moves on while the save is in flight.
         const saved = stageRef.current;
         await onApply(parseLocalStageValue(saved, t), stills);
-        committedStills.current = stills;
-        committedStage.current = saved;
+        committedBaseline.recordStills(stills);
+        committedBaseline.recordStage(saved);
       }
       const block = await onAppendStoryboard({
         cameraId,
@@ -5263,11 +5256,11 @@ export function DirectorStage({
         ),
       );
       // The project now holds the committed stage plus the stored block.
-      committedStage.current = mergeStageStoryboardBlock(
-        committedStage.current ?? loadedStage.current,
+      committedBaseline.recordStage(mergeStageStoryboardBlock(
+        committedBaseline.stage,
         block,
         t,
-      );
+      ));
       // The new block is the selected one and its camera the selected camera; the
       // playhead jumps to the block's start. None of this writes the document.
       selectStoryboardBlock(block.id, block.cameraId);
@@ -5311,7 +5304,7 @@ export function DirectorStage({
       setTime(landing);
     }
     try {
-      const saved = committedStage.current ?? loadedStage.current;
+      const saved = committedBaseline.stage;
       const starting = stageRef.current;
       const deleting = operation.type === "deleteCamera" || operation.type === "delete";
       const needsDraft = deleting || operation.type === "setDuration"
@@ -5334,8 +5327,8 @@ export function DirectorStage({
         cameraSource: stage.cameraSource === basis.cameraSource || !receipt.shots.length
           ? receipt.cameraSource : stage.cameraSource,
       });
-      committedStage.current = applyReceipt(basis);
-      if (needsDraft) committedStills.current = stills;
+      committedBaseline.recordStage(applyReceipt(basis));
+      if (needsDraft) committedBaseline.recordStills(stills);
       // Keep unrelated draft changes made while the command was in flight.
       const draft = stageRef.current;
       if (sameStageStoryboard(draft.shots, before)) {
