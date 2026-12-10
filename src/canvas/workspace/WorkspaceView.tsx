@@ -1,3 +1,4 @@
+import { installWorkspaceEditorReadback } from "./editorTransaction.ts";
 import { EditorModeSwitchContext, WorkspaceModeSwitch, focusAfterModeChange, preserveModeInput } from "./WorkspaceModeSwitch";
 import { WorkspacePreview } from "./WorkspacePreview";
 import { useChatResultLocation } from "./useChatResultLocation";
@@ -2970,14 +2971,10 @@ export function WorkspaceView({ rt, editingState, editSession }: {
                     t("canvas.workspace.error.editorUnavailable"),
                   );
                 const current = historyRef.current.present;
-                const merged = {
-                  ...next,
-                  viewport: current.viewport,
-                  settings: current.settings,
-                };
-                projection.baseline = merged;
-                projection.basis = client.snapshot;
-                setHistory((history) => ({ ...history, present: merged }));
+                const merged = installWorkspaceEditorReadback(
+                  projection, next, current, () => client.snapshot,
+                  (present) => setHistory((history) => ({ ...history, present })),
+                );
                 if (replace) {
                   const node = merged.nodes.find(
                     (node) => node.id === session.itemId,
