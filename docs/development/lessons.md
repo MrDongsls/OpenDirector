@@ -206,6 +206,14 @@ When work exposes a consequential risk or a recurring problem, add a lesson or u
 
 - **Draft geometry follow-up:** The public `DIRECTOR_STAGE_GEOMETRY_ONLY=1` browser journey reproduced a held camera translation remaining changed after actual focus moved from its canvas to another control. Window blur alone does not cover that boundary. Cancel on the manipulation surface's blur as well as window blur and unexpected capture loss; clear the active gesture before releasing capture so cancellation cannot reenter itself. Verify the restored endpoint and later pointer release, then check unchanged project state and local undo availability. The initially invalid rolled-camera variant also reproduced a 48 px surface shift when the first endpoint edit inserted a composition disclosure. A fixed camera projection is insufficient if the DOM surface moves: keep disclosure/validation layout stable during the held gesture and present its new state on release. Check the actual canvas rectangle through invalid-to-valid edits as well as the resulting world coordinates.
 
+## Numeric gesture commits must retire their gesture baseline
+
+- **Trigger:** A numeric row begins and previews a gesture, then commits through an ordinary edit instead of the gesture commit operation.
+- **Evidence:** Browser comparison against commit `263a4dea` reproduced a camera-position drag whose `VectorFields.onChange` called `editCamera`, while focal length called `commitCamera`. The position edit advanced history but retained the old two-camera gesture baseline. After adding a third camera and converting its movement, cancelling a numeric preview during a delayed conversion undo restored that older local draft, although local history still contained three cameras and the authoritative undo remained intact. The unchanged baseline and controller extraction reproduced the same failure; it was not repaired by the extraction.
+- **Check:** Trace each numeric row through begin, preview, commit and cancel. Verify that a completed gesture retires its baseline, as well as producing one undo step. Follow it with another accepted edit and a new cancelled gesture; compare the complete local draft, history and authoritative receipt. Keep a baseline failure recorded as failed when validating a refactor.
+
+机位位置输入若通过普通编辑提交而未结束手势，旧手势基线可能在后续取消时恢复较早的本地草稿。`263a4dea` 的浏览器对照已复现此风险，控制器提取保留了原行为。检查每个数值输入的开始、预览、提交和取消链路，并在后续已确认编辑后再次取消手势，核对完整草稿、历史及服务端回执；基线失败不能计为通过。
+
 ## A component shared by two hosts needs its styling at its own root
 
 - **Trigger:** Reusing one editor component inside a settings dialog and inside a first-run page.

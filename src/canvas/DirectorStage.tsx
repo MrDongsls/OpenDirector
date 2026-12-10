@@ -1,8 +1,6 @@
 import { cycleTabFocus, EDITOR_FOCUS_SELECTOR } from "./cycleTabFocus.ts";
-import { completeStageMovementDelivery, type StageMovementDelivery } from "./stageMovementDelivery.ts";
-import { createStageCommittedBaseline } from "./stageCommittedBaseline.ts";
+import { createStageDraftController, type StageDraftEffects, type StageDraftMovementEffects } from "./stageDraftController.ts";
 import { removeStageCenterHandle } from "./stageGeometryControls.ts";
-import { CreationEditSupersededError, CreationPriorOperationResolvedError } from "../backend/creationClient.ts";
 import type { CameraMoveRequest, CameraMovePreflight, CameraMoveReview } from "./stageCameraMoves.ts";
 import { StageCameraMoveTrack } from "./StageCameraMoveTrack.tsx";
 import { stageWithCameraMove, cameraMoveDefaultParameters, cameraMoveWithAmplitude, CAMERA_MOVE_PRESETS, isTranslationMove, isOrbitMove, isAngularMove } from "./stageCameraMoves.ts";
@@ -121,10 +119,7 @@ import type {
   DirectorStagePreviewMode,
 } from "./directorStageViewState";
 import {
-  commitStageHistory,
   createStageHistory,
-  navigateStageHistory,
-  type StageHistory,
 } from "./stageHistory";
 import "./director-stage.css";
 import {
@@ -181,7 +176,6 @@ import {
 } from "./stageTimeline.ts";
 import {
   stageExportPlan,
-  mergeStageStoryboardBlock,
   packStageStoryboard,
   readStageStoryboard,
   sameStageStoryboard,
@@ -1548,26 +1542,11 @@ export function DirectorStage({
 }: DirectorStageProps) {
   const { t } = useI18n();
   const [movementConflict, setMovementConflict] = useState(false);
-  const movementConflictRef = useRef(false);
-  const assertMovementResolved = () => {
-    if(movementConflictRef.current)throw new Error(t("cameraMove.appliedDraftRetained"));
-  };
-  const retainMovementDraft = (): never => {
-    movementConflictRef.current=true;
-    setMovementConflict(true);
-    throw new Error(t("cameraMove.appliedDraftRetained"));
-  };
-  const observeMovementDelivery = async <T,>(perform: () => T | Promise<T>): Promise<T> => {
-    assertMovementResolved();
-    try {return await perform();}
-    catch(error) {
-      if(error instanceof CreationEditSupersededError || error instanceof CreationPriorOperationResolvedError) {
-        movementConflictRef.current=true;
-        setMovementConflict(true);
-      }
-      throw error;
-    }
-  };
+  const observeMovementDelivery = <T,>(perform: () => T | Promise<T>): Promise<T> =>
+    draft.observeMovementDelivery(perform, {
+      conflict: () => setMovementConflict(true),
+      conflictError: () => new Error(t("cameraMove.appliedDraftRetained")),
+    });
   const onApply: DirectorStageProps["onApply"] = (...args) => observeMovementDelivery(() => deliverApply(...args));
   const onPrepareRender = (...args: Parameters<DirectorStageProps["onPrepareRender"]>) => observeMovementDelivery(() => deliverPrepareRender(...args));
   const onAppendStoryboard = (...args: Parameters<DirectorStageProps["onAppendStoryboard"]>) => observeMovementDelivery(() => deliverAppendStoryboard(...args));
@@ -1587,7 +1566,9 @@ export function DirectorStage({
   );
   const commit = useEditorCommit(onClose);
   const stage = historyState.present;
-  const history = useRef(historyState);
+  const [draft] = useState(() =>
+    createStageDraftController(historyState, node.data.stills ?? []),
+  );
   const [movementDraft, setMovementDraft] = useState<{
     cameraId: string;
     clip: CameraMoveClip;
@@ -1907,9 +1888,7 @@ export function DirectorStage({
   /** Last state a prepare or apply committed. The unsaved-close guard and
    * the auto-poster rule must compare against this, not the mount-time
    * node props, because prepares commit mid-session. */
-  const [committedBaseline] = useState(() =>
-    createStageCommittedBaseline(historyState.present, node.data.stills ?? []),
-  );
+  const committedBaseline = draft.committed;
   const [renderedAt, setRenderedAt] = useState<{
     width: number;
     height: number;
@@ -1940,7 +1919,6 @@ export function DirectorStage({
   } | null>(null);
   const mount = useRef<HTMLDivElement>(null),
     runtime = useRef<StageRuntime | null>(null),
-    stageRef = useRef(stage),
     timeRef = useRef(time),
     importInput = useRef<HTMLInputElement>(null),
     assetInput = useRef<HTMLInputElement>(null),
@@ -1951,7 +1929,6 @@ export function DirectorStage({
     target: DirectorStageResizeTarget;
     pointerId: number;
   } | null>(null);
-  const valueDragBase = useRef<StageHistory | null>(null);
   const timelineRulerDrag = useRef<number | null>(null);
   const resizeRange = (target: DirectorStageResizeTarget) =>
     layoutResizeRange(stageLayout, target, consoleRef.current?.clientWidth);
@@ -2021,7 +1998,7 @@ export function DirectorStage({
           : stageLayout.timelineHeight;
     setLayoutSize(target, current + direction * (event.shiftKey ? 32 : 8));
   };
-  stageRef.current = stage;
+  draft.renderStage(stage);
   const previewStage = useMemo(
     () => storyboardPreview ? { ...stage, shots: storyboardPreview } : stage,
     [stage, storyboardPreview],
@@ -2031,23 +2008,9 @@ export function DirectorStage({
   timeRef.current = time;
 
   const previewSource = viewState.previewSource;
-  const previewSourceRef = useRef(previewSource);
-  previewSourceRef.current = previewSource;
-  const previewChoiceRevision = useRef(0);
-  // Restore a preview on undo only while the automatic fallback is still in effect.
-  const previewFallbacks = useRef(new WeakMap<LocalStageDocument, {
-    before: LocalStageDocument;
-    previousSource: StagePreviewSource;
-    fallback: StagePreviewSource;
-    choiceRevision: number;
-  }>());
-  const installPreviewSource = (source: StagePreviewSource) => {
-    previewSourceRef.current = source;
-    setPreviewSourceView(source);
-  };
+  draft.renderPreviewSource(previewSource);
   const choosePreviewSource = (source: StagePreviewSource) => {
-    previewChoiceRevision.current += 1;
-    installPreviewSource(source);
+    draft.choosePreviewSource(source, draftEffects);
   };
   const resolvedPreviewSource = useMemo(
     () => resolveStagePreviewSource(stage, previewSource),
@@ -2059,7 +2022,7 @@ export function DirectorStage({
   /** The preview as it is now, for the code that runs between renders: the viewport
    * loop, the transport and the flows that await. */
   const editingSampleNow = (): StageSample =>
-    sampleStageEditingViewport(previewStageRef.current, previewSourceRef.current, timeRef.current);
+    sampleStageEditingViewport(previewStageRef.current, draft.previewSource, timeRef.current);
   const sampled = useMemo(
     () => sampleStageEditingViewport(previewStage, previewSource, time),
     [previewStage, previewSource, time],
@@ -2167,9 +2130,9 @@ export function DirectorStage({
   // wide) and the timeline track and transport match its width.
   const stageStackWidth = `min(100%, calc(min(60vh, 506px) * ${outputSize.width / outputSize.height}))`;
   const setPlayhead = (value: number) => {
-    if (movementDraft) { setMovementSeek({ time: snapStageTimelineTime(stageRef.current, value) }); return; }
+    if (movementDraft) { setMovementSeek({ time: snapStageTimelineTime(draft.stage, value) }); return; }
     setPlaying(false);
-    setTime(snapStageTimelineTime(stageRef.current, value));
+    setTime(snapStageTimelineTime(draft.stage, value));
   };
   const setPlayheadFromTimelineX = (clientX: number, scale: HTMLElement): void => {
     setPlayhead(stageTimelineTimeAtX(clientX, scale.getBoundingClientRect(), timeline.duration));
@@ -2242,138 +2205,63 @@ export function DirectorStage({
   const selectedTransition = selectedIntervalTarget
     ? stageTimelineIntervalTransition(stage, selectedIntervalTarget)
     : undefined;
-  const installHistory = (next: StageHistory, transition?: "delete" | "undo" | "redo") => {
-    if (next === history.current) return;
-    const before = history.current.present;
-    if (before.duration !== next.present.duration) setDurationNotice("");
-    const source = previewSourceRef.current;
-    const choiceRevision = previewChoiceRevision.current;
-    if (transition === "undo") {
-      const previous = previewFallbacks.current.get(before);
-      if (previous?.before === next.present && previous.choiceRevision === choiceRevision &&
-          previous.fallback === source) {
-        installPreviewSource(previous.previousSource);
-      }
-    } else if (transition === "delete" || transition === "redo") {
-      const fallback = resolveStagePreviewSource(next.present, source);
-      if (fallback !== source) {
-        previewFallbacks.current.set(next.present, {
-          before,
-          previousSource: source,
-          fallback,
-          choiceRevision,
-        });
-        installPreviewSource(fallback);
-      }
-    }
-    history.current = next;
-    stageRef.current = next.present;
-    setHistoryState(next);
-    setTime((current) => Math.min(current, next.present.duration));
-    setPlaying(false);
-    setRendered(null);
-    setInserted(false);
-    setError("");
-    setAssetNotice("");
-    // An undo, a redo or a merge can remove the selected block. A block that is no
-    // longer in the document cannot stay selected, and nothing takes its place: a
-    // block that redo brings back is not selected again without the user's action.
-    const selectedBlock = selectedStoryboardBlockRef.current;
-    if (
-      selectedBlock !== null &&
-      !next.present.shots.some((shot) => shot.id === selectedBlock)
-    )
-      setStoryboardSelection(null);
-    const selectedCamera = selectedCameraRef.current;
-    if (selectedCamera && !next.present.cameras.some((camera) => camera.id === selectedCamera))
-      setSelectedCamera(next.present.cameras[0]?.id ?? null);
-  };
-  const completeMovementDelivery = (delivery: Omit<StageMovementDelivery, "stills">) =>
-    completeStageMovementDelivery({ ...delivery, stills }, {
-      recordCommitted: (savedStage, savedStills) => {
-        committedBaseline.recordStage(savedStage);
-        committedBaseline.recordStills(savedStills);
-      },
-      installHistory,
-      closeDraft: () => setMovementDraft(null),
-      notify: (notice) => setAssetNotice(t(notice === "saved" ? "cameraMove.saved" : "cameraMove.converted")),
-    });
-  const edit = (
-    operation: (value: LocalStageDocument) => LocalStageDocument,
-  ) => {
-    if(conversionHistoryBusy)return;
-    try {
-      installHistory(
-        commitStageHistory(history.current, operation(stageRef.current)),
-      );
-    } catch (reason) {
-      setError(
-        stageErrorMessage(reason, () => t("editors.stage.ui.editFailed")),
-      );
-    }
-  };
-  const beginValueDrag = () => {
-    if (storyboardAppendingRef.current) return;
-    valueDragBase.current ??= history.current;
-  };
-  const previewValueEdit = (
-    operation: (value: LocalStageDocument) => LocalStageDocument,
-  ) => {
-    if (storyboardAppendingRef.current) return;
-    if (!valueDragBase.current) {
-      edit(operation);
-      return;
-    }
-    try {
-      const present = operation(stageRef.current);
-      if (sameLocalStage(stageRef.current, present)) return;
-      stageRef.current = present;
-      setHistoryState((current) => ({ ...current, present, future: [] }));
+  const draftEffects: StageDraftEffects = {
+    durationChanged: () => setDurationNotice(""),
+    previewSourceChanged: setPreviewSourceView,
+    present: (change) => {
+      if (change.kind === "preview")
+        setHistoryState((current) => ({ ...current, present: change.present, future: [] }));
+      else
+        setHistoryState(change.history);
+      if (change.kind !== "preview")
+        setTime((current) => Math.min(current, change.history.present.duration));
       setPlaying(false);
-
       setRendered(null);
       setInserted(false);
       setError("");
       setAssetNotice("");
-    } catch (reason) {
-      setError(
-        stageErrorMessage(reason, () => t("editors.stage.ui.editFailed")),
-      );
-    }
+      if (change.kind === "install") {
+        // Keep the original post-history selection cleanup confined to installs.
+        const selectedBlock = selectedStoryboardBlockRef.current;
+        if (selectedBlock !== null &&
+            !change.history.present.shots.some((shot) => shot.id === selectedBlock))
+          setStoryboardSelection(null);
+        const selectedCamera = selectedCameraRef.current;
+        if (selectedCamera && !change.history.present.cameras.some((camera) => camera.id === selectedCamera))
+          setSelectedCamera(change.history.present.cameras[0]?.id ?? null);
+      }
+    },
   };
-  const commitValueEdit = (
-    operation: (value: LocalStageDocument) => LocalStageDocument,
-  ) => {
-    const base = valueDragBase.current;
-    if (!base) {
-      edit(operation);
-      return;
-    }
+  const movementEffects: StageDraftMovementEffects = {
+    ...draftEffects,
+    conflict: () => setMovementConflict(true),
+    conflictError: () => new Error(t("cameraMove.appliedDraftRetained")),
+    closeMovement: () => setMovementDraft(null),
+    movementNotice: (notice) => setAssetNotice(t(notice === "saved" ? "cameraMove.saved" : "cameraMove.converted")),
+  };
+  const edit = (operation: (value: LocalStageDocument) => LocalStageDocument) => {
     try {
-      const present = operation(stageRef.current);
-      valueDragBase.current = null;
-      installHistory(commitStageHistory(base, present));
+      draft.edit(operation, conversionHistoryBusy, draftEffects);
     } catch (reason) {
-      valueDragBase.current = null;
-      setError(
-        stageErrorMessage(reason, () => t("editors.stage.ui.editFailed")),
-      );
+      setError(stageErrorMessage(reason, () => t("editors.stage.ui.editFailed")));
     }
   };
-  const cancelValueDrag = () => {
-    const base = valueDragBase.current;
-    valueDragBase.current = null;
-    if (!base || sameLocalStage(stageRef.current, base.present)) return;
-    stageRef.current = base.present;
-    setHistoryState(base);
-    setTime((current) => Math.min(current, base.present.duration));
-    setPlaying(false);
-
-    setRendered(null);
-    setInserted(false);
-    setError("");
-    setAssetNotice("");
+  const beginValueDrag = () => draft.beginValueDrag(storyboardAppendingRef.current);
+  const previewValueEdit = (operation: (value: LocalStageDocument) => LocalStageDocument) => {
+    try {
+      draft.previewValueEdit(operation, storyboardAppendingRef.current, conversionHistoryBusy, draftEffects);
+    } catch (reason) {
+      setError(stageErrorMessage(reason, () => t("editors.stage.ui.editFailed")));
+    }
   };
+  const commitValueEdit = (operation: (value: LocalStageDocument) => LocalStageDocument) => {
+    try {
+      draft.commitValueEdit(operation, conversionHistoryBusy, draftEffects);
+    } catch (reason) {
+      setError(stageErrorMessage(reason, () => t("editors.stage.ui.editFailed")));
+    }
+  };
+  const cancelValueDrag = () => draft.cancelValueDrag(draftEffects);
   const setSelectedTransition = (value: StageTransition) => {
     if (!selectedIntervalTarget) return;
     edit((current) => setStageTimelineIntervalTransition(current, selectedIntervalTarget, value));
@@ -2395,7 +2283,6 @@ export function DirectorStage({
       lights: current.lights.map((light) => ({ ...light, ...preset.lights[light.id] })),
     }));
   };
-  const conversionHistory = useRef<{before:LocalStageDocument;after:LocalStageDocument;commandId:string;cameraId:string;clip:CameraMoveClip}[]>([]);
   const [conversionHistoryBusy,setConversionHistoryBusy]=useState(false);
   const navigate = (direction: "undo" | "redo") => {
     if(conversionHistoryBusy || movementConflict)return;
@@ -2407,30 +2294,16 @@ export function DirectorStage({
       runtime.current?.scale.dragging
     )
       return;
-    const navigationBasis=history.current;
-    const next=navigateStageHistory(navigationBasis,direction);
-    const conversion=conversionHistory.current.find(entry=>sameLocalStage(history.current.present,direction==='undo'?entry.after:entry.before) && sameLocalStage(next.present,direction==='undo'?entry.before:entry.after));
+    const plan = draft.planNavigation(direction);
+    const { next, conversion } = plan;
     if(conversion){
       setConversionHistoryBusy(true);
-      void onApplyCameraMove({stage:history.current.present,cameraId:conversion.cameraId,clip:conversion.clip,applyStartingComposition:false,history:{direction,commandId:conversion.commandId}}).then(applied=>{
-        completeMovementDelivery({
-          stage: applied.stage,
-          // A numeric gesture can preview without replacing history.current.
-          // Keep a delayed inverse from replacing newer local or server content.
-          checkDraft: () => {
-            if(history.current!==navigationBasis ||
-                !sameLocalStage(stageRef.current,navigationBasis.present) ||
-                !sameLocalStage(applied.before,navigationBasis.present) ||
-                !sameLocalStage(applied.stage,next.present))
-              retainMovementDraft();
-          },
-          history: () => ({...next,present:applied.stage}),
-          completion: { kind: "history", direction },
-        });
+      void onApplyCameraMove({stage:draft.history.present,cameraId:conversion.cameraId,clip:conversion.clip,applyStartingComposition:false,history:{direction,commandId:conversion.commandId}}).then(applied=>{
+        draft.acceptMovement({ kind: "navigation", applied, stills, plan }, movementEffects);
       }).catch(error=>setError(stageErrorMessage(error, () => String(error)))).finally(()=>setConversionHistoryBusy(false));
       return;
     }
-    installHistory(next, direction);
+    draft.installHistory(next, direction, draftEffects);
   };
   const editObject = (patch: Partial<StageObject>) => {
     if (selected)
@@ -2563,7 +2436,7 @@ export function DirectorStage({
     choosePreviewSource({ kind: "camera", cameraId: id });
   };
   const removeCamera = () => {
-    const current = stageRef.current;
+    const current = draft.stage;
     if (current.cameras.length <= 1 || storyboardPreviewRef.current ||
         storyboardDraggingRef.current) return;
     const cameraId = selectedCameraId ?? current.activeCameraId;
@@ -2588,7 +2461,7 @@ export function DirectorStage({
   const poseSelected = (pose: StageTransform) => {
     const current = runtime.current;
     const selectedObjectId = selectedRef.current;
-    const item = stageRef.current.objects.find(
+    const item = draft.stage.objects.find(
       (entry) => entry.id === selectedObjectId,
     );
     const group = current?.root.children.find(
@@ -2883,7 +2756,7 @@ export function DirectorStage({
     container.append(nameLayer);
     const nameTags = new Map<string, HTMLSpanElement>();
     const syncNameTags = () => {
-      const objects = stageRef.current.objects;
+      const objects = draft.stage.objects;
       for (const object of objects) {
         let tag = nameTags.get(object.id);
         if (!tag) {
@@ -3117,7 +2990,7 @@ export function DirectorStage({
           );
           return;
         }
-        const item = stageRef.current.objects.find(
+        const item = draft.stage.objects.find(
           (entry) => entry.id === group.userData.objectId,
         );
         if (!item) return;
@@ -3209,7 +3082,7 @@ export function DirectorStage({
         return;
       }
       let found: THREE.Object3D | undefined;
-      const source = previewSourceRef.current;
+      const source = draft.previewSource;
       const at = stagePreviewFrameTime(previewStageRef.current, source, timeRef.current);
       if (viewfinderRef.current && !splitRef.current.open) {
         // The viewfinder is a camera's picture, drawn through the preview camera and
@@ -3291,7 +3164,7 @@ export function DirectorStage({
      * stage's aspect, so it keeps the stage's shape whatever camera it shows. Only the
      * camera-preview frame takes a camera's own shape. */
     const stageAspectNow = () =>
-      aspectOf(stageOutputSize(stageRef.current.aspectRatio));
+      aspectOf(stageOutputSize(draft.stage.aspectRatio));
     /** Pose the picture-in-picture camera for a preview source at the playhead: the
      * camera a split tab names, or the one a Storyboard or a pinned camera shows. A
      * camera may have an aspect of its own: the preview then takes that camera's
@@ -3408,9 +3281,9 @@ export function DirectorStage({
       // grid default, helpers never reach captures, and DOM labels follow
       // the orbit view only.
       const flags = viewRef.current;
-      const environment = projectStageEnvironment(stageRef.current);
+      const environment = projectStageEnvironment(draft.stage);
       ground.visible = environment.ground.visible && flags.ground;
-      grid.visible = stageRef.current.grid && flags.grid;
+      grid.visible = draft.stage.grid && flags.grid;
       if (grid.visible) updateStageInfiniteGridObjects(grid, root);
       helpers.visible = flags.motionPaths || flags.heightGuides;
       const revealUnderground =
@@ -3482,7 +3355,7 @@ export function DirectorStage({
       // pass keeps the orbit view so the working frame is never lost.
       if (viewfinderRef.current) {
         setStageGroundReveal(ground, false);
-        renderPreview(previewSourceRef.current, stageAspectNow());
+        renderPreview(draft.previewSource, stageAspectNow());
       } else {
         setStageGroundReveal(ground, revealUnderground);
         updateStageInfiniteGrid(grid, camera);
@@ -3505,7 +3378,7 @@ export function DirectorStage({
         // The main orbit pass populated the depth buffer. Clear only the
         // preview rectangle so the camera pass can draw its own scene.
         renderer.clearDepth();
-        renderPreview(previewSourceRef.current);
+        renderPreview(draft.previewSource);
         if (pipContext) {
           const sourceWidth = Math.round(width * pixelRatio);
           const sourceHeight = Math.round(height * pixelRatio);
@@ -3583,7 +3456,7 @@ export function DirectorStage({
       // picture would take them from under the drag, so the picture waits for it.
       if (translate.dragging || rotate.dragging || scale.dragging)
         return { kind: "wait" };
-      const stage = stageRef.current;
+      const stage = draft.stage;
       // A block whose camera the document no longer holds has no picture to show.
       if (!stage.cameras.some((camera) => camera.id === cameraId))
         return { kind: "failed" };
@@ -4090,11 +3963,11 @@ export function DirectorStage({
     let frame = 0;
     const tick = (now: number) => {
       const next = Math.min(
-        stageRef.current.duration,
+        draft.stage.duration,
         initial + (now - start) / 1000,
       );
       setTime(next);
-      if (next >= stageRef.current.duration) {
+      if (next >= draft.stage.duration) {
         setPlaying(false);
         return;
       }
@@ -4164,7 +4037,7 @@ export function DirectorStage({
   const focusObject = (id: string) => {
     setSelected(id);
     const current = runtime.current;
-    const pose = sampleStage(stageRef.current, timeRef.current).objects.find(
+    const pose = sampleStage(draft.stage, timeRef.current).objects.find(
       (item) => item.id === id,
     );
     if (!current || !pose) return;
@@ -4271,7 +4144,7 @@ export function DirectorStage({
     const placement = pendingPlacementRef.current;
     if (!placement) return;
     const source = placement.sourceObjectId
-      ? stageRef.current.objects.find(
+      ? draft.stage.objects.find(
           (item) => item.id === placement.sourceObjectId,
         )
       : undefined;
@@ -4292,7 +4165,7 @@ export function DirectorStage({
   const poseCommitCameraId = (doc: LocalStageDocument) =>
     stagePreviewCameraId(
       doc,
-      previewSourceRef.current,
+      draft.previewSource,
       timeRef.current,
     ) ?? doc.activeCameraId;
   /** Places a new camera with a preset beside the subject the director clicked: the
@@ -4302,7 +4175,7 @@ export function DirectorStage({
     preset: CameraPresetId,
     objectId: string,
   ) => {
-    const subject = sampleStage(stageRef.current, timeRef.current).objects.find(
+    const subject = sampleStage(draft.stage, timeRef.current).objects.find(
       (entry) => entry.id === objectId,
     );
     if (!subject) return;
@@ -4323,7 +4196,7 @@ export function DirectorStage({
   };
   const duplicateObject = () => {
     if (!selected) return;
-    const source = stageRef.current.objects.find(
+    const source = draft.stage.objects.find(
       (item) => item.id === selected,
     );
     if (!source) return;
@@ -4341,7 +4214,7 @@ export function DirectorStage({
     if (!selected) return;
     // The backend refuses to remove locked stage objects; refusing here
     // keeps the local draft and the persisted document in step.
-    const source = stageRef.current.objects.find(
+    const source = draft.stage.objects.find(
       (item) => item.id === selected,
     );
     if (source?.locked) {
@@ -4357,13 +4230,13 @@ export function DirectorStage({
   /** Key the objects and the camera the preview shows where they are at the playhead. */
   const captureKeyframe = () =>
     edit((current) =>
-      captureStagePreviewFrame(current, previewSourceRef.current, timeRef.current),
+      captureStagePreviewFrame(current, draft.previewSource, timeRef.current),
     );
   /** Capture an encoder-sized frame from the current stage sampler. */
   const captureOutputStill = () => {
     const current = runtime.current;
     if (!current) throw new Error(t("editors.stage.ui.rendererNotReady"));
-    const size = stageOutputSize(stageRef.current.aspectRatio);
+    const size = stageOutputSize(draft.stage.aspectRatio);
     const dom = current.renderer.domElement;
     // setSize() takes CSS units while the drawing buffer multiplies by the
     // pixel ratio; save CSS units and pin the ratio to 1 so the still is
@@ -4371,7 +4244,7 @@ export function DirectorStage({
     const previous = current.renderer.getSize(new THREE.Vector2());
     const ratio = current.renderer.getPixelRatio();
     const environment = projectStageEnvironment(
-      parseLocalStageValue(stageRef.current, t),
+      parseLocalStageValue(draft.stage, t),
     );
     const previousGroundVisible = current.scene.getObjectByName(STAGE_GROUND_NAME)?.visible;
     const ground = current.scene.getObjectByName(STAGE_GROUND_NAME);
@@ -4385,17 +4258,17 @@ export function DirectorStage({
     // posed as the preview surfaces pose theirs, at the frame time a preview shows. The
     // output's size fixes the picture's shape. The viewport's camera is the director's
     // view and stays exactly as it is, its aspect included.
-    const source = previewSourceRef.current;
-    const frame = sampleStagePreview(stageRef.current, source, timeRef.current, t);
+    const source = draft.previewSource;
+    const frame = sampleStagePreview(draft.stage, source, timeRef.current, t);
     const shape = aspectOf(size);
     const stillCamera = new THREE.PerspectiveCamera(frame.camera.fov, shape, 0.05, 1000);
     poseStagePreviewCamera(
       stillCamera,
       frame.camera,
       sampleStageCameraUp(
-        stageRef.current,
+        draft.stage,
         frame.cameraId,
-        stagePreviewFrameTime(stageRef.current, source, timeRef.current),
+        stagePreviewFrameTime(draft.stage, source, timeRef.current),
       ),
       shape,
     );
@@ -4461,7 +4334,7 @@ export function DirectorStage({
     presetId: CameraMoveClip["presetId"],
     existing?: CameraMoveClip,
   ) => {
-    const current = stageRef.current;
+    const current = draft.stage;
     if (cameraId && !current.cameras.some(camera => camera.id === cameraId)) return;
     setPlaying(false);
     const start = Math.min(timeRef.current,Math.max(0,current.duration-1/current.fps));
@@ -4666,8 +4539,8 @@ export function DirectorStage({
     composition?: CameraMoveClip,
   ) => {
     const basis = composition
-      ? stageWithCameraMove(stageRef.current, cameraId, composition, true)
-      : stageRef.current;
+      ? stageWithCameraMove(draft.stage, cameraId, composition, true)
+      : draft.stage;
     const next = parseLocalStageValue(
       {
         ...basis,
@@ -4677,16 +4550,12 @@ export function DirectorStage({
       },
       t,
     );
-    if (sameLocalStage(stageRef.current, next)) {
+    if (sameLocalStage(draft.stage, next)) {
       setMovementDraft(null);
       return;
     }
     await onApply(next, stills);
-    completeMovementDelivery({
-      stage: next,
-      history: () => commitStageHistory(history.current, next),
-      completion: { kind: "saved" },
-    });
+    draft.acceptMovement({ kind: "saved", stage: next, stills }, movementEffects);
   };
   /** Captures at the encoder resolution through the shared sampler. The
    * saving state stays visible for the whole render-and-read pass so the
@@ -4746,13 +4615,13 @@ export function DirectorStage({
       // MP4-era publication would freeze a document without captures made
       // since that render, and the fingerprint gate rejects those stills.
       const publisher = await onPrepareRender(
-        parseLocalStageValue(stageRef.current, t),
+        parseLocalStageValue(draft.stage, t),
         stills,
       );
       // What just committed is the new baseline for the close guard and the
       // auto-poster rule. Do not advance it when preparation failed.
       committedBaseline.recordStills(stills);
-      committedBaseline.recordStage(stageRef.current);
+      committedBaseline.recordStage(draft.stage);
       for (const item of selectedStillItems) {
         try {
           const abort = AbortSignal.timeout(30_000);
@@ -4804,11 +4673,11 @@ export function DirectorStage({
     // Seed the dialog from the persisted document once. Submit reads the
     // dialog state so a user's later FPS choice remains authoritative.
     openExportDialog(
-      stageRef.current.shots.length
+      draft.stage.shots.length
         ? "storyboard"
         : resolved.kind === "camera"
           ? resolved.cameraId
-          : stageRef.current.activeCameraId,
+          : draft.stage.activeCameraId,
       exportClarity,
       stage.fps,
     );
@@ -4832,10 +4701,10 @@ export function DirectorStage({
   };
   const importStage = async (file: File) => {
     if (storyboardAppendingRef.current || storyboardEditPendingRef.current) return;
-    const starting = stageRef.current;
+    const starting = draft.stage;
     try {
       const contents = await file.text();
-      if (storyboardAppendingRef.current || storyboardEditPendingRef.current || stageRef.current !== starting) return;
+      if (storyboardAppendingRef.current || storyboardEditPendingRef.current || draft.stage !== starting) return;
       const next = parseImportedStageValue(JSON.parse(contents), t);
       const foreign = unregisteredStageAssets(next, isRegisteredAsset);
       if (foreign.length)
@@ -5003,7 +4872,7 @@ export function DirectorStage({
     const controller = new AbortController();
     exporting.current?.abort();
     exporting.current = controller;
-    const exportStage = parseLocalStageValue(stageRef.current, t);
+    const exportStage = parseLocalStageValue(draft.stage, t);
     // Freeze the dialog selection and the stage before preparing publication.
     const size = stageOutputSize(exportStage.aspectRatio, clarity);
     setPlaying(false);
@@ -5196,7 +5065,7 @@ export function DirectorStage({
   };
   const applyEdits = () =>
     onApply(
-      parseLocalStageValue(stageRef.current, t),
+      parseLocalStageValue(draft.stage, t),
       // The drawer draft is the source of truth: captures, deletions and
       // pinned items all commit as one list. A fresh stage with no history
       // of stills pins a poster so the canvas keeps a preview. The baseline
@@ -5227,7 +5096,7 @@ export function DirectorStage({
   const appendStoryboardCamera = async (cameraId: string) => {
     setStoryboardChooserOpen(false);
     if (storyboardAppendingRef.current || storyboardBusyNow() ||
-        valueDragBase.current || commit.saving || renderProgress !== null) return;
+        draft.gestureActive || commit.saving || renderProgress !== null) return;
     storyboardAppendingRef.current = true;
     setStoryboardAppending(true);
     setError("");
@@ -5236,7 +5105,7 @@ export function DirectorStage({
       if (draftDirty) {
         // What is sent is what becomes the committed baseline, even if the draft
         // moves on while the save is in flight.
-        const saved = stageRef.current;
+        const saved = draft.stage;
         await onApply(parseLocalStageValue(saved, t), stills);
         committedBaseline.recordStills(stills);
         committedBaseline.recordStage(saved);
@@ -5249,18 +5118,7 @@ export function DirectorStage({
       if (!active.current) return;
       // The user may have kept editing while the command was in flight: the block is
       // merged onto the draft as it is now, never onto a copy from before.
-      installHistory(
-        commitStageHistory(
-          history.current,
-          mergeStageStoryboardBlock(stageRef.current, block, t),
-        ),
-      );
-      // The project now holds the committed stage plus the stored block.
-      committedBaseline.recordStage(mergeStageStoryboardBlock(
-        committedBaseline.stage,
-        block,
-        t,
-      ));
+      draft.appendStoryboardBlock(block, t, draftEffects);
       // The new block is the selected one and its camera the selected camera; the
       // playhead jumps to the block's start. None of this writes the document.
       selectStoryboardBlock(block.id, block.cameraId);
@@ -5281,7 +5139,7 @@ export function DirectorStage({
     before: readonly StageShot[],
   ) => {
     if (storyboardEditPendingRef.current ||
-        storyboardAppendingRef.current || !sameStageStoryboard(stageRef.current.shots, before)) {
+        storyboardAppendingRef.current || !sameStageStoryboard(draft.stage.shots, before)) {
       previewStoryboard(null);
       return;
     }
@@ -5304,38 +5162,15 @@ export function DirectorStage({
       setTime(landing);
     }
     try {
-      const saved = committedBaseline.stage;
-      const starting = stageRef.current;
-      const deleting = operation.type === "deleteCamera" || operation.type === "delete";
-      const needsDraft = deleting || operation.type === "setDuration"
-        ? dirtyRef.current
-        : starting.duration !== saved.duration || !sameStageStoryboard(starting.shots, saved.shots);
+      const editBasis = draft.prepareStoryboardEdit(operation, dirtyRef.current);
+      const { starting, needsDraft } = editBasis;
       const draftData = needsDraft
         ? { localStage: parseLocalStageValue(starting, t), stills }
         : undefined;
       const receipt = await onEditStoryboard({ ...operation, before, draft: draftData });
       if (!active.current) return;
-      const cameraId = operation.type === "deleteCamera" ? operation.cameraId : null;
-      const basis = needsDraft ? starting : saved;
-      const applyReceipt = (stage: LocalStageDocument): LocalStageDocument => ({
-        ...stage,
-        shots: receipt.shots,
-        duration: receipt.durationChange?.appliedDuration ?? stage.duration,
-        ...(cameraId ? { cameras: stage.cameras.filter((camera) => camera.id !== cameraId) } : {}),
-        activeCameraId: stage.activeCameraId === basis.activeCameraId || stage.activeCameraId === cameraId
-          ? receipt.activeCameraId : stage.activeCameraId,
-        cameraSource: stage.cameraSource === basis.cameraSource || !receipt.shots.length
-          ? receipt.cameraSource : stage.cameraSource,
-      });
-      committedBaseline.recordStage(applyReceipt(basis));
-      if (needsDraft) committedBaseline.recordStills(stills);
-      // Keep unrelated draft changes made while the command was in flight.
-      const draft = stageRef.current;
-      if (sameStageStoryboard(draft.shots, before)) {
-        installHistory(
-          commitStageHistory(history.current, applyReceipt(draft)),
-          deleting ? "delete" : undefined,
-        );
+      const matched = draft.acceptStoryboardEdit(editBasis, operation, before, receipt, stills, draftEffects);
+      if (matched) {
         if (operation.type === "reorder" && block) {
           selectStoryboardBlock(block.id, block.cameraId);
           // The playhead went to where the drag would start the block from, read from
@@ -5377,7 +5212,7 @@ export function DirectorStage({
   const downloadDraft = () => {
                 // Exports carry no model bytes: an import that exists only as a
                 // browser URL would become an unopenable object, so name it.
-                const unsaved = stageRef.current.objects.filter(
+                const unsaved = draft.stage.objects.filter(
                   (object) => object.kind === "gltf" && !object.asset,
                 );
                 if (unsaved.length) {
@@ -5391,8 +5226,8 @@ export function DirectorStage({
                 download(
                   JSON.stringify(
                     {
-                      ...stageRef.current,
-                      objects: stageRef.current.objects.map(
+                      ...draft.stage,
+                      objects: draft.stage.objects.map(
                         ({ source: _source, ...object }) => object,
                       ),
                     },
@@ -6035,7 +5870,7 @@ export function DirectorStage({
               data-icon="↶"
               title={t("editors.stage.ui.undo")}
               aria-label={t("editors.stage.ui.undo")}
-              disabled={movementConflict || conversionHistoryBusy || !history.current.past.length || renderProgress !== null || storyboardAppending ||
+              disabled={movementConflict || conversionHistoryBusy || !draft.history.past.length || renderProgress !== null || storyboardAppending ||
                 storyboardBusy}
               onClick={() => navigate("undo")}
             >
@@ -6045,7 +5880,7 @@ export function DirectorStage({
               data-icon="↷"
               title={t("editors.stage.ui.redo")}
               aria-label={t("editors.stage.ui.redo")}
-              disabled={movementConflict || conversionHistoryBusy || !history.current.future.length || renderProgress !== null || storyboardAppending ||
+              disabled={movementConflict || conversionHistoryBusy || !draft.history.future.length || renderProgress !== null || storyboardAppending ||
                 storyboardBusy}
               onClick={() => navigate("redo")}
             >
@@ -6941,8 +6776,8 @@ export function DirectorStage({
                 onBlur={(event) => {
                   const duration = event.currentTarget.valueAsNumber;
                   setDurationInput(null);
-                  if (Number.isFinite(duration) && duration > 0 && duration !== stageRef.current.duration) {
-                    void commitStoryboardEdit({ type: "setDuration", duration }, undefined, stageRef.current.shots);
+                  if (Number.isFinite(duration) && duration > 0 && duration !== draft.stage.duration) {
+                    void commitStoryboardEdit({ type: "setDuration", duration }, undefined, draft.stage.shots);
                   }
                 }}
                 onKeyDown={(event) => {
@@ -7129,7 +6964,7 @@ export function DirectorStage({
                       onEdit={(clip) => openMovement(group.sourceId, clip.presetId, clip)}
                       onError={setError}
                       onCommit={async (clip) => {
-                        const camera = stageRef.current.cameras.find((camera) => camera.id === group.sourceId)!;
+                        const camera = draft.stage.cameras.find((camera) => camera.id === group.sourceId)!;
                         await persistMovement(camera.id, (camera.moveClips ?? []).map((old) => old.id === clip.id ? clip : old));
                       }}
                     />
@@ -7701,36 +7536,28 @@ export function DirectorStage({
             onPreview={setMovementPreview}
             capture={captureMovement}
             onClose={() => setMovementDraft(null)}
-            onReview={!movementDraft.camera ? (clip,applyStartingComposition) => onPreviewCameraMove({stage:stageRef.current,cameraId:movementDraft.cameraId,clip,applyStartingComposition}) : undefined}
+            onReview={!movementDraft.camera ? (clip,applyStartingComposition) => onPreviewCameraMove({stage:draft.stage,cameraId:movementDraft.cameraId,clip,applyStartingComposition}) : undefined}
             onApply={async (clip, applyStartingComposition, replacementReview?: CameraMoveReview, alignedNeighbors: CameraMoveClip[] = []) => {
               if(movementDraft.camera) {
-                const basis=stageRef.current;
+                const basis=draft.stage;
                 const next=parseLocalStageValue({...basis,cameras:[...basis.cameras,{...movementDraft.camera,pose:clip.startingPose,moveClips:[clip]}],activeCameraId:movementDraft.cameraId,cameraSource:"camera"},t);
                 await onApply(next,stills);
-                completeMovementDelivery({
-                  stage: next,
-                  checkDraft: () => { if(!sameLocalStage(stageRef.current,basis))retainMovementDraft(); },
-                  history: () => commitStageHistory(history.current,next),
-                  completion: { kind: "saved", afterClose: () => {
+                draft.acceptMovement({
+                  kind: "saved", stage: next, stills, basis,
+                  afterClose: () => {
                     setSelectedCamera(movementDraft.cameraId);
                     choosePreviewSource({kind:"camera",cameraId:movementDraft.cameraId});
-                  } },
-                });
+                  },
+                }, movementEffects);
                 return;
               }
               if(replacementReview) {
-                const basis=stageRef.current;
+                const basis=draft.stage;
                 const applied=await onApplyCameraMove({stage:basis,cameraId:movementDraft.cameraId,clip,applyStartingComposition,replacementReview});
-                const next=applied.stage;
-                completeMovementDelivery({
-                  stage: next,
-                  checkDraft: () => { if(!sameLocalStage(stageRef.current,basis))retainMovementDraft(); },
-                  history: () => commitStageHistory({...history.current,present:applied.before},next),
-                  completion: { kind: "saved" },
-                });
+                draft.acceptMovement({ kind: "reviewed", applied, stills, basis }, movementEffects);
                 return;
               }
-              const camera = stageRef.current.cameras.find(
+              const camera = draft.stage.cameras.find(
                 (camera) => camera.id === movementDraft.cameraId,
               )!;
               await persistMovement(camera.id, [
@@ -7741,16 +7568,13 @@ export function DirectorStage({
               ], applyStartingComposition ? clip : undefined);
             }}
             onConvert={stage.cameras.some(c=>c.id===movementDraft.cameraId && c.moveClips?.some(m=>m.id===movementDraft.clip.id)) ? async () => {
-              const saved=stageRef.current.cameras.find(c=>c.id===movementDraft.cameraId)!.moveClips!.find(m=>m.id===movementDraft.clip.id)!;
-              const basis=stageRef.current;
+              const saved=draft.stage.cameras.find(c=>c.id===movementDraft.cameraId)!.moveClips!.find(m=>m.id===movementDraft.clip.id)!;
+              const basis=draft.stage;
               const applied=await onApplyCameraMove({stage:basis,cameraId:movementDraft.cameraId,clip:saved,applyStartingComposition:false,convert:true});
-              if(applied.commandId)conversionHistory.current.push({before:applied.before,after:applied.stage,commandId:applied.commandId,cameraId:movementDraft.cameraId,clip:saved});
-              completeMovementDelivery({
-                stage: applied.stage,
-                checkDraft: () => { if(!sameLocalStage(stageRef.current,basis))retainMovementDraft(); },
-                history: () => commitStageHistory({...history.current,present:applied.before},applied.stage),
-                completion: { kind: "converted" },
-              });
+              draft.acceptMovement({
+                kind: "converted", applied, stills, basis,
+                cameraId: movementDraft.cameraId, clip: saved,
+              }, movementEffects);
             } : undefined}
             onDelete={
               stage.cameras.some((camera) =>
@@ -7759,7 +7583,7 @@ export function DirectorStage({
                 ),
               )
                 ? async () => {
-                    const camera = stageRef.current.cameras.find(
+                    const camera = draft.stage.cameras.find(
                       (camera) => camera.id === movementDraft.cameraId,
                     )!;
                     await persistMovement(
