@@ -29,11 +29,45 @@ export function cameraChannelsOf(camera: StageCameraRig): StageCameraChannels {
   return camera.channels ?? cameraChannelsFromKeyframes(camera.keyframes);
 }
 
-export function channelAt<T>(base: T, frames: { time: number; value: T; transition?: StageBezierTransition; manualBoundary?: boolean; holdIncoming?: boolean }[], time: number, mix: (a: T, b: T, amount: number) => T): T {
+export type ChannelFrame<T> = {
+  time: number;
+  value: T;
+  transition?: StageBezierTransition;
+  manualBoundary?: boolean;
+  holdIncoming?: boolean;
+};
+
+function channelSegment<T>(frames: readonly ChannelFrame<T>[], time: number) {
+  let leftIndex = 0;
+  for (let index = 0; index < frames.length; index += 1)
+    if (frames[index]!.time <= time) leftIndex = index;
+  let rightIndex = frames.length - 1;
+  for (let index = 0; index < frames.length; index += 1)
+    if (frames[index]!.time >= time) {
+      rightIndex = index;
+      break;
+    }
+  const left = frames[leftIndex]!;
+  const right = frames[rightIndex]!;
+  return {
+    leftIndex,
+    rightIndex,
+    left,
+    right,
+    amount:
+      left.time === right.time || (right.holdIncoming && time < right.time)
+        ? 0
+        : transitionProgress(
+            left.transition ?? LINEAR_TRANSITION,
+            (time - left.time) / (right.time - left.time),
+          ),
+  };
+}
+
+export function channelAt<T>(base: T, frames: readonly ChannelFrame<T>[], time: number, mix: (a: T, b: T, amount: number) => T): T {
   if (!frames.length) return base;
-  const left = [...frames].reverse().find((f) => f.time <= time) ?? frames[0]!;
-  const right = frames.find((f) => f.time >= time) ?? frames.at(-1)!;
-  return mix(left.value, right.value, left.time === right.time || right.holdIncoming && time < right.time ? 0 : transitionProgress(left.transition ?? LINEAR_TRANSITION, (time - left.time) / (right.time - left.time)));
+  const { left, right, amount } = channelSegment(frames, time);
+  return mix(left.value, right.value, amount);
 }
 
 export const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
@@ -78,6 +112,140 @@ export const mixVector = (
   z: lerp(a.z, b.z, t),
 });
 
+const offsetBy = (value: Vector3Value, base: Vector3Value): Vector3Value => ({
+  x: value.x - base.x,
+  y: value.y - base.y,
+  z: value.z - base.z,
+});
+
+const measure = (value: Vector3Value) => Math.hypot(value.x, value.y, value.z);
+
+const finiteVector = (value: Vector3Value) =>
+  Number.isFinite(value.x) && Number.isFinite(value.y) && Number.isFinite(value.z);
+
+const spatialPoint = (
+  from: Vector3Value,
+  out: Vector3Value,
+  into: Vector3Value,
+  to: Vector3Value,
+  at: number,
+): Vector3Value => {
+  const inverse = 1 - at;
+  const first = inverse * inverse * inverse;
+  const second = 3 * inverse * inverse * at;
+  const third = 3 * inverse * at * at;
+  const fourth = at * at * at;
+  return {
+    x: first * from.x + second * out.x + third * into.x + fourth * to.x,
+    y: first * from.y + second * out.y + third * into.y + fourth * to.y,
+    z: first * from.z + second * out.z + third * into.z + fourth * to.z,
+  };
+};
+
+const SPATIAL_STEPS = 96;
+
+const spatialHandles = (
+  frames: readonly ChannelFrame<Vector3Value>[],
+  index: number,
+) => {
+  const from = frames[index]!.value;
+  const to = frames[index + 1]!.value;
+  const before = frames[index - 1]?.value ?? from;
+  const after = frames[index + 2]?.value ?? to;
+  const leaving = offsetBy(to, before);
+  const entering = offsetBy(from, after);
+  return {
+    from,
+    to,
+    out: {
+      x: from.x + leaving.x / 6,
+      y: from.y + leaving.y / 6,
+      z: from.z + leaving.z / 6,
+    },
+    into: {
+      x: to.x + entering.x / 6,
+      y: to.y + entering.y / 6,
+      z: to.z + entering.z / 6,
+    },
+  };
+};
+
+const chordDistance = (
+  from: Vector3Value,
+  to: Vector3Value,
+  point: Vector3Value,
+) => {
+  const chord = offsetBy(to, from);
+  const offset = offsetBy(point, from);
+  return measure({
+    x: chord.y * offset.z - chord.z * offset.y,
+    y: chord.z * offset.x - chord.x * offset.z,
+    z: chord.x * offset.y - chord.y * offset.x,
+  });
+};
+
+const spatialParameter = (
+  shape: ReturnType<typeof spatialHandles>,
+  target: number,
+) => {
+  const steps = [0];
+  let total = 0;
+  let previous = shape.from;
+  for (let index = 1; index <= SPATIAL_STEPS; index += 1) {
+    const point = spatialPoint(
+      shape.from,
+      shape.out,
+      shape.into,
+      shape.to,
+      index / SPATIAL_STEPS,
+    );
+    total += measure(offsetBy(point, previous));
+    steps.push(total);
+    previous = point;
+  }
+  if (!(total > 0) || !Number.isFinite(total)) return target;
+  const wanted = target * total;
+  let low = 0;
+  let high = steps.length - 1;
+  while (low + 1 < high) {
+    const middle = (low + high) >> 1;
+    if (steps[middle]! < wanted) low = middle;
+    else high = middle;
+  }
+  const span = steps[high]! - steps[low]!;
+  const within = span > 0 ? (wanted - steps[low]!) / span : 0;
+  return Math.min(1, Math.max(0, (low + within) / SPATIAL_STEPS));
+};
+
+export function sampleStageSpatialChannel(
+  frames: readonly ChannelFrame<Vector3Value>[],
+  base: Vector3Value,
+  time: number,
+): Vector3Value {
+  if (!frames.length) return base;
+  const { leftIndex, rightIndex, left, right, amount } =
+    channelSegment(frames, time);
+  const linear = () => mixVector(left.value, right.value, amount);
+  if (amount <= 0 || rightIndex !== leftIndex + 1) return linear();
+  const shape = spatialHandles(frames, leftIndex);
+  if (![shape.from, shape.to, shape.out, shape.into].every(finiteVector))
+    return linear();
+  const span = measure(offsetBy(shape.to, shape.from));
+  const bend = Math.max(
+    chordDistance(shape.from, shape.to, shape.out),
+    chordDistance(shape.from, shape.to, shape.into),
+  );
+  if (bend <= 1e-9 * Math.max(1, span)) return linear();
+  const value = spatialPoint(
+    shape.from,
+    shape.out,
+    shape.into,
+    shape.to,
+    spatialParameter(shape, amount),
+  );
+  return finiteVector(value) ? value : linear();
+}
+
 export function sampleStageCameraRigPose(c: StageCameraRig,time: number): StageCamera {
   const channels = cameraChannelsOf(c);
   // Resolve each channel's latest owner independently; target-only moves do not
@@ -90,14 +258,14 @@ export function sampleStageCameraRigPose(c: StageCameraRig,time: number): StageC
   const positionOwner = clips.find((clip) => cameraMoveControlledChannels(clip).includes("position") && time < cameraMoveResumeTime(c,clip,"position"));
   const position = positionOwner
     ? evaluate(positionOwner).position
-    : channelAt(c.pose.position, channels.position, time, mixVector);
+    : sampleStageSpatialChannel(channels.position, c.pose.position, time);
   const targetOwner = clips.find((clip) => cameraMoveControlledChannels(clip).includes("target") && time < cameraMoveResumeTime(c,clip,"target"));
   const lensOwner = clips.find((clip) => cameraMoveControlledChannels(clip).includes("focalLength") && time < cameraMoveResumeTime(c,clip,"focalLength"));
   return {
     position,
     target: targetOwner
       ? evaluate(targetOwner, position).target
-      : channelAt(c.pose.target, channels.target, time, mixVector),
+      : sampleStageSpatialChannel(channels.target, c.pose.target, time),
     fov: lensOwner ? evaluate(lensOwner).fov : channelAt(c.pose.fov, channels.focalLength, time, mixFov),
     ...(c.pose.roll ? { roll: c.pose.roll } : {}),
   };

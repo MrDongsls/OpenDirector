@@ -1177,3 +1177,31 @@ test("lens channels interpolate in focal space instead of degrees", () => {
   camera.channels!.focalLength=[{id:"bad",time:0,value:180}];
   assert.throws(()=>parseLocalStageValue(stage));
 });
+
+test("camera position keys travel one spatial curve at constant path speed", () => {
+  const stage=createLocalStage(),camera=stage.cameras[0]!;
+  camera.pose={position:{x:0,y:0,z:10},target:{x:0,y:0,z:0},fov:45};
+  camera.channels!.target=[{id:"t",time:0,value:{x:0,y:0,z:0}}];
+  camera.channels!.position=[
+    {id:"a",time:0,value:{x:0,y:0,z:10}},
+    {id:"b",time:2,value:{x:0,y:0,z:0}},
+    {id:"c",time:4,value:{x:10,y:0,z:0}},
+  ];
+  const parsed=parseLocalStageValue(stage);
+  const at=(time:number)=>sampleStageCamera(parsed,camera.id,time).position;
+  assert.deepEqual(at(0),{x:0,y:0,z:10});
+  assert.deepEqual(at(2),{x:0,y:0,z:0});
+  assert.deepEqual(at(4),{x:10,y:0,z:0});
+  assert.ok(at(1).z>0 && at(1).z<10 && at(1).z!==5);
+  const times=Array.from({length:11},(_,index)=>index*0.2);
+  const spacing=times.map(at).map((point,index,points)=>index?Math.hypot(point.x-points[index-1]!.x,point.y-points[index-1]!.y,point.z-points[index-1]!.z):0).slice(1);
+  assert.ok(Math.max(...spacing)-Math.min(...spacing)<Math.max(...spacing)*0.01);
+  camera.channels!.position=[
+    {id:"a",time:0,value:{x:0,y:0,z:10}},
+    {id:"b",time:2,value:{x:0,y:0,z:5}},
+    {id:"c",time:4,value:{x:0,y:0,z:0}},
+  ];
+  const straight=parseLocalStageValue(stage);
+  assert.equal(sampleStageCamera(straight,camera.id,1).position.z,7.5);
+  assert.equal(sampleStageCamera(straight,camera.id,3).position.z,2.5);
+});

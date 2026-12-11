@@ -1,6 +1,7 @@
 import {
   LINEAR_TRANSITION, defaultCameraUp, cameraChannelsFromKeyframes, cameraChannelsOf,
   channelAt, mixFov, transitionProgress, mixVector, sampleStageCameraRigPose,
+  sampleStageSpatialChannel,
   sampleStageCameraRigUp,
 } from "./stageCameraSampling.ts";
 import { cameraMoveControlledChannels } from "./stageCameraMoveSampling.ts";
@@ -518,8 +519,8 @@ function cameraKeyframesFromChannels(
     id: channels.position.find((f) => f.time === time)?.id ?? `camera-channel-${index}`,
     time,
     value: {
-      position: channelAt(pose.position, channels.position, time, mixVector),
-      target: channelAt(pose.target, channels.target, time, mixVector),
+      position: sampleStageSpatialChannel(channels.position, pose.position, time),
+      target: sampleStageSpatialChannel(channels.target, pose.target, time),
       fov: channelAt(pose.fov, channels.focalLength, time, mixFov),
       ...(pose.roll ? { roll: pose.roll } : {}),
     },
