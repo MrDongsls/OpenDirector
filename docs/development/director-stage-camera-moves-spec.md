@@ -168,10 +168,14 @@ use consistent movement semantics.
   effective sampling inputs.
 
 - **Lens and orientation semantics.** The existing channel named
-  `focalLength` is currently sampled as field of view in degrees. Preserve that
-  stored meaning rather than silently interpreting its values as millimeters.
-  Any physical focal-length presentation converts through an explicit sensor
-  convention. Dolly zoom validates its coupled projection throughout the move.
+  `focalLength` stores field of view in degrees and is sampled by converting
+  each key to focal length, interpolating there and converting back, so a lens
+  move holds a constant focal rate instead of a constant degree rate. Stored
+  values stay in degrees and are never read as millimetres; a physical
+  focal-length presentation uses `12 / tan(fov / 2)`. Channel values stay
+  inside 0 and 180 degrees, where the conversion is defined, while the rig
+  base pose keeps its own narrower range. Dolly zoom validates its coupled
+  projection throughout the move.
   Dynamic roll uses the existing up-vector channel with a defined relationship
   to the rig's static roll, and all render consumers must apply it consistently.
   Collinear or zero-length viewing and up vectors are invalid.
