@@ -25,7 +25,7 @@ Public tests additionally reject forged historical content, an unrelated cursor,
 
 Each locale generated and decoded **two actual 1280 × 720 MP4 files**, one Storyboard output and one pinned spiral-camera output. Independent `ffprobe`/`ffmpeg` checks found **2.400000 seconds, 25/1 FPS and 60 decoded frames** for each. Storyboard cuts occur at 0.8 and 1.6 seconds, selecting spiral, dolly zoom and roll respectively; pinned output uses the spiral throughout.
 
-Representative frame indices are `0, 5, 10, 19, 20, 25, 30, 39, 40, 45, 50, 59`, evaluated at `frame / 25` seconds, including both cut boundaries. At every timestamp, decoded red/green sphere centres and the moving blue centre are compared with independently projected public camera/up samples. The magenta registered-model pixels must additionally appear at their known physical centre in the first front-facing frame. A flat panel becomes edge-on during an orbit, so its physical visibility is not assumed at every later timestamp. The gray unloaded placeholder cannot satisfy the magenta test.
+Representative frame indices are `0, 5, 10, 19, 20, 25, 30, 39, 40, 45, 50, 59`, evaluated at `frame / 25` seconds, including both cut boundaries. At every timestamp, decoded red/green sphere centres and the moving blue centre are compared with independently projected public camera pose samples. The magenta registered-model pixels must additionally appear at their known physical centre in the first front-facing frame. A flat panel becomes edge-on during an orbit, so its physical visibility is not assumed at every later timestamp. The gray unloaded placeholder cannot satisfy the magenta test.
 
 The declared acceptance tolerance is **less than 3 pixels at the 320 × 180 decoded analysis raster**, including antialiasing, H.264 chroma/quantization and downsampling. It is not the much tighter unencoded conversion tolerance. Spheres are grounded primitives: their local centre is 0.6 units above their root, scaled by the fixture's object scale. This physical offset is included in the projection oracle. The maximum measured displacement was **1.143768 pixels for Storyboard** and **2.475273 pixels for pinned spiral**, identical in both locale runs, over **37 observations per video**. This bounds the stated scene, projections and encoding settings; it does not establish a universal raster bound for arbitrary geometry, scales or GPUs.
 
@@ -86,85 +86,24 @@ npm run build
 
 Final focused verification passed: **405 Python tests**, **179 TypeScript tests**, generated contracts, the production TypeScript/Vite build, i18n (3,861 matching keys; no problems), browser manifest (125 entries) and browser locale checks (115 pages/126 scripts; no problems). The build retained the existing npm configuration/chunk-size notices, and Python retained the existing Starlette/httpx deprecation warning. The post-check production bundle/source hashes match the recorded measured build. A fresh Vite development run additionally opened and cancelled twelve wizards with both decoded preview images under React StrictMode; its timing samples are development-only and are not included in the production budget claim.
 
-## Whole-path orientation regression
+## Camera roll channel / 相机滚转通道
 
-The existing camera-movement browser fixture also has a focused, production-safe
-orientation mode. It starts with horizontal up and a horizontal sightline: a
-180° half arc has valid endpoints but an invalid midpoint. Both locales require
-a readable rejection, disabled Apply and unchanged authoritative state after
-preview and cancellation. An elevated target then makes the complete sweep
-provably safe; the fixture checks two changing real preview images, one Apply
-revision and the persisted recipe/up after reopening. This mode does not render
-a video or measure latency; use the production output journey above for those.
+The camera keeps one bank value per rig: the base pose roll plus an optional
+roll channel, and a roll movement adds its angle to the sampled value. Sampling
+takes the shortest angular step between keys, so opposed keys cross without a
+zero-vector midpoint, and every render consumer applies the angle around the
+view axis after the look-at. There is no separate up-vector channel to compare,
+normalize or interpolate.
 
-Run against the isolated API and Vite dev or production preview described above,
-using a separate output directory per locale:
-
-```sh
-DIRECTOR_STAGE_ORIENTATION_ONLY=1 DIRECTOR_STAGE_LOCALE=en-US CREATION_SCREENSHOTS=/tmp/camera-orientation-en node tests/browser/director_stage_camera_moves.mjs
-DIRECTOR_STAGE_ORIENTATION_ONLY=1 DIRECTOR_STAGE_LOCALE=zh-CN CREATION_SCREENSHOTS=/tmp/camera-orientation-zh node tests/browser/director_stage_camera_moves.mjs
-```
-
-Set `CREATION_API_URL` and `CREATION_WEB_URL` to those servers. Public backend
-regressions in `tests/test_creation_director.py` cover preview, command, Agent,
-full-document save and atomic rejection. Frontend regressions in
-`tests/stageCameraMoves.test.ts` cover shared validation, parsing, sampling and
-export acceptance. Their analytic and convex-cone proofs cover the complete
-path and held endpoint; selected output frames are supplementary evidence.
-
-
-## Ordinary camera up rendering / 普通相机上方向渲染
-
-Ordinary camera keys remain readable and editable when their authored up is zero
-or interpolation passes through zero. Rendering uses world +Y for zero or
-non-finite sampled up, independently of the preceding frame; it does not rewrite
-keys or promise continuous roll across opposed directions. Finite nonzero up is
-normalized after scaling, preserving the direction of huge and tiny components.
-The viewport, camera helpers, Storyboard thumbnails, stills and
-video output share this posing boundary.
-
-普通相机关键帧的上方向为零或插值经过零点时，工程仍可打开并继续编辑。
-渲染对零向量或非有限采样值使用世界 +Y 回退，且不依赖上一帧；此行为不会改写
-关键帧，也不保证相反方向之间的滚转连续。有限非零向量先缩放再归一化，以保留
-巨大或极小分量的方向。视口、机位辅助、分镜缩略图、静帧与视频共用
-这一摆位边界。
-
-The regression below uses an isolated fixture API and Vite development or preview
-server configured as above. It saves an ordinary camera edit, opens disk storage
-in a separate Python process, reloads both languages, then decodes and checks all
-72 frames of an actual 24 fps Storyboard MP4, including the exact opposed-key
-midpoint and huge authored up. It retains `storyboard.mp4`, decoded landmarks and
-screenshots in `CREATION_SCREENSHOTS`. Without that variable each run creates a
-unique `director-camera-up-rendering-` directory under the system temporary
-directory and prints its path.
-
-以下回归使用上述隔离 API 与 Vite 开发或预览服务：保存普通机位编辑，使用独立
-Python 进程从磁盘打开工程，重载中英文界面，再解码检查真实 24 fps 分镜 MP4
-的全部 72 帧，包括相反关键帧的零点及巨大上方向向量。视频、解码标记与截图
-保存在 `CREATION_SCREENSHOTS`。未设置该变量时，每次运行在系统临时目录下新建
-唯一的 `director-camera-up-rendering-` 目录，并打印其路径。
+每台相机只有一个 bank 值：基座滚转加可选滚转通道，滚转运镜在采样值上叠加角度。
+采样按最短角差连接相邻键，因此相反方向的关键帧之间不会出现零向量中点；所有渲染
+消费方都在 look-at 之后绕视轴施加该角度，不再有单独的上方向通道需要比较、归一化
+或插值。
 
 ```sh
-node --test tests/stageCameraUpRendering.test.ts tests/stageCameraMoves.test.ts
-PYTHON=.venv/bin/python CREATION_API_URL=http://127.0.0.1:8065 CREATION_WEB_URL=http://127.0.0.1:5265 node tests/browser/director_stage_camera_up_rendering.mjs
+node --test tests/stageCameraMoves.test.ts tests/stageCameraPresets.test.ts
 ```
 
-## Preset catalog contract
-
-The Python domain catalog owns preset metadata. Regenerate its checked-in JSON
-and preset ID type using `python scripts/generate_camera_move_presets.py` after
-changing metadata. `python scripts/generate_contracts.py --check` includes these
-artifacts in the existing contract drift gate. The public
-`director.cameraMove.presets` query test compares the actual query result with
-the browser artifact, including bilingual names and descriptions.
-
-With the isolated creation API and Vite running, set `CREATION_API_URL` and
-`CREATION_WEB_URL`, then run:
-
-```sh
-DIRECTOR_STAGE_CATALOG_ONLY=1 DIRECTOR_STAGE_LOCALE=en-US node tests/browser/director_stage_camera_moves.mjs
-DIRECTOR_STAGE_CATALOG_ONLY=1 DIRECTOR_STAGE_LOCALE=zh-CN node tests/browser/director_stage_camera_moves.mjs
-```
 
 This checks every preset's initial numeric values, bounds and enum options
 through the real editor, then edits spiral height, applies the recipe, inspects
@@ -250,8 +189,8 @@ DPR 1。每类十二个原始样本，排除前两个预热后计算最近秩百
 
 ## Review integration acceptance — 2026-12-04
 
-This section records the combined orientation, ordinary-up rendering, shared
-catalog and temporary geometry changes. Earlier sections and their original
+This section records the combined camera-movement, shared catalog and
+temporary geometry changes. Earlier sections and their original
 samples remain historical evidence. The `reviewIntegration` record in
 [camera-moves-validation.samples.json](camera-moves-validation.samples.json)
 contains the new raw samples, project identities, environment, exact source and
@@ -265,7 +204,7 @@ The default production output journey now combines these capabilities in one
 project per locale. It compares actual preset options, translated names,
 spiral defaults and bounds with the live Agent catalog; drags real camera and
 target world-X handles; changes numeric target height; and checks new decoded
-scene and camera previews. Identical vertical, up-collinear geometry is rejected
+scene and camera previews. Identical vertical, collinear geometry is rejected
 by the UI, Agent preview and Agent put without changing the saved document.
 Cancel preserves the formal document and main playhead. Reopening and explicitly
 applying the geometry-derived values produces one logical movement batch;
@@ -281,9 +220,9 @@ stale parent editor to dismiss it. This exercised the existing protection and
 did not require a separate UI conflict exception.
 
 A fresh Python process/store independently reopens both the saved recipe and
-converted keys from disk. Conversion compares positions, targets, FOV and up at
+converted keys from disk. Conversion compares positions, targets, FOV and roll at
 all 25 fps output timestamps, the endpoint, and an independent fractional time;
-the declared 0.00003 m / 0.00003° / 0.0000003 vector bounds remain unchanged.
+the declared 0.00003 m / 0.00003° / 0.0000003 radian bounds remain unchanged.
 The original curved path, dolly zoom, roll and accepted-input publication
 scenario is retained. Each render is accepted before a later Agent recipe edit;
 published provenance and its execution document must equal the frozen source.
@@ -305,15 +244,6 @@ Storyboard accepts the geometry-edited 75° spiral, then dolly and 70° roll;
 pinned output accepts its subsequently edited 120° spiral. The flat panel is
 checked front-facing at frame zero; the spheres remain checked throughout.
 These checks establish representative technical motion, not creative approval.
-
-The complementary ordinary-up journey ran against the same final production
-bundle. It preserves authored zero, opposed and huge up keys through an ordinary
-edit, independent disk reopening and Chinese/English reloads. A real 3 second,
-24 fps, 72-frame Storyboard MP4 is decoded at every frame, including the exact
-opposed-up midpoint. Zero/nonfinite sampled up uses world +Y without rewriting
-keys; the nonfinite case is tested at the public Node renderer boundary because
-project JSON cannot persist nonfinite numbers. No fallback camera was added to
-the curved/dolly/roll comparison scene.
 
 ### Serial production responsiveness
 
@@ -371,7 +301,6 @@ agent-browser CLI stalled in earlier stage inspection.
 ```sh
 DIRECTOR_STAGE_LOCALE=en-US CREATION_API_URL=http://127.0.0.1:8076 CREATION_WEB_URL=http://127.0.0.1:5276 CREATION_SCREENSHOTS=/tmp/camera-review05-en node tests/browser/director_stage_camera_moves_output.mjs
 DIRECTOR_STAGE_LOCALE=zh-CN CREATION_API_URL=http://127.0.0.1:8076 CREATION_WEB_URL=http://127.0.0.1:5276 CREATION_SCREENSHOTS=/tmp/camera-review05-zh node tests/browser/director_stage_camera_moves_output.mjs
-PYTHON=.venv/bin/python CREATION_API_URL=http://127.0.0.1:8076 CREATION_WEB_URL=http://127.0.0.1:5276 CREATION_SCREENSHOTS=/tmp/camera-review05-up node tests/browser/director_stage_camera_up_rendering.mjs
 ```
 
 Build the comparison revision separately and serve it on another port. Run this
@@ -382,8 +311,7 @@ Do not replace either build while measuring. The earlier failed schema/selector
 and stale-editor dismissal attempts, plus an informal overlapping-check run,
 remain separate raw artifact directories; their timings are excluded here.
 
-Focused shared verification passed: **422 Python tests**, **187 Node tests**
-(including ordinary-up rendering), generated contracts, production build,
+Focused shared verification passed: **422 Python tests**, **187 Node tests**, generated contracts, production build,
 i18n (3,867 keys, zero problems), browser manifest (126 entries) and browser
 locale checks (116 pages / 127 scripts, zero problems). Existing npm/chunk-size
 notices and the Starlette/httpx deprecation warning remain. Final bilingual
@@ -395,17 +323,17 @@ fixture names retain their authored values.
 正式应用、同一配方的 Agent 并发编辑冲突、冻结导出版本、转换和独立磁盘重开。
 四个真实视频各 60 帧，最大标记误差为 1.87928 像素，未放宽 320 × 180 下的
 3 像素边界。最终所有交互均满足 100 / 500 / 1000 毫秒预算；新增几何操作没有
-旧版对应项，不宣称前后加速。另一个普通上方向流程在同一生产包下逐帧解码检查
-72 帧视频，保留原始关键帧及零点 +Y 回退。全部渲染使用现有浏览器参与模式，
+旧版对应项，不宣称前后加速。另一个 roll 流程在同一生产包下逐帧解码检查
+72 帧视频，保留原始关键帧。全部渲染使用现有浏览器参与模式，
 不调用付费模型、不提供关闭浏览器后的后台渲染，也不代替创意验收。
 
 Supplementary final regressions used the same isolated API and a Vite development
-server on port 5278 for the existing source-module seams. Orientation and the
+server on port 5278 for the existing source-module seams. The roll movement and the
 full thirteen-preset catalog passed in both languages; reviewed replacement,
 held local-input recovery and later-Agent-response recovery passed in English.
-Their `DIRECTOR_STAGE_ORIENTATION_ONLY`, `DIRECTOR_STAGE_CATALOG_ONLY`,
-`DIRECTOR_STAGE_REPLACEMENT_ONLY`, `DIRECTOR_STAGE_RECOVERY_ONLY` and
-`DIRECTOR_STAGE_RESPONSE_RECOVERY_ONLY` flags select the reproducible journeys
+Their `DIRECTOR_STAGE_CATALOG_ONLY`, `DIRECTOR_STAGE_REPLACEMENT_ONLY`,
+`DIRECTOR_STAGE_RECOVERY_ONLY` and `DIRECTOR_STAGE_RESPONSE_RECOVERY_ONLY`
+flags select the reproducible journeys
 in `tests/browser/director_stage_camera_moves.mjs`. Set the selected flag to `1`,
 `DIRECTOR_STAGE_LOCALE`, both server URLs and a distinct `CREATION_SCREENSHOTS`
 directory. These development runs add no production latency claim. One

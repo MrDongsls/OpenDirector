@@ -176,9 +176,11 @@ use consistent movement semantics.
   inside 0 and 180 degrees, where the conversion is defined, while the rig
   base pose keeps its own narrower range. Dolly zoom validates its coupled
   projection throughout the move.
-  Dynamic roll uses the existing up-vector channel with a defined relationship
-  to the rig's static roll, and all render consumers must apply it consistently.
-  Collinear or zero-length viewing and up vectors are invalid.
+  Camera bank is one sampled value: the rig's static roll plus an optional roll
+  channel, and a roll movement adds its angle to it. Keys join by the shortest
+  angular step, all render consumers apply the angle around the view axis after
+  the look-at, and a roll movement must open on the bank the camera already
+  samples. A zero-length or vertical sightline is invalid.
 
 - **Timeline projection.** Add one dedicated camera-move lane under each rig.
   Each interval projects a persisted clip ID, localized preset descriptor or
