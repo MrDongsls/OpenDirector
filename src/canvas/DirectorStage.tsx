@@ -5,6 +5,7 @@ import type { CameraMoveRequest, CameraMovePreflight, CameraMoveReview } from ".
 import { StageCameraMoveTrack } from "./StageCameraMoveTrack.tsx";
 import { stageWithCameraMove, cameraMoveDefaultParameters, cameraMoveWithAmplitude, CAMERA_MOVE_PRESETS, isTranslationMove, isOrbitMove, isAngularMove } from "./stageCameraMoves.ts";
 import { StageCameraMoveEditor } from "./StageCameraMoveEditor.tsx";
+import { STAGE_CAMERA_PRESET_IDS, cameraPresetPose } from "./stageCameraPresets.ts";
 import { type CameraMoveClip } from "./stageCameraMoves.ts";
 import { StagePanelHeading, StagePanelSearch } from "./DirectorStageChrome";
 import { useEditorCommit } from "./useEditorCommit";
@@ -537,51 +538,6 @@ function materializeStageThumbnails(
 }
 
 type CameraPresetId = DirectorStageCameraPreset;
-const CAMERA_PRESETS: Record<CameraPresetId, { offset: Vector3Value; fov: number; roll?: number }> = {
-  frontMedium: { offset: { x: 0, y: 0.6, z: 6 }, fov: 45 },
-  frontClose: { offset: { x: 0, y: 0.5, z: 2.6 }, fov: 40 },
-  frontWide: { offset: { x: 0, y: 2.2, z: 11 }, fov: 50 },
-  sideTrack: { offset: { x: 6, y: 0.6, z: 0.6 }, fov: 45 },
-  sideClose: { offset: { x: 2.6, y: 0.4, z: 0.4 }, fov: 40 },
-  backMedium: { offset: { x: 0, y: 0.9, z: -6 }, fov: 45 },
-  overheadWide: { offset: { x: 0, y: 10, z: 3.5 }, fov: 50 },
-  highAngle: { offset: { x: 3.5, y: 3.5, z: 3.5 }, fov: 45 },
-  lowAngle: { offset: { x: 0, y: -0.5, z: 4 }, fov: 40 },
-  lowWide: { offset: { x: 0, y: -0.6, z: 7 }, fov: 75 },
-  overShoulder: { offset: { x: 1.1, y: 0.35, z: 2.1 }, fov: 42 },
-  bird: { offset: { x: 0, y: 13, z: 0.01 }, fov: 45 },
-  dutch: { offset: { x: 0, y: 0.8, z: 5.5 }, fov: 45, roll: 0.32 },
-};
-function cameraPresetPoseForObject(
-  preset: CameraPresetId,
-  subject: Pick<StageSampleObject, "kind" | "position" | "rotation">,
-): StageCamera {
-  const spec = CAMERA_PRESETS[preset];
-  const center = {
-    x: subject.position.x,
-    y: subject.position.y + (subject.kind === "person" ? 1.3 : 0.5),
-    z: subject.position.z,
-  };
-  // Preset offsets describe a camera in the object's local X/Z plane. Rotate
-  // that offset by the sampled subject yaw so "front" follows the subject.
-  const cos = Math.cos(subject.rotation.y);
-  const sin = Math.sin(subject.rotation.y);
-  const offset = {
-    x: spec.offset.x * cos + spec.offset.z * sin,
-    y: spec.offset.y,
-    z: -spec.offset.x * sin + spec.offset.z * cos,
-  };
-  return {
-    position: {
-      x: center.x + offset.x,
-      y: center.y + offset.y,
-      z: center.z + offset.z,
-    },
-    target: center,
-    fov: spec.fov,
-    roll: spec.roll ?? 0,
-  };
-}
 const axes = ["x", "y", "z"] as const;
 const titles: Record<StageObject["kind"], MessageKey> = {
   person: "editors.stage.ui.objectPerson",
@@ -917,9 +873,9 @@ function hideDirectorOnlyLayers(runtime: StageRuntime): () => void {
 }
 
 const focalLength = (fov: number) =>
-  35 / (16 / 9) / (2 * Math.tan(THREE.MathUtils.degToRad(fov) / 2));
+  12 / Math.tan(THREE.MathUtils.degToRad(fov) / 2);
 const fovFromFocal = (focal: number) =>
-  THREE.MathUtils.radToDeg(2 * Math.atan(35 / (16 / 9) / (2 * focal)));
+  THREE.MathUtils.radToDeg(2 * Math.atan(12 / focal));
 const stageNumberStep = 0.01;
 const stagePositionMin = -20;
 const stagePositionMax = 20;
@@ -2904,6 +2860,14 @@ export function DirectorStage({
       draft.previewSource,
       readLive().time,
     ) ?? doc.activeCameraId;
+  const subjectHeight = (objectId: string) => {
+    const group = runtime.current?.root.children.find(
+      (child) => child.userData.objectId === objectId,
+    );
+    if (!group) return undefined;
+    const bounds = new THREE.Box3().setFromObject(group);
+    return bounds.isEmpty() ? undefined : bounds.max.y - bounds.min.y;
+  };
   /** Places a new camera with a preset beside the subject the director clicked: the
    * preset's offset is turned to follow the subject's facing. It ends the armed
    * placement; adding the camera itself is the one path every camera is added by. */
@@ -2915,7 +2879,7 @@ export function DirectorStage({
       (entry) => entry.id === objectId,
     );
     if (!subject) return;
-    addCamera(cameraPresetPoseForObject(preset, subject));
+    addCamera(cameraPresetPose(preset, subject, subjectHeight(objectId)));
     setPendingCameraPreset(null);
   };
 
@@ -4865,7 +4829,7 @@ export function DirectorStage({
                 </p>
               )}
               <div className="cw-stage-preset-grid">
-                {(Object.keys(CAMERA_PRESETS) as CameraPresetId[]).map(
+                {STAGE_CAMERA_PRESET_IDS.map(
                   (preset) => (
                     <button
                       key={preset}
