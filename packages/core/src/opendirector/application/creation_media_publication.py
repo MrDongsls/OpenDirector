@@ -70,7 +70,7 @@ def _director_plan_duration(doc, plan: DirectorOutputPlan):
 def media_edit_source(snapshot, owner, source):
     actual = current_asset(snapshot, owner)
     if actual is None or source != asset_ref(actual):
-        raise ContractError('reference_invalid', '本地编辑的来源素材已变化。', owner.id)
+        raise ContractError('reference_invalid', '本地编辑的来源素材已变化。 The source asset of this local edit has changed.', owner.id)
     return actual
 
 
@@ -126,15 +126,15 @@ def publish_media(service, data, payload, *, staged=frozenset()):
             )
     elif doc.kind == 'motion':
         if owner.kind != 'motion' or owner.binding.role != 'editor' or owner.binding.objectRef.id != payload.sourceEditorId:
-            raise ContractError('reference_invalid', '动效来源已变化。', owner.id)
+            raise ContractError('reference_invalid', '动效来源已变化。 The motion source has changed.', owner.id)
         original = next(d for d in snapshot.editorDocuments if d.id == payload.sourceEditorId)
         if original.kind != 'motion' or original.data != doc.data or payload.source is not None:
-            raise ContractError('revision_conflict', '动效输出与已保存的版本不一致。', owner.id)
+            raise ContractError('revision_conflict', '动效输出与已保存的版本不一致。 The motion output does not match the saved version.', owner.id)
         allowed, sources = {'video'}, [entry.asset for entry in doc.data.inputs]
     else:
         actual = media_edit_source(snapshot, owner, payload.source)
         if doc.data.sourceItems != (owner.id,) or doc.data.sources != (payload.source,):
-            raise ContractError('reference_invalid', '本地编辑的来源素材已变化。', owner.id)
+            raise ContractError('reference_invalid', '本地编辑的来源素材已变化。 The source asset of this local edit has changed.', owner.id)
         if payload.sourceEditorId is not None:
             raise ContractError('invalid_input', 'A media edit must use the media inputs fixed for this run. 媒体编辑须使用本次固定的素材输入。', owner.id)
         tool = doc.data.tool
@@ -222,7 +222,7 @@ def publish_media(service, data, payload, *, staged=frozenset()):
         if doc.kind == 'director' and asset.kind == 'image' and all(still.fingerprint != asset.fingerprint for still in doc.data.stills):
             raise ContractError('invalid_input', '图片输出必须是舞台已入库的定格。 Image outputs must be a still this stage pinned.', asset.id)
         if doc.kind == 'motion' and (asset.metadata.durationSeconds is None or abs(asset.metadata.durationSeconds - doc.data.duration) > max(.25, 2 / doc.data.fps)):
-            raise ContractError('invalid_input', '动效视频实际时长与执行快照不一致。', asset.id)
+            raise ContractError('invalid_input', '动效视频实际时长与执行快照不一致。 The motion video duration does not match the execution snapshot.', asset.id)
         if any(i['id'] == str(output.itemId) for i in data['canvasItems']):
             raise ContractError('invalid_input', 'The output item identity already exists. 输出节点身份已存在。', output.itemId)
         record = service._get(data, 'asset', asset.id)
