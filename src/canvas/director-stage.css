@@ -2213,8 +2213,8 @@
   display: flex;
   width: 100%;
   min-width: 0;
-  height: 26px;
-  min-height: 26px;
+  height: 32px;
+  min-height: 32px;
   align-items: center;
   justify-content: space-between;
   /* No gap between the label and the number's room: a long number starts at
@@ -2222,10 +2222,10 @@
   gap: 0;
   box-sizing: border-box;
   padding: 0 5px;
-  border: 1px solid #303030;
-  border-radius: 5px;
-  color: #bdbdbd;
-  background: #1d1d1d;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  color: #ddd;
+  background: #242424;
   cursor: ew-resize;
   touch-action: none;
   user-select: none;
@@ -2244,8 +2244,8 @@
   flex: 0 0 auto;
   min-width: max-content;
   overflow: visible;
-  color: #a5a5a5;
-  font-size: 10px;
+  color: #aaa;
+  font-size: 11px;
   pointer-events: none;
   white-space: nowrap;
 }
@@ -2278,7 +2278,7 @@
   box-shadow: none !important;
   color: #e2e2e2;
   background: transparent !important;
-  font-size: 11px;
+  font-size: 12px;
   font-variant-numeric: tabular-nums;
   text-align: right;
   cursor: ew-resize;
@@ -2306,7 +2306,7 @@
   flex: 0 0 auto;
   padding-left: 3px;
   color: #8c8c8c;
-  font-size: 9px;
+  font-size: 10px;
   font-weight: 400;
   line-height: 1;
   white-space: nowrap;
@@ -4027,3 +4027,33 @@
 .cw-stage-move-editor:not([data-step="3"]) .cw-stage-move-monitor[data-empty="true"] {
   background: var(--setup-surface);
 }
+
+/* Retained from the #719 appearance experiment: SVG icons and numeric fields only. */
+.cw-stage-console :is(.cw-stage-toolbar button, .cw-stage-topbar > button, .cw-stage-gizmo button)[data-icon]:has(> svg) {
+  display: grid;
+  place-items: center;
+}
+.cw-stage-console :is(.cw-stage-toolbar button, .cw-stage-topbar > button, .cw-stage-gizmo button)[data-icon]:has(> svg)::before {
+  content: none;
+}
+.cw-stage-console :is(.cw-stage-toolbar button, .cw-stage-topbar > button, .cw-stage-gizmo button)[data-icon] > svg {
+  width: 16px;
+  height: 16px;
+}
+.cw-stage-console .cw-stage-panel-icon svg { width: 17px; height: 17px; }
+.cw-stage-console .cw-stage-tab-icon svg { width: 18px; height: 18px; }
+.cw-stage-console .cw-stage-panel-search::before,
+.cw-stage-console .cw-stage-panel-search::after { content: none; }
+.cw-stage-panel-search > svg {
+  position: absolute;
+  top: calc(50% - 7px);
+  left: 10px;
+  z-index: 1;
+  width: 14px;
+  height: 14px;
+  color: #858585;
+  pointer-events: none;
+}
+.cw-stage-vector > :nth-child(1) .cw-stage-drag-value-label { color: #ff6a6a; }
+.cw-stage-vector > :nth-child(2) .cw-stage-drag-value-label { color: #60ce97; }
+.cw-stage-vector > :nth-child(3) .cw-stage-drag-value-label { color: #7688ff; }

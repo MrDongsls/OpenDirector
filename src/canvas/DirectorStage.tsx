@@ -18,6 +18,7 @@ import {
   useState,
 } from "react";
 import * as THREE from "three";
+import { CanvasIcon } from "./CanvasIcon.tsx";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import {
   TransformControls,
@@ -939,33 +940,12 @@ const formatStageNumber = (value: number) => {
 
 function StageAssetTabIcon({ tab }: { tab: DirectorStageLeftTab }) {
   return (
-    <svg viewBox="0 0 16 16" aria-hidden="true">
-      {tab === "characters" && (
-        <>
-          <circle cx="8" cy="5" r="2.25" />
-          <path d="M3.5 14c.3-3 1.8-4.5 4.5-4.5s4.2 1.5 4.5 4.5" />
-        </>
-      )}
-      {tab === "objects" && (
-        <>
-          <path d="m8 1.8 5 2.9v6.1L8 14l-5-3.2V4.7l5-2.9Z" />
-          <path d="m3 4.7 5 3 5-3M8 7.7V14" />
-        </>
-      )}
-      {tab === "cameras" && (
-        <>
-          <rect x="2" y="4.5" width="12" height="8" rx="1.5" />
-          <circle cx="8" cy="8.5" r="2.25" />
-          <path d="m5 4.5.8-1.5h4.4l.8 1.5" />
-        </>
-      )}
-      {tab === "background" && (
-        <>
-          <rect x="2" y="2.5" width="12" height="11" rx="1.5" />
-          <path d="m3.5 11 3-3 2.1 2 1.4-1.4 2.5 2.4M11 5.5h.01" />
-        </>
-      )}
-    </svg>
+    <CanvasIcon name={{
+      characters: "subject",
+      objects: "product",
+      cameras: "camera",
+      background: "image",
+    }[tab]} />
   );
 }
 
@@ -4014,7 +3994,7 @@ export function DirectorStage({
     !treeNeedle || name.toLocaleLowerCase().includes(treeNeedle);
   const sceneTree = (
     <section className="cw-stage-right-tree-panel cw-stage-right-tree">
-      <StagePanelHeading icon="☷">
+      <StagePanelHeading icon={<CanvasIcon name="layers" />}>
         {t("editors.stage.ui.objectTreeTitle")}
       </StagePanelHeading>
       <StagePanelSearch
@@ -4043,6 +4023,7 @@ export function DirectorStage({
                   data-expanded={treeGroups[group]}
                   aria-hidden="true"
                 />
+                <CanvasIcon name={group === "characters" ? "subject" : "rail-stage"} size={16} />
                 {t(
                   `editors.stage.ui.tab${group[0]!.toUpperCase()}${group.slice(1)}` as never,
                 )}
@@ -4057,7 +4038,7 @@ export function DirectorStage({
                         aria-selected={selected === item.id}
                         onClick={() => setSelected(item.id)}
                       >
-                        <span style={{ background: item.color }} />
+                        <CanvasIcon name={isCharacter(item) ? "subject" : "rail-stage"} size={15} style={{ color: item.color }} />
                         {item.name}
                       </button>
                       <button
@@ -4070,7 +4051,7 @@ export function DirectorStage({
                         })}
                         onClick={() => focusObject(item.id)}
                       >
-                        ◎
+                        <CanvasIcon name="preview" size={15} />
                       </button>
                     </div>
                   ))}
@@ -4087,6 +4068,7 @@ export function DirectorStage({
                 data-expanded={treeGroups.cameras}
                 aria-hidden="true"
               />
+              <CanvasIcon name="camera" size={16} />
               {t("editors.stage.ui.tabCameras")}
               {` (${stage.cameras.length})`}
             </button>
@@ -4108,7 +4090,7 @@ export function DirectorStage({
                         onClick={() => selectCameraEndpoint(rig.id, "camera")}
                       >
                         <span className="cw-stage-tree-icon" aria-hidden="true">
-                          ◉
+                          <CanvasIcon name="camera" size={15} />
                         </span>
                         {rig.name}
                       </button>
@@ -4121,7 +4103,7 @@ export function DirectorStage({
                           openSplit(rig.id);
                         }}
                       >
-                        ↗
+                        <CanvasIcon name="expand" size={15} />
                       </button>
                     </div>
                     <div
@@ -4135,7 +4117,7 @@ export function DirectorStage({
                         onClick={() => selectCameraEndpoint(rig.id, "viewpoint")}
                       >
                         <span className="cw-stage-tree-icon" aria-hidden="true">
-                          ⊙
+                          <CanvasIcon name="cursor" size={15} />
                         </span>
                         {t("editors.stage.ui.viewpoint")}
                       </button>
@@ -4234,7 +4216,8 @@ export function DirectorStage({
           aria-pressed={activeGizmo === "select"}
           onClick={() => setGizmo("select")}
         >
-          {t("editors.stage.ui.gizmoSelect")}
+          <CanvasIcon name="cursor" />
+          <span className="cw-stage-visually-hidden">{t("editors.stage.ui.gizmoSelect")}</span>
         </button>
         {(["translate", "rotate", "scale"] as const).map((axis) => (
           <button
@@ -4253,13 +4236,14 @@ export function DirectorStage({
               setGizmo(axis)
             }
           >
-            {t(
+            <CanvasIcon name={axis === "translate" ? "swapHorizontal" : axis === "rotate" ? "rotate" : "expand"} />
+            <span className="cw-stage-visually-hidden">{t(
               axis === "translate"
                 ? "editors.stage.ui.gizmoMove"
                 : axis === "rotate"
                   ? "editors.stage.ui.gizmoRotate"
                   : "editors.stage.ui.gizmoScale",
-            )}
+            )}</span>
           </button>
         ))}
         <button
@@ -4271,7 +4255,8 @@ export function DirectorStage({
           disabled={!selected || !object || object.locked}
           onClick={dropSelectedToGround}
         >
-          {t("editors.stage.ui.gizmoDropGround")}
+          <CanvasIcon name="arrowDown" />
+          <span className="cw-stage-visually-hidden">{t("editors.stage.ui.gizmoDropGround")}</span>
         </button>
         <div className="cw-stage-view-settings-anchor">
           <button
@@ -4283,7 +4268,8 @@ export function DirectorStage({
             aria-expanded={viewMenu}
             onClick={() => toggleViewMenu()}
           >
-            {t("editors.stage.ui.viewSettings")}
+            <CanvasIcon name="grid" />
+            <span className="cw-stage-visually-hidden">{t("editors.stage.ui.viewSettings")}</span>
           </button>
           {viewMenu && (
             <div
@@ -4650,7 +4636,8 @@ export function DirectorStage({
               aria-label={t("editors.stage.ui.shortcuts")}
               onClick={() => toggleHelp()}
             >
-              {t("editors.stage.ui.shortcuts")}
+              <CanvasIcon name="help" />
+              <span className="cw-stage-visually-hidden">{t("editors.stage.ui.shortcuts")}</span>
             </button>
             <button
               data-icon="↶"
@@ -4660,7 +4647,8 @@ export function DirectorStage({
                 storyboardBusy}
               onClick={() => navigate("undo")}
             >
-              {t("editors.stage.ui.undo")}
+              <CanvasIcon name="undo" />
+              <span className="cw-stage-visually-hidden">{t("editors.stage.ui.undo")}</span>
             </button>
             <button
               data-icon="↷"
@@ -4670,7 +4658,8 @@ export function DirectorStage({
                 storyboardBusy}
               onClick={() => navigate("redo")}
             >
-              {t("editors.stage.ui.redo")}
+              <CanvasIcon name="redo" />
+              <span className="cw-stage-visually-hidden">{t("editors.stage.ui.redo")}</span>
             </button>
             <button
               data-icon="⇩"
@@ -4679,7 +4668,8 @@ export function DirectorStage({
               disabled={renderProgress !== null || storyboardAppending || storyboardEditPending}
               onClick={() => importInput.current?.click()}
             >
-              {t("editors.stage.ui.importJson")}
+              <CanvasIcon name="download" />
+              <span className="cw-stage-visually-hidden">{t("editors.stage.ui.importJson")}</span>
             </button>
             <button
               data-icon="⇧"
@@ -4688,7 +4678,8 @@ export function DirectorStage({
               disabled={renderProgress !== null}
               onClick={downloadDraft}
             >
-              {t("editors.stage.ui.exportJson")}
+              <CanvasIcon name="upload" />
+              <span className="cw-stage-visually-hidden">{t("editors.stage.ui.exportJson")}</span>
             </button>
             <span
               className={`cw-stage-chip${dirty ? " is-unsaved" : ""}`}
@@ -4765,7 +4756,8 @@ export function DirectorStage({
               toggleViewfinder();
             }}
           >
-            {t("editors.stage.ui.viewfinder")}
+            <CanvasIcon name="expand" />
+            <span className="cw-stage-visually-hidden">{t("editors.stage.ui.viewfinder")}</span>
           </button>
           <button
             data-icon="▣"
@@ -4776,7 +4768,8 @@ export function DirectorStage({
               toggleViewFlag("aspectMask")
             }
           >
-            {t("editors.stage.ui.aspectMask")}
+            <CanvasIcon name="crop" />
+            <span className="cw-stage-visually-hidden">{t("editors.stage.ui.aspectMask")}</span>
           </button>
           <div className="cw-stage-topactions">
             <button onClick={requestClose}>
@@ -4840,7 +4833,7 @@ export function DirectorStage({
           </div>
         )}
         <aside className="cw-stage-left">
-          <StagePanelHeading icon="◇">
+          <StagePanelHeading icon={<CanvasIcon name="rail-stage" />}>
             {t("editors.stage.ui.assetLibrary")}
           </StagePanelHeading>
           <div className="cw-stage-tabs" role="tablist">
@@ -5084,7 +5077,7 @@ export function DirectorStage({
         <aside className="cw-stage-right">
               {sceneTree}
               <section className="cw-stage-inspector">
-                <StagePanelHeading icon="☷">
+                <StagePanelHeading icon={<CanvasIcon name="settings" />}>
                   {t("editors.stage.ui.properties")}
                 </StagePanelHeading>
                 <div className="cw-stage-inspector-scroll">

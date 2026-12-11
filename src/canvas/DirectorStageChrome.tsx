@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { CanvasIcon } from "./CanvasIcon.tsx";
 
 export function StagePanelHeading({
   icon,
@@ -32,6 +33,7 @@ export function StagePanelSearch({
 }) {
   return (
     <label className={`cw-stage-panel-search ${className}`}>
+      <CanvasIcon name="search" />
       <span className="cw-stage-visually-hidden">{label}</span>
       <input
         type={type}
