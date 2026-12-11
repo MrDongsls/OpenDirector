@@ -413,11 +413,11 @@ test("timeline coordinate conversion leaves clamping and snapping to the caller"
 
 test("timeline target policy accepts only editable camera and object channels", () => {
   const track = { id: "lane", sourceId: "source", label: { kind: "shots" }, points: [] } as const;
-  const channels = ["position", "target", "up", "focalLength", "rotation", "scale", "motion"] as const;
+  const channels = ["position", "target", "roll", "focalLength", "rotation", "scale", "motion"] as const;
   for (const kind of ["camera-channel", "object-channel", "shots"] as const) {
     for (const channel of channels) {
       const target = stageTimelineKeyframeTarget({ ...track, kind, channel });
-      const allowed = kind === "camera-channel" ? ["position", "target", "up", "focalLength"].includes(channel)
+      const allowed = kind === "camera-channel" ? ["position", "target", "roll", "focalLength"].includes(channel)
         : kind === "object-channel" && ["position", "rotation", "scale"].includes(channel);
       assert.deepEqual(target, allowed ? { kind: kind === "camera-channel" ? "camera" : "object", sourceId: "source", channel } : undefined);
     }

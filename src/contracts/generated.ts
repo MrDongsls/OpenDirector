@@ -173,7 +173,7 @@ export interface BatchPayloadInput extends ContractInput {
 export interface CameraChannelsInput extends ContractInput {
   readonly position?: ReadonlyArray<CameraVectorFrameInput>;
   readonly target?: ReadonlyArray<CameraVectorFrameInput>;
-  readonly up?: ReadonlyArray<CameraVectorFrameInput>;
+  readonly roll?: ReadonlyArray<CameraRollFrameInput>;
   readonly focalLength?: ReadonlyArray<CameraNumberFrameInput>;
 }
 
@@ -202,7 +202,6 @@ export interface CameraMoveConflictIdentityInput extends ContractInput {
 export interface CameraMoveParametersInput extends ContractInput {
   readonly anchor?: Vector3Input | null;
   readonly angle?: number | null;
-  readonly baselineUp?: Vector3Input | null;
   readonly tiltDirection?: "up" | "down" | null;
   readonly center?: Vector3Input | null;
   readonly orbitDirection?: "clockwise" | "counterclockwise" | null;
@@ -234,6 +233,15 @@ export interface CameraRigInput extends ContractInput {
   readonly keyframes?: ReadonlyArray<CameraFrameInput>;
   readonly channels?: CameraChannelsInput;
   readonly moveClips?: ReadonlyArray<CameraMoveClipInput>;
+}
+
+export interface CameraRollFrameInput extends ContractInput {
+  readonly id: string;
+  readonly time: number;
+  readonly value: number;
+  readonly holdIncoming?: boolean;
+  readonly manualBoundary?: boolean;
+  readonly transition?: StageBezierTransitionInput | null;
 }
 
 export interface CameraVectorFrameInput extends ContractInput {
@@ -2580,7 +2588,7 @@ export interface BatchPayload extends Contract {
 export interface CameraChannels extends Contract {
   readonly position: ReadonlyArray<CameraVectorFrame>;
   readonly target: ReadonlyArray<CameraVectorFrame>;
-  readonly up: ReadonlyArray<CameraVectorFrame>;
+  readonly roll: ReadonlyArray<CameraRollFrame>;
   readonly focalLength: ReadonlyArray<CameraNumberFrame>;
 }
 
@@ -2609,7 +2617,6 @@ export interface CameraMoveConflictIdentity extends Contract {
 export interface CameraMoveParameters extends Contract {
   readonly anchor?: Vector3 | null;
   readonly angle?: number | null;
-  readonly baselineUp?: Vector3 | null;
   readonly tiltDirection?: "up" | "down" | null;
   readonly center?: Vector3 | null;
   readonly orbitDirection?: "clockwise" | "counterclockwise" | null;
@@ -2641,6 +2648,15 @@ export interface CameraRig extends Contract {
   readonly keyframes: ReadonlyArray<CameraFrame>;
   readonly channels: CameraChannels;
   readonly moveClips?: ReadonlyArray<CameraMoveClip>;
+}
+
+export interface CameraRollFrame extends Contract {
+  readonly id: string;
+  readonly time: number;
+  readonly value: number;
+  readonly holdIncoming?: boolean;
+  readonly manualBoundary?: boolean;
+  readonly transition: StageBezierTransition | null;
 }
 
 export interface CameraVectorFrame extends Contract {

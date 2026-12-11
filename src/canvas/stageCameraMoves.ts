@@ -7,15 +7,12 @@ import type { CameraMoveClip } from "./stageCameraMoveSampling.ts";
 export {
   CAMERA_MOVE_PRESETS, cameraMoveControlledChannels, isAngularMove, isTranslationMove,
   isOrbitMove, sampleCameraMove, CAMERA_MOVE_SEAM_TOLERANCE, cameraMoveResumeTime,
-  sampleCameraMoveUp,
+  sampleCameraMoveRoll,
 } from "./stageCameraMoveSampling.ts";
 export type { CameraMoveClip, CameraMoveParameterContract } from "./stageCameraMoveSampling.ts";
 import type { CameraMovePresetId } from "../contracts/cameraMovePresetIds.ts";
 import { normalizeStoryboardTime, storyboardBlockEnd } from "./stageStoryboardRules.ts";
-import {
-  sampleStageCameraRigUp,
-  sampleStageCameraRigPose,
-} from "./stageCameraSampling.ts";
+import { sampleStageCameraRigPose } from "./stageCameraSampling.ts";
 import type {
   StageCamera,
   StageCameraRig,
@@ -25,19 +22,30 @@ import type {
 export function cameraMoveDefaultParameters(
   presetId: CameraMovePresetId,
   startingPose: StageCamera,
-  sampledUp = { x: 0, y: 1, z: 0 },
 ): CameraMoveClip["parameters"] {
   const preset = CAMERA_MOVE_PRESETS.find(p => p.id === presetId)!;
   const parameters: Record<string, unknown> = {};
   for (const [key, contract] of Object.entries(preset.parameters)) {
     parameters[key] = contract.default === "starting-target"
       ? structuredClone(startingPose.target)
-      : contract.default === "sampled-up" ? structuredClone(sampledUp) : contract.default;
+      : contract.default;
   }
   // The persisted recipe shape retains distance even for paths that do not use it.
   parameters.distance ??= CAMERA_MOVE_PRESETS.find(p => p.parameters.distance)!.parameters.distance!.default;
   return parameters as CameraMoveClip["parameters"];
 }
+export type StageCameraChannel = "position" | "target" | "roll" | "focalLength";
+export const stageChannelValue = (
+  pose: StageCamera,
+  channel: StageCameraChannel,
+): number | StageCamera["position"] =>
+  channel === "focalLength"
+    ? pose.fov
+    : channel === "roll"
+      ? (pose.roll ?? 0)
+      : pose[channel];
+export const stageChannelField = (channel: StageCameraChannel) =>
+  channel === "focalLength" ? "fov" : channel;
 function rotationDotMaximum(a: number, b: number, c: number, angle: number) {
   const candidates = [0, angle],
     critical = Math.atan2(b, a);
@@ -53,36 +61,14 @@ function safeAngularGeometry(camera: StageCameraRig, clip: CameraMoveClip) {
   const { a, b, c, angle, length, horizontal } = angularBasis(clip);
   if (!Number.isFinite(length) || length <= 1e-6 || horizontal <= 1e-6)
     return false;
-  const up = camera.channels?.up?.length
-    ? camera.channels.up.map((k) => k.value)
-    : [{ x: 0, y: 1, z: 0 }];
-  const norm = Math.hypot(up[0]!.x, up[0]!.y, up[0]!.z);
-  if (!Number.isFinite(norm) || norm <= 1e-6) return false;
-  const ref = { x: up[0]!.x / norm, y: up[0]!.y / norm, z: up[0]!.z / norm };
-  const dot = (v: typeof a) => v.x * ref.x + v.y * ref.y + v.z * ref.z;
+  const dot = (v: typeof a) => v.y;
   const maxDot = rotationDotMaximum(
     dot(a) / length,
     dot(b) / length,
     dot(c) / length,
     angle,
   );
-  const minParallel = Math.min(...up.map(dot));
-  const maxPerp = Math.max(
-    ...up.map((v) =>
-      Math.hypot(
-        v.x - ref.x * dot(v),
-        v.y - ref.y * dot(v),
-        v.z - ref.z * dot(v),
-      ),
-    ),
-  );
-  if (
-    maxDot >= 1 - 1e-12 ||
-    minParallel <= 1e-6 ||
-    Math.sqrt(Math.max(0, 1 - maxDot * maxDot)) * minParallel <=
-      maxDot * maxPerp + 1e-6
-  )
-    return false;
+  if (maxDot >= 1 - 1e-12) return false;
   const positionKeys =
     camera.channels?.position ??
     camera.keyframes.map((key) => ({ ...key, value: key.value.position }));
@@ -207,70 +193,15 @@ function safeOrbitOrientation(camera: StageCameraRig, clip: CameraMoveClip) {
     p.target.z - p.position.z,
   );
   const vertical = Math.abs(p.target.y - p.position.y);
-  const up = camera.channels?.up?.length
-    ? camera.channels.up.map((key) => key.value)
-    : [{ x: 0, y: 1, z: 0 }];
-  if (
-    up.every(
-      (value) =>
-        value.x === up[0]!.x && value.y === up[0]!.y && value.z === up[0]!.z,
-    )
-  ) {
-    const gazeLength = Math.hypot(horizontal, vertical),
-      u = up[0]!;
-    const upLength = Math.hypot(u.x, u.y, u.z);
-    if (!Number.isFinite(upLength) || upLength <= 1e-6) return false;
-    const fx = (p.target.x - p.position.x) / gazeLength,
-      fy = (p.target.y - p.position.y) / gazeLength,
-      fz = (p.target.z - p.position.z) / gazeLength;
-    const ux = u.x / upLength,
-      uy = u.y / upLength,
-      uz = u.z / upLength;
-    const a = fx * ux + fz * uz,
-      b = fz * ux - fx * uz,
-      c = fy * uy;
-    const sweep =
-      ((clip.parameters.sweep! * Math.PI) / 180) *
-      (clip.parameters.orbitDirection === "clockwise" ? 1 : -1);
-    const angles = [0, sweep],
-      critical = Math.atan2(b, a);
-    for (let k = -3; k <= 3; k++) {
-      const angle = critical + k * Math.PI;
-      if (angle >= Math.min(0, sweep) && angle <= Math.max(0, sweep))
-        angles.push(angle);
-    }
-    return angles.every(
-      (angle) =>
-        Math.abs(a * Math.cos(angle) + b * Math.sin(angle) + c) < 1 - 1e-12,
-    );
-  }
-  const norms = up.map((v) => Math.hypot(v.x, v.y, v.z));
-  if (norms.some((n) => !Number.isFinite(n) || n <= 1e-6)) return false;
-  // Positive key scaling preserves the interpolation cone, not its magnitude.
-  const directions = up.map((v, i) => ({
-    x: v.x / norms[i]!,
-    y: v.y / norms[i]!,
-    z: v.z / norms[i]!,
-  }));
-  const sign = Math.sign(directions[0]!.y);
-  const minY = Math.min(...directions.map((value) => value.y * sign));
-  const maxHorizontal = Math.max(
-    ...directions.map((value) => Math.hypot(value.x, value.z)),
-  );
-  return minY > 1e-6 && horizontal * minY > vertical * maxHorizontal + 1e-6;
+  const gazeLength = Math.hypot(horizontal, vertical);
+  return Number.isFinite(gazeLength) && gazeLength > 1e-6 && horizontal > 1e-6;
 }
 
-/** The gaze segment / up-key hull has a bilinear cross-product hull. A
- * separating plane excludes zero across the complete path and endpoint hold.
- * With static up, use the exact nearest point on the cross-product segment.
- * Animated up uses the same witness conservatively; ambiguous hulls reject. */
 function safeLinearOrientation(camera: StageCameraRig, clip: CameraMoveClip) {
   const axes = ["x", "y", "z"] as const;
   const poses = [clip.startingPose, sampleCameraMove(clip, 1)];
   let gazes = poses.map((p) => axes.map((a) => p.target[a] - p.position[a]));
-  let ups = camera.channels?.up?.length
-    ? camera.channels.up.map((k) => axes.map((a) => k.value[a]))
-    : [[0, 1, 0]];
+  let ups = [[0, 1, 0]];
   const lengths = [...gazes, ...ups].map((v) => Math.hypot(...v));
   if (lengths.some((n) => !Number.isFinite(n) || n <= 1e-6)) return false;
   gazes = gazes.map((g, i) => g.map((v) => v / lengths[i]!));
@@ -336,8 +267,6 @@ function primitiveCameraMoveIssue(clip: CameraMoveClip) {
   if (!p || ![p.position?.x, p.position?.y, p.position?.z, p.target?.x, p.target?.y, p.target?.z, p.fov].every(Number.isFinite) || p.fov <= 0 || p.fov >= 180)
     return "cameraMove.geometry";
   if (clip.presetId === "dolly-zoom" && !validDollyGeometry(clip)) return "cameraMove.geometry";
-  if (clip.presetId === "roll" && Math.hypot(clip.parameters.baselineUp!.x, clip.parameters.baselineUp!.y, clip.parameters.baselineUp!.z) <= 1e-6)
-    return "cameraMove.geometry";
   return null;
 }
 
@@ -356,13 +285,11 @@ export function cameraMoveSeams(camera: StageCameraRig) {
     const alignedClip = structuredClone(clip);
     const entries: Omit<(typeof details)[number],'alignedClip'>[] = [];
     for (const channel of cameraMoveControlledChannels(clip)) {
-      const actual = channel==='up' ? clip.parameters.baselineUp : channel==='focalLength' ? clip.startingPose.fov : clip.startingPose[channel];
-      let expected = channel==='up' ? sampleStageCameraRigUp(before,clip.start) : channel==='focalLength' ? pose.fov : pose[channel];
+      const actual = stageChannelValue(clip.startingPose, channel);
+      let expected = stageChannelValue(pose, channel);
       if (channel==='target' && relativeAngularJoin(clip,index>0)) expected = Object.fromEntries((['x','y','z'] as const).map(axis=>[axis,clip.startingPose.position[axis]+pose.target[axis]-pose.position[axis]])) as unknown as StageCamera['target'];
       if (!seamValueEqual(channel,actual,expected)) entries.push({clipId:clip.id,time:clip.start,channel,actual,expected,tolerance:CAMERA_MOVE_SEAM_TOLERANCE});
-      if (channel==='up') alignedClip.parameters.baselineUp = expected as StageCamera['target'];
-      else if(channel==='focalLength') alignedClip.startingPose.fov = expected as number;
-      else alignedClip.startingPose[channel] = expected as StageCamera['target'];
+      (alignedClip.startingPose as unknown as Record<string, unknown>)[stageChannelField(channel)] = expected;
     }
     if (clip.presetId==='dolly-zoom') alignedClip.parameters.anchor = structuredClone(alignedClip.startingPose.target);
     details.push(...entries.map(entry=>({...entry,alignedClip})));
@@ -370,7 +297,7 @@ export function cameraMoveSeams(camera: StageCameraRig) {
       const resume=cameraMoveResumeTime(camera,clip,channel);
       if (!Number.isFinite(resume) || camera.channels?.[channel]?.some(k=>k.time===resume && k.manualBoundary) || camera.moveClips?.some(c=>c.start>clip.start && c.start<=resume && cameraMoveControlledChannels(c).includes(channel))) continue;
       const held={...camera,channels:{...camera.channels!,[channel]:[]}};
-      const expected=channel==='up' ? sampleStageCameraRigUp(held,resume) : channel==='focalLength' ? sampleStageCameraRigPose(held,resume).fov : sampleStageCameraRigPose(held,resume)[channel];
+      const expected=stageChannelValue(sampleStageCameraRigPose(held,resume),channel);
       const actual=camera.channels?.[channel]?.find(k=>k.time===resume)?.value;
       if (!seamValueEqual(channel,actual,expected)) details.push({clipId:clip.id,time:resume,channel,actual,expected,tolerance:CAMERA_MOVE_SEAM_TOLERANCE,alignedClip:null});
     }
@@ -427,7 +354,7 @@ export function cameraMoveIssue(
       !Number.isFinite(separation) ||
       separation <= 1e-6 ||
       (clip.presetId === "roll"
-        ? !safeRollGeometry(camera, clip)
+        ? !safeRollGeometry(clip)
         : isAngularMove(clip.presetId)
           ? !safeAngularGeometry(camera, clip)
           : !validMoveGeometry(clip)) ||
@@ -444,30 +371,23 @@ export function cameraMoveIssue(
       const resume = cameraMoveResumeTime(camera,clip,channel);
       if (Number.isFinite(resume) && !camera.channels?.[channel]?.some(k=>k.time===resume && k.manualBoundary) && !clips.some(c=>c.start>clip.start && c.start<=resume && cameraMoveControlledChannels(c).includes(channel))) {
         const heldCamera = {...camera,channels:{...camera.channels!,[channel]:[]}};
-        const held = channel==='up' ? sampleStageCameraRigUp(heldCamera,resume) : channel==='focalLength' ? sampleStageCameraRigPose(heldCamera,resume).fov : sampleStageCameraRigPose(heldCamera,resume)[channel];
+        const held = stageChannelValue(sampleStageCameraRigPose(heldCamera,resume),channel);
         const key = camera.channels?.[channel]?.find(k=>k.time===resume);
         if (!seamValueEqual(channel,held,key?.value)) return 'cameraMove.seam';
       }
     }
-    if (clip.presetId === "roll") {
-      const expectedUp = sampleStageCameraRigUp(
-        { ...camera, moveClips: clips.filter((c) => c.start < clip.start) },
-        clip.start,
-      );
-      if (
-        !Number.isFinite(Math.hypot(...Object.values(expectedUp))) ||
-        Math.hypot(...Object.values(expectedUp)) <= 1e-6 ||
-        (["x", "y", "z"] as const).some(
-          (a) =>
-            Math.abs(
-              clip.parameters.baselineUp![a] /
-                Math.hypot(...Object.values(clip.parameters.baselineUp!)) -
-                expectedUp[a] / Math.hypot(...Object.values(expectedUp)),
-            ) > 1e-6,
-        )
+    if (
+      clip.presetId === "roll" &&
+      !seamValueEqual(
+        "roll",
+        clip.startingPose.roll ?? 0,
+        sampleStageCameraRigPose(
+          { ...camera, moveClips: clips.filter((c) => c.start < clip.start) },
+          clip.start,
+        ).roll ?? 0,
       )
-        return "cameraMove.seam";
-    }
+    )
+      return "cameraMove.seam";
     const expected = sampleStageCameraRigPose(
       { ...camera, moveClips: clips.filter((c) => c.start < clip.start) },
       clip.start,
@@ -648,95 +568,8 @@ export function retimeCameraMove(
   return clip.presetId === "half-arc" ? next : cameraMoveWithAmplitude(next,amplitude);
 }
 
-/** Conservative hull proof over all independent manual vector interpolation.
- * Cross(view, capturedUp) is linear in view; a separated component proves both
- * nonzero view and non-collinearity throughout every interval, including holds. */
-function safeRollGeometry(camera: StageCameraRig, clip: CameraMoveClip) {
-  const up = clip.parameters.baselineUp;
-  if (
-    !up ||
-    ![up.x, up.y, up.z, clip.parameters.angle].every(Number.isFinite) ||
-    !Number.isFinite(Math.hypot(up.x, up.y, up.z)) ||
-    Math.hypot(up.x, up.y, up.z) <= 1e-6
-  )
-    return false;
-  const values = (channel: "position" | "target") => [
-    camera.pose[channel],
-    ...(camera.channels?.[channel] ?? []).map((k) => k.value),
-  ];
-  const positions = values("position"),
-    targets = values("target");
-  for (const other of camera.moveClips ?? []) {
-    if (other.presetId === "roll") continue;
-    // Conservative bounds for curved recipes; reject unproven combinations.
-    if (isOrbitMove(other.presetId) || isAngularMove(other.presetId)) {
-      if (
-        isOrbitMove(other.presetId) &&
-        (!other.parameters.center || other.parameters.sweep === undefined)
-      )
-        return false;
-      const oriented = {
-        ...camera,
-        channels: {
-          ...camera.channels,
-          up: [{ id: "proof", time: 0, value: up }],
-        },
-      } as StageCameraRig;
-      if (
-        !(isAngularMove(other.presetId)
-          ? safeAngularGeometry(oriented, other)
-          : safeOrbitOrientation(oriented, other))
-      )
-        return false;
-      continue;
-    }
-    const end = sampleCameraMove(other, 1);
-    positions.push(other.startingPose.position, end.position);
-    targets.push(other.startingPose.target, end.target);
-  }
-  const range = (
-    values: typeof positions,
-    project: (v: StageCamera["position"]) => number,
-  ) =>
-    values.reduce(
-      (bounds, v) => {
-        const value = project(v);
-        return [Math.min(bounds[0]!, value), Math.max(bounds[1]!, value)];
-      },
-      [Infinity, -Infinity],
-    );
-  const axes = ["x", "y", "z"] as const;
-  const pBounds = axes.map((a) => range(positions, (v) => v[a])),
-    tBounds = axes.map((a) => range(targets, (v) => v[a]));
-  if (
-    [...pBounds, ...tBounds].some(([min, max]) => !Number.isFinite(max! - min!))
-  )
-    return false;
-  const viewBounds = axes.map((_, i) =>
-    Math.max(
-      Math.abs(tBounds[i]![0]! - pBounds[i]![1]!),
-      Math.abs(tBounds[i]![1]! - pBounds[i]![0]!),
-    ),
-  );
-  if (!Number.isFinite(Math.hypot(...viewBounds))) return false;
-  const projections = [
-    (v: StageCamera["position"]) => v.y * up.z - v.z * up.y,
-    (v: StageCamera["position"]) => v.z * up.x - v.x * up.z,
-    (v: StageCamera["position"]) => v.x * up.y - v.y * up.x,
-  ];
-  // Extrema of cross(target-position, up) factor into independent extrema.
-  // This is linear in key count; no Cartesian product of channel keys is needed.
-  return projections.some((project) => {
-    const p = range(positions, project),
-      t = range(targets, project);
-    const min = t[0]! - p[1]!,
-      max = t[1]! - p[0]!;
-    return (
-      Number.isFinite(min) &&
-      Number.isFinite(max) &&
-      (min > 1e-6 || max < -1e-6)
-    );
-  });
+function safeRollGeometry(clip: CameraMoveClip) {
+  return Number.isFinite(clip.parameters.angle);
 }
 
 /** The path is a ray toward the fixed optical-axis anchor. Positive remaining
@@ -755,7 +588,7 @@ function validDollyGeometry(clip: CameraMoveClip) {
 function safeDollyOrientation(camera:StageCameraRig,clip:CameraMoveClip) {
   const p=clip.startingPose,f={x:p.target.x-p.position.x,y:p.target.y-p.position.y,z:p.target.z-p.position.z};
   const length=Math.hypot(f.x,f.y,f.z); f.x/=length;f.y/=length;f.z/=length;
-  const up=camera.channels?.up?.length?camera.channels.up.map(k=>k.value):[{x:0,y:1,z:0}];
+  const up=[{x:0,y:1,z:0}];
   const maxNorm=Math.max(...up.map(u=>Math.hypot(u.x,u.y,u.z)));
   if(!Number.isFinite(maxNorm) || maxNorm<=1e-6) return false;
   // One common scale preserves the full convex interpolation hull while
@@ -767,10 +600,10 @@ function safeDollyOrientation(camera:StageCameraRig,clip:CameraMoveClip) {
 /** Shared interpolator computes right-left before blending. Guard that derived
  * subtraction for every independently sampled vector before geometric proofs. */
 function finiteVectorInterpolation(camera:StageCameraRig) {
-  return (["position","target","up"] as const).every(channel=>{
-    const keys=camera.channels?.[channel] ?? (channel === "up" ? [] : camera.keyframes.map(k=>({...k,value:k.value[channel]})));
+  return (["position","target"] as const).every(channel=>{
+    const keys=camera.channels?.[channel] ?? camera.keyframes.map(k=>({...k,value:k.value[channel]}));
     return keys.every((key,index)=>index===0 || (["x","y","z"] as const).every(axis=>Number.isFinite(key.value[axis]-keys[index-1]!.value[axis])));
-  });
+  }) && (camera.channels?.roll ?? []).every((key,index)=>index===0 || Number.isFinite(key.value-(camera.channels!.roll[index-1]!.value)));
 }
 export interface CameraMoveReview {
   version: number;
@@ -820,7 +653,6 @@ export function cameraMoveImpact(
       holdIncoming?: boolean;
       value: number | { x: number; y: number; z: number };
     }[] = camera.channels?.[channel] ?? [];
-    const upAnchor=channel === "up" ? sampleStageCameraRigUp({...camera,moveClips:[]},clip.start) : undefined;
     const differs = (a: (typeof keys)[number]["value"], b: typeof a) =>
       typeof a === "number" && typeof b === "number"
         ? a !== b
@@ -829,24 +661,11 @@ export function cameraMoveImpact(
           (["x", "y", "z"] as const).some(
             (axis) => a[axis] !== b[axis],
           );
-    const equalUp = (a: (typeof keys)[number]["value"], b: typeof a) => {
-      if (typeof a === "number" || typeof b === "number") return false;
-      const na = Math.hypot(a.x, a.y, a.z),
-        nb = Math.hypot(b.x, b.y, b.z);
-      return (
-        Number.isFinite(na) &&
-        Number.isFinite(nb) &&
-        Math.min(na, nb) > 1e-6 &&
-        (["x", "y", "z"] as const).every(
-          (axis) => Math.abs(a[axis] / na - b[axis] / nb) <= 1e-6,
-        )
-      );
-    };
     const resume = cameraMoveResumeTime(camera,clip,channel);
     let mismatch = false;
     if (Number.isFinite(resume) && !camera.channels?.[channel]?.some(k=>k.time===resume && k.manualBoundary) && !primitiveCameraMoveIssue(clip) && !camera.moveClips?.some(c=>c.id!==clip.id && c.start>clip.start && c.start<=resume && cameraMoveControlledChannels(c).includes(channel))) {
       const held={...camera,moveClips:[...(camera.moveClips ?? []).filter(c=>c.id!==clip.id),clip],channels:{...camera.channels!,[channel]:[]}};
-      const expected=channel==='up' ? sampleStageCameraRigUp(held,resume) : channel==='focalLength' ? sampleStageCameraRigPose(held,resume).fov : sampleStageCameraRigPose(held,resume)[channel];
+      const expected=stageChannelValue(sampleStageCameraRigPose(held,resume),channel);
       mismatch=!seamValueEqual(channel,expected,keys.find(k=>k.time===resume)?.value);
     }
     const affected = keys
@@ -855,9 +674,7 @@ export function cameraMoveImpact(
         !right.holdIncoming && right.time > clip.start &&
         keys[i]!.time < duration &&
         (keys[i]!.time < clip.start + clip.duration || mismatch && keys[i]!.time >= resume) &&
-        (channel === "up"
-          ? (!equalUp(keys[i]!.value, upAnchor!) || !equalUp(right.value, upAnchor!))
-          : differs(keys[i]!.value, right.value))
+        (differs(keys[i]!.value, right.value))
           ? [keys[i]!]
           : [],
       );
@@ -869,18 +686,8 @@ export function cameraMoveImpact(
       );
       const manual = { ...camera, moveClips: [] },
         pose = sampleStageCameraRigPose(manual, clip.start);
-      const desired =
-        channel === "up"
-          ? clip.parameters.baselineUp
-          : channel === "focalLength"
-            ? clip.startingPose.fov
-            : clip.startingPose[channel];
-      const sampled =
-        channel === "up"
-          ? sampleStageCameraRigUp(manual, clip.start)
-          : channel === "focalLength"
-            ? pose.fov
-            : pose[channel];
+      const desired = stageChannelValue(clip.startingPose, channel as StageCameraChannel);
+      const sampled = stageChannelValue(pose, channel as StageCameraChannel);
       if (
         boundary === clip.start &&
         JSON.stringify(desired) !== JSON.stringify(sampled)
@@ -918,12 +725,11 @@ export function stageWithReplacement(
   for (const channel of impact.channels as (
     | "position"
     | "target"
-    | "up"
+    | "roll"
     | "focalLength"
   )[]) {
     const boundary = composition ? 0 : impact.channelRanges[channel]!.start;
     const boundaryPose = sampleStageCameraRigPose(manual, boundary);
-    const boundaryUp = sampleStageCameraRigUp(manual, boundary);
     const keys: { id: string; time: number; value: unknown }[] = (
       camera.channels?.[channel] ?? []
     ).filter((k) => k.time <= boundary);
@@ -931,19 +737,9 @@ export function stageWithReplacement(
       keys.push({
         id: `replacement-boundary-${clip.id}-${channel}`,
         time: boundary,
-        value:
-          channel === "up"
-            ? boundaryUp
-            : channel === "focalLength"
-              ? boundaryPose.fov
-              : boundaryPose[channel],
+        value: stageChannelValue(boundaryPose, channel as StageCameraChannel),
       });
-    const value =
-      channel === "up"
-        ? clip.parameters.baselineUp!
-        : channel === "focalLength"
-          ? clip.startingPose.fov
-          : clip.startingPose[channel];
+    const value = stageChannelValue(clip.startingPose, channel as StageCameraChannel);
     if (keys[keys.length - 1]!.time === clip.start)
       keys[keys.length - 1]!.value = structuredClone(value);
     else

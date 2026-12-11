@@ -50,7 +50,6 @@ import {
   sampleStage,
   sampleStageCamera,
   sampleStageCameraEndpoint,
-  sampleStageCameraUp,
   stageCameraEndpointId,
   editStageObjectAt,
   editStageObjectPlacement,
@@ -195,7 +194,6 @@ import {
   captureStageStoryboardThumbnail,
   copyStageViewportPixels,
   poseStagePreviewCamera,
-  setStageCameraUp,
 } from "./stageStoryboardThumbnailRender.ts";
 import { stageStoryboardThumbnailSize } from "./stageStoryboardThumbnail.ts";
 import {
@@ -1782,7 +1780,7 @@ export function DirectorStage({
       scale: "editors.stage.ui.trackScale",
       motion: "editors.stage.ui.trackMotion",
       target: "editors.stage.ui.trackTarget",
-      up: "editors.stage.ui.trackUp",
+      roll: "editors.stage.ui.trackRoll",
       focalLength: "editors.stage.ui.trackFocalLength",
     };
     return t(keys[channel]);
@@ -2315,8 +2313,7 @@ export function DirectorStage({
         viewpointEndpoint.position.z,
       );
       helper.camera.position.copy(cameraPosition);
-      const sampledUp=sampleStageCameraUp(stage,rig.id,time);
-      setStageCameraUp(helper.camera,sampledUp);
+      helper.camera.up.set(0,1,0);
       helper.camera.lookAt(viewpointPosition);
       // Group.lookAt points local +Z forward; its local roll sign is reversed.
       helper.camera.rotateZ(-(pose.roll??0));
@@ -2962,16 +2959,7 @@ export function DirectorStage({
     const frame = sampleStagePreview(draft.stage, source, readLive().time, t);
     const shape = aspectOf(size);
     const stillCamera = new THREE.PerspectiveCamera(frame.camera.fov, shape, 0.05, 1000);
-    poseStagePreviewCamera(
-      stillCamera,
-      frame.camera,
-      sampleStageCameraUp(
-        draft.stage,
-        frame.cameraId,
-        stagePreviewFrameTime(draft.stage, source, readLive().time),
-      ),
-      shape,
-    );
+    poseStagePreviewCamera(stillCamera, frame.camera, shape);
     current.renderer.setPixelRatio(1);
     current.renderer.setSize(size.width, size.height, false);
     const restoreDirectorLayers = hideDirectorOnlyLayers(current);
@@ -3050,7 +3038,7 @@ export function DirectorStage({
       id:crypto.randomUUID(),name:"",presetId,
       algorithmVersion:CAMERA_MOVE_PRESETS.find(p=>p.id===presetId)!.algorithmVersion,
       start,duration:Math.min(3,available),startingPose:pose,
-      parameters:cameraMoveDefaultParameters(presetId,pose,temporary?undefined:sampleStageCameraUp(current,targetId,start)),
+      parameters:cameraMoveDefaultParameters(presetId,pose),
     },1);
     setPreviewMode("dynamic");
     setMovementPreview({ time: recipe.start, step: 0 });
@@ -3095,7 +3083,7 @@ export function DirectorStage({
       body.lookAt(sample.camera.target.x,sample.camera.target.y,sample.camera.target.z);
       if(showMovement)overlays.add(body);else {body.geometry.dispose();body.material.dispose();}
       const optical=new THREE.PerspectiveCamera(sample.camera.fov,16/9,.1,.7);
-      poseStagePreviewCamera(optical,sample.camera,sampleStageCameraUp(draft,cameraId,time),16/9);
+      poseStagePreviewCamera(optical,sample.camera,16/9);
       optical.updateMatrixWorld();
       const helper=new THREE.CameraHelper(optical);
       helper.setColors(...Array.from({length:5},()=>new THREE.Color(0x7ccbc9)) as [THREE.Color,THREE.Color,THREE.Color,THREE.Color,THREE.Color]);
@@ -3137,7 +3125,7 @@ export function DirectorStage({
           for(let i=0;i<=8;i++) {
             const at=selected.start+selected.duration*i/8;
             const pose=sampleStageCamera(draft,cameraId,at,t);
-            poseStagePreviewCamera(markerCamera,pose,sampleStageCameraUp(draft,cameraId,at),1);
+            poseStagePreviewCamera(markerCamera,pose,1);
             const origin=new THREE.Vector3(pose.position.x,pose.position.y,pose.position.z);
             markerPoints.push(origin,origin.clone().add(new THREE.Vector3(0,1,0).applyQuaternion(markerCamera.quaternion)));
           }
@@ -3204,7 +3192,7 @@ export function DirectorStage({
               current.scene.add(overlays);
               current.grid.visible=true;
               const gridCamera=new THREE.PerspectiveCamera(sample.camera.fov,sceneAspect,.05,1000);
-              poseStagePreviewCamera(gridCamera,sample.camera,{x:0,y:1,z:0},sceneAspect);
+              poseStagePreviewCamera(gridCamera,sample.camera,sceneAspect);
               updateStageInfiniteGrid(current.grid,gridCamera);
             }
             return () => {
@@ -3220,9 +3208,6 @@ export function DirectorStage({
           },
         },
         sample,
-        view === "scene"
-          ? { x: 0, y: 1, z: 0 }
-          : sampleStageCameraUp(draft, cameraId, time),
         previewSize,
       );
       return { image, camera: sample.camera };
@@ -3687,7 +3672,7 @@ export function DirectorStage({
         progress: setRenderProgress,
         draw: (at) => {
           const pose = plan.sampleAt(at);
-          poseStagePreviewCamera(camera,pose.camera,plan.upAt(at),size.width/size.height);
+          poseStagePreviewCamera(camera,pose.camera,size.width/size.height);
           for (const child of root.children) {
             const object = pose.objects.find(
               (item) => item.id === child.userData.objectId,
@@ -5343,6 +5328,26 @@ export function DirectorStage({
                   onDragCancel={cancelValueDrag}
                   onPreview={(fov) => previewCamera({ fov })}
                   onCommit={(fov) => commitCamera({ fov })}
+                />
+              </InspectorSection>
+              <InspectorSection title={t("editors.stage.ui.rollLabel")}>
+                <StageDragNumber
+                  label={t("editors.stage.ui.rollLabel")}
+                  ariaLabel={t("editors.stage.ui.rollLabel")}
+                  value={THREE.MathUtils.radToDeg(cameraValue.roll ?? 0)}
+                  min={-180}
+                  max={180}
+                  step={stageNumberStep}
+                  formatValue={formatStageNumber}
+                  unit={t("editors.stage.ui.unit.degrees")}
+                  onDragStart={beginValueDrag}
+                  onDragCancel={cancelValueDrag}
+                  onPreview={(roll) =>
+                    previewCamera({ roll: THREE.MathUtils.degToRad(roll) })
+                  }
+                  onCommit={(roll) =>
+                    commitCamera({ roll: THREE.MathUtils.degToRad(roll) })
+                  }
                 />
               </InspectorSection>
               <button onClick={() => {

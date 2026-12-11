@@ -486,17 +486,25 @@ class CameraNumberFrame(Contract):
     transition: StageBezierTransition | None = Field(default=None, description='Interpolation for the outgoing segment.')
 
 
+class CameraRollFrame(Contract):
+    id: Identifier = Field(description='Stable channel keyframe ID.')
+    time: NonNegative = Field(description='Keyframe time in seconds.')
+    value: Annotated[float, Field(strict=True, ge=-3.141592653589793, le=3.141592653589793)] = Field(description='Keyframed camera roll in radians around the view axis; zero is level.')
+    holdIncoming: StrictBool = Field(default=False, exclude_if=lambda v: not v, description="Hold the preceding ordinary key until this timestamp, instead of interpolating toward this key. Explicitly authored incoming step; independent of movement ownership.")
+    manualBoundary: StrictBool = Field(default=False, exclude_if=lambda v: not v, description='Explicit ordinary-key ownership boundary: earlier movement holds yield at this timestamp, including constant segments. Does not retain a movement recipe.')
+    transition: StageBezierTransition | None = Field(default=None, description='Interpolation for the outgoing segment.')
+
+
 class CameraChannels(Contract):
     position: tuple[CameraVectorFrame, ...] = Field(default=(), description='Independent camera position channel.')
     target: tuple[CameraVectorFrame, ...] = Field(default=(), description='Independent camera target channel.')
-    up: tuple[CameraVectorFrame, ...] = Field(default=(), description='Independent camera up-vector channel.')
+    roll: tuple[CameraRollFrame, ...] = Field(default=(), description='Independent camera roll channel in radians around the view axis.')
     focalLength: tuple[CameraNumberFrame, ...] = Field(default=(), description='Independent vertical field-of-view channel in degrees; historical name focalLength does not mean millimetres.')
 
 
 class CameraMoveParameters(Contract):
     anchor: Vector3 | None = Field(default=None, exclude_if=lambda value: value is None, description="Required dolly-zoom fixed world framing anchor in metres, equal to captured starting target. Owns position, target and focalLength (vertical FOV degrees). Positive distance moves toward anchor, negative away; lens stays within 1–179 degrees throughout. No subject tracking.")
     angle: Annotated[float, Field(strict=True, ge=-180, le=180)] | None = Field(default=None, exclude_if=lambda value: value is None, description="Required signed roll angle −180–180, additive to static rig roll; positive rotates about camera backward. Required pan/tilt angle in degrees: pan .1–180, tilt .1–89. Pan left/right rotates the sightline about world Y; tilt rotates about captured horizontal camera-right. Only target is owned, evaluated relative to independently sampled position.")
-    baselineUp: Vector3 | None = Field(default=None, exclude_if=lambda value: value is None, description="Required roll captured baseline up vector before static rig roll; immutable during timing edits. Roll owns up only and rotates about the effective sampled backward view axis.")
     tiltDirection: Literal["up", "down"] | None = Field(default=None, exclude_if=lambda value: value is None, description="Required tilt direction; up rotates the opening sightline toward world +Y, down toward -Y. Singular up/view paths reject.")
     center: Vector3 | None = Field(default=None, exclude_if=lambda value: value is None, description="Required fixed world-space orbit center in metres; capture starting target by default.")
     orbitDirection: Literal["clockwise", "counterclockwise"] | None = Field(default=None, exclude_if=lambda value: value is None, description="World Y rotation: clockwise moves +Z toward +X, viewed from +Y.")
@@ -545,7 +553,7 @@ class CameraRig(Contract):
             'channels': {
                 'position': [dict(id=f['id'], time=f['time'], value=f['value']['position']) for f in frames],
                 'target': [dict(id=f['id'], time=f['time'], value=f['value']['target']) for f in frames],
-                'up': [dict(id=f['id'], time=f['time'], value={'x': 0, 'y': 1, 'z': 0}) for f in frames],
+                'roll': [dict(id=f['id'], time=f['time'], value=f['value'].get('roll', 0)) for f in frames],
                 'focalLength': [dict(id=f['id'], time=f['time'], value=f['value']['fov']) for f in frames],
             },
         }
@@ -692,7 +700,7 @@ class DirectorData(Contract):
         # A duration edit changes the playback window. Animation outside it remains authored.
         for camera in self.cameras:
             check_frames(camera.keyframes)
-            for channel in (camera.channels.position, camera.channels.target, camera.channels.up, camera.channels.focalLength):
+            for channel in (camera.channels.position, camera.channels.target, camera.channels.roll, camera.channels.focalLength):
                 check_frames(channel)
         for obj in self.objects:
             check_frames(obj.keyframes)

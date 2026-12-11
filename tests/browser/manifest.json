@@ -2,17 +2,11 @@
   "scripts": [
     {
       "file": "director_stage_guidance.mjs",
-      "lanes": ["manual"],
-      "previewSafe": true,
-      "note": "Bilingual 2x display: actual pixel landmarks preserve the orbit view and native resolution on preset guidance entry/cancel; no split controls or document writes. Isolated creation_server.py."
-    },
-    {
-      "file": "director_stage_camera_up_rendering.mjs",
       "lanes": [
-        "production"
+        "manual"
       ],
       "previewSafe": true,
-      "note": "Isolated creation_server.py. Ordinary zero/opposed/huge up remains editable after UI save, independent disk reopening, reload, actual 24fps Storyboard MP4 decoded landmarks and publication. No in-page development imports."
+      "note": "Bilingual 2x display: actual pixel landmarks preserve the orbit view and native resolution on preset guidance entry/cancel; no split controls or document writes. Isolated creation_server.py."
     },
     {
       "file": "director_stage_camera_moves_output.mjs",
@@ -24,7 +18,9 @@
     },
     {
       "file": "director_stage_camera_moves.mjs",
-      "lanes": ["manual"],
+      "lanes": [
+        "manual"
+      ],
       "note": "Bilingual screenshot-based three-step wizard: direct temporary camera creation, ground/height placement and existing gizmo, camera distance and bearing, shared numeric controls, dual preview, uniform speed, temporary clip body/endpoint zero clamping, target clearance, cancellation without writes, atomic Apply, persisted reopen and all twelve preset layouts. Isolated creation_server.py and Vite."
     },
     {
@@ -33,7 +29,9 @@
     },
     {
       "file": "higgsfield_open.mjs",
-      "lanes": ["manual"],
+      "lanes": [
+        "manual"
+      ],
       "note": "Run with higgsfield_server.py and Vite. Bilingual provider setup, actual MAGI-2 HTTP adapter with mocked transport, all three routes, mixed media, format rejection, adoption and reload. No real service calls."
     },
     {
@@ -44,7 +42,9 @@
       "file": "input_admission_review.mjs",
       "fixture": true,
       "httpGenerationFixture": true,
-      "lanes": ["extendedHttpFixture"],
+      "lanes": [
+        "extendedHttpFixture"
+      ],
       "note": "Requires creation_server.py --http-generation-fixture --assistant-fixture. Bilingual image-count admission through real HTTP requests and assistant parameter rejection with preserved drafts."
     },
     {
@@ -131,7 +131,10 @@
     {
       "file": "prompt_optimizer_workspace.mjs",
       "previewSafe": true,
-      "lanes": ["extended", "production"],
+      "lanes": [
+        "extended",
+        "production"
+      ],
       "note": "Chat-selected loopback providers receive capability-appropriate media for canvas prompt rewrites; undo and delayed replies preserve the targeted draft."
     },
     {
@@ -141,14 +144,20 @@
     {
       "file": "chat_local_editing.mjs",
       "previewSafe": true,
-      "lanes": ["extended", "production"],
+      "lanes": [
+        "extended",
+        "production"
+      ],
       "note": "Edits and reopens imported project media from an unsent chat with an empty model catalog."
     },
     {
       "file": "assistant_result_cards.mjs",
       "fixture": true,
       "previewSafe": true,
-      "lanes": ["extendedFixture", "production"],
+      "lanes": [
+        "extendedFixture",
+        "production"
+      ],
       "note": "Exercises output cards with actual Agent jobs and isolated assistant and generation providers."
     },
     {
@@ -184,43 +193,58 @@
     {
       "file": "workspace_mode_performance.mjs",
       "previewSafe": true,
-      "lanes": ["manual"],
+      "lanes": [
+        "manual"
+      ],
       "note": "RFC #386 mode-switch timing in a production preview. Run alone on the target machine; prints first and warm samples for empty and twelve-image projects."
     },
     {
       "file": "workspace_modes.mjs",
       "fixture": true,
       "previewSafe": true,
-      "lanes": ["extendedFixture", "production"],
+      "lanes": [
+        "extendedFixture",
+        "production"
+      ],
       "note": "Mode layout, drafts, references, viewport and active turn/job preservation in both languages; needs --assistant-fixture services."
     },
     {
       "file": "bilingual_defaults.mjs",
       "fixture": true,
       "previewSafe": true,
-      "lanes": ["gate"],
+      "lanes": [
+        "gate"
+      ],
       "note": "Requires a fresh isolated assistant fixture workspace."
     },
     {
       "file": "first_run.mjs",
       "previewSafe": true,
-      "lanes": ["gate"],
+      "lanes": [
+        "gate"
+      ],
       "note": "First launch: workspace mode, assistant prerequisite, task-specific model setup and direct access to examples."
     },
     {
       "file": "selection_toolbar_hover.mjs",
-      "lanes": ["gate"],
+      "lanes": [
+        "gate"
+      ],
       "note": "Pointing at a labelled action opens its menu without a click, keeps it open across the pointer gap, and never steals focus."
     },
     {
       "file": "model_editor_hosts.mjs",
       "previewSafe": true,
-      "lanes": ["gate"],
+      "lanes": [
+        "gate"
+      ],
       "note": "The model service editor keeps the shared control metrics, font and checkbox rows in the first-run host as well as in the settings dialog."
     },
     {
       "file": "canvas_clipboard_order.mjs",
-      "lanes": ["extended"]
+      "lanes": [
+        "extended"
+      ]
     },
     {
       "file": "canvas_crop.mjs",
@@ -293,17 +317,23 @@
     },
     {
       "file": "canvas_png_alpha.mjs",
-      "lanes": ["extended"],
+      "lanes": [
+        "extended"
+      ],
       "note": "Checks transparent, translucent and opaque canvas image pixels over another node in both themes. Seeds projects through /src on Vite."
     },
     {
       "file": "canvas_progressive_load.mjs",
-      "lanes": ["gate"],
+      "lanes": [
+        "gate"
+      ],
       "note": "Bilingual structure-first opening with one held and one failed media read, retained asset bindings, retry and late reads across a project switch. Seeds projects through /src on Vite."
     },
     {
       "file": "canvas_toolbar_topbar.mjs",
-      "lanes": ["gate"],
+      "lanes": [
+        "gate"
+      ],
       "note": "#513: after dragging a node near the top, a manual pan and at several zoom levels, the selected node toolbar never covers the top bar or its project switcher; real clicks in both locales. Seeds projects through /src on Vite."
     },
     {
@@ -419,7 +449,9 @@
     },
     {
       "file": "director_stage_shell.mjs",
-      "lanes": ["gate"],
+      "lanes": [
+        "gate"
+      ],
       "previewSafe": true,
       "note": "Bilingual 1700/1920 shell geometry/computed-style baseline, screenshots, keyboard resize, pointer capture and cancellation. Isolated creation API; no source imports."
     },
@@ -872,7 +904,9 @@
     },
     {
       "file": "large_video_import.mjs",
-      "lanes": ["gate"],
+      "lanes": [
+        "gate"
+      ],
       "previewSafe": false,
       "note": "Large MP4 file input, original asset bytes and stable canvas binding after reload."
     },

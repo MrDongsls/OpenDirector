@@ -1,6 +1,6 @@
 /** Manual channels and effective camera sampling; no parser or admission dependency. */
 import {
-  sampleCameraMove, cameraMoveControlledChannels, cameraMoveResumeTime, sampleCameraMoveUp,
+  sampleCameraMove, cameraMoveControlledChannels, cameraMoveResumeTime, sampleCameraMoveRoll,
 } from "./stageCameraMoveSampling.ts";
 import type { CameraMoveClip } from "./stageCameraMoveSampling.ts";
 import type {
@@ -10,8 +10,6 @@ import type {
 
 export const LINEAR_TRANSITION: StageTransition = { kind: "linear" };
 
-export const defaultCameraUp = (): Vector3Value => ({ x: 0, y: 1, z: 0 });
-
 const cameraFocalLength = (camera: StageCamera) => camera.fov;
 
 export function cameraChannelsFromKeyframes(
@@ -20,7 +18,7 @@ export function cameraChannelsFromKeyframes(
   return {
     position: keyframes.map(({ id, time, value }) => ({ id, time, value: { ...value.position } })),
     target: keyframes.map(({ id, time, value }) => ({ id, time, value: { ...value.target } })),
-    up: keyframes.map(({ id, time }) => ({ id, time, value: defaultCameraUp() })),
+    roll: keyframes.map(({ id, time, value }) => ({ id, time, value: value.roll ?? 0 })),
     focalLength: keyframes.map(({ id, time, value }) => ({ id, time, value: cameraFocalLength(value) })),
   };
 }
@@ -75,6 +73,12 @@ export const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 export const fovToFocal = (fov: number) => 12 / Math.tan((fov * Math.PI) / 360);
 
 export const focalToFov = (focal: number) => (2 * Math.atan(12 / focal) * 180) / Math.PI;
+
+export const mixRoll = (a: number, b: number, amount: number) => {
+  const delta =
+    ((((b - a + Math.PI) % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI)) - Math.PI;
+  return amount <= 0 ? a : amount >= 1 ? b : a + delta * amount;
+};
 
 export const mixFov = (a: number, b: number, amount: number) =>
   amount <= 0
@@ -261,18 +265,16 @@ export function sampleStageCameraRigPose(c: StageCameraRig,time: number): StageC
     : sampleStageSpatialChannel(channels.position, c.pose.position, time);
   const targetOwner = clips.find((clip) => cameraMoveControlledChannels(clip).includes("target") && time < cameraMoveResumeTime(c,clip,"target"));
   const lensOwner = clips.find((clip) => cameraMoveControlledChannels(clip).includes("focalLength") && time < cameraMoveResumeTime(c,clip,"focalLength"));
+  const bankOwner = clips.find((clip) => cameraMoveControlledChannels(clip).includes("roll") && time < cameraMoveResumeTime(c,clip,"roll"));
+  const roll = bankOwner
+    ? sampleCameraMoveRoll(bankOwner, Math.max(0, Math.min(1, (time - bankOwner.start) / bankOwner.duration)))
+    : channelAt(c.pose.roll ?? 0, channels.roll, time, mixRoll);
   return {
     position,
     target: targetOwner
       ? evaluate(targetOwner, position).target
       : sampleStageSpatialChannel(channels.target, c.pose.target, time),
     fov: lensOwner ? evaluate(lensOwner).fov : channelAt(c.pose.fov, channels.focalLength, time, mixFov),
-    ...(c.pose.roll ? { roll: c.pose.roll } : {}),
+    ...(roll ? { roll } : {}),
   };
-}
-
-export function sampleStageCameraRigUp(c: StageCameraRig,time: number): Vector3Value {
-  const owner = [...(c.moveClips??[])].sort((a,b)=>b.start-a.start).find(clip=>clip.start<=time && time < cameraMoveResumeTime(c,clip,"up") && cameraMoveControlledChannels(clip).includes("up"));
-  if(owner) return sampleCameraMoveUp(owner,Math.max(0,Math.min(1,(time-owner.start)/owner.duration)),sampleStageCameraRigPose(c,time));
-  return channelAt(defaultCameraUp(),cameraChannelsOf(c).up,time,mixVector);
 }

@@ -10,7 +10,6 @@ import { makePanelGlb, probeMp4 } from "./director_stage_fixture.mjs";
 import {
   parseLocalStageValue,
   sampleStageCamera,
-  sampleStageCameraUp,
 } from "../../src/canvas/stageDocument.ts";
 const { chromium } = await import(
   process.env.PLAYWRIGHT_MODULE ?? "playwright-core"
@@ -131,7 +130,7 @@ const dolly = recipe("dolly", "dolly-zoom", {
     distance: 3,
     anchor: v(0, 2, 0),
   }),
-  roll = recipe("roll", "roll", { angle: 70, baselineUp: v(0, 1, 0) });
+  roll = recipe("roll", "roll", { angle: 70 });
 const rig = (id, moves = []) => ({
   id,
   name: id,
@@ -683,11 +682,9 @@ async function sameRecipeConflict(saved) {
   );
 }
 function project(stage, cameraId, at, point) {
-  const p = sampleStageCamera(stage, cameraId, at),
-    up = sampleStageCameraUp(stage, cameraId, at);
+  const p = sampleStageCamera(stage, cameraId, at);
   const camera = new THREE.PerspectiveCamera(p.fov, 16 / 9, 0.05, 1000);
   camera.position.set(p.position.x, p.position.y, p.position.z);
-  camera.up.set(up.x, up.y, up.z).normalize();
   camera.lookAt(p.target.x, p.target.y, p.target.z);
   camera.rotateZ(p.roll ?? 0);
   camera.updateMatrixWorld();
@@ -1170,7 +1167,9 @@ try {
     ].map((at) => ({
       at,
       poses: stages.map((stage) => sampleStageCamera(stage, "orbitCamera", at)),
-      ups: stages.map((stage) => sampleStageCameraUp(stage, "orbitCamera", at)),
+      rolls: stages.map(
+        (stage) => sampleStageCamera(stage, "orbitCamera", at).roll ?? 0,
+      ),
     }));
     for (const entry of conversionSamples) {
       for (const field of ["position", "target"])
@@ -1184,13 +1183,7 @@ try {
           `converted ${field} at ${entry.at}`,
         );
       assert.ok(Math.abs(entry.poses[0].fov - entry.poses[1].fov) < 3e-5);
-      assert.ok(
-        Math.hypot(
-          ...["x", "y", "z"].map(
-            (axis) => entry.ups[0][axis] - entry.ups[1][axis],
-          ),
-        ) < 3e-7,
-      );
+      assert.ok(Math.abs(entry.rolls[0] - entry.rolls[1]) < 3e-7);
     }
     writeFileSync(
       `${out}/conversion-samples.json`,

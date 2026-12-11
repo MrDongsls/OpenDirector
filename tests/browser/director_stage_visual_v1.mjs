@@ -687,7 +687,7 @@ try {
       fov: 45,
     },
     keyframes: [],
-    channels: { position: [], target: [], up: [], focalLength: [] },
+    channels: { position: [], target: [], roll: [], focalLength: [] },
   });
   const shapeDocumentId = crypto.randomUUID();
   const shapeItemId = crypto.randomUUID();

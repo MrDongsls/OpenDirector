@@ -1828,13 +1828,13 @@
             "title": "Target",
             "type": "array"
           },
-          "up": {
+          "roll": {
             "default": [],
-            "description": "Independent camera up-vector channel.",
+            "description": "Independent camera roll channel in radians around the view axis.",
             "items": {
-              "$ref": "#/$defs/CameraVectorFrame"
+              "$ref": "#/$defs/CameraRollFrame"
             },
-            "title": "Up",
+            "title": "Roll",
             "type": "array"
           },
           "focalLength": {
@@ -1989,18 +1989,6 @@
             "default": null,
             "description": "Required signed roll angle −180–180, additive to static rig roll; positive rotates about camera backward. Required pan/tilt angle in degrees: pan .1–180, tilt .1–89. Pan left/right rotates the sightline about world Y; tilt rotates about captured horizontal camera-right. Only target is owned, evaluated relative to independently sampled position.",
             "title": "Angle"
-          },
-          "baselineUp": {
-            "anyOf": [
-              {
-                "$ref": "#/$defs/Vector3"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "description": "Required roll captured baseline up vector before static rig roll; immutable during timing edits. Roll owns up only and rotates about the effective sampled backward view axis."
           },
           "tiltDirection": {
             "anyOf": [
@@ -2254,6 +2242,63 @@
           "pose"
         ],
         "title": "CameraRig",
+        "type": "object"
+      },
+      "CameraRollFrame": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "description": "Stable channel keyframe ID.",
+            "maxLength": 100,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Id",
+            "type": "string"
+          },
+          "time": {
+            "description": "Keyframe time in seconds.",
+            "minimum": 0,
+            "title": "Time",
+            "type": "number"
+          },
+          "value": {
+            "description": "Keyframed camera roll in radians around the view axis; zero is level.",
+            "maximum": 3.141592653589793,
+            "minimum": -3.141592653589793,
+            "title": "Value",
+            "type": "number"
+          },
+          "holdIncoming": {
+            "default": false,
+            "description": "Hold the preceding ordinary key until this timestamp, instead of interpolating toward this key. Explicitly authored incoming step; independent of movement ownership.",
+            "title": "Holdincoming",
+            "type": "boolean"
+          },
+          "manualBoundary": {
+            "default": false,
+            "description": "Explicit ordinary-key ownership boundary: earlier movement holds yield at this timestamp, including constant segments. Does not retain a movement recipe.",
+            "title": "Manualboundary",
+            "type": "boolean"
+          },
+          "transition": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/StageBezierTransition"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Interpolation for the outgoing segment."
+          }
+        },
+        "required": [
+          "id",
+          "time",
+          "value"
+        ],
+        "title": "CameraRollFrame",
         "type": "object"
       },
       "CameraVectorFrame": {
@@ -24916,13 +24961,13 @@
             "title": "Target",
             "type": "array"
           },
-          "up": {
+          "roll": {
             "default": [],
-            "description": "Independent camera up-vector channel.",
+            "description": "Independent camera roll channel in radians around the view axis.",
             "items": {
-              "$ref": "#/$defs/CameraVectorFrame"
+              "$ref": "#/$defs/CameraRollFrame"
             },
-            "title": "Up",
+            "title": "Roll",
             "type": "array"
           },
           "focalLength": {
@@ -24938,7 +24983,7 @@
         "required": [
           "position",
           "target",
-          "up",
+          "roll",
           "focalLength"
         ],
         "title": "CameraChannels",
@@ -25086,18 +25131,6 @@
             "default": null,
             "description": "Required signed roll angle −180–180, additive to static rig roll; positive rotates about camera backward. Required pan/tilt angle in degrees: pan .1–180, tilt .1–89. Pan left/right rotates the sightline about world Y; tilt rotates about captured horizontal camera-right. Only target is owned, evaluated relative to independently sampled position.",
             "title": "Angle"
-          },
-          "baselineUp": {
-            "anyOf": [
-              {
-                "$ref": "#/$defs/Vector3"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "description": "Required roll captured baseline up vector before static rig roll; immutable during timing edits. Roll owns up only and rotates about the effective sampled backward view axis."
           },
           "tiltDirection": {
             "anyOf": [
@@ -25358,6 +25391,64 @@
           "channels"
         ],
         "title": "CameraRig",
+        "type": "object"
+      },
+      "CameraRollFrame": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "description": "Stable channel keyframe ID.",
+            "maxLength": 100,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Id",
+            "type": "string"
+          },
+          "time": {
+            "description": "Keyframe time in seconds.",
+            "minimum": 0,
+            "title": "Time",
+            "type": "number"
+          },
+          "value": {
+            "description": "Keyframed camera roll in radians around the view axis; zero is level.",
+            "maximum": 3.141592653589793,
+            "minimum": -3.141592653589793,
+            "title": "Value",
+            "type": "number"
+          },
+          "holdIncoming": {
+            "default": false,
+            "description": "Hold the preceding ordinary key until this timestamp, instead of interpolating toward this key. Explicitly authored incoming step; independent of movement ownership.",
+            "title": "Holdincoming",
+            "type": "boolean"
+          },
+          "manualBoundary": {
+            "default": false,
+            "description": "Explicit ordinary-key ownership boundary: earlier movement holds yield at this timestamp, including constant segments. Does not retain a movement recipe.",
+            "title": "Manualboundary",
+            "type": "boolean"
+          },
+          "transition": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/StageBezierTransition"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Interpolation for the outgoing segment."
+          }
+        },
+        "required": [
+          "id",
+          "time",
+          "value",
+          "transition"
+        ],
+        "title": "CameraRollFrame",
         "type": "object"
       },
       "CameraVectorFrame": {

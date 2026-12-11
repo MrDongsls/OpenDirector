@@ -281,7 +281,7 @@ test("camera channels round-trip independently and a position edit does not touc
       channels: {
         position: [{ id: "p", time: 2, value: { x: 8, y: 4, z: 6 } }],
         target: [{ id: "t", time: 2, value: { x: 1, y: 2, z: 0 } }],
-        up: [{ id: "u", time: 2, value: { x: 0, y: 1, z: 0 } }],
+        roll: [{ id: "u", time: 2, value: 0.4 }],
         focalLength: [{ id: "f", time: 2, value: 55 }],
       },
     }],
@@ -295,7 +295,7 @@ test("camera channels round-trip independently and a position edit does not touc
   assert.equal(channels.position.at(-1)!.value.x, 10);
   assert.equal(edited.cameras[0]!.keyframes.at(-1)!.time, 2);
   assert.deepEqual(channels.target, explicit.cameras[0]!.channels!.target);
-  assert.deepEqual(channels.up, explicit.cameras[0]!.channels!.up);
+  assert.deepEqual(channels.roll, explicit.cameras[0]!.channels!.roll);
   assert.deepEqual(channels.focalLength, explicit.cameras[0]!.channels!.focalLength);
 });
 
@@ -373,7 +373,7 @@ test("camera channels reject malformed values and old keyframes keep their sampl
   assert.deepEqual(migratedV2.cameras[0]!.channels, {
     position: [],
     target: [],
-    up: [],
+    roll: [],
     focalLength: [],
   });
   assert.equal(migratedV2.cameras[0]!.aspectRatio, "16:9");
@@ -384,7 +384,7 @@ test("camera channels reject malformed values and old keyframes keep their sampl
       channels: {
         position: [{ id: "p", time: 2, value: { x: 1, y: 2, z: 3 } }],
         target: [],
-        up: [],
+        roll: [],
         focalLength: [{ id: "f", time: 2, value: 0 }],
       },
     }],
@@ -849,7 +849,7 @@ test("the production canvas boundary persists the full edited stage and its chan
     name: "侧面",
     aspectRatio: "16:9",
     pose: { ...defaultStageCamera(), position: { x: -5, y: 4, z: 0 } },
-    channels: { position: [], target: [], up: [], focalLength: [] },
+    channels: { position: [], target: [], roll: [], focalLength: [] },
     keyframes: [],
   });
   stage.cameraSource = "storyboard";

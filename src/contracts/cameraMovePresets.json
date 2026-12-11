@@ -342,7 +342,7 @@
       "en-US": "Roll"
     },
     "controlledChannels": [
-      "up"
+      "roll"
     ],
     "parameters": {
       "angle": {
@@ -352,11 +352,6 @@
         "max": 180,
         "default": 30,
         "unit": "deg"
-      },
-      "baselineUp": {
-        "type": "vector3",
-        "required": true,
-        "default": "sampled-up"
       }
     }
   },

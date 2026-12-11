@@ -114,30 +114,24 @@ const pose =
         fov: 45,
         roll: Math.PI / 6,
       }
-    : process.env.DIRECTOR_STAGE_ORIENTATION_ONLY === "1"
+    : process.env.DIRECTOR_STAGE_DOLLY_ONLY === "1"
       ? {
           position: { x: 0, y: 2, z: 10 },
           target: { x: 0, y: 2, z: 0 },
           fov: 45,
         }
-      : process.env.DIRECTOR_STAGE_DOLLY_ONLY === "1"
+      : process.env.DIRECTOR_STAGE_ROLL_ONLY === "1"
         ? {
             position: { x: 0, y: 2, z: 10 },
             target: { x: 0, y: 2, z: 0 },
             fov: 45,
+            roll: Math.PI / 6,
           }
-        : process.env.DIRECTOR_STAGE_ROLL_ONLY === "1"
-          ? {
-              position: { x: 0, y: 2, z: 10 },
-              target: { x: 0, y: 2, z: 0 },
-              fov: 45,
-              roll: Math.PI / 6,
-            }
-          : {
-              position: { x: 5, y: 3.5, z: 7 },
-              target: { x: 0, y: 1, z: 0 },
-              fov: 45,
-            };
+        : {
+            position: { x: 5, y: 3.5, z: 7 },
+            target: { x: 0, y: 1, z: 0 },
+            fov: 45,
+          };
 const setupSession = crypto.randomUUID();
 headers["X-OpenDirector-Session"] = setupSession;
 await call(`/api/creation/projects/${pid}/open`, {});
@@ -190,24 +184,8 @@ await command("creation.batch", {
                           },
                         ],
                         target: [],
-                        up: [],
+                        roll: [],
                         focalLength: [],
-                      },
-                    }
-                  : {}),
-                ...(process.env.DIRECTOR_STAGE_ORIENTATION_ONLY === "1"
-                  ? {
-                      channels: {
-                        position: [],
-                        target: [],
-                        focalLength: [],
-                        up: [
-                          {
-                            id: "horizontal-up",
-                            time: 0,
-                            value: { x: 1, y: 0, z: 0 },
-                          },
-                        ],
                       },
                     }
                   : {}),
@@ -221,7 +199,7 @@ await command("creation.batch", {
                 channels: {
                   position: [],
                   target: [],
-                  up: [],
+                  roll: [],
                   focalLength: [
                     { id: "wide", time: 0, value: 45 },
                     { id: "tight", time: 4, value: 65 },

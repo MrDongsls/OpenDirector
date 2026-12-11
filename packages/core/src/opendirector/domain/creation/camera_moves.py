@@ -10,10 +10,10 @@ ORBITS = {'orbit', 'half-arc'}
 TRANSLATIONS = {'lateral', 'rise', 'descend'}
 CAMERA_MOVE_PRESETS = tuple(dict(id=preset, algorithmVersion=1,
     nameKey=f'cameraMove.{preset}', names=dict(zip(('zh-CN','en-US'), names)),
-    controlledChannels=['position','target','focalLength'] if preset=='dolly-zoom' else ['up'] if preset=='roll' else ['target'] if preset in ANGULAR else ['position', 'target'],
+    controlledChannels=['position','target','focalLength'] if preset=='dolly-zoom' else ['roll'] if preset=='roll' else ['target'] if preset in ANGULAR else ['position', 'target'],
     parameters=dict(
         **(dict(anchor=dict(type='vector3',required=True,unit='m',default='starting-target',descriptions={'en-US':'Fixed optical-axis framing anchor, equal to starting target. Owns position, target and vertical FOV in degrees. Positive distance approaches anchor, negative retreats; FOV stays 1–179 degrees. Up and static roll remain independent.','zh-CN':'固定光轴构图锚点，须等于起始目标。控制位置、目标与以度为单位的垂直视场角。正位移朝向锚点，负位移远离；视场角保持 1–179 度。上方向与静态滚转保持独立。'})) if preset=='dolly-zoom' else {}),
-        **(dict(angle=dict(type='number',required=True,min=-180,max=180,default=30,unit='deg'),baselineUp=dict(type='vector3',required=True,default='sampled-up')) if preset=='roll' else {}),
+        **(dict(angle=dict(type='number',required=True,min=-180,max=180,default=30,unit='deg')) if preset=='roll' else {}),
         **(dict(angle=dict(type='number',required=True,min=.1,max=89 if preset=='tilt' else 180,default=30,unit='deg',descriptions={'en-US':'Rotate captured sightline about world Y (pan) or captured horizontal right (tilt). Target offset follows effective position; position and lens remain independent.','zh-CN':'摇摄绕世界 Y 轴，俯仰绕捕获的水平右轴旋转视线；目标偏移跟随实际位置，位置和镜头保持独立。'}),**(dict(tiltDirection=dict(type='string',required=True,enum=['up','down'],default='up')) if preset=='tilt' else {})) if preset in ANGULAR else {}),
         **(dict(center=dict(type='vector3', required=True, unit='m', default='starting-target'), orbitDirection=dict(type='string', required=True, enum=['clockwise','counterclockwise'], default='clockwise'), sweep=dict(type='number', required=True, min=180 if preset=='half-arc' else .1, max=180 if preset=='half-arc' else 360, default=180 if preset=='half-arc' else 90, unit='deg')) if preset in ORBITS else {}), **(dict(distance=dict(type='number', default=1, min=-10000 if preset=='dolly-zoom' else .001, max=10000, unit='m', shortcuts=[.5,1,2], **(dict(minMagnitude=.001) if preset=='dolly-zoom' else {}))) if preset not in ORBITS | ANGULAR | {'roll'} else {}),
         **(dict(viewingPolicy=dict(type='string', enum=['fixed-target','parallel-sightline'], default='fixed-target', required=True)) if preset in TRANSLATIONS else {}),
@@ -59,16 +59,9 @@ def safe_angular_geometry(camera,clip):
     a,b,c,angle,length,horizontal=angular_basis(clip)
     if not isfinite(length) or length<=1e-6 or horizontal<=1e-6:
         return False
-    up=[[key['value'][axis] for axis in ('x','y','z')] for key in camera['channels']['up']] or [[0,1,0]]
-    norm=hypot(*up[0])
-    if not isfinite(norm) or norm<=1e-6:
-        return False
-    ref=[x/norm for x in up[0]]
-    def dot(v): return sum(x*y for x,y in zip(v,ref))
+    def dot(v): return v[1]
     maximum=rotation_dot_maximum(dot(a)/length,dot(b)/length,dot(c)/length,angle)
-    minimum=min(map(dot,up))
-    perpendicular=max(hypot(*(x-y*dot(v) for x,y in zip(v,ref))) for v in up)
-    if maximum>=1-1e-12 or minimum<=1e-6 or (max(0,1-maximum*maximum)**.5)*minimum<=maximum*perpendicular+1e-6:
+    if maximum>=1-1e-12:
         return False
     keys=camera['channels']['position']
     # The sampler subtracts endpoints before blending; guard that arithmetic too.
@@ -156,30 +149,7 @@ def safe_orbit_orientation(camera, clip):
     pose = clip['startingPose']
     horizontal = hypot(pose['target']['x']-pose['position']['x'], pose['target']['z']-pose['position']['z'])
     vertical = abs(pose['target']['y']-pose['position']['y'])
-    up = [key['value'] for key in camera['channels']['up']] or [dict(x=0,y=1,z=0)]
-    # For static up, extrema of dot(gaze(theta), up) find interior singularities.
-    if all(value == up[0] for value in up):
-        gaze_length = hypot(horizontal, vertical)
-        up_length = hypot(up[0]['x'],up[0]['y'],up[0]['z'])
-        if not isfinite(up_length) or up_length <= 1e-6:
-            return False
-        fx,fy,fz = ((pose['target'][axis]-pose['position'][axis])/gaze_length for axis in ('x','y','z'))
-        ux,uy,uz = (up[0][axis]/up_length for axis in ('x','y','z'))
-        a,b,c = fx*ux+fz*uz,fz*ux-fx*uz,fy*uy
-        sweep = clip['parameters']['sweep']*pi/180*(1 if clip['parameters']['orbitDirection']=='clockwise' else -1)
-        angles = [0,sweep]
-        critical = atan2(b,a)
-        angles.extend(critical+k*pi for k in range(-3,4) if min(0,sweep) <= critical+k*pi <= max(0,sweep))
-        return all(abs(a*cos(angle)+b*sin(angle)+c) < 1-1e-12 for angle in angles)
-    norms = [hypot(*value.values()) for value in up]
-    if any(not isfinite(n) or n <= 1e-6 for n in norms):
-        return False
-    # Positive key scaling preserves the interpolation cone, not its magnitude.
-    directions = [{axis: value[axis]/norm for axis in ('x', 'y', 'z')} for value, norm in zip(up, norms)]
-    sign = 1 if directions[0]['y'] > 0 else -1 if directions[0]['y'] < 0 else 0
-    minimum = min(value['y']*sign for value in directions)
-    maximum = max(hypot(value['x'], value['z']) for value in directions)
-    return minimum > 1e-6 and horizontal*minimum > vertical*maximum + 1e-6
+    return horizontal > 1e-6 and isfinite(horizontal + vertical)
 
 def safe_linear_orientation(camera, clip):
     """Separate the whole bilinear view/up hull from zero, including endpoint holds.
@@ -193,7 +163,7 @@ def safe_linear_orientation(camera, clip):
     axes = ('x', 'y', 'z')
     poses = (clip['startingPose'], endpoint(clip))
     gazes = [[pose['target'][a]-pose['position'][a] for a in axes] for pose in poses]
-    ups = [[key['value'][a] for a in axes] for key in camera['channels']['up']] or [[0, 1, 0]]
+    ups = [[0, 1, 0]]
     lengths = [hypot(*v) for v in gazes + ups]
     if any(not isfinite(n) or n <= 1e-6 for n in lengths):
         return False
@@ -230,11 +200,7 @@ def primitive_issue(clip):
     angle = parameters.get('angle')
     if angle is not None and not (.1 <= angle <= 180 if preset != 'roll' else -180 <= angle <= 180):
         return 'camera_move_geometry'
-    if preset == 'roll':
-        up = parameters.get('baselineUp')
-        if angle is None or not up or not isfinite(hypot(*up.values())) or hypot(*up.values()) <= 1e-6:
-            return 'camera_move_geometry'
-    elif preset in ANGULAR:
+    if preset in ANGULAR:
         if angle is None or angle > (89 if preset == 'tilt' else 180) or (preset == 'tilt' and parameters.get('tiltDirection') not in {'up', 'down'}):
             return 'camera_move_geometry'
         _, _, _, _, length, horizontal = angular_basis(clip)
@@ -271,7 +237,7 @@ def camera_move_issue(stage):
             length = hypot(*(pose['target'][axis]-pose['position'][axis] for axis in ('x','y','z')))
             if (not isfinite(length) or length <= 1e-6 or
                 (clip['presetId'] in TRANSLATIONS and clip['parameters'].get('viewingPolicy') not in {'fixed-target','parallel-sightline'}) or
-                (clip['presetId']=='lateral' and clip['parameters'].get('direction') not in {'left','right'}) or (not safe_roll_geometry(camera,clip) if clip['presetId']=='roll' else not safe_angular_geometry(camera,clip) if clip['presetId'] in ANGULAR else not valid_geometry(clip)) or
+                (clip['presetId']=='lateral' and clip['parameters'].get('direction') not in {'left','right'}) or (not safe_angular_geometry(camera,clip) if clip['presetId'] in ANGULAR else not valid_geometry(clip)) or
                 (clip['presetId'] in ORBITS and not safe_orbit_orientation(camera,clip)) or
                 (clip['presetId']=='dolly-zoom' and not safe_dolly_orientation(camera,clip)) or
                 (clip['presetId'] in TRANSLATIONS | {'push-in', 'pull-out'} and not safe_linear_orientation(camera,clip))):
@@ -285,14 +251,13 @@ def camera_move_issue(stage):
                 anchor = _manual_anchor_values(camera, clip, channel, resume)
                 if anchor is not None and not values_equal(channel, anchor[0], anchor[1]):
                     return 'camera_move_seam', clip['id']
-            if clip['presetId']=='roll':
-                expected_up=effective_up({**camera,'moveClips':[c for c in camera.get('moveClips',()) if c['start']<start]},start)
-                if not values_equal('up',clip['parameters']['baselineUp'],expected_up):return 'camera_move_seam',clip['id']
             expected = effective_pose({**camera,'moveClips':[c for c in camera.get('moveClips',()) if c['start']<start]},start)
             if 'focalLength' in channels and abs(pose['fov']-expected['fov'])>1e-6:
                 return 'camera_move_seam',clip['id']
             relative = relative_angular_join(clip, previous is not None)
             if any(abs((pose[channel][axis]-(pose['position'][axis] if relative and channel=='target' else 0))-(expected[channel][axis]-(expected['position'][axis] if relative and channel=='target' else 0))) > 1e-6 for channel in channels if channel in {'position','target'} for axis in ('x','y','z')):
+                return 'camera_move_seam', clip['id']
+            if 'roll' in channels and abs(pose['roll']-expected['roll']) > 1e-6:
                 return 'camera_move_seam', clip['id']
             previous = clip
     return None
@@ -332,7 +297,7 @@ def sample_channel(camera, channel, time):
     """Manual vector/FOV channel at absolute time, with the shared Bezier timing semantics."""
     keys = camera['channels'][channel]
     if not keys:
-        return dict(x=0,y=1,z=0) if channel=='up' else camera['pose']['fov' if channel == 'focalLength' else channel]
+        return camera['pose']['fov'] if channel == 'focalLength' else camera['pose'].get(channel, 0)
     left = next((key for key in reversed(keys) if key['time'] <= time), keys[0])
     right = next((key for key in keys if key['time'] >= time), keys[-1])
     progress = 0 if left['time'] == right['time'] or right.get('holdIncoming') and time < right['time'] else (time-left['time'])/(right['time']-left['time'])
@@ -349,8 +314,11 @@ def sample_channel(camera, channel, time):
             else:
                 high = midpoint
         progress = cubic(y1, y2, (low+high)/2)
-    if channel != 'focalLength':
+    if channel in {'position','target'}:
         return {axis:left['value'][axis]+(right['value'][axis]-left['value'][axis])*progress for axis in ('x','y','z')}
+    if channel == 'roll':
+        shortest=((right['value']-left['value']+pi)%(2*pi))-pi
+        return left['value']+shortest*progress
     return left['value']+(right['value']-left['value'])*progress
 
 
@@ -444,48 +412,8 @@ def retime_camera_move(clip, edge, time, fps, snap=True, stage_duration=float('i
     return result
 
 
-def roll_up(clip, progress, pose):
-    captured=clip['parameters']['baselineUp'];norm=hypot(*captured.values())
-    up={a:v/norm for a,v in captured.items()}
-    d=[pose['position'][a]-pose['target'][a] for a in ('x','y','z')]
-    length=hypot(*d);a=[v/length for v in d];u=[up[k] for k in ('x','y','z')]
-    t=clip['parameters']['angle']*pi/180*max(0,min(1,progress));c,s=cos(t),sin(t)
-    dot=sum(x*y for x,y in zip(a,u));cross=[a[1]*u[2]-a[2]*u[1],a[2]*u[0]-a[0]*u[2],a[0]*u[1]-a[1]*u[0]]
-    return dict(zip(('x','y','z'),(u[i]*c+cross[i]*s+a[i]*dot*(1-c) for i in range(3))))
-
-
-def safe_roll_geometry(camera,clip):
-    up=clip['parameters'].get('baselineUp');angle=clip['parameters'].get('angle')
-    if not up or angle is None or not -180<=angle<=180 or not isfinite(hypot(*up.values())) or hypot(*up.values())<=1e-6:return False
-    positions=[camera['pose']['position']]+[k['value'] for k in camera['channels']['position']]
-    targets=[camera['pose']['target']]+[k['value'] for k in camera['channels']['target']]
-    for other in camera.get('moveClips',()):
-        if other['presetId']=='roll':continue
-        if other['presetId'] in ORBITS|ANGULAR:
-            oriented={**camera,'channels':{**camera['channels'],'up':[dict(value=up)]}}
-            if not (safe_angular_geometry(oriented,other) if other['presetId'] in ANGULAR else safe_orbit_orientation(oriented,other)):return False
-            continue
-        end=endpoint(other)
-        if end is None:return False
-        positions.extend((other['startingPose']['position'],end['position']));targets.extend((other['startingPose']['target'],end['target']))
-    axes=('x','y','z')
-    def bounds(values,project):
-        projected=[project(v) for v in values]
-        return min(projected),max(projected)
-    pb=[bounds(positions,lambda v,a=a:v[a]) for a in axes]
-    tb=[bounds(targets,lambda v,a=a:v[a]) for a in axes]
-    if any(not isfinite(hi-lo) for lo,hi in pb+tb):return False
-    view_bounds=[max(abs(tlo-phi),abs(thi-plo)) for (plo,phi),(tlo,thi) in zip(pb,tb)]
-    if not isfinite(hypot(*view_bounds)):return False
-    # Linear extrema factor across independent channels, without a key product.
-    projections=(lambda v:v['y']*up['z']-v['z']*up['y'],lambda v:v['z']*up['x']-v['x']*up['z'],lambda v:v['x']*up['y']-v['y']*up['x'])
-    for project in projections:
-        plo,phi=bounds(positions,project);tlo,thi=bounds(targets,project)
-        lo,hi=tlo-phi,thi-plo
-        if isfinite(lo) and isfinite(hi) and (lo>1e-6 or hi< -1e-6):return True
-    return False
-
-
+def roll_bank(clip, progress):
+    return clip['startingPose'].get('roll', 0)+clip['parameters']['angle']*pi/180*max(0,min(1,progress))
 
 
 def effective_pose(camera,time):
@@ -508,12 +436,14 @@ def effective_pose(camera,time):
             else:pose[channel]={a:opening[channel][a]+(end[channel][a]-opening[channel][a])*p for a in ('x','y','z')}
     lens_owner=next((c for c in clips if 'focalLength' in controlled_channels(c) and time < manual_resume_time(camera,c,'focalLength')),None)
     if lens_owner:pose['fov']=dolly_pose(lens_owner,max(0,min(1,(time-lens_owner['start'])/lens_owner['duration'])))['fov']
+    bank_owner=next((c for c in clips if 'roll' in controlled_channels(c) and time < manual_resume_time(camera,c,'roll')),None)
+    pose['roll']=roll_bank(bank_owner,max(0,min(1,(time-bank_owner['start'])/bank_owner['duration']))) if bank_owner else sample_channel(camera,'roll',time)
     return pose
 
 
-def effective_up(camera,time,exclude=None):
-    owner=next((c for c in sorted(camera.get('moveClips',()),key=lambda c:c['start'],reverse=True) if c['start']<=time and c['id']!=exclude and c['presetId']=='roll' and time < manual_resume_time(camera,c,'up')),None)
-    return roll_up(owner,max(0,min(1,(time-owner['start'])/owner['duration'])),effective_pose(camera,time)) if owner else sample_channel(camera,'up',time)
+def effective_roll(camera,time,exclude=None):
+    owner=next((c for c in sorted(camera.get('moveClips',()),key=lambda c:c['start'],reverse=True) if c['start']<=time and c['id']!=exclude and 'roll' in controlled_channels(c) and time < manual_resume_time(camera,c,'roll')),None)
+    return roll_bank(owner,max(0,min(1,(time-owner['start'])/owner['duration']))) if owner else sample_channel(camera,'roll',time)
 
 
 def dolly_pose(clip,progress):
@@ -538,7 +468,7 @@ def valid_dolly_geometry(clip):
 
 def safe_dolly_orientation(camera,clip):
     p=clip['startingPose'];f=[p['target'][k]-p['position'][k] for k in ('x','y','z')];length=hypot(*f);f=[v/length for v in f]
-    ups=[[k['value'][axis] for axis in ('x','y','z')] for k in camera['channels']['up']] or [[0,1,0]]
+    ups=[[0,1,0]]
     if any(not isfinite(hypot(*u)) for u in ups):return False
     max_norm=max(hypot(*u) for u in ups)
     if max_norm<=1e-6:return False
@@ -552,15 +482,12 @@ def finite_vector_interpolation(camera):
 
     Check all sampled vector channels once, before recipe-specific proofs.
     """
-    return all(isfinite(right['value'][axis]-left['value'][axis]) for channel in ('position','target','up') for left,right in zip(camera['channels'][channel],camera['channels'][channel][1:]) for axis in ('x','y','z'))
+    return (all(isfinite(right['value'][axis]-left['value'][axis]) for channel in ('position','target') for left,right in zip(camera['channels'][channel],camera['channels'][channel][1:]) for axis in ('x','y','z'))
+            and all(isfinite(right['value']-left['value']) for left,right in zip(camera['channels']['roll'],camera['channels']['roll'][1:])))
 
 
 def values_equal(channel, left, right, tolerance=1e-6):
-    if channel=='up':
-        norms=[hypot(*value.values()) for value in (left,right)]
-        if any(not isfinite(n) or n<=1e-6 for n in norms):return False
-        return all(abs(left[a]/norms[0]-right[a]/norms[1])<=tolerance for a in ('x','y','z'))
-    return abs(left-right)<=tolerance if channel=='focalLength' else all(abs(left[a]-right[a])<=tolerance for a in ('x','y','z'))
+    return abs(left-right)<=tolerance if channel in {'focalLength','roll'} else all(abs(left[a]-right[a])<=tolerance for a in ('x','y','z'))
 
 
 # Per-component world metres, vertical FOV degrees, normalized-up components.
@@ -573,7 +500,7 @@ def manual_resume_time(camera, clip, channel):
     explicit = next((k['time'] for k in keys if k['time'] >= clip['start'] + clip['duration'] and k.get('manualBoundary')), float('inf'))
     return min(explicit, next((left['time'] for left, right in zip(keys, keys[1:])
                  if left['time'] >= clip['start'] + clip['duration']
-                 and (not values_equal(channel, left['value'], right['value'], tolerance=0) if channel=='up' else left['value']!=right['value'])), float('inf')))
+                 and left['value']!=right['value']), float('inf')))
 
 
 def _manual_anchor_values(camera, clip, channel, resume):
@@ -589,7 +516,7 @@ def _manual_anchor_values(camera, clip, channel, resume):
                    and channel in controlled_channels(c) for c in camera.get('moveClips', ()))):
         return None
     held_camera = {**camera, 'channels': {**camera['channels'], channel: []}}
-    held = effective_up(held_camera, resume) if channel == 'up' else effective_pose(held_camera, resume)['fov' if channel == 'focalLength' else channel]
+    held = effective_roll(held_camera, resume) if channel == 'roll' else effective_pose(held_camera, resume)['fov' if channel == 'focalLength' else channel]
     return held, sample_channel(camera, channel, resume)
 
 
@@ -605,15 +532,14 @@ def seam_details(camera):
         aligned = {**clip, 'startingPose': {**clip['startingPose']}, 'parameters': {**clip['parameters']}}
         for channel in channels:
             field = 'fov' if channel == 'focalLength' else channel
-            actual = clip['parameters']['baselineUp'] if channel == 'up' else clip['startingPose'][field]
-            expected = effective_up(before, clip['start']) if channel == 'up' else pose[field]
+            actual = clip['startingPose'][field]
+            expected = pose[field]
             if channel == 'target' and relative_angular_join(clip, index > 0):
                 expected = {a: clip['startingPose']['position'][a] + pose['target'][a] - pose['position'][a] for a in ('x','y','z')}
             if not values_equal(channel, actual, expected):
                 details.append(dict(clipId=clip['id'], time=clip['start'], channel=channel,
                                     kind='starting_composition', actual=actual, expected=expected, tolerance=SEAM_TOLERANCE))
-            if channel == 'up': aligned['parameters']['baselineUp'] = expected
-            else: aligned['startingPose'][field] = expected
+            aligned['startingPose'][field] = expected
         if clip['presetId'] == 'dolly-zoom':
             aligned['parameters']['anchor'] = aligned['startingPose']['target']
         for channel in channels:
@@ -641,7 +567,7 @@ def animation_impact(camera, clip, duration):
     candidate_camera = None
     for channel in controlled_channels(clip):
         keys=camera['channels'][channel]
-        anchor=sample_channel(camera,channel,clip['start']) if channel=='up' else None
+        anchor=None
         resume = manual_resume_time(camera, clip, channel)
         mismatch = False
         if isfinite(resume) and not any(k['time']==resume and k.get('manualBoundary') for k in camera['channels'][channel]):
@@ -658,11 +584,11 @@ def animation_impact(camera, clip, duration):
         affected=[(left,right) for left,right in zip(keys,keys[1:])
                   if not right.get('holdIncoming') and right['time']>clip['start'] and left['time']<duration
                   and (left['time']<clip['start']+clip['duration'] or mismatch and left['time']>=resume)
-                  and ((not values_equal(channel,left['value'],anchor) or not values_equal(channel,right['value'],anchor)) if channel=='up' else left['value']!=right['value'])]
+                  and left['value']!=right['value']]
         if affected:
             channels.append(channel)
             boundary=max(0,min(clip['start'],*(left['time'] for left,right in affected)))
-            desired=clip['parameters'].get('baselineUp') if channel=='up' else clip['startingPose']['fov' if channel=='focalLength' else channel]
+            desired=clip['startingPose']['fov' if channel=='focalLength' else channel]
             if boundary==clip['start'] and desired!=sample_channel(camera,channel,clip['start']):
                 earlier=[key['time'] for key in keys if key['time']<clip['start']]
                 boundary=min(boundary,earlier[-1]) if earlier else 0
@@ -680,7 +606,7 @@ def replacement_basis(camera, clip, duration, composition):
         # Explicit opening-composition edits can also affect static pre-roll.
         impact['affectedRange']['start']=0
         impact['reasons'].append('starting_composition')
-        for channel,field in (('position','position'),('target','target'),('focalLength','fov')):
+        for channel,field in (('position','position'),('target','target'),('focalLength','fov'),('roll','roll')):
             if not values_equal(channel,sample_channel(camera,channel,clip['start']),clip['startingPose'][field]) and channel not in impact['channels']:
                 keys=camera['channels'][channel]
                 if not any(not values_equal(channel,k['value'],keys[0]['value']) for k in keys):
@@ -703,7 +629,7 @@ def replace_animation(camera, clip, impact):
     for channel in impact['channels']:
         boundary=impact['channelRanges'][channel]['start']
         keys=[deepcopy(k) for k in camera['channels'][channel] if k['time']<=boundary]
-        value=clip['parameters']['baselineUp'] if channel=='up' else clip['startingPose']['fov' if channel=='focalLength' else channel]
+        value=clip['startingPose']['fov' if channel=='focalLength' else channel]
         if not keys or keys[-1]['time']<boundary:
             keys.append(dict(id=anchor_id(channel,True),time=boundary,value=deepcopy(sample_channel(camera,channel,boundary))))
         if keys and keys[-1]['time']==clip['start']:
@@ -754,26 +680,12 @@ def convert_camera_move(camera, identity, duration):
         following = [c['start'] for c in original.get('moveClips', ()) if c['start'] > start and channel in controlled_channels(c)]
         end = min(duration, manual_resume_time(original, clip, channel), *following)
         def value(time):
-            if channel == 'up':
-                actual=effective_up(original,time)
-                norm=hypot(*actual.values())
-                manual=sample_channel(original,channel,time)
-                magnitude=hypot(*manual.values())
-                if not isfinite(magnitude) or magnitude<=1e-6:magnitude=1
-                # Up magnitude has no orientation meaning. Retaining it keeps
-                # authentic incoming manual interpolation unchanged at joins.
-                if values_equal(channel,actual,manual,tolerance=1e-12):return deepcopy(manual)
-                return {a:actual[a]/norm*magnitude for a in ('x','y','z')}
             return deepcopy(effective_pose(original,time)['fov' if channel == 'focalLength' else channel])
         def error(actual,left,right,p):
-            if channel == 'focalLength':return abs(actual-(left+(right-left)*p))
+            if channel in {'focalLength','roll'}:return abs(actual-(left+(right-left)*p))
             mixed={a:left[a]+(right[a]-left[a])*p for a in ('x','y','z')}
-            if channel == 'up':
-                na,nb=hypot(*actual.values()),hypot(*mixed.values())
-                if nb<=1e-6:return float('inf')
-                return max(abs(actual[a]/na-mixed[a]/nb) for a in ('x','y','z'))
             return max(abs(actual[a]-mixed[a]) for a in ('x','y','z'))
-        tolerance=1e-7 if channel=='up' else 1e-5
+        tolerance=1e-5
         samples={start:value(start),end:value(end)}
         times={start,end, min(end,start+clip['duration'])}
         times.update(k['time'] for keys in original['channels'].values() for k in keys if start<k['time']<end)

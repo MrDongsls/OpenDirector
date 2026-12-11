@@ -14,7 +14,6 @@ import {
   editStageObjectAt,
   editStageObjectPlacement,
   sampleStageCamera,
-  sampleStageCameraUp,
   sampleStagePreview,
   stageOutputSize,
   stagePreviewCameraId,
@@ -750,13 +749,9 @@ export function mountStageViewportRuntime(
     const pose = liveCameraId
       ? sampleStageCamera(stage, liveCameraId, at, t)
       : defaultStageCamera();
-    const up = liveCameraId
-      ? sampleStageCameraUp(stage, liveCameraId, at)
-      : { x: 0, y: 1, z: 0 };
     poseStagePreviewCamera(
       pipCamera,
       pose,
-      up,
       aspect ?? previewAspectOf(stage, source),
       liveFovRef.current ?? pose.fov,
     );
@@ -1042,7 +1037,6 @@ export function mountStageViewportRuntime(
             },
           },
           sample,
-          sampleStageCameraUp(stage, cameraId, start),
           stageStoryboardThumbnailSize(stage.aspectRatio),
         ),
       };

@@ -69,7 +69,6 @@ export function StageCameraMoveGeometry({
     poseStagePreviewCamera(
       camera,
       viewCamera,
-      { x: 0, y: 1, z: 0 },
       container.clientWidth / Math.max(1, container.clientHeight),
     );
     let renderer: THREE.WebGLRenderer;

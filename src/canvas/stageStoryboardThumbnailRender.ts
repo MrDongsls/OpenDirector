@@ -18,36 +18,18 @@ export interface StageStoryboardThumbnailViewport {
 const NEAR = 0.05;
 const FAR = 1000;
 
-/** Normalize only the rendered up, preserving authored keys. Zero (including an
- * opposed-key midpoint) or overflowed sampled up uses world +Y, independent of
- * the previous render.
- * Scale first so finite large or subnormal components keep their direction. */
-export function setStageCameraUp(camera: THREE.Object3D, up: Vector3Value) {
-  const scale = Math.max(Math.abs(up.x), Math.abs(up.y), Math.abs(up.z));
-  if (scale === 0 || !Number.isFinite(scale)) {
-    camera.up.set(0, 1, 0);
-    return;
-  }
-  const x = up.x / scale,
-    y = up.y / scale,
-    z = up.z / scale;
-  const length = Math.hypot(x, y, z);
-  camera.up.set(x / length, y / length, z / length);
-}
-
-/** Pose a camera as a sample has it, the way the viewport's preview cameras are
- * posed: the authored up vector first, then the look at its target, the roll on top. */
+/** Pose a camera as a sample has it: level first, then the look at its target,
+ * with the sampled roll applied around the view axis. */
 export function poseStagePreviewCamera(
   camera: THREE.PerspectiveCamera,
   pose: StageCamera,
-  up: Vector3Value,
   aspect: number,
   fov = pose.fov,
 ) {
   camera.aspect = aspect;
   camera.fov = fov;
   camera.position.set(pose.position.x, pose.position.y, pose.position.z);
-  setStageCameraUp(camera,up);
+  camera.up.set(0, 1, 0);
   camera.lookAt(pose.target.x, pose.target.y, pose.target.z);
   camera.rotateZ(pose.roll ?? 0);
   camera.updateProjectionMatrix();
@@ -77,7 +59,6 @@ export function copyStageViewportPixels(
 export function captureStageStoryboardThumbnail(
   viewport: StageStoryboardThumbnailViewport,
   sample: StageSample,
-  up: Vector3Value,
   size: { width: number; height: number },
 ): string {
   const { renderer, scene } = viewport;
@@ -87,7 +68,7 @@ export function captureStageStoryboardThumbnail(
     NEAR,
     FAR,
   );
-  poseStagePreviewCamera(camera, sample.camera, up, size.width / size.height);
+  poseStagePreviewCamera(camera, sample.camera, size.width / size.height);
   const previous = {
     viewport: renderer.getViewport(new THREE.Vector4()),
     scissor: renderer.getScissor(new THREE.Vector4()),

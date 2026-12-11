@@ -1,11 +1,10 @@
 import {
-  LINEAR_TRANSITION, defaultCameraUp, cameraChannelsFromKeyframes, cameraChannelsOf,
-  channelAt, mixFov, transitionProgress, mixVector, sampleStageCameraRigPose,
+  LINEAR_TRANSITION, cameraChannelsFromKeyframes, cameraChannelsOf,
+  channelAt, mixFov, mixRoll, transitionProgress, mixVector, sampleStageCameraRigPose,
   sampleStageSpatialChannel,
-  sampleStageCameraRigUp,
 } from "./stageCameraSampling.ts";
 import { cameraMoveControlledChannels } from "./stageCameraMoveSampling.ts";
-export { transitionProgress, sampleStageCameraRigPose, sampleStageCameraRigUp } from "./stageCameraSampling.ts";
+export { transitionProgress, sampleStageCameraRigPose } from "./stageCameraSampling.ts";
 import {
   cameraMoveIssue,
   type CameraMoveClip,
@@ -129,7 +128,7 @@ export interface StageCameraNumberFrame {
 export interface StageCameraChannels {
   position: StageCameraVectorFrame[];
   target: StageCameraVectorFrame[];
-  up: StageCameraVectorFrame[];
+  roll: StageCameraNumberFrame[];
   focalLength: StageCameraNumberFrame[];
 }
 export interface StageCameraRig {
@@ -439,7 +438,7 @@ function parseCameraMoves(raw: unknown, t: Translate): CameraMoveClip[] | undefi
     if (typeof name !== "string" || name.length > 255 || !Number.isInteger(algorithmVersion))
       throw new Error(t("cameraMove.unsupported"));
     const parameters = value.parameters === undefined ? {} : value.parameters;
-    if (!record(parameters) || Object.keys(parameters).some(key => !["distance", "direction", "viewingPolicy", "center", "orbitDirection", "sweep", "angle", "tiltDirection", "baselineUp", "anchor"].includes(key)))
+    if (!record(parameters) || Object.keys(parameters).some(key => !["distance", "direction", "viewingPolicy", "center", "orbitDirection", "sweep", "angle", "tiltDirection", "anchor"].includes(key)))
       throw new Error(t("cameraMove.geometry"));
     return {
       id: value.id, name, presetId: value.presetId as CameraMoveClip["presetId"],
@@ -451,7 +450,6 @@ function parseCameraMoves(raw: unknown, t: Translate): CameraMoveClip[] | undefi
         ...(parameters.center === undefined ? {} : {center: parseCameraMoveVector(parameters.center, t)}),
         ...(parameters.orbitDirection === undefined ? {} : {orbitDirection: parameters.orbitDirection as "clockwise" | "counterclockwise"}),
         ...(parameters.sweep === undefined ? {} : {sweep: parameters.sweep as number}),
-        ...(parameters.baselineUp === undefined ? {} : {baselineUp: parseCameraMoveVector(parameters.baselineUp, t)}),
         ...(parameters.angle === undefined ? {} : {angle: parameters.angle as number}),
         ...(parameters.tiltDirection === undefined ? {} : {tiltDirection: parameters.tiltDirection as "up" | "down"}),
         distance: (parameters.distance === undefined ? 1 : parameters.distance) as number,
@@ -485,9 +483,9 @@ function parseCameraChannels(
     if (frame.holdIncoming !== undefined && typeof frame.holdIncoming !== "boolean") throw new Error(t("editors.stage.error.invalidCamera"));
     return { ...(frame.holdIncoming ? {holdIncoming:true} : {}), ...(frame.manualBoundary ? {manualBoundary:true} : {}), ...(value ? { transition: value } : {}) };
   });
-  const up = frames(raw.up, undefined, (v) => {
-    if (!vector(v)) throw new Error(t("editors.stage.error.invalidCamera"));
-    return { ...v };
+  const roll = frames(raw.roll, undefined, (v) => {
+    if (!finite(v) || Math.abs(v) > Math.PI) throw new Error(t("editors.stage.error.invalidCamera"));
+    return v;
   }, t, (frame) => {
     const value = transition(frame.transition);
     if (frame.manualBoundary !== undefined && typeof frame.manualBoundary !== "boolean") throw new Error(t("editors.stage.error.invalidCamera"));
@@ -503,7 +501,7 @@ function parseCameraChannels(
     if (frame.holdIncoming !== undefined && typeof frame.holdIncoming !== "boolean") throw new Error(t("editors.stage.error.invalidCamera"));
     return { ...(frame.holdIncoming ? {holdIncoming:true} : {}), ...(frame.manualBoundary ? {manualBoundary:true} : {}), ...(value ? { transition: value } : {}) };
   });
-  return { position, target, up, focalLength };
+  return { position, target, roll, focalLength };
 }
 function cameraKeyframesFromChannels(
   pose: StageCamera,
@@ -512,7 +510,7 @@ function cameraKeyframesFromChannels(
   const times = [...new Set([
     ...channels.position.map((f) => f.time),
     ...channels.target.map((f) => f.time),
-    ...channels.up.map((f) => f.time),
+    ...channels.roll.map((f) => f.time),
     ...channels.focalLength.map((f) => f.time),
   ])].sort((a, b) => a - b);
   return times.map((time, index) => ({
@@ -522,7 +520,9 @@ function cameraKeyframesFromChannels(
       position: sampleStageSpatialChannel(channels.position, pose.position, time),
       target: sampleStageSpatialChannel(channels.target, pose.target, time),
       fov: channelAt(pose.fov, channels.focalLength, time, mixFov),
-      ...(pose.roll ? { roll: pose.roll } : {}),
+      ...(channelAt(pose.roll ?? 0, channels.roll, time, mixRoll)
+        ? { roll: channelAt(pose.roll ?? 0, channels.roll, time, mixRoll) }
+        : {}),
     },
   }));
 }
@@ -1047,7 +1047,7 @@ const sameCamera = (a: StageCamera, b: StageCamera) =>
 const sameCameraChannels = (a: StageCameraChannels, b: StageCameraChannels) =>
   sameFrames(a.position, b.position, sameVector) &&
   sameFrames(a.target, b.target, sameVector) &&
-  sameFrames(a.up, b.up, sameVector) &&
+  sameFrames(a.roll, b.roll, (x, y) => Math.abs(x - y) < 1e-9) &&
   sameFrames(a.focalLength, b.focalLength, (x, y) => Math.abs(x - y) < 1e-9);
 const sameAsset = (a: AssetRef | undefined, b: AssetRef | undefined) =>
   a === b ||
@@ -1079,7 +1079,6 @@ function sameCameraMoves(a: readonly CameraMoveClip[], b: readonly CameraMoveCli
       clip.start === other.start && clip.duration === other.duration &&
       (clip.parameters.center === undefined ? other.parameters.center === undefined : other.parameters.center !== undefined && sameVector(clip.parameters.center, other.parameters.center)) &&
       (clip.parameters.anchor === undefined ? other.parameters.anchor === undefined : other.parameters.anchor !== undefined && sameVector(clip.parameters.anchor,other.parameters.anchor)) &&
-      (clip.parameters.baselineUp === undefined ? other.parameters.baselineUp === undefined : other.parameters.baselineUp !== undefined && sameVector(clip.parameters.baselineUp,other.parameters.baselineUp)) &&
       clip.parameters.angle === other.parameters.angle &&
       clip.parameters.tiltDirection === other.parameters.tiltDirection &&
       clip.parameters.orbitDirection === other.parameters.orbitDirection &&
@@ -1243,20 +1242,7 @@ export function editStageCameraEndpointAt(
     t,
   );
 }
-/**
- * Sample the authored up channel for a camera at a time. The up channel is
- * the editable camera orientation input alongside roll; renderers apply it
- * as the camera up vector before lookAt.
- */
-export function sampleStageCameraUp(
-  stage: LocalStageDocument,
-  id: string,
-  time: number,
-): Vector3Value {
-  const c = stage.cameras.find((c) => c.id === id);
-  if (!c) return defaultCameraUp();
-  return sampleStageCameraRigUp(c,time);
-}
+
 /**
  * The Storyboard block that owns `time`, or null when none does.
  *
@@ -1589,7 +1575,15 @@ export function editStageCameraAt(
                       pose.target,
                       c.pose.target,
                     ),
-                up: cameraChannelsOf(c).up,
+                roll:
+                  (current.roll ?? 0) === (pose.roll ?? 0)
+                    ? cameraChannelsOf(c).roll
+                    : authorFrame(
+                        cameraChannelsOf(c).roll,
+                        time,
+                        pose.roll ?? 0,
+                        c.pose.roll ?? 0,
+                      ),
                 focalLength:
                   current.fov === pose.fov
                     ? cameraChannelsOf(c).focalLength
@@ -1659,7 +1653,7 @@ function captureFrameFor(
               channels: {
                 position: putFrame(cameraChannelsOf(c).position, time, camera.position),
                 target: putFrame(cameraChannelsOf(c).target, time, camera.target),
-                up: putFrame(cameraChannelsOf(c).up, time, defaultCameraUp()),
+                roll: putFrame(cameraChannelsOf(c).roll, time, camera.roll ?? 0),
                 focalLength: putFrame(cameraChannelsOf(c).focalLength, time, camera.fov),
               },
             }
@@ -1684,7 +1678,7 @@ export function removeStageFrame(
       channels: {
         position: cameraChannelsOf(c).position.filter((f) => f.time !== time),
         target: cameraChannelsOf(c).target.filter((f) => f.time !== time),
-        up: cameraChannelsOf(c).up.filter((f) => f.time !== time),
+        roll: cameraChannelsOf(c).roll.filter((f) => f.time !== time),
         focalLength: cameraChannelsOf(c).focalLength.filter((f) => f.time !== time),
       },
     })),

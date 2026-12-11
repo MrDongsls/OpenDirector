@@ -168,7 +168,7 @@ function cameraChannels(camera: LocalStageDocument["cameras"][number]): StageCam
   return {
     position: camera.keyframes.map((frame) => ({ id: frame.id, time: frame.time, value: clone(frame.value.position) })),
     target: camera.keyframes.map((frame) => ({ id: frame.id, time: frame.time, value: clone(frame.value.target) })),
-    up: [],
+    roll: camera.keyframes.map((frame) => ({ id: frame.id, time: frame.time, value: frame.value.roll ?? 0 })),
     focalLength: camera.keyframes.map((frame) => ({ id: frame.id, time: frame.time, value: frame.value.fov })),
   };
 }
@@ -194,7 +194,7 @@ export function stageTimelineTimeAtX(clientX: number, bounds: { left: number; wi
 export function stageTimelineKeyframeTarget(track: StageTimelineTrack): StageTimelineKeyframeAddTarget | undefined {
   if (!track.sourceId || !track.channel) return undefined;
   if (track.kind === "camera-channel") {
-    if (track.channel !== "position" && track.channel !== "target" && track.channel !== "up" && track.channel !== "focalLength") return undefined;
+    if (track.channel !== "position" && track.channel !== "target" && track.channel !== "roll" && track.channel !== "focalLength") return undefined;
     return { kind: "camera", sourceId: track.sourceId, channel: track.channel };
   }
   if (track.kind === "object-channel" && (track.channel === "position" || track.channel === "rotation" || track.channel === "scale")) {
@@ -443,7 +443,7 @@ export function snapStageTimelineTime(
         const channelFrames = [
           channels.position,
           channels.target,
-          channels.up,
+          channels.roll,
           channels.focalLength,
         ];
         candidates.push(...channelFrames.flatMap((frames) => frames.map((frame) => frame.time)));
@@ -564,23 +564,11 @@ export function editStageCameraChannelAt(
   value: Vector3Value | number,
 ): LocalStageDocument {
   const at = clampTime(stage, time);
-  if (channel !== "up") {
-    return editStageCameraAt(stage, cameraId, at, {
-      ...(channel === "position" ? { position: value as Vector3Value } : {}),
-      ...(channel === "target" ? { target: value as Vector3Value } : {}),
-      ...(channel === "focalLength" ? { fov: value as number } : {}),
-    });
-  }
-  const camera = stage.cameras.find((item) => item.id === cameraId);
-  if (!camera) return stage;
-  const channels = cameraChannels(camera);
-  const nextChannels = {
-    ...channels,
-    up: authorChannel(channels.up, at, value as Vector3Value, { x: 0, y: 1, z: 0 }),
-  };
-  return parseLocalStageValue({
-    ...stage,
-    cameras: stage.cameras.map((item) => item.id === cameraId ? { ...item, channels: nextChannels } : item),
+  return editStageCameraAt(stage, cameraId, at, {
+    ...(channel === "position" ? { position: value as Vector3Value } : {}),
+    ...(channel === "target" ? { target: value as Vector3Value } : {}),
+    ...(channel === "roll" ? { roll: value as number } : {}),
+    ...(channel === "focalLength" ? { fov: value as number } : {}),
   });
 }
 
@@ -601,8 +589,8 @@ export function addStageTimelineKeyframeAt(
         ? { ...channels, position: putFrame(channels.position, at, sampled.position) }
         : target.channel === "target"
           ? { ...channels, target: putFrame(channels.target, at, sampled.target) }
-          : target.channel === "up"
-            ? { ...channels, up: putFrame(channels.up, at, { x: 0, y: 1, z: 0 }) }
+          : target.channel === "roll"
+            ? { ...channels, roll: putFrame(channels.roll, at, sampled.roll ?? 0) }
             : { ...channels, focalLength: putFrame(channels.focalLength, at, sampled.fov) };
     return parseLocalStageValue({
       ...stage,

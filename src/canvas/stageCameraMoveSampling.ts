@@ -14,7 +14,6 @@ export interface CameraMoveClip {
   parameters: {
     angle?: number;
     anchor?: { x: number; y: number; z: number };
-    baselineUp?: { x: number; y: number; z: number };
     tiltDirection?: "up" | "down";
     distance: number;
     center?: { x: number; y: number; z: number };
@@ -42,13 +41,13 @@ export const CAMERA_MOVE_PRESETS = cameraMovePresets as {
   algorithmVersion: 1;
   nameKey: string;
   names: Record<string, string>;
-  controlledChannels: ("position" | "target" | "up" | "focalLength")[];
+  controlledChannels: ("position" | "target" | "roll" | "focalLength")[];
   parameters: Partial<Record<keyof CameraMoveClip["parameters"], CameraMoveParameterContract>>;
 }[];
 
 export function cameraMoveControlledChannels(
   clip: CameraMoveClip,
-): readonly ("position" | "target" | "up" | "focalLength")[] {
+): readonly ("position" | "target" | "roll" | "focalLength")[] {
   return (
     CAMERA_MOVE_PRESETS.find(
       (preset) =>
@@ -213,7 +212,7 @@ export function cameraMoveResumeTime(camera: StageCameraRig, clip: CameraMoveCli
   const explicit=keys.find(k=>k.manualBoundary && k.time>=clip.start+clip.duration)?.time ?? Infinity;
   return Math.min(explicit, keys.find((left, index) => {
     const right = keys[index + 1];
-    return right && left.time >= clip.start + clip.duration && (channel==='up' ? !seamValueEqual(channel,left.value,right.value,0) : (typeof left.value==='number' && typeof right.value==='number' ? left.value!==right.value : (['x','y','z'] as const).some(axis=>(left.value as StageCamera['position'])[axis] !== (right.value as StageCamera['position'])[axis])));
+    return right && left.time >= clip.start + clip.duration && (typeof left.value==='number' && typeof right.value==='number' ? left.value!==right.value : (['x','y','z'] as const).some(axis=>(left.value as StageCamera['position'])[axis] !== (right.value as StageCamera['position'])[axis]));
   })?.time ?? Infinity);
 }
 
@@ -221,40 +220,12 @@ export function seamValueEqual(channel: string, a: unknown, b: unknown, toleranc
   if (typeof a === 'number' && typeof b === 'number') return Math.abs(a-b) <= tolerance;
   if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return false;
   const left = a as {x:number;y:number;z:number}, right = b as typeof left;
-  const na = channel === 'up' ? Math.hypot(left.x,left.y,left.z) : 1;
-  const nb = channel === 'up' ? Math.hypot(right.x,right.y,right.z) : 1;
-  return Math.min(na,nb)>1e-6 && (['x','y','z'] as const).every(axis=>Math.abs(left[axis]/na-right[axis]/nb)<=tolerance);
+  return (['x','y','z'] as const).every(axis=>Math.abs(left[axis]-right[axis])<=tolerance);
 }
 
-/** Positive dynamic angle matches THREE.rotateZ: around camera backward, then static rig roll. */
-export function sampleCameraMoveUp(
-  clip: CameraMoveClip,
-  progress: number,
-  pose: StageCamera,
-) {
-  const captured = clip.parameters.baselineUp!;
-  const norm = Math.hypot(captured.x, captured.y, captured.z);
-  const up = {
-    x: captured.x / norm,
-    y: captured.y / norm,
-    z: captured.z / norm,
-  };
-  const d = {
-    x: pose.position.x - pose.target.x,
-    y: pose.position.y - pose.target.y,
-    z: pose.position.z - pose.target.z,
-  };
-  const length = Math.hypot(d.x, d.y, d.z),
-    a = { x: d.x / length, y: d.y / length, z: d.z / length };
-  const t =
-      ((clip.parameters.angle! * Math.PI) / 180) *
-      Math.max(0, Math.min(1, progress)),
-    c = Math.cos(t),
-    s = Math.sin(t);
-  const dot = a.x * up.x + a.y * up.y + a.z * up.z;
-  return {
-    x: up.x * c + (a.y * up.z - a.z * up.y) * s + a.x * dot * (1 - c),
-    y: up.y * c + (a.z * up.x - a.x * up.z) * s + a.y * dot * (1 - c),
-    z: up.z * c + (a.x * up.y - a.y * up.x) * s + a.z * dot * (1 - c),
-  };
+export function sampleCameraMoveRoll(clip: CameraMoveClip, progress: number) {
+  return (
+    (clip.startingPose.roll ?? 0) +
+    ((clip.parameters.angle ?? 0) * Math.PI) / 180 * Math.max(0, Math.min(1, progress))
+  );
 }
