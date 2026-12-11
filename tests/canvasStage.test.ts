@@ -1436,7 +1436,7 @@ test("after the Storyboard end the editing viewport continues to sample the live
   const stage = withWalker(editStageCameraAt(tightening, TIGHT, 6, { fov: 50 }));
   const live = sampleStageEditingViewport(stage, STORYBOARD, 5.5);
   assert.equal(live.cameraId, TIGHT);
-  assert.equal(live.camera.fov, 47.5);
+  assert.ok(Math.abs(live.camera.fov - 44.59747757296154) < 1e-9);
   assert.equal(live.objects[0]!.position.x, 5.5);
 });
 
@@ -1515,7 +1515,7 @@ test("after the Storyboard end the preview holds the last sampled camera and sce
   const stage = withWalker(editStageCameraAt(tightening, TIGHT, 6, { fov: 50 }));
   const endpoint = sampleStagePreview(stage, STORYBOARD, 4);
   assert.equal(endpoint.cameraId, TIGHT);
-  assert.equal(endpoint.camera.fov, 40);
+  assert.ok(Math.abs(endpoint.camera.fov - 33.5241695856723) < 1e-9);
   assert.equal(endpoint.objects[0]!.position.x, 4);
   for (const at of [4.25, 5.5, 6])
     assert.deepEqual(sampleStagePreview(stage, STORYBOARD, at), endpoint);

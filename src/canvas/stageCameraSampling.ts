@@ -38,6 +38,17 @@ export function channelAt<T>(base: T, frames: { time: number; value: T; transiti
 
 export const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 
+export const fovToFocal = (fov: number) => 12 / Math.tan((fov * Math.PI) / 360);
+
+export const focalToFov = (focal: number) => (2 * Math.atan(12 / focal) * 180) / Math.PI;
+
+export const mixFov = (a: number, b: number, amount: number) =>
+  amount <= 0
+    ? a
+    : amount >= 1
+      ? b
+      : focalToFov(lerp(fovToFocal(a), fovToFocal(b), amount));
+
 const cubic = (a: number, b: number, t: number) => {
   const inverse = 1 - t;
   return 3 * inverse * inverse * t * a + 3 * inverse * t * t * b + t * t * t;
@@ -81,12 +92,13 @@ export function sampleStageCameraRigPose(c: StageCameraRig,time: number): StageC
     ? evaluate(positionOwner).position
     : channelAt(c.pose.position, channels.position, time, mixVector);
   const targetOwner = clips.find((clip) => cameraMoveControlledChannels(clip).includes("target") && time < cameraMoveResumeTime(c,clip,"target"));
+  const lensOwner = clips.find((clip) => cameraMoveControlledChannels(clip).includes("focalLength") && time < cameraMoveResumeTime(c,clip,"focalLength"));
   return {
     position,
     target: targetOwner
       ? evaluate(targetOwner, position).target
       : channelAt(c.pose.target, channels.target, time, mixVector),
-    fov: clips.find(clip=>cameraMoveControlledChannels(clip).includes("focalLength") && time < cameraMoveResumeTime(c,clip,"focalLength")) ? evaluate(clips.find(clip=>cameraMoveControlledChannels(clip).includes("focalLength") && time < cameraMoveResumeTime(c,clip,"focalLength"))!).fov : channelAt(c.pose.fov, channels.focalLength, time, lerp),
+    fov: lensOwner ? evaluate(lensOwner).fov : channelAt(c.pose.fov, channels.focalLength, time, mixFov),
     ...(c.pose.roll ? { roll: c.pose.roll } : {}),
   };
 }

@@ -1,6 +1,6 @@
 import {
   LINEAR_TRANSITION, defaultCameraUp, cameraChannelsFromKeyframes, cameraChannelsOf,
-  channelAt, lerp, transitionProgress, mixVector, sampleStageCameraRigPose,
+  channelAt, mixFov, transitionProgress, mixVector, sampleStageCameraRigPose,
   sampleStageCameraRigUp,
 } from "./stageCameraSampling.ts";
 import { cameraMoveControlledChannels } from "./stageCameraMoveSampling.ts";
@@ -494,7 +494,7 @@ function parseCameraChannels(
     return { ...(frame.holdIncoming ? {holdIncoming:true} : {}), ...(frame.manualBoundary ? {manualBoundary:true} : {}), ...(value ? { transition: value } : {}) };
   });
   const focalLength = frames(raw.focalLength, undefined, (v) => {
-    if (!finite(v) || v <= 0) throw new Error(t("editors.stage.error.invalidCamera"));
+    if (!finite(v) || v <= 0 || v >= 180) throw new Error(t("editors.stage.error.invalidCamera"));
     return v;
   }, t, (frame) => {
     const value = transition(frame.transition);
@@ -520,7 +520,7 @@ function cameraKeyframesFromChannels(
     value: {
       position: channelAt(pose.position, channels.position, time, mixVector),
       target: channelAt(pose.target, channels.target, time, mixVector),
-      fov: channelAt(pose.fov, channels.focalLength, time, lerp),
+      fov: channelAt(pose.fov, channels.focalLength, time, mixFov),
       ...(pose.roll ? { roll: pose.roll } : {}),
     },
   }));

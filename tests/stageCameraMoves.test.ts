@@ -68,7 +68,7 @@ test("pull-out preserves independent lens keys and static baseline keys; ownersh
   const parsed = parseLocalStageValue(stage);
   assert.equal(sampleStageCamera(parsed, camera.id, 2).position.z, 12);
   assert.equal(sampleStageCamera(parsed, camera.id, 6).position.z, 14);
-  assert.equal(sampleStageCamera(parsed, camera.id, 2).fov, 40);
+  assert.ok(Math.abs(sampleStageCamera(parsed, camera.id, 2).fov - 38.625792325805655) < 1e-9);
   const lensEdit = editStageCameraAt(parsed, camera.id, 2, { fov: 35 });
   assert.equal(sampleStageCamera(lensEdit, camera.id, 2).fov, 35);
   assert.throws(() =>
@@ -313,7 +313,7 @@ test("orbit recipes validate radius and angles, reverse direction and preserve i
   camera.moveClips=[{id:"arc",name:"",presetId:"orbit",algorithmVersion:1,start:1,duration:2,startingPose:structuredClone(camera.pose),parameters:{distance:1,center:{x:0,y:1,z:0},orbitDirection:"counterclockwise",sweep:180}}];
   const parsed=parseLocalStageValue(stage),mid=sampleStageCamera(parsed,camera.id,2);
   assert.ok(Math.abs(mid.position.x+10)<1e-10 && Math.abs(mid.position.z)<1e-10);
-  assert.deepEqual(mid.target,camera.pose.target);assert.equal(mid.fov,40);
+  assert.deepEqual(mid.target,camera.pose.target);assert.ok(Math.abs(mid.fov-38.625792325805655)<1e-9);
   assert.ok(Math.abs(sampleStageCameraUp(parsed,camera.id,2).x-.2)<1e-10);
   assert.equal(sampleStageCamera(editStageCameraAt(parsed,camera.id,2,{fov:35}),camera.id,2).fov,35);
   assert.throws(()=>editStageCameraAt(parsed,camera.id,2,{target:{x:1,y:1,z:0}}));
@@ -761,7 +761,7 @@ test('later manual ownership never resurrects an older recipe hold on position, 
     else c.channels![channel]=[{id:'anchor',time:3,value:channel==='position'?{x:0,y:0,z:10}:channel==='target'?{x:0,y:0,z:0}:{x:0,y:1,z:0}},{id:'later',time:5,value:channel==='position'?{x:2,y:0,z:10}:channel==='target'?{x:2,y:0,z:0}:{x:.2,y:1,z:0}}];
     const parsed=parseLocalStageValue(stage);
     if(channel==='up')assert.ok(Math.abs(sampleStageCameraUp(parsed,c.id,4).x-.1)<1e-12);
-    else if(channel==='focalLength')assert.equal(sampleStageCamera(parsed,c.id,4).fov,50);
+    else if(channel==='focalLength')assert.ok(Math.abs(sampleStageCamera(parsed,c.id,4).fov-49.531549311051684)<1e-9);
     else assert.equal(sampleStageCamera(parsed,c.id,4)[channel].x,1);
     if(channel==='target') {
       const edited=editStageCameraAt(parsed,c.id,4,{target:{x:1.5,y:0,z:0}});
@@ -1161,4 +1161,19 @@ test("large finite retime inputs clamp consistently without numeric overflow", a
     assert.equal(retimeCameraMove(clip,"move",1e308,30,snap,6).start,4);
     assert.equal(retimeCameraMove(clip,"right",1e308,30,snap,6).duration,5);
   }
+});
+
+test("lens channels interpolate in focal space instead of degrees", () => {
+  const stage=createLocalStage(),camera=stage.cameras[0]!;
+  camera.pose={position:{x:0,y:0,z:10},target:{x:0,y:0,z:0},fov:45};
+  camera.channels!.focalLength=[{id:"wide",time:0,value:30},{id:"tight",time:4,value:70}];
+  const parsed=parseLocalStageValue(stage);
+  const focal=(fov:number)=>12/Math.tan((fov*Math.PI)/360);
+  const degrees=(value:number)=>2*Math.atan(12/value)*180/Math.PI;
+  assert.ok(Math.abs(sampleStageCamera(parsed,camera.id,2).fov-degrees((focal(30)+focal(70))/2))<1e-12);
+  assert.ok(sampleStageCamera(parsed,camera.id,1).fov<38.1);
+  assert.equal(sampleStageCamera(parsed,camera.id,0).fov,30);
+  assert.equal(sampleStageCamera(parsed,camera.id,4).fov,70);
+  camera.channels!.focalLength=[{id:"bad",time:0,value:180}];
+  assert.throws(()=>parseLocalStageValue(stage));
 });

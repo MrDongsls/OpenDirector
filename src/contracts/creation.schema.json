@@ -2152,6 +2152,7 @@
           },
           "value": {
             "description": "Keyframed camera vertical field of view in degrees; historical channel name is focalLength, not millimetres.",
+            "exclusiveMaximum": 180,
             "exclusiveMinimum": 0,
             "title": "Value",
             "type": "number"
@@ -25251,6 +25252,7 @@
           },
           "value": {
             "description": "Keyframed camera vertical field of view in degrees; historical channel name is focalLength, not millimetres.",
+            "exclusiveMaximum": 180,
             "exclusiveMinimum": 0,
             "title": "Value",
             "type": "number"
