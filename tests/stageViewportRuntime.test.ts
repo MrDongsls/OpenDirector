@@ -163,7 +163,6 @@ function fixture() {
     movementPreviewOpen: false,
     selectedId: null,
     pendingPlacement: null,
-    split: { open: false, ratio: 0.5, cameraId: null },
     flags: createDirectorStageViewState(null, { kind: "storyboard" }).viewFlags,
     translate: defaultTranslate,
     renderProgress: null,

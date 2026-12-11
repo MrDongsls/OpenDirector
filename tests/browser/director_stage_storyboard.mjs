@@ -88,8 +88,6 @@ const L = {
     downloadMp4: "Download preview MP4",
     publishMp4: "Add preview video to canvas",
     exportCancel: "Cancel",
-    splitPreview: "Live preview {name}",
-    splitExit: "Exit split view",
     viewfinder: "Viewfinder",
     viewfinderFov: "Viewfinder FOV",
     cameraPreview: "Camera preview",
@@ -151,9 +149,8 @@ const L = {
     reasonExhausted: "主时间轴已没有可用时长，无法再添加分镜块。",
     reasonLeadingGap: "分镜必须从 0 秒开始，第一个分镜块之前不能留空。",
     reasonInternalGap: "分镜块之间不能留有空隙，请让每个分镜块从前一个分镜块结束的位置开始。",
-    // The backend raises this conflict with an English sentence as its Chinese copy
-    // (validate_command); the journey asserts what the page shows today.
-    revisionConflict: "Object changed; reread before modifying",
+    // Match the shared localized revision-conflict presentation.
+    revisionConflict: "内容在读取后已被修改",
     // The preview source.
     previewSource: "导演预览来源",
     previewStoryboard: "分镜",
@@ -175,8 +172,6 @@ const L = {
     downloadMp4: "下载预演 MP4",
     publishMp4: "将预演视频加入画布",
     exportCancel: "取消",
-    splitPreview: "实时预览 {name}",
-    splitExit: "退出分屏",
     viewfinder: "取景器",
     viewfinderFov: "取景器 FOV",
     cameraPreview: "机位预览",
@@ -473,13 +468,10 @@ try {
   await page.getByText(L.saved, { exact: true }).waitFor();
 
   const addStage = page.getByRole("button", {
-    name: locale === "zh-CN" ? "添加节点" : "Add node", exact: true,
+    name: locale === "zh-CN" ? "添加导演台" : "Add Director Stage", exact: true,
   });
   await addStage.waitFor();
   await addStage.click();
-  await page.getByRole("menuitem", {
-    name: locale === "zh-CN" ? "导演台" : "Director Stage", exact: true,
-  }).click();
   const apply = page.getByRole("button", { name: L.apply, exact: true });
   await apply.waitFor();
   const created = director(
@@ -3251,14 +3243,6 @@ try {
   await blocks.nth(0).click();
   await previewSource.first().selectOption(cameraOption(ON_MARKER));
   await page.getByRole("tab", { name: L.camerasTab, exact: true }).click();
-  await page.getByRole("button", { name: text(L.splitPreview, { name: L.onMarker }), exact: true }).click();
-  await page.locator(".cw-stage-split-tabs")
-    .getByRole("tab", { name: L.exportSourceStoryboard, exact: true }).click();
-  await assertHeld(async () => {
-    await settle();
-    return markerPixels(scene, 0.55, 1);
-  }, "split Storyboard tab");
-  await page.getByRole("button", { name: L.splitExit, exact: true }).click();
   await tailPipToggle.click();
   await previewSource.first().selectOption("storyboard");
   await assertHeld(async () => {
@@ -3564,26 +3548,6 @@ try {
     AWAY,
   );
   await previewToggleButton.click();
-  // The split view's Storyboard tab samples the Storyboard itself. The left pane is
-  // the director's own view and carries no camera, so only the pane is read.
-  await previewSource.first().selectOption(cameraOption(ON_MARKER));
-  await page.getByRole("tab", { name: L.camerasTab, exact: true }).click();
-  await page
-    .getByRole("button", { name: text(L.splitPreview, { name: L.onMarker }), exact: true })
-    .click();
-  const splitTabs = page.locator(".cw-stage-split-tabs");
-  await splitTabs.getByRole("tab", { name: L.exportSourceStoryboard, exact: true }).click();
-  for (const [at, right] of [["1", ON_MARKER], ["3", AWAY]]) {
-    await scrub(at);
-    await settle();
-    assert.equal(
-      cameraOf(await markerPixels(scene, 0.55, 1), "the split pane"),
-      right,
-      `the Storyboard tab shows the block's camera at ${at} s`,
-    );
-  }
-  await page.getByRole("button", { name: L.splitExit, exact: true }).click();
-
   // Dragging the viewport turns the director's own view of the stage. It is no
   // camera's pose: every camera keeps its pose, the previewed one included, and
   // nothing is written, so there is nothing to undo. Each camera's pose is read
@@ -5456,7 +5420,7 @@ try {
         "a pinned preview ignores block selection, the playhead and an added block",
         "moving or playing the playhead changes no selection and takes no focus",
         "the preview source, selection and the playhead never dirty the draft or the stored document",
-        "viewfinder, camera preview, split Storyboard tab and still capture follow the preview source",
+        "viewfinder, camera preview and still capture follow the preview source",
         "dragging the viewport turns only the director's view: no camera's pose changes and nothing is written; a field of view committed from the viewfinder lands on the camera the preview shows",
         "camera deletion stays refused against the preview",
         "a scene-tree camera row selects that camera only: it moves neither the preview nor the stored active camera, and leaves nothing to undo",

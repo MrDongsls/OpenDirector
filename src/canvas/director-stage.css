@@ -793,50 +793,6 @@
   gap: 4px;
   font-size: 13px;
 }
-/* Split live preview: camera tabs over the right pane, a draggable
- * divider at the split ratio. */
-.cw-stage-split-tabs {
-  position: absolute;
-  top: 104px;
-  right: 318px;
-  z-index: 7;
-  display: flex;
-  gap: 6px;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  pointer-events: none;
-}
-.cw-stage-split-tabs button {
-  pointer-events: auto;
-  min-height: 26px;
-  padding: 3px 9px;
-  border: 1px solid #3a3346;
-  border-radius: 6px;
-  font-size: 12px;
-  color: #cbb9dc;
-  background: #221c2ee6;
-}
-.cw-stage-split-tabs button[aria-selected="true"] {
-  border-color: #8e76d1;
-  color: #f0e9f8;
-}
-.cw-stage-split-divider {
-  position: absolute;
-  top: 100px;
-  bottom: 200px;
-  width: 10px;
-  margin-left: -5px;
-  z-index: 7;
-  cursor: col-resize;
-  background: linear-gradient(
-    to right,
-    transparent 4px,
-    #8e76d1 4px,
-    #8e76d1 6px,
-    transparent 6px
-  );
-  touch-action: none;
-}
 /* V1 visual alignment: match the native Director Stage workbench shell.
  * Keep the viewport as the base layer, but make the workbench regions flush
  * with the application bounds instead of looking like a nested dialog. */
@@ -3644,7 +3600,8 @@
 .cw-stage-move-backdrop[data-step="3"] { bottom: var(--stage-timeline-min-height); }
 .cw-stage-console:has(.cw-stage-move-backdrop) .cw-stage-layout-resizer { z-index: 101; }
 .cw-stage-move-editor { position: absolute; inset: 0; display: grid; grid-template-columns: minmax(320px, 1.3fr) minmax(220px, .9fr); grid-template-rows: minmax(0, 1fr); align-items: start; gap: 12px; padding: 12px; overflow: hidden; color: #ddd; }
-.cw-stage-move-world { position: absolute; inset: 0; }
+/* Match the underlying full-console projection, clipped by the wizard. */
+.cw-stage-move-world { position: absolute; top: calc(0px - var(--stage-topbar-height)); left: calc(0px - var(--stage-left-width)); right: calc(0px - var(--stage-right-width)); bottom: calc(0px - var(--stage-bottom-height)); }
 .cw-stage-move-world .cw-stage-move-geometry { width: 100%; height: 100%; aspect-ratio: auto; }
 .cw-stage-move-geometry > img { display: block; width: 100%; height: 100%; object-fit: fill; }
 .cw-stage-move-panel { position: relative; grid-column: 1; min-width: 0; height: 268px; display: grid; grid-template-rows: 80px 44px 44px 36px; gap: 8px; padding: 16px; border: 1px solid #ffffff16; border-radius: 17px; background: #1b1b1bf7; box-shadow: 0 16px 40px #0005; }
@@ -3676,7 +3633,7 @@
 .cw-stage-move-monitor > p { display: grid; place-items: center; margin: 0; padding: 12px; font-size: 14px; line-height: 20px; text-align: center; }
 .cw-stage-move-monitor > img { width: 100%; height: 100%; min-height: 0; object-fit: contain; }
 .cw-stage-move-monitor[data-collapsed="true"] { height: 44px; }
-.cw-stage-move-view-tools { position: absolute; right: 12px; bottom: 12px; display: grid; gap: 10px; width: 125px; }
+.cw-stage-move-view-tools { position: absolute; right: calc(var(--stage-right-width) + 12px); bottom: calc(var(--stage-bottom-height) + 12px); display: grid; gap: 10px; width: 125px; }
 .cw-stage-move-axis { position: relative; height: 125px; background: #1b1b1bef; border: 1px solid #ffffff0b; border-radius: 30px; }
 .cw-stage-move-axis small { position: absolute; bottom: 10px; left: 50%; transform: translateX(-50%); white-space: nowrap; border-radius: 12px; background: #ffffff08; padding: 3px 7px; font-weight: 600; }
 .cw-stage-move-axis svg { width: 100%; height: 105px; }

@@ -65,10 +65,6 @@ import type {
   StageViewportRuntimeHost,
 } from "./stageViewportRuntimeTypes.ts";
 
-/** What the split view's Storyboard tab samples: the Storyboard, whatever the preview
- * source is. */
-const STORYBOARD_PREVIEW: StagePreviewSource = { kind: "storyboard" };
-
 /** The orbit camera is a viewport concern, never the persisted stage camera. */
 const DEFAULT_DIRECTOR_VIEW: StageCamera = {
   position: { x: 8, y: 6, z: 10 },
@@ -432,17 +428,10 @@ export function mountStageViewportRuntime(
     elevationBounds.setFromObject(group);
     const height = stageElevationHeight(elevationBounds.min.y);
     if (height === null) return hideElevation();
-    const split = readLive().split;
-    const layerWidth = split.open
-      ? Math.round(renderSize.x * split.ratio)
-      : renderSize.x;
     if (!elevationShown) {
       elevationShown = true;
       elevationLayer.style.display = "";
     }
-    // The layer stops where the working pane does, so nothing of it can
-    // cross into the split view's camera pane.
-    elevationLayer.style.width = split.open ? `${layerWidth}px` : "";
     const translate = readLive().translate;
     const value = formatStageElevation(height);
     const text = translate("editors.stage.ui.elevationValue", {
@@ -480,7 +469,7 @@ export function mountStageViewportRuntime(
     const bottom = project(elevationBottom);
     if (!foot || !bottom) return hideElevation();
     const layout = layoutStageElevation(foot, bottom, elevationSize, {
-      width: layerWidth,
+      width: renderSize.x,
       height: renderSize.y,
     });
     elevationLines.forEach((line, index) => {
@@ -505,7 +494,7 @@ export function mountStageViewportRuntime(
     const inside =
       x >= 0 &&
       y >= 0 &&
-      x + elevationSize.width <= layerWidth &&
+      x + elevationSize.width <= renderSize.x &&
       y + elevationSize.height <= renderSize.y;
     elevationLabel.style.display = inside ? "" : "none";
     elevationLabel.style.left = `${x.toFixed(1)}px`;
@@ -661,7 +650,7 @@ export function mountStageViewportRuntime(
       source,
       readLive().time,
     );
-    if (readLive().viewfinder && !readLive().split.open) {
+    if (readLive().viewfinder) {
       // The viewfinder is a camera's picture, drawn through the preview camera and
       // without the rigs, so it is read through that camera and never picks an
       // endpoint: those are clicked in the director view alone.
@@ -746,7 +735,7 @@ export function mountStageViewportRuntime(
   const stageAspectNow = () =>
     aspectOf(stageOutputSize(draft.stage.aspectRatio));
   /** Pose the picture-in-picture camera for a preview source at the playhead: the
-   * camera a split tab names, or the one a Storyboard or a pinned camera shows. A
+   * camera a Storyboard or a pinned camera shows. A
    * camera may have an aspect of its own: the preview then takes that camera's
    * shape, unless the surface it is drawn into fixes one. */
   const poseCameraFor = (
@@ -756,7 +745,7 @@ export function mountStageViewportRuntime(
   ) => {
     const stage = readLive().previewStage;
     const liveCameraId = stagePreviewCameraId(stage, source, at);
-    // A split view or monitor can outlive the rig it references; fall back to the
+    // A monitor can outlive the rig it references; fall back to the
     // default camera instead of throwing inside the frame loop.
     const pose = liveCameraId
       ? sampleStageCamera(stage, liveCameraId, at, t)
@@ -922,33 +911,6 @@ export function mountStageViewportRuntime(
       hideElevation();
     else updateElevation();
     renderer.setViewport(0, 0, logicalWidth, logicalHeight);
-    if (readLive().split.open) {
-      // Split view: the working orbit keeps the left share. The chosen tab fills
-      // the right pane at the pane's own aspect: one camera, or the Storyboard
-      // sampled the way a Storyboard preview is.
-      const { ratio, cameraId } = readLive().split;
-      const width = logicalWidth;
-      const height = logicalHeight;
-      const splitWidth = Math.round(width * ratio);
-      const paneAspect = (width - splitWidth) / height;
-      renderer.setScissorTest(true);
-      renderer.setViewport(0, 0, splitWidth, height);
-      renderer.setScissor(0, 0, splitWidth, height);
-      setStageGroundReveal(ground, revealUnderground);
-      updateStageInfiniteGrid(grid, camera);
-      renderer.render(scene, camera);
-      renderer.setViewport(splitWidth, 0, width - splitWidth, height);
-      renderer.setScissor(splitWidth, 0, width - splitWidth, height);
-      setStageGroundReveal(ground, false);
-      // The right pane always shows the chosen tab; duplicating the working
-      // camera there would waste the pane.
-      renderPreview(
-        cameraId === null ? STORYBOARD_PREVIEW : { kind: "camera", cameraId },
-        paneAspect,
-      );
-      renderer.setScissorTest(false);
-      return;
-    }
     // Viewfinder renders the camera the preview shows as the main view; the preview
     // pass keeps the orbit view so the working frame is never lost.
     if (readLive().viewfinder) {

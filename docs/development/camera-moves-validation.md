@@ -120,13 +120,13 @@ or interpolation passes through zero. Rendering uses world +Y for zero or
 non-finite sampled up, independently of the preceding frame; it does not rewrite
 keys or promise continuous roll across opposed directions. Finite nonzero up is
 normalized after scaling, preserving the direction of huge and tiny components.
-The viewport, split previews, camera helpers, Storyboard thumbnails, stills and
+The viewport, camera helpers, Storyboard thumbnails, stills and
 video output share this posing boundary.
 
 普通相机关键帧的上方向为零或插值经过零点时，工程仍可打开并继续编辑。
 渲染对零向量或非有限采样值使用世界 +Y 回退，且不依赖上一帧；此行为不会改写
 关键帧，也不保证相反方向之间的滚转连续。有限非零向量先缩放再归一化，以保留
-巨大或极小分量的方向。视口、分屏预览、机位辅助、分镜缩略图、静帧与视频共用
+巨大或极小分量的方向。视口、机位辅助、分镜缩略图、静帧与视频共用
 这一摆位边界。
 
 The regression below uses an isolated fixture API and Vite development or preview

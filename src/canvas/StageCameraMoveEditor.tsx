@@ -87,6 +87,7 @@ export function StageCameraMoveEditor({
   cameraId,
   clip,
   mainTime,
+  initialSceneCamera,
   timelineContainer,
   seek,
   onPreview,
@@ -102,6 +103,7 @@ export function StageCameraMoveEditor({
   cameraId: string;
   clip: CameraMoveClip;
   mainTime: number;
+  initialSceneCamera: StageCamera;
   timelineContainer: HTMLElement | null;
   seek: { time: number } | null;
   onPreview: (preview: { time: number; step: number }) => void;
@@ -126,7 +128,7 @@ export function StageCameraMoveEditor({
     view?: "scene" | "camera",
     sceneCamera?: StageCamera,
     showMovement?: boolean,
-    sceneAspect?: number,
+    sceneSize?: { width: number; height: number },
   ) => CameraMovePicture;
 }) {
   const { t } = useI18n();
@@ -152,9 +154,9 @@ export function StageCameraMoveEditor({
   const [collapsed, setCollapsed] = useState(false);
   const [viewVersion, setViewVersion] = useState(0);
   const [viewRevision, setViewRevision] = useState(0);
-  const sceneCamera = useRef<StageCamera | undefined>(undefined);
+  const sceneCamera = useRef<StageCamera | undefined>(initialSceneCamera);
   const root = useRef<HTMLDivElement>(null);
-  const [sceneAspect, setSceneAspect] = useState(16 / 9);
+  const [sceneSize, setSceneSize] = useState({ width: 1280, height: 720 });
   useEffect(() => {
     const surface = root.current?.querySelector<HTMLElement>(
       step < 2
@@ -164,7 +166,10 @@ export function StageCameraMoveEditor({
     if (!surface) return;
     const observer = new ResizeObserver(() => {
       if (surface.clientWidth && surface.clientHeight)
-        setSceneAspect(surface.clientWidth / surface.clientHeight);
+        setSceneSize({
+          width: Math.round(surface.clientWidth * Math.min(window.devicePixelRatio, 2)),
+          height: Math.round(surface.clientHeight * Math.min(window.devicePixelRatio, 2)),
+        });
     });
     observer.observe(surface);
     return () => observer.disconnect();
@@ -357,7 +362,7 @@ export function StageCameraMoveEditor({
     capture,
     issue,
     placed,
-    sceneAspect,
+    sceneSize,
   });
   request.current = {
     candidate,
@@ -367,7 +372,7 @@ export function StageCameraMoveEditor({
     capture,
     issue,
     placed,
-    sceneAspect,
+    sceneSize,
   };
   const frames = useRef<[number, number]>([0, 0]);
   const previewResume = useRef(0);
@@ -420,7 +425,7 @@ export function StageCameraMoveEditor({
               "scene",
               sceneCamera.current,
               r.placed,
-              r.sceneAspect,
+              r.sceneSize,
             );
             sceneCamera.current ??= scene.camera;
             setPictures({
@@ -453,7 +458,7 @@ export function StageCameraMoveEditor({
     placed,
     viewRevision,
     viewVersion,
-    sceneAspect,
+    sceneSize,
     t,
   ]);
   useEffect(

@@ -1305,6 +1305,7 @@ export function DirectorStage({
     cameraId: string;
     clip: CameraMoveClip;
     mainTime: number;
+    view: StageCamera;
     camera?: StageCameraRig;
   } | null>(null);
   const [movementTimelineContainer, setMovementTimelineContainer] = useState<HTMLDivElement | null>(null);
@@ -1329,12 +1330,6 @@ export function DirectorStage({
   const cameraEndpoint = viewState.cameraEndpoint;
   const cameraPreview = viewState.cameraPreview;
   const previewMode = viewState.previewMode;
-  const splitView = viewState.splitView.kind === "open";
-  const splitRatio = viewState.splitView.ratio;
-  const splitCameraId =
-    viewState.splitView.kind === "open"
-      ? viewState.splitView.cameraId
-      : null;
   const viewFlags = viewState.viewFlags;
   const viewMenu = viewState.viewMenuOpen;
   const viewfinder = viewState.interactionMode.kind === "viewfinder";
@@ -1385,10 +1380,6 @@ export function DirectorStage({
         ? { type: "armCameraPreset", preset }
         : { type: "cancelCameraPreset" },
     );
-  const setSplitRatio = (ratio: number) =>
-    setView({ type: "setSplitRatio", ratio });
-  const setSplitCameraId = (cameraId: string | null) =>
-    setView({ type: "setSplitCamera", cameraId });
   const setViewMenu = (open: boolean) => setView({ type: "setViewMenu", open });
   const setLeftTab = (tab: DirectorStageLeftTab) =>
     setView({ type: "setLeftTab", tab });
@@ -1418,8 +1409,6 @@ export function DirectorStage({
   const toggleTreeGroup = (group: DirectorStageTreeGroup) => setView({ type: "toggleTreeGroup", group });
   const toggleCameraPreview = () => setView({ type: "toggleCameraPreview" });
   const toggleViewfinder = () => setView({ type: "toggleViewfinder" });
-  const openSplit = (cameraId: string | null) => setView({ type: "openSplit", cameraId });
-  const closeSplit = () => setView({ type: "closeSplit" });
   const toggleHelp = () => setView({ type: "toggleHelp" });
   const toggleDrawer = () => setView({ type: "toggleDrawer" });
   const clearStillSelection = () => setView({ type: "clearStillSelection" });
@@ -3102,7 +3091,14 @@ export function DirectorStage({
     setPreviewMode("dynamic");
     setMovementPreview({ time: recipe.start, step: 0 });
     setMovementSeek(null);
-    setMovementDraft({cameraId:targetId,mainTime:readLive().time,clip:recipe,camera:temporary});
+    const viewport = runtime.current;
+    if (!viewport) return;
+    const view: StageCamera = {
+      position: { x: viewport.camera.position.x, y: viewport.camera.position.y, z: viewport.camera.position.z },
+      target: { x: viewport.controls.target.x, y: viewport.controls.target.y, z: viewport.controls.target.z },
+      fov: viewport.camera.fov,
+    };
+    setMovementDraft({cameraId:targetId,mainTime:readLive().time,clip:recipe,view,camera:temporary});
   };
 
   const captureMovement = (
@@ -3112,10 +3108,11 @@ export function DirectorStage({
     view: "scene" | "camera" = "camera",
     sceneCamera?: StageCamera,
     showMovement = true,
-    sceneAspect = 16/9,
+    sceneSize = { width: 1280, height: 720 },
   ) => {
     const current = runtime.current;
     if (!current) throw new Error(t("editors.stage.ui.rendererNotReady"));
+    const sceneAspect = sceneSize.width / sceneSize.height;
     const camera = draft.cameras.find((camera) => camera.id === cameraId)!;
     const sample = sampleStagePreview(
       draft,
@@ -3225,8 +3222,7 @@ export function DirectorStage({
     // Borrow the shared renderer at preview resolution and restore its buffer
     // synchronously; the covered main viewport keeps its own projection.
     const scale = 768 / Math.max(thumbnailSize.width,thumbnailSize.height);
-    const sceneWidth=Math.round(Math.min(1280,720*sceneAspect));
-    const previewSize=view === "scene" ? {width:sceneWidth,height:Math.round(sceneWidth/sceneAspect)} : {width:Math.round(thumbnailSize.width*scale),height:Math.round(thumbnailSize.height*scale)};
+    const previewSize=view === "scene" ? sceneSize : {width:Math.round(thumbnailSize.width*scale),height:Math.round(thumbnailSize.height*scale)};
     const previousSize=current.renderer.getSize(new THREE.Vector2());
     const previousRatio=current.renderer.getPixelRatio();
     current.renderer.setPixelRatio(1);
@@ -4094,17 +4090,6 @@ export function DirectorStage({
                         </span>
                         {rig.name}
                       </button>
-                      <button
-                        className="cw-stage-row-action"
-                        aria-label={t("editors.stage.ui.splitPreview", {
-                          name: rig.name,
-                        })}
-                        onClick={() => {
-                          openSplit(rig.id);
-                        }}
-                      >
-                        <CanvasIcon name="expand" size={15} />
-                      </button>
                     </div>
                     <div
                       className="cw-stage-tree-row cw-stage-tree-row-child cw-stage-camera-tree-row-child"
@@ -4134,7 +4119,6 @@ export function DirectorStage({
     selectedCameraId,
     selectedId: selected,
     pendingPlacement,
-    split: { open: splitView, ratio: splitRatio, cameraId: splitCameraId },
     flags: viewFlags,
     translate: t,
     renderProgress,
@@ -4442,71 +4426,6 @@ export function DirectorStage({
           </button>
         </div>
       </div>
-      {splitView && (
-        <>
-          {/* The divider owns its pointer stream; the renderer below
-           * reads the ratio every frame. */}
-          <div
-            className="cw-stage-split-divider"
-            role="separator"
-            aria-orientation="vertical"
-            aria-label={t("editors.stage.ui.splitRatioAria")}
-            aria-valuenow={Math.round(splitRatio * 100)}
-            tabIndex={0}
-            style={{ left: `${splitRatio * 100}%` }}
-            onPointerDown={(event) => {
-              event.currentTarget.setPointerCapture(event.pointerId);
-            }}
-            onPointerMove={(event) => {
-              if (!event.currentTarget.hasPointerCapture(event.pointerId))
-                return;
-              const bounds = mount.current?.getBoundingClientRect();
-              if (!bounds) return;
-              const next =
-                (event.clientX - bounds.left) / bounds.width;
-              setSplitRatio(next);
-            }}
-            onKeyDown={(event) => {
-              // Arrow keys nudge the split for keyboard users.
-              if (event.key === "ArrowLeft")
-                setSplitRatio(splitRatio - 0.05);
-              if (event.key === "ArrowRight")
-                setSplitRatio(splitRatio + 0.05);
-            }}
-          />
-          <div
-            className="cw-stage-split-tabs"
-            role="tablist"
-            style={{ left: `calc(${splitRatio * 100}% + 10px)` }}
-          >
-            {stage.shots.length ? (
-              <button
-                role="tab"
-                aria-selected={splitCameraId === null}
-                onClick={() => setSplitCameraId(null)}
-              >
-                {t("editors.stage.ui.exportSourceStoryboard")}
-              </button>
-            ) : null}
-            {stage.cameras.map((rig) => (
-              <button
-                key={rig.id}
-                role="tab"
-                aria-selected={splitCameraId === rig.id}
-                onClick={() => setSplitCameraId(rig.id)}
-              >
-                {rig.name}
-              </button>
-            ))}
-            <button
-              className="cw-stage-row-action"
-              onClick={() => closeSplit()}
-            >
-              {t("editors.stage.ui.splitExit")}
-            </button>
-          </div>
-        </>
-      )}
       {drawerOpen && (
         <section
           className="cw-stage-drawer"
@@ -6310,6 +6229,7 @@ export function DirectorStage({
             cameraId={movementDraft.cameraId}
             clip={movementDraft.clip}
             mainTime={movementDraft.mainTime}
+            initialSceneCamera={movementDraft.view}
             timelineContainer={movementTimelineContainer}
             seek={movementSeek}
             onPreview={setMovementPreview}

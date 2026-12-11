@@ -25,7 +25,6 @@ export interface StageViewportLiveInputs {
     DirectorStageInteractionMode,
     { kind: "placement" }
   > | null;
-  readonly split: { open: boolean; ratio: number; cameraId: string | null };
   /** Viewport helpers never dirty the document or reach stills/MP4s. */
   readonly flags: DirectorStageViewFlags;
   /** The frame loop follows language changes between renders. */

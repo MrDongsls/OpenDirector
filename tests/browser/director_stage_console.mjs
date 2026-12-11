@@ -1,4 +1,4 @@
-/** Console-phase acceptance: controls cheat-sheet, split live preview and
+/** Console-phase acceptance: controls cheat-sheet and
  * transform sliders over the fullscreen console. */
 import assert from "node:assert/strict";
 const { chromium } = await import(

@@ -268,7 +268,7 @@ Every camera is a rig in the scene with two ends: its body and its viewpoint. Cl
 
 To add a camera, click a preset on the **Cameras** tab, then click a character or an object in the viewport. The new camera is placed beside it with the preset's framing, is selected, and the preview shows it. Press `Esc` to cancel. Clicking empty space places nothing. The presets are unavailable until the stage has a character or an object.
 
-To see what a camera sees, use the drop-down on the camera-preview frame: it chooses the Storyboard or one camera. Drag the frame by its handle and collapse it with its switch. The viewfinder shows the same choice full size, and the right pane of a split view has tabs of its own. Selecting a camera in the object tree does not change what the camera preview shows.
+To see what a camera sees, use the drop-down on the camera-preview frame: it chooses the Storyboard or one camera. Drag the frame by its handle and collapse it with its switch. The viewfinder shows the same choice full size. Selecting a camera in the object tree does not change what the camera preview shows.
 
 The camera-preview frame takes the shape of the camera's own aspect ratio, and the stage's when it shows the Storyboard.
 
@@ -320,3 +320,5 @@ Saving projects locally does not imply offline inference. Generation prompts and
 ### Output a timeline from the canvas
 
 Select an unlocked timeline node and use **Output video** in its toolbar. **⌘Enter** on macOS or **Ctrl+Enter** on Windows/Linux performs the same action when focus is outside a text field or dialog. The saved timeline supplies the output size, frame rate, clips and audio. A pending video node appears below the timeline immediately, with rendering progress and a cancel control. Successful publication replaces that preview with the playable MP4 under the same node identity, connected to its timeline by an output-source line. Repeated output adds a version to that video node; use its version picker to preview or restore earlier outputs. The editable timeline remains available. Failed output can be retried from the pending node. Keep the page open while rendering. Cancel stops rendering; retrying a failed publication reuses the rendered video and operation identity.
+
+The preset camera movement guide opens in the current director view, preserving scene framing and display resolution. View adjustments inside the guide do not edit saved cameras; cancelling returns to the original view.

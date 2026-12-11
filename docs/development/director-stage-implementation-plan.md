@@ -37,7 +37,7 @@ stacked on the branch immediately before it.
 ## Acceptance boundary
 
 The Director Stage document is the persisted source of business facts. View
-state, selection, preview mode, split view, menus, and interaction modes stay
+state, selection, preview mode, menus, and interaction modes stay
 ephemeral. Asset cards and agent operations use the same placement and apply
 contracts as direct user interaction. Camera preview output is independent
 from the main Director View and does not make viewpoint movement move the main

@@ -62,7 +62,7 @@ export type DirectorStageFocusedSurface =
   | "dialog";
 
 /** Mutually exclusive interaction modes. Display options live separately so
- * camera preview and split view can retain their current independent behavior. */
+ * camera preview can retain its current independent behavior. */
 export type DirectorStageInteractionMode =
   | { kind: "edit" }
   | { kind: "viewfinder" }
@@ -82,10 +82,6 @@ export interface DirectorStageViewFlags {
   aspectMask: boolean;
   viewIndicator: boolean;
 }
-
-export type DirectorStageSplitView =
-  | { kind: "closed"; ratio: number }
-  | { kind: "open"; ratio: number; cameraId: string | null };
 
 export type DirectorStageExportDialog =
   | {
@@ -117,7 +113,6 @@ export interface DirectorStageViewState {
   cameraPreview: boolean;
   /** Ephemeral sampling preference; never part of LocalStageDocument. */
   previewMode: DirectorStagePreviewMode;
-  splitView: DirectorStageSplitView;
   viewFlags: DirectorStageViewFlags;
   viewMenuOpen: boolean;
   leftTab: DirectorStageLeftTab;
@@ -157,10 +152,6 @@ export type DirectorStageViewAction =
   | { type: "cancelPlacement" }
   | { type: "armCameraPreset"; preset: DirectorStageCameraPreset }
   | { type: "cancelCameraPreset" }
-  | { type: "openSplit"; cameraId: string | null; ratio?: number }
-  | { type: "closeSplit" }
-  | { type: "setSplitRatio"; ratio: number }
-  | { type: "setSplitCamera"; cameraId: string | null }
   | { type: "toggleViewFlag"; flag: DirectorStageViewFlag }
   | {
       type: "setViewFlag";
@@ -236,7 +227,6 @@ export function createDirectorStageViewState(
     interactionMode: { kind: "edit" },
     cameraPreview: true,
     previewMode: "static",
-    splitView: { kind: "closed", ratio: 0.5 },
     viewFlags: { ...DEFAULT_VIEW_FLAGS },
     viewMenuOpen: false,
     leftTab: "characters",
@@ -255,11 +245,6 @@ export function createDirectorStageViewState(
       timelineHeight: LAYOUT_LIMITS.timeline.fallback,
     },
   };
-}
-
-function clampSplitRatio(ratio: number, fallback: number): number {
-  if (!Number.isFinite(ratio)) return fallback;
-  return Math.min(0.8, Math.max(0.2, ratio));
 }
 
 export function directorStageViewReducer(
@@ -342,37 +327,6 @@ export function directorStageViewReducer(
     case "cancelCameraPreset":
       if (state.interactionMode.kind !== "cameraPreset") return state;
       return { ...state, interactionMode: { kind: "edit" } };
-    case "openSplit":
-      return {
-        ...state,
-        splitView: {
-          kind: "open",
-          cameraId: action.cameraId,
-          ratio: clampSplitRatio(
-            action.ratio ?? state.splitView.ratio,
-            state.splitView.ratio,
-          ),
-        },
-      };
-    case "closeSplit":
-      return {
-        ...state,
-        splitView: { kind: "closed", ratio: state.splitView.ratio },
-      };
-    case "setSplitRatio":
-      return {
-        ...state,
-        splitView: {
-          ...state.splitView,
-          ratio: clampSplitRatio(action.ratio, state.splitView.ratio),
-        },
-      };
-    case "setSplitCamera":
-      if (state.splitView.kind === "closed") return state;
-      return {
-        ...state,
-        splitView: { ...state.splitView, cameraId: action.cameraId },
-      };
     case "toggleViewFlag":
       return {
         ...state,

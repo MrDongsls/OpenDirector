@@ -23,7 +23,6 @@ test("initial view state contains only ephemeral stage-session concerns", () => 
   assert.equal(state.cameraPreview, true);
   assert.equal(state.cameraEndpoint, "camera");
   assert.equal(state.previewMode, "static");
-  assert.deepEqual(state.splitView, { kind: "closed", ratio: 0.5 });
   assert.equal(state.drawerOpen, false);
   assert.equal(state.helpOpen, false);
   assert.deepEqual(state.selectedStillIds, new Set<string>());
@@ -139,36 +138,6 @@ test("camera presets arm an exclusive target-object placement mode", () => {
     { kind: "edit" },
   );
 });
-test("split view owns its ratio and camera without changing selection", () => {
-  const initial = createDirectorStageViewState("person", CAMERA_1);
-  const split = reduce(initial, {
-    type: "openSplit",
-    cameraId: "camera-2",
-    ratio: 1.2,
-  });
-
-  assert.deepEqual(split.splitView, {
-    kind: "open",
-    cameraId: "camera-2",
-    ratio: 0.8,
-  });
-  assert.deepEqual(split.selection, { kind: "object", objectId: "person" });
-  assert.deepEqual(
-    reduce(split, { type: "setSplitCamera", cameraId: null }).splitView,
-    { kind: "open", cameraId: null, ratio: 0.8 },
-  );
-  assert.deepEqual(
-    reduce(split, { type: "setSplitRatio", ratio: 0.1 }).splitView,
-    { kind: "open", cameraId: "camera-2", ratio: 0.2 },
-  );
-  const closed = reduce(split, { type: "closeSplit" });
-  assert.deepEqual(closed.splitView, { kind: "closed", ratio: 0.8 });
-  assert.deepEqual(
-    reduce(closed, { type: "setSplitRatio", ratio: 0.4 }),
-    { ...closed, splitView: { kind: "closed", ratio: 0.4 } },
-  );
-});
-
 test("view flags, focus, panels, drawer selection, export, and gizmo mode reduce explicitly", () => {
   const state = reduce(
     createDirectorStageViewState(null, CAMERA_1),

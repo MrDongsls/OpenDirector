@@ -256,16 +256,6 @@ print(store.snapshot(sys.argv[2]).model_dump_json(by_alias=True))
       ).length === 3,
   );
   await page
-    .getByRole("button", { name: "Live preview Edited zero", exact: true })
-    .click();
-  await page
-    .getByRole("button", { name: "Exit split view", exact: true })
-    .waitFor();
-  await page.screenshot({ path: join(evidence, "split-preview.png") });
-  await page
-    .getByRole("button", { name: "Exit split view", exact: true })
-    .click();
-  await page
     .getByRole("button", { name: "Render preview MP4", exact: true })
     .click();
   const dialog = page.getByRole("dialog", { name: "Export video" });
