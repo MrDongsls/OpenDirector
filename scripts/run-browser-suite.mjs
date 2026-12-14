@@ -76,6 +76,15 @@ const workflows = [
     script: "tests/browser/media-tools/director_stage_pointer_alignment.mjs",
   },
   {
+    name: "director stage storyboard",
+    script: "tests/browser/media-tools/director_stage_storyboard.mjs",
+  },
+  {
+    name: "director stage storyboard (zh-CN)",
+    script: "tests/browser/media-tools/director_stage_storyboard.mjs",
+    env: { DIRECTOR_STAGE_LOCALE: "zh-CN" },
+  },
+  {
     name: "director stage camera preset",
     script: "tests/browser/media-tools/director_stage_camera_preset.mjs",
   },

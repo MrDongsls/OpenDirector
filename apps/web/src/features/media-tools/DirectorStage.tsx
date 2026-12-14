@@ -133,7 +133,7 @@ import {
   fetchMediaSource,
   resolveMediaSource,
 } from "../../backend/creationClient.ts";
-import { useAssetMedia } from "../library/useAssetMedia.tsx";
+import { AssetMedia, useAssetMedia } from "../library/useAssetMedia.tsx";
 import { withMediaDuration } from "./editorMedia";
 import { mediaBlobDataUrl } from "./localMediaRuntime";
 import type { LinkedMediaResult } from "../canvas/linkedResults";
@@ -169,7 +169,11 @@ import {
   type StageCutReceipt,
   stageStoryboardIssueMessageKey,
 } from "./stageStoryboard.ts";
-import type { StageStoryboardThumbnailShot } from "./StageStoryboardTrack.tsx";
+import { StageStoryboardChooser } from "./StageStoryboardChooser.tsx";
+import {
+  StageStoryboardTrack,
+  type StageStoryboardThumbnailShot,
+} from "./StageStoryboardTrack.tsx";
 import { StagePreviewSourceSelect } from "./StagePreviewSourceSelect.tsx";
 import {
   captureStageStoryboardThumbnail,
@@ -1210,6 +1214,7 @@ export function DirectorStage({
   >({});
   /** The camera chooser above the Storyboard track's `+`. View state only: it is
    * never saved, and it closes with the timeline that owns the `+`. */
+  const [storyboardChooserOpen, setStoryboardChooserOpen] = useState(false);
   /** One add at a time: the `+` cannot start a second command while one is in flight. */
   const [storyboardAppending, setStoryboardAppending] = useState(false);
   const storyboardAppendingRef = useRef(false);
@@ -1480,10 +1485,19 @@ export function DirectorStage({
   );
 
   const timeline = useMemo(() => projectStageTimeline(stage), [stage]);
-  const timelineGroups = useMemo(() => groupStageTimelineTracks({ ...timeline, tracks: timeline.tracks.filter((track) => track.kind !== "shots") }), [timeline]);
+  const timelineGroups = useMemo(() => groupStageTimelineTracks(timeline), [timeline]);
   /** What the draft's Storyboard stores and whether another block can follow. The
    * server decides the block itself; this only drives presentation and the `+`. */
   const storyboard = useMemo(() => readStageStoryboard(stage), [stage]);
+  const storyboardAddReason = storyboard.cannotAppendReason
+    ? t(stageStoryboardIssueMessageKey(storyboard.cannotAppendReason))
+    : storyboardBusy
+      ? t("editors.stage.ui.storyboardEditing")
+      : storyboardAppending
+      ? t("editors.stage.ui.storyboardAdding")
+      : commit.saving
+        ? t("canvas.workspace.error.editorSaving")
+        : undefined;
   /** The one preview-source selector. The inspector shows it in two places and the
    * camera-preview frame shows it in its control bar; all are this element, so there is
    * one option list and one choice to make. It shows the resolved source, so a disabled
@@ -1492,9 +1506,18 @@ export function DirectorStage({
     <StagePreviewSourceSelect
       value={resolvedPreviewSource}
       cameras={stage.cameras}
+      storyboardReason={
+        storyboard.blocks.length ? null : t("editors.stage.ui.storyboardEmpty")
+      }
       onSelect={choosePreviewSource}
     />
   );
+  // The chooser belongs to the `+`; it cannot stay open without the track that holds it.
+  const storyboardTrackShown =
+    previewMode === "dynamic" && (expandedTimelineGroups.shots ?? true);
+  useEffect(() => {
+    if (!storyboardTrackShown) setStoryboardChooserOpen(false);
+  }, [storyboardTrackShown]);
   const selectedStoryboardBlockId = viewState.selectedStoryboardBlockId;
 
   /** Selecting a block also selects its camera, ephemerally. It moves no playhead and
@@ -1503,6 +1526,17 @@ export function DirectorStage({
     setStoryboardSelection(blockId);
     setSelectedCamera(cameraId);
   };
+  /** The block the playhead is on, derived on every render. It is never stored: a
+   * playhead change moves the outline and selects nothing. */
+  const activeStoryboardBlockId =
+    stageStoryboardBlockAt(previewStage, time)?.id ?? null;
+  /** A block's thumbnail from the live viewport, or a request to come back later. */
+  const photographStoryboardBlock = (
+    cameraId: string,
+    start: number,
+  ): StageStoryboardThumbnailShot =>
+    storyboardPreviewRef.current ? { kind: "wait" } :
+      storyboardThumbnail.current?.(cameraId, start) ?? { kind: "wait" };
   const timelineDuration = Math.max(timeline.duration, Number.EPSILON);
   const timelineRuler = useMemo(
     () => stageTimelineRuler(timelineDuration),
@@ -3033,6 +3067,111 @@ export function DirectorStage({
   /** Captures at the encoder resolution through the shared sampler. The
    * saving state stays visible for the whole render-and-read pass so the
    * shoot button can honestly report in-flight work. */
+  const captureStill = async () => {
+    if (stillSaving) return;
+    setStillSaving(true);
+    try {
+      // Yield two painted frames so the saving label actually shows before
+      // the synchronous render-and-read pass blocks the main thread.
+      await new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+      );
+      if (!active.current) return;
+      const capture = captureOutputStill();
+      setStills((current) => [...current, { id: crypto.randomUUID(), capture }]);
+      setAssetNotice(t("editors.stage.ui.stillCaptured"));
+    } catch (reason) {
+      setError(
+        stageErrorMessage(reason, () => t("editors.stage.ui.screenshotFailed")),
+      );
+    } finally {
+      setStillSaving(false);
+    }
+  };
+  const stillName = (index: number) =>
+    t("editors.stage.ui.stillName", {
+      number: String(index + 1).padStart(2, "0"),
+    });
+  const selectedStillItems = stills.filter((item) =>
+    selectedStills.has(item.id),
+  );
+  const deleteSelectedStills = () => {
+    setStills((current) =>
+      current.filter((item) => !selectedStills.has(item.id)),
+    );
+    clearStillSelection();
+  };
+  const downloadSelectedStills = async () => {
+    for (const item of selectedStillItems) {
+      const name = `${stillName(stills.indexOf(item))}.png`;
+      try {
+        if (item.capture) download(item.capture, name, "image/png");
+        // Pinned items resolve their bytes from the view-only media URL.
+        else if (item.src)
+          downloadFile(await (await fetchMediaSource(item.src)).blob(), name);
+      } catch {
+        setError(t("editors.stage.ui.stillDownloadFailed"));
+      }
+    }
+  };
+  const addSelectedStillsToCanvas = async () => {
+    let added = 0;
+    try {
+      // Publishing needs a committed source: always prepare fresh (save the
+      // stage and stills draft, establish the linked publication). Reusing an
+      // MP4-era publication would freeze a document without captures made
+      // since that render, and the fingerprint gate rejects those stills.
+      const publisher = await onPrepareRender(
+        parseLocalStageValue(draft.stage, t),
+        stills,
+      );
+      // What just committed is the new baseline for the close guard and the
+      // auto-poster rule. Do not advance it when preparation failed.
+      committedBaseline.recordStills(stills);
+      committedBaseline.recordStage(draft.stage);
+      for (const item of selectedStillItems) {
+        try {
+          const abort = AbortSignal.timeout(30_000);
+          const src = item.capture
+            ? item.capture
+            : item.src
+              ? await mediaBlobDataUrl(
+                  await (await fetchMediaSource(item.src, { signal: abort })).blob(),
+                  abort,
+                )
+              : undefined;
+          if (!src) continue;
+          // One publish per still keeps each image an independent canvas
+          // node the user can place and edit on its own.
+          if (
+            await publisher({
+              kind: "image",
+              src,
+              mimeType: "image/png",
+              title: `${node.data.title} · ${stillName(stills.indexOf(item))}`,
+              media: { width: outputSize.width, height: outputSize.height },
+            })
+          )
+            added += 1;
+        } catch (reason) {
+          // A failed publish must not block the remaining stills, but the
+          // reason stays visible instead of disappearing silently.
+          setError(
+            stageErrorMessage(reason, () => t("editors.stage.ui.addCanvasFailed")),
+          );
+        }
+      }
+      setAssetNotice(
+        t("editors.stage.ui.stillsAddedToCanvas", { count: added }),
+      );
+    } catch (reason) {
+      setError(
+        stageErrorMessage(reason, () => t("editors.stage.ui.addCanvasFailed")),
+      );
+    }
+  };
+  const previewStill =
+    stills.find((item) => item.id === previewStillId) ?? null;
   const openExport = () => {
     // The dialog keeps its own rule: the Storyboard exactly when an edit list exists.
     // Without one it opens on the camera being previewed, as it did when choosing a
@@ -3041,7 +3180,9 @@ export function DirectorStage({
     // Seed the dialog from the persisted document once. Submit reads the
     // dialog state so a user's later FPS choice remains authoritative.
     openExportDialog(
-      { kind: "camera", cameraId: resolved.kind === "camera" ? resolved.cameraId : draft.stage.activeCameraId },
+      draft.stage.shots.length
+        ? { kind: "storyboard" }
+        : { kind: "camera", cameraId: resolved.kind === "camera" ? resolved.cameraId : draft.stage.activeCameraId },
       exportClarity,
       stage.fps,
     );
@@ -3433,6 +3574,46 @@ export function DirectorStage({
    * because the command extends what the project holds. A failure at any point leaves
    * the draft as it is and names the reason.
    */
+  const appendStoryboardCamera = async (cameraId: string) => {
+    setStoryboardChooserOpen(false);
+    if (storyboardAppendingRef.current || storyboardBusyNow() ||
+        draft.gestureActive || commit.saving || renderProgress !== null) return;
+    storyboardAppendingRef.current = true;
+    setStoryboardAppending(true);
+    setError("");
+    try {
+      const draftDirty = readLive().dirty;
+      if (draftDirty) {
+        // What is sent is what becomes the committed baseline, even if the draft
+        // moves on while the save is in flight.
+        const saved = draft.stage;
+        await onApply(parseLocalStageValue(saved, t), stills);
+        committedBaseline.recordStills(stills);
+        committedBaseline.recordStage(saved);
+      }
+      const block = await onAppendStoryboard({
+        cameraId,
+        blockId: crypto.randomUUID(),
+        savedDraft: draftDirty,
+      });
+      if (!active.current) return;
+      // The user may have kept editing while the command was in flight: the block is
+      // merged onto the draft as it is now, never onto a copy from before.
+      draft.appendStoryboardBlock(block, t, draftEffects);
+      // The new block is the selected one and its camera the selected camera; the
+      // playhead jumps to the block's start. None of this writes the document.
+      selectStoryboardBlock(block.id, block.cameraId);
+      setPlayhead(block.start);
+    } catch (reason) {
+      if (active.current)
+        setError(
+          stageErrorMessage(reason, () => t("editors.stage.ui.editFailed")),
+        );
+    } finally {
+      storyboardAppendingRef.current = false;
+      if (active.current) setStoryboardAppending(false);
+    }
+  };
   const commitStoryboardEdit = async (
     operation: StageCutEdit,
     block: StageShot | undefined,
@@ -3727,7 +3908,8 @@ export function DirectorStage({
           event.stopPropagation();
           if (event.key === "Escape") {
             event.preventDefault();
-            if (readLive().pendingPlacement) setPendingKind(null);
+            if (storyboardChooserOpen) setStoryboardChooserOpen(false);
+            else if (readLive().pendingPlacement) setPendingKind(null);
             else if (pendingCameraPresetRef.current)
               setPendingCameraPreset(null);
             else requestClose();
@@ -3983,6 +4165,108 @@ export function DirectorStage({
           </button>
         </div>
       </div>
+      {drawerOpen && (
+        <section
+          className="cw-stage-drawer"
+          aria-label={t("editors.stage.ui.shotMaterials")}
+        >
+          <header className="cw-stage-drawer-head">
+            <h4>{t("editors.stage.ui.shotMaterials")}</h4>
+            <span className="cw-stage-drawer-count">{stills.length}</span>
+            <button
+              aria-label={t("editors.stage.ui.closeDrawer")}
+              onClick={() => setDrawerOpen(false)}
+            >
+              ×
+            </button>
+          </header>
+          <div className="cw-stage-drawer-toolbar">
+            <label>
+              <input
+                type="checkbox"
+                disabled={!stills.length}
+                checked={
+                  !!stills.length && selectedStills.size === stills.length
+                }
+                onChange={(event) =>
+                  setStillSelection(event.target.checked
+                    ? stills.map((item) => item.id)
+                    : [])
+                }
+              />
+              {t("editors.stage.ui.selectAllStills")}
+            </label>
+            <span>
+              {t("editors.stage.ui.selectedStillsCount", {
+                count: selectedStills.size,
+              })}
+            </span>
+          </div>
+          <ul className="cw-stage-drawer-list">
+            {stills.map((item, index) => {
+              const src = item.capture ?? item.src;
+              return (
+                <li key={item.id}>
+                  <div className="cw-stage-drawer-item">
+                    <input
+                      type="checkbox"
+                      checked={selectedStills.has(item.id)}
+                      onChange={() => toggleStill(item.id)}
+                      aria-label={stillName(index)}
+                    />
+                    <button
+                      className="cw-stage-drawer-preview"
+                      onClick={() => setPreviewStillId(item.id)}
+                      disabled={!src}
+                      aria-label={t("editors.stage.ui.previewStill", {
+                        name: stillName(index),
+                      })}
+                    >
+                      {src ? (
+                        <AssetMedia as="img" src={src} alt="" />
+                      ) : (
+                        <span className="cw-stage-drawer-missing">
+                          {t("editors.stage.ui.stillMissing")}
+                        </span>
+                      )}
+                      <span className="cw-stage-drawer-caption">
+                        <span>{stillName(index)}</span>
+                        <span>{stage.aspectRatio}</span>
+                      </span>
+                    </button>
+                  </div>
+                </li>
+              );
+            })}
+            {!stills.length && (
+              <li className="cw-stage-drawer-empty">
+                {t("editors.stage.ui.stillEmpty")}
+              </li>
+            )}
+          </ul>
+          <footer className="cw-stage-drawer-actions">
+            <button
+              disabled={!selectedStills.size}
+              onClick={deleteSelectedStills}
+            >
+              {t("editors.stage.ui.deleteSelectedStills")}
+            </button>
+            <button
+              disabled={!selectedStills.size}
+              onClick={() => void downloadSelectedStills()}
+            >
+              {t("editors.stage.ui.downloadSelectedStills")}
+            </button>
+            <button
+              className="cw-stage-drawer-primary"
+              disabled={!selectedStills.size}
+              onClick={() => void addSelectedStillsToCanvas()}
+            >
+              {t("editors.stage.ui.addStillsToCanvas")}
+            </button>
+          </footer>
+        </section>
+      )}
       {renderProgress !== null && (
         <div className="cw-render-status" role="status">
           <progress value={renderProgress} max={1} />
@@ -4097,6 +4381,28 @@ export function DirectorStage({
             onClick={openExport}
           >
             {t("editors.stage.ui.renderMp4")}
+          </button>
+          <button
+            className="cw-stage-topbar-icon"
+            title={t(stillSaving ? "editors.stage.ui.stillSaving" : "editors.stage.ui.screenshot")}
+            aria-label={t("editors.stage.ui.screenshot")}
+            disabled={!ready || stillSaving}
+            onClick={() => void captureStill()}
+          >
+            <StageAssetTabIcon tab="cameras" />
+          </button>
+          <button
+            className="cw-stage-topbar-icon"
+            title={t("editors.stage.ui.shotMaterials") + (stills.length ? ` (${stills.length})` : "")}
+            aria-label={t("editors.stage.ui.shotMaterials")}
+            aria-expanded={drawerOpen}
+            onClick={() => toggleDrawer()}
+          >
+            <svg viewBox="0 0 16 16" aria-hidden="true">
+              <path d="M5 2.5h7a1.5 1.5 0 0 1 1.5 1.5v7" />
+              <rect x="2" y="5" width="9" height="8.5" rx="1.25" />
+              <path d="m3.5 11.5 2.3-2.4 1.4 1.3 1.1-1 1.2 1.2M8.4 7.1h.01" />
+            </svg>
           </button>
           <button
             data-icon="⌗"
@@ -5219,6 +5525,54 @@ export function DirectorStage({
                         <span className="cw-stage-track-label-text">
                           {timelineTrackChildLabel(track)}
                         </span>
+                        {track.kind === "shots" && (
+                          <>
+                            <button
+                              ref={storyboardAddRef}
+                              className="cw-stage-storyboard-add"
+                              type="button"
+                              disabled={
+                                !storyboard.canAppend ||
+                                renderProgress !== null ||
+                                storyboardAppending ||
+                                storyboardBusy ||
+                                commit.saving
+                              }
+                              aria-haspopup="dialog"
+                              aria-expanded={storyboardChooserOpen}
+                              aria-controls={
+                                storyboardChooserOpen
+                                  ? storyboardChooserId
+                                  : undefined
+                              }
+                              aria-label={t("editors.stage.ui.storyboardAdd")}
+                              aria-describedby={
+                                storyboardAddReason ? storyboardReasonId : undefined
+                              }
+                              title={
+                                storyboardAddReason ??
+                                t("editors.stage.ui.storyboardAdd")
+                              }
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                setStoryboardChooserOpen((open) => !open);
+                              }}
+                            >
+                              <span
+                                className="cw-stage-storyboard-add-glyph"
+                                aria-hidden="true"
+                              />
+                            </button>
+                            {storyboardAddReason && (
+                              <span
+                                id={storyboardReasonId}
+                                className="cw-stage-visually-hidden"
+                              >
+                                {storyboardAddReason}
+                              </span>
+                            )}
+                          </>
+                        )}
                         {track.kind !== "shots" && track.channel !== "motion" && (
                           <button
                             className="cw-stage-track-add"
@@ -5253,6 +5607,26 @@ export function DirectorStage({
                           setPlayheadFromTimelineX(event.clientX, event.currentTarget);
                         }}
                       >
+                        {track.kind === "shots" && (
+                          <StageStoryboardTrack
+                            stage={stage}
+                            sceneRevision={sceneRevision}
+                            blocks={intervals as readonly StageTimelineStoryboardInterval[]}
+                            duration={timelineDuration}
+                            selectedBlockId={selectedStoryboardBlockId}
+                            activeBlockId={activeStoryboardBlockId}
+                            onSelect={selectStoryboardBlock}
+                            displayedShots={storyboardPreview}
+                            editable={!storyboardAppending &&
+                              !storyboardEditPending && !commit.saving && (!storyboard.cannotAppendReason || storyboard.cannotAppendReason === "storyboard_exhausted") &&
+                              renderProgress === null}
+                            onDraggingChange={dragStoryboard}
+                            onPreview={previewStoryboard}
+                            onCommit={commitStoryboardEdit}
+                            thumbnail={photographStoryboardBlock}
+                            thumbnailReady={ready}
+                          />
+                        )}
                         {track.kind !== "shots" &&
                           intervals.filter((interval) => interval.start.time < stage.duration).map((interval) => (
                             <button
@@ -5359,6 +5733,15 @@ export function DirectorStage({
               />
             </span>
           </section>
+          {storyboardChooserOpen && (
+            <StageStoryboardChooser
+              id={storyboardChooserId}
+              anchor={storyboardAddRef}
+              cameras={stage.cameras}
+              onSelect={appendStoryboardCamera}
+              onClose={() => setStoryboardChooserOpen(false)}
+            />
+          )}
           {selectedTimelineInterval && selectedIntervalTarget && selectedIntervalTrack && selectedInterval && selectedTransition && (
             <section
               className="cw-stage-transition-editor"
@@ -5547,8 +5930,15 @@ export function DirectorStage({
                 <select
                   autoFocus
                   value={exportSource.kind === "storyboard" ? "storyboard" : `camera:${exportSource.cameraId}`}
-                  onChange={({ target }) => setExportSource({ kind: "camera", cameraId: target.value.slice("camera:".length) })}
+                  onChange={({ target }) => setExportSource(target.value === "storyboard"
+                    ? { kind: "storyboard" }
+                    : { kind: "camera", cameraId: target.value.slice("camera:".length) })}
                 >
+                  {stage.shots.length ? (
+                    <option value="storyboard">
+                      {t("editors.stage.ui.exportSourceStoryboard")}
+                    </option>
+                  ) : null}
                   {stage.cameras.map((camera) => (
                     <option key={camera.id} value={`camera:${camera.id}`}>
                       {camera.name}
@@ -5633,6 +6023,39 @@ export function DirectorStage({
                 </button>
               </footer>
             </form>
+          </div>
+        )}
+        {previewStill && (
+          <div
+            ref={nestedDialogRef}
+            className="cw-stage-lightbox"
+            role="dialog"
+            aria-modal="true"
+            tabIndex={-1}
+            aria-label={stillName(stills.indexOf(previewStill))}
+            onKeyDown={(event) =>
+              trapNestedDialog(event, () => setPreviewStillId(null))
+            }
+          >
+            <figure>
+              <AssetMedia
+                as="img"
+                src={previewStill.capture ?? previewStill.src}
+                alt={stillName(stills.indexOf(previewStill))}
+              />
+              <figcaption>
+                <span>
+                  {stillName(stills.indexOf(previewStill))} ·{" "}
+                  {stage.aspectRatio}
+                </span>
+                <button
+                  autoFocus
+                  onClick={() => setPreviewStillId(null)}
+                >
+                  {t("editors.stage.ui.closePreview")}
+                </button>
+              </figcaption>
+            </figure>
           </div>
         )}
         {movementDraft && (
