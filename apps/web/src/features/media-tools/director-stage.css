@@ -3,7 +3,7 @@
 }
 .cw-stage-layout {
   display: grid;
-  grid-template-columns: 190px minmax(300px, 1fr) 240px;
+  grid-template-columns: 260px minmax(300px, 1fr) 240px;
   gap: 18px;
   min-height: 480px;
 }
@@ -266,4 +266,132 @@
   .cw-stage-shot {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+}
+
+.cw-stage-objects { overflow: auto; max-height: 68vh; padding-right: 6px; }
+.cw-stage-objects input[type="file"] { max-width: 100%; }
+.cw-stage-object-list button { overflow-wrap: anywhere; }
+.cw-stage-objects .cw-stage-vector {
+  gap: 4px;
+  margin: 2px 0 4px;
+}
+.cw-stage-drag-value {
+  position: relative;
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  height: 32px;
+  min-height: 32px;
+  align-items: center;
+  justify-content: space-between;
+  /* No gap between the label and the number's room: a long number starts at
+   * the label's edge, as it did when the input lay over the whole row. */
+  gap: 0;
+  box-sizing: border-box;
+  padding: 0 5px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  color: #ddd;
+  background: #242424;
+  cursor: ew-resize;
+  touch-action: none;
+  user-select: none;
+}
+.cw-stage-drag-value:hover,
+.cw-stage-drag-value:focus-visible,
+.cw-stage-drag-value:focus-within {
+  border-color: #575757;
+  color: #eeeeee;
+  background: #252525;
+  outline: none;
+}
+.cw-stage-drag-value-label {
+  position: relative;
+  z-index: 1;
+  flex: 0 0 auto;
+  min-width: max-content;
+  overflow: visible;
+  color: #aaa;
+  font-size: 11px;
+  pointer-events: none;
+  white-space: nowrap;
+}
+/* The number owns the room between the label and the unit. It starts
+ * after the label and never runs under it; a value wider than the room is
+ * cut at its end, so it keeps its sign and leading digits. */
+.cw-stage-drag-value-number {
+  position: relative;
+  z-index: 2;
+  display: block;
+  flex: 1 1 0;
+  min-width: 0;
+  align-self: stretch;
+  pointer-events: none;
+}
+.cw-stage-objects .cw-stage-drag-value input[type="number"] {
+  position: absolute;
+  inset: -1px;
+  width: 100% !important;
+  min-width: 0;
+  /* The drag row owns the height; the shared text-input minimum is taller. */
+  min-height: 0;
+  height: 100%;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0 5px 0 0 !important;
+  border: 0 !important;
+  outline: none !important;
+  outline-offset: 0;
+  box-shadow: none !important;
+  color: #e2e2e2;
+  background: transparent !important;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  cursor: ew-resize;
+  pointer-events: auto;
+}
+/* A unit stands a little closer to its number than the row's edge does, and
+   the row gives up some of its own padding so the number keeps its room. */
+.cw-stage-objects .cw-stage-drag-value[data-has-unit] {
+  gap: 2px;
+  padding: 0 3px;
+}
+.cw-stage-objects .cw-stage-drag-value[data-has-unit][data-value-align="end"] input[type="number"] {
+  padding: 0 2px 0 0 !important;
+}
+/* The three-across rows start the number after the axis letter, as a column. */
+.cw-stage-objects .cw-stage-drag-value[data-value-align="start"] input[type="number"] {
+  padding: 0 0 0 3px !important;
+  text-align: left;
+}
+/* A unit after its number: plain text, dimmer and a size smaller than the
+ * value, so the number stays what the eye reads first. */
+.cw-stage-unit {
+  position: relative;
+  z-index: 3;
+  flex: 0 0 auto;
+  padding-left: 3px;
+  color: #8c8c8c;
+  font-size: 10px;
+  font-weight: 400;
+  line-height: 1;
+  white-space: nowrap;
+  pointer-events: none;
+  user-select: none;
+}
+.cw-stage-objects .cw-stage-drag-value input[type="number"]:focus,
+.cw-stage-objects .cw-stage-drag-value input[type="number"]:focus-visible {
+  border: 0 !important;
+  outline: none !important;
+  outline-offset: 0;
+  box-shadow: none !important;
+}
+.cw-stage-drag-value input[type="number"]::-webkit-inner-spin-button,
+.cw-stage-drag-value input[type="number"]::-webkit-outer-spin-button {
+  margin: 0;
+  appearance: none;
+}
+.cw-stage-drag-value input[type="number"] {
+  appearance: textfield;
 }

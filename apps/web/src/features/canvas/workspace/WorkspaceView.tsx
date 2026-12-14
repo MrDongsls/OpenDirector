@@ -1,3 +1,4 @@
+import type { AssetRef } from "../../../contracts/generated.ts";
 import { EditorModeSwitchContext, WorkspaceModeSwitch, focusAfterModeChange, preserveModeInput } from "./WorkspaceModeSwitch";
 import { WorkspacePreview } from "./WorkspacePreview";
 import { useChatResultLocation } from "./useChatResultLocation";
@@ -152,6 +153,11 @@ export function WorkspaceView({ rt, editingState, editSession }: {
   const onAgentModel = useCallback((projectId: string, selection: AssistantModelSelection | null) => {
     assistantModel.current = { projectId, selection };
   }, []);
+  const stageProjectId = rt.doc.id;
+  const resolveStageAssetUrl = useCallback(
+    (ref: AssetRef) => creationClient(stageProjectId).mediaUrl(ref.assetId),
+    [stageProjectId],
+  );
   const timelineOutput = useTimelineOutput(rt.doc.id, rt.doc.nodes);
   const runLayoutPending = useRef(false);
   const {
@@ -3307,6 +3313,11 @@ export function WorkspaceView({ rt, editingState, editSession }: {
           }
         >
           <DirectorStage
+            backgroundAssets={creationClient(doc.id).snapshot.assets.filter((asset) => asset.kind === "image")}
+            resolveAssetUrl={resolveStageAssetUrl}
+            onImportBackground={(file) =>
+              creationClient(doc.id).importBlob(file, file.name, "image")
+            }
             onPrepareRender={async (localStage) => {
               await commitEditorData({ localStage });
               const origin = editorOrigin.current!;
