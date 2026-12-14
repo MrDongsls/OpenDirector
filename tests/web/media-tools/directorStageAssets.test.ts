@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
   createLocalStage,
+  normalizeLegacyDefaultPersonName,
   parseImportedStageValue,
   parseLocalStageValue,
   probeStageAsset,
@@ -15,6 +16,7 @@ import {
 } from "../../../apps/web/src/backend/creationProjection.ts";
 import { CreationClient } from "../../../apps/web/src/backend/creationClient.ts";
 import { assetSource } from "../../../apps/web/src/backend/assetSource.ts";
+import { createDocument, createNode } from "../../../apps/web/src/features/providers/model.ts";
 import type { ProjectSnapshot } from "../../../apps/web/src/contracts/generated.ts";
 import type { AssetRef } from "../../../apps/web/src/contracts/generated.ts";
 
@@ -53,6 +55,28 @@ function stageWithPerson() {
     ],
   };
 }
+
+test("legacy generated default person names follow the current display label", () => {
+  const stage = stageWithPerson();
+  const legacy = {
+    ...stage,
+    objects: [
+      { ...stage.objects[0]!, name: "人物 1" },
+      { ...stage.objects[0]!, id: "renamed-person", name: "人物 1" },
+    ],
+  };
+  const normalized = normalizeLegacyDefaultPersonName(legacy, "默认人物");
+  assert.equal(normalized.objects[0]!.name, "默认人物");
+  assert.equal(normalized.objects[1]!.name, "人物 1");
+  assert.equal(normalizeLegacyDefaultPersonName(stage, "默认人物"), stage);
+  // A subject placed from the generic template carries the template color:
+  // reusing a generated legacy name must not trigger the label migration.
+  const placed = {
+    ...stage,
+    objects: [{ ...stage.objects[0]!, color: "#d0d0d0", name: "Person 1" }],
+  };
+  assert.equal(normalizeLegacyDefaultPersonName(placed, "默认人物"), placed);
+});
 
 test("stage object thumbnails accept nullable projections and retain image asset identity", () => {
   const stage = stageWithPerson();
@@ -452,6 +476,113 @@ test("director saves materialize object thumbnail captures as image assets", asy
     { name: "Stage board-默认人物-thumbnail.png", kind: "image" },
   ]);
 });
+test("director projection emits director.apply for an existing Director Stage save", async () => {
+  const source = JSON.parse(
+    readFileSync(
+      new URL("../../fixtures/creation-project.json", import.meta.url),
+      "utf8",
+    ),
+  ) as ProjectSnapshot;
+  const client = new CreationClient(source.project.id);
+  const projection = new CreationProjection(client);
+  const item = source.canvasItems.find((candidate) => candidate.kind === "external")!;
+  const node = createNode("external");
+  node.id = String(item.id);
+  node.data.title = item.title;
+  node.data.localStage = createLocalStage();
+  const document = await (projection as unknown as {
+    editorInput: (node: unknown, kind: "director") => Promise<unknown>;
+  }).editorInput(node, "director");
+  const basis = {
+    ...source,
+    canvasItems: [{ ...item, binding: { role: "editor", objectRef: {
+      objectType: "editor_document", id: (document as { id: string }).id, kind: "director",
+    } } }],
+    editorDocuments: [document],
+  } as ProjectSnapshot;
+  client.install(basis);
+  const baseline = createDocument("Director Stage");
+  baseline.id = source.project.id;
+  baseline.nodes = [node];
+  const next = structuredClone(baseline);
+  const nextNode = next.nodes[0]!;
+  const stage = nextNode.data.localStage as { cameras: { name: string }[] };
+  stage.cameras[0]!.name = "Shared command stage";
+  projection.baseline = baseline;
+  projection.basis = basis;
+  const plan = await projection.prepare(next);
+  assert.ok(
+    plan.operations.some(
+      (operation) =>
+        operation.type === "director.apply" &&
+        operation.payload.document.kind === "director",
+    ),
+  );
+  assert.equal(
+    plan.operations.some((operation) => operation.type === "editor.save"),
+    false,
+  );
+});
+
+test("the projection refuses a Director Stage write with a discontinuous Storyboard and leaves an untouched one alone", async () => {
+  // Building the editor.create or director.apply command is the frontend write boundary for
+  // a Director Stage: a discontinuous Storyboard is refused before a command exists, and
+  // the backend validates the same rule again. A stage that is merely on the canvas is not
+  // written, so it never blocks a save of something else.
+  const source = JSON.parse(
+    readFileSync(
+      new URL("../../fixtures/creation-project.json", import.meta.url),
+      "utf8",
+    ),
+  ) as ProjectSnapshot;
+  const client = new CreationClient(source.project.id);
+  const projection = new CreationProjection(client);
+  const item = source.canvasItems.find((candidate) => candidate.kind === "external")!;
+  const node = createNode("external");
+  node.id = String(item.id);
+  node.data.title = item.title;
+  node.data.localStage = parseLocalStageValue({
+    ...createLocalStage(),
+    duration: 6,
+    shots: [
+      { id: "a", cameraId: "camera-1", start: 1, duration: 1 },
+      { id: "b", cameraId: "camera-1", start: 4, duration: 1 },
+    ],
+  });
+  const document = await (projection as unknown as {
+    editorInput: (node: unknown, kind: "director") => Promise<unknown>;
+  }).editorInput(node, "director");
+  const basis = {
+    ...source,
+    canvasItems: [{ ...item, binding: { role: "editor", objectRef: {
+      objectType: "editor_document", id: (document as { id: string }).id, kind: "director",
+    } } }],
+    editorDocuments: [document],
+  } as ProjectSnapshot;
+  client.install(basis);
+  const baseline = createDocument("Director Stage");
+  baseline.id = source.project.id;
+  baseline.nodes = [node];
+  projection.baseline = baseline;
+  projection.basis = basis;
+
+  // Another change on the same canvas: the stored stage is not written, so nothing is refused.
+  const moved = structuredClone(baseline);
+  moved.nodes[0]!.position = { x: 40, y: 0 };
+  const plan = await projection.prepare(moved);
+  const stageWrite = (operation: { type: string }) =>
+    ["director.apply", "editor.create", "editor.save"].includes(operation.type);
+  assert.equal(plan.operations.some(stageWrite), false);
+
+  // Editing that stage produces its write, which is refused with the localized reason.
+  const edited = structuredClone(baseline);
+  const stage = edited.nodes[0]!.data.localStage as { cameras: { name: string }[] };
+  stage.cameras[0]!.name = "Renamed camera";
+  await assert.rejects(
+    projection.prepare(edited),
+    /分镜必须从 0 秒开始|Storyboard must start at 0/,
+  );
+});
 test("director saves use safe filenames for both a model and its thumbnail", async () => {
   const base = stageWithPerson();
   const stage = parseLocalStageValue({
@@ -476,6 +607,7 @@ test("director saves use safe filenames for both a model and its thumbnail", asy
   const write = directorWrite({
     id: "director-node",
     title: "Set/A",
+    stills: [{ capture: "data:image/png;base64,aVBoTkc1" }],
     localStage: stage,
   });
   const document = await write.document;
@@ -491,10 +623,11 @@ test("director saves use safe filenames for both a model and its thumbnail", asy
   assert.deepEqual(write.imported, [
     { name: "Set_A-Walker_" + "a".repeat(237) + ".png", kind: "image" },
     { name: "Walker_" + "a".repeat(243) + ".glb", kind: "file" },
+    { name: "Set_A.png", kind: "image" },
   ]);
 });
 
-test("director saves register unsaved model bytes as project assets", async () => {
+test("director saves register unsaved model bytes and captured stills as project assets", async () => {
   const base = stageWithPerson();
   const stage = parseLocalStageValue({
     ...base,
@@ -518,6 +651,10 @@ test("director saves register unsaved model bytes as project assets", async () =
     id: "director-node",
     title: "Stage board",
     localStage: stage,
+    stills: [
+      { capture: "data:image/png;base64,aVBoTkc=" },
+      { capture: "data:image/png;base64,aVBoTkc1" },
+    ],
   });
   const document = await write.document;
   assert.equal(document.kind, "director");
@@ -530,9 +667,44 @@ test("director saves register unsaved model bytes as project assets", async () =
   assert.equal(walker.asset?.assetId, "imported-1");
   // Browser-only preview URLs never reach the contract.
   assert.equal(walker.source, undefined);
+  // Captures import in list order so the drawer keeps its sequence.
+  assert.deepEqual(
+    (document.data.stills as { assetId: string }[]).map(
+      (still) => still.assetId,
+    ),
+    ["imported-2", "imported-3"],
+  );
   assert.deepEqual(write.imported, [
     { name: stageUploadTitle("Walker", "glb"), kind: "file" },
+    { name: "Stage board.png", kind: "image" },
+    { name: "Stage board.png", kind: "image" },
   ]);
+});
+
+test("director saves keep pinned stills and import only fresh captures", async () => {
+  const still = {
+    assetId: "still-1",
+    revision: 1,
+    fingerprint: `sha256:${"e".repeat(64)}`,
+    kind: "image" as const,
+  };
+  const write = directorWrite({
+    id: "director-node",
+    title: "Stage board",
+    localStage: createLocalStage(),
+    stills: [
+      { asset: still, src: "blob:preview" },
+      { capture: "data:image/png;base64,aVBoTkc=" },
+    ],
+  });
+  const document = await write.document;
+  // View-only media URLs stay out of the contract; the pinned identity and
+  // the fresh capture keep their drawer order.
+  assert.deepEqual(document.data.stills, [
+    still,
+    { assetId: "imported-1", revision: 1, fingerprint: `sha256:${"1".padStart(64, "0")}`, kind: "image" },
+  ]);
+  assert.deepEqual(write.imported, [{ name: "Stage board.png", kind: "image" }]);
 });
 
 test("director saves fail loudly when imported model bytes cannot be read", async () => {
@@ -556,4 +728,70 @@ test("director saves fail loudly when imported model bytes cannot be read", asyn
     ],
   });
   await assert.rejects(directorWrite({ id: "director-node", localStage: stage }).document);
+});
+
+test("byte-identical captures pin one asset, not duplicates", async () => {
+  const still = {
+    assetId: "still-1",
+    revision: 1,
+    fingerprint: `sha256:${"e".repeat(64)}`,
+    kind: "image" as const,
+  };
+  const capture = "data:image/png;base64,aVBoTkc=";
+  const write = directorWrite({
+    id: "director-node",
+    title: "Stage board",
+    localStage: createLocalStage(),
+    stills: [
+      { asset: still },
+      { capture },
+      // A second capture of the same frame produces the same bytes.
+      { capture },
+    ],
+  });
+  const document = await write.document;
+  assert.deepEqual(document.data.stills, [
+    still,
+    { assetId: "imported-1", revision: 1, fingerprint: `sha256:${"1".padStart(64, "0")}`, kind: "image" },
+  ]);
+  assert.deepEqual(write.imported, [{ name: "Stage board.png", kind: "image" }]);
+});
+
+test("output requires a matching loaded model for each visible imported object", async () => {
+  const { Group } = await import("three");
+  const { missingStageModel } = await import("../../../apps/web/src/features/media-tools/stageThreeScene.ts");
+  const value = stageWithPerson();
+  const object = { ...value.objects[0]!, kind: "gltf" as const, asset, source: "model.glb" };
+  const stage = { ...value, objects: [object] };
+  const root = new Group();
+  const group = new Group();
+  const runtime = { root, imported: new Map([[object.id, { root: group, clips: [], restPose: [] }]]) };
+  assert.equal(missingStageModel(stage, runtime), object);
+  root.add(group);
+  group.userData.assetSource = "stale.glb";
+  assert.equal(missingStageModel(stage, runtime), object);
+  group.userData.assetSource = object.source;
+  group.userData.placeholder = true;
+  assert.equal(missingStageModel(stage, runtime), object);
+  group.userData.placeholder = false;
+  assert.equal(missingStageModel(stage, runtime), undefined);
+  runtime.imported.clear();
+  object.visible = false;
+  assert.equal(missingStageModel(stage, runtime), undefined);
+});
+
+test("opacity is instance-local for imported multi-material meshes and restores the authored alpha", async () => {
+  const { Mesh, MeshStandardMaterial, BoxGeometry } = await import("three");
+  const { applyStageOpacity, isolateStageMaterials } = await import("../../../apps/web/src/features/media-tools/stageThreeScene.ts");
+  const original = new Mesh(new BoxGeometry(), [
+    new MeshStandardMaterial({ opacity: .4, transparent: true }), new MeshStandardMaterial(),
+  ]);
+  const instance = original.clone();
+  isolateStageMaterials(instance);
+  applyStageOpacity(instance, .5);
+  assert.deepEqual(instance.material.map(m => m.opacity), [.2, .5]);
+  assert.deepEqual(original.material.map(m => m.opacity), [.4, 1]);
+  applyStageOpacity(instance, 1);
+  assert.deepEqual(instance.material.map(m => m.transparent), [true, false]);
+  assert.deepEqual(instance.material.map(m => m.opacity), [.4, 1]);
 });

@@ -376,9 +376,20 @@ def test_stored_director_commands_retain_their_original_fingerprint(kind):
                              eventCursor=snapshot.eventCursor, inputFingerprint=fingerprint)
     record = CommitRecord(command=raw, previousHead=uid(89), snapshot=snapshot, receipt=receipt, event=None)
     stage = record.command.payload.document.data
-    assert stage.environment.preset == 'studio' and len(stage.lights) == 3
+    assert stage.fps == 30 and stage.cameras[0].channels.focalLength[0].value == 50
     assert record.model_dump(mode='json')['command'] == raw
     assert CommitRecord.model_validate_json(record.model_dump_json()).matches_command(parse_command(raw))
+
+
+@pytest.mark.parametrize('plan', [{}, {'directorPlan': None}])
+def test_media_publication_preserves_plan_presence(plan):
+    source = asset_ref(asset(11, 'image'))
+    payload = dict(itemId=uid(41), source=source, document=project_example().editorDocuments[-1],
+                   outputs=[dict(itemId=uid(89), asset=source, title='Tile')], **plan)
+    publish = command('canvas.publishMedia', payload, [('canvas_item', 41, 1), ('asset', 11, 1)])
+    raw = publish.model_dump(mode='json')
+    assert ('directorPlan' in raw['payload']) == ('directorPlan' in plan)
+    assert command_fingerprint(parse_command(raw)) == command_fingerprint(publish)
 
 
 def test_snapshot_excludes_selection_credentials_and_wrong_model():

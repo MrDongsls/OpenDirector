@@ -241,7 +241,7 @@ export function useWorkspaceInteraction(
     const where = position ?? center();
     const node = createNode(kind, where, {
       ...snapshotModel(kind),
-      ...(kind === "external" ? { localStage: { ...createLocalStage(t), objects: [] } } : {}),
+      ...(kind === "external" ? { localStage: createLocalStage(t) } : {}),
       title: nextNodeTitle(current, kind, t(nodeKindKeys[kind])),
       ...(sourceIds.length > 1 && kind === "video"
         ? { settings: { videoMode: "reference" as const } }
@@ -918,7 +918,7 @@ export function useWorkspaceInteraction(
     // These components own their keyboard shortcuts and cancellation lifecycle.
     if (
       el.closest(
-        ".od-desktop-navigation,.cw-composer-dock,.cw-composer-popover,.cw-text-window-backdrop,.cw-node-toolbar-anchor,.cw-domain-dialog,.cw-motion-overlay,.cw-preview,.cw-selection-menu,.cw-action-media-host,.cw-project-selector,.cw-project-dialog,.cw-settings-dialog,.cw-assistant-panel,.cw-context-menu,.cw-node-title-input,.cw-subject-description",
+        ".od-desktop-navigation,.cw-composer-dock,.cw-composer-popover,.cw-text-window-backdrop,.cw-node-toolbar-anchor,.cw-domain-dialog,.cw-stage-console,.cw-motion-overlay,.cw-preview,.cw-selection-menu,.cw-action-media-host,.cw-project-selector,.cw-project-dialog,.cw-settings-dialog,.cw-assistant-panel,.cw-context-menu,.cw-node-title-input,.cw-subject-description",
       )
     )
       return;

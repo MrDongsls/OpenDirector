@@ -799,11 +799,13 @@
         "background": "#ffffff",
         "grid": true,
         "duration": 5.0,
+        "fps": 30,
         "aspectRatio": "16:9",
         "cameras": [
           {
             "id": "camera",
             "name": "Camera",
+            "aspectRatio": "16:9",
             "pose": {
               "position": {
                 "x": 0.0,
@@ -815,7 +817,50 @@
                 "y": 0.0,
                 "z": 0.0
               },
-              "fov": 50.0
+              "fov": 50.0,
+              "roll": 0.0
+            },
+            "channels": {
+              "position": [
+                {
+                  "id": "key",
+                  "time": 0.0,
+                  "value": {
+                    "x": 0.0,
+                    "y": 1.0,
+                    "z": 5.0
+                  },
+                  "transition": null
+                }
+              ],
+              "target": [
+                {
+                  "id": "key",
+                  "time": 0.0,
+                  "value": {
+                    "x": 0.0,
+                    "y": 0.0,
+                    "z": 0.0
+                  },
+                  "transition": null
+                }
+              ],
+              "roll": [
+                {
+                  "id": "key",
+                  "time": 0.0,
+                  "value": 0.0,
+                  "transition": null
+                }
+              ],
+              "focalLength": [
+                {
+                  "id": "key",
+                  "time": 0.0,
+                  "value": 50.0,
+                  "transition": null
+                }
+              ]
             },
             "keyframes": [
               {
@@ -832,7 +877,8 @@
                     "y": 0.0,
                     "z": 0.0
                   },
-                  "fov": 50.0
+                  "fov": 50.0,
+                  "roll": 0.0
                 }
               }
             ]
@@ -886,11 +932,11 @@
               }
             ],
             "asset": null,
-            "thumbnailAsset": null,
             "role": null,
             "format": null,
             "animationNames": [],
-            "hasAnimation": false
+            "hasAnimation": false,
+            "thumbnailAsset": null
           },
           {
             "position": {
@@ -923,13 +969,14 @@
               "fingerprint": "sha256:000000000000000000000000000000000000000000000000000000000000000e",
               "kind": "file"
             },
-            "thumbnailAsset": null,
             "role": "scene",
             "format": "glb",
             "animationNames": [],
-            "hasAnimation": false
+            "hasAnimation": false,
+            "thumbnailAsset": null
           }
         ],
+        "stills": [],
         "environment": {
           "preset": "studio",
           "groundColor": "#181818",
@@ -942,33 +989,21 @@
             "id": "hemisphere",
             "color": "#ffffff",
             "intensity": 2.4,
-            "position": {
-              "x": 0.0,
-              "y": 1.0,
-              "z": 0.0
-            },
+            "position": { "x": 0.0, "y": 1.0, "z": 0.0 },
             "castShadow": false
           },
           {
             "id": "key",
             "color": "#ffffff",
             "intensity": 3.5,
-            "position": {
-              "x": 5.0,
-              "y": 10.0,
-              "z": 6.0
-            },
+            "position": { "x": 5.0, "y": 10.0, "z": 6.0 },
             "castShadow": true
           },
           {
             "id": "fill",
             "color": "#ffffff",
             "intensity": 1.6,
-            "position": {
-              "x": -6.0,
-              "y": 5.0,
-              "z": -5.0
-            },
+            "position": { "x": -6.0, "y": 5.0, "z": -5.0 },
             "castShadow": false
           }
         ]

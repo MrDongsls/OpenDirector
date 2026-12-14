@@ -1,14 +1,16 @@
 """The Director Stage contract keeps imported model identity in project assets."""
+import subprocess
+from io import BytesIO
 import json
 import struct
 from uuid import uuid4
 
-from pydantic import ValidationError
+from PIL import Image
 import pytest
 
 from opendirector.application.creation.creation_canvas import asset_ref
 from opendirector.domain.creation.commands import parse_command
-from opendirector.domain.creation.editors import DirectorData, StageObject
+from opendirector.domain.creation.editors import StageObject
 from opendirector.infrastructure.creation_projects import CreationProjects
 from opendirector.infrastructure.creation_uploads import CreationUploads
 from opendirector.infrastructure.local_projects import LocalProjects
@@ -319,59 +321,199 @@ def test_oversized_stage_models_are_rejected_before_parsing(tmp_path):
     assert info.kind == 'file' and info.metadata.mimeType == 'application/octet-stream'
 
 
-def test_director_stage_environment_and_lights_default_round_trip_and_reject_invalid_values():
-    data = stage_document(uuid4(), uuid4(), [])['data']
-    validated = DirectorData.model_validate(data)
-    assert validated.environment.preset == 'studio'
-    assert validated.environment.groundColor == '#181818'
-    assert validated.environment.groundVisible is True
-    assert validated.environment.exposure == 1.0
-    assert validated.environment.backgroundAsset is None
-    assert [(light.id, light.intensity, light.position.x, light.position.y, light.position.z)
-            for light in validated.lights] == [
-                ('hemisphere', 2.4, 0, 1, 0),
-                ('key', 3.5, 5, 10, 6),
-                ('fill', 1.6, -6, 5, -5),
-            ]
-    explicit = DirectorData.model_validate({
-        **data,
-        'environment': dict(preset='studio', groundColor='#202020', groundVisible=False, exposure=2.25,
-                            backgroundAsset=dict(assetId=str(uuid4()), revision=1,
-                                                 fingerprint='sha256:' + 'a' * 64, kind='image')),
-        'lights': [dict(light.model_dump(mode='json'), **({'intensity': 4.2} if light.id == 'key' else {}))
-                   for light in validated.lights],
-    })
-    dumped = explicit.model_dump(mode='json')
-    assert dumped['environment']['groundColor'] == '#202020'
-    assert dumped['environment']['exposure'] == 2.25
-    assert dumped['environment']['backgroundAsset']['kind'] == 'image'
-    assert dumped['lights'][1]['intensity'] == 4.2
-    for preset in ('studio', 'warm-sunset', 'moonlit'):
-        accepted = DirectorData.model_validate({
-            **data,
-            'environment': {'preset': preset, 'groundColor': '#181818', 'groundVisible': True},
-        })
-        assert accepted.environment.preset == preset
-    for invalid in (
-        {'environment': {'preset': 'sunset', 'groundColor': '#181818', 'groundVisible': True}},
-        {'environment': {'preset': 'studio', 'groundColor': '#fff', 'groundVisible': True}},
-        {'environment': {'preset': 'studio', 'groundColor': '#181818', 'groundVisible': True, 'exposure': -0.1}},
-        {'environment': {'preset': 'studio', 'groundColor': '#181818', 'groundVisible': True, 'exposure': 4.1}},
-        {'environment': {'preset': 'studio', 'groundColor': '#181818', 'groundVisible': True, 'exposure': True}},
-        {'environment': {'preset': 'studio', 'groundColor': '#181818', 'groundVisible': True,
-                         'backgroundAsset': dict(assetId=str(uuid4()), revision=1,
-                                                 fingerprint='sha256:' + 'a' * 64, kind='file')}},
-        {'lights': [light.model_dump(mode='json') for light in validated.lights[:2]]},
-        {'lights': [dict(light.model_dump(mode='json'), **({'id': 'sun'} if light.id == 'key' else {}))
-                    for light in validated.lights]},
-        {'lights': [dict(light.model_dump(mode='json'), **({'intensity': 11} if light.id == 'key' else {}))
-                    for light in validated.lights]},
-        {'lights': [dict(light.model_dump(mode='json'), **({'color': '#fff'} if light.id == 'key' else {}))
-                    for light in validated.lights]},
-        {'lights': [dict(light.model_dump(mode='json'), **({'position': {'x': 0, 'y': 0}} if light.id == 'key' else {}))
-                    for light in validated.lights]},
-    ):
-        with pytest.raises(ValidationError):
-            DirectorData.model_validate({**data, **invalid})
-    with pytest.raises(ValidationError, match='Environment exposure must be between 0 and 4.*场景曝光必须在 0 到 4 之间'):
-        DirectorData.model_validate({**data, 'environment': {**validated.environment.model_dump(mode='json'), 'exposure': 4.1}})
+def png_bytes():
+    buffer = BytesIO()
+    Image.new('RGB', (13, 7), 'purple').save(buffer, format='PNG')
+    return buffer.getvalue()
+
+
+def test_director_stills_pin_registered_image_assets_and_survive_reload(tmp_path):
+    projects, pid, send, upload = stage_project(tmp_path)
+    info = upload('board.png', png_bytes())
+    assert send('asset.import', uploadHandle=info.id, name=info.name, expectedKind=info.kind).status == 'applied'
+    image = projects.snapshot(pid).assets[-1]
+    info = upload('board-2.png', png_bytes())
+    assert send('asset.import', uploadHandle=info.id, name=info.name, expectedKind=info.kind).status == 'applied'
+    second = projects.snapshot(pid).assets[-1]
+    document = stage_document(pid, uuid4(), [])
+    document['data']['stills'] = [asset_ref(image).model_dump(mode='json'), asset_ref(second).model_dump(mode='json')]
+    assert send('editor.create', document=document).status == 'applied'
+    reopened = CreationProjects(LocalProjects(projects.local.repository)).snapshot(pid)
+    # The drawer order survives the round trip: oldest capture first.
+    assert tuple(reopened.editorDocuments[0].data.stills) == (asset_ref(image), asset_ref(second))
+
+
+def test_director_stills_reject_dangling_and_non_image_assets(tmp_path):
+    projects, pid, send, upload = stage_project(tmp_path)
+    dangling = stage_document(pid, uuid4(), [])
+    dangling['data']['stills'] = [dict(assetId=str(uuid4()), revision=1, fingerprint='sha256:' + 'b' * 64, kind='image')]
+    assert send('editor.create', document=dangling).status == 'rejected'
+    info = upload('prop.glb', glb_bytes(dict(asset=dict(version='2.0'))))
+    assert send('asset.import', uploadHandle=info.id, name=info.name, expectedKind=info.kind).status == 'applied'
+    model = projects.snapshot(pid).assets[-1]
+    document = stage_document(pid, uuid4(), [])
+    document['data']['stills'] = [asset_ref(model).model_dump(mode='json')]
+    assert send('editor.create', document=document).status == 'rejected'
+    assert projects.snapshot(pid).editorDocuments == ()
+
+
+def director_publish_project(tmp_path, seconds, *, storyboard=False, size='640x360'):
+    projects, pid, send, upload = stage_project(tmp_path)
+    mp4 = tmp_path / 'shot.mp4'
+    subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', f'color=blue:s={size}:r=30',
+                    '-t', str(seconds), '-c:v', 'libx264', '-pix_fmt', 'yuv420p', str(mp4)], check=True)
+    info = upload('shot.mp4', mp4.read_bytes())
+    assert send('asset.import', uploadHandle=info.id, name=info.name, expectedKind=info.kind).status == 'applied'
+    assert info.kind == 'video'
+    video = projects.snapshot(pid).assets[-1]
+    document = stage_document(pid, uuid4(), [])
+    if storyboard:
+        document['data']['cameraSource'] = 'storyboard'
+        document['data']['shots'] = [dict(id='shot-1', cameraId='camera-1', start=0, duration=seconds)]
+    assert send('editor.create', document=document).status == 'applied'
+    item_id = uuid4()
+    assert send('canvas.show', item=dict(id=item_id, projectId=pid, kind='external', title='Stage',
+        binding=dict(role='editor', objectRef=dict(id=document['id'], kind='director')))).status == 'applied'
+    return projects, send, pid, item_id, document, video
+
+
+def director_publish_payload(pid, item_id, document, outputs):
+    storyboard = document['data']['cameraSource'] == 'storyboard'
+    return dict(itemId=item_id, source=None, sourceEditorId=document['id'],
+        document=dict(document, id=uuid4(), revision=1),
+        directorPlan=dict(cameraSource='storyboard' if storyboard else 'camera',
+                          **({} if storyboard else {'cameraId': document['data']['activeCameraId']}),
+                          width=640, height=360,
+                          durationSeconds=sum(shot['duration'] for shot in document['data']['shots']) if storyboard else document['data']['duration'],
+                          frameRate=30),
+        outputs=[dict(itemId=uuid4(), asset=asset_ref(output), title='Preview',
+                      position=dict(x=1040, y=262), width=320, height=180) for output in outputs])
+
+
+def test_director_publish_accepts_storyboard_shortened_videos(tmp_path):
+    # The Storyboard ends before the six-second stage document.
+    projects, send, pid, item_id, document, video = director_publish_project(tmp_path, seconds=2, storyboard=True)
+    accepted = projects.snapshot(pid)
+    payload = director_publish_payload(pid, item_id, document, [video])
+    versions = [dict(objectType='canvas_item', id=item_id, revision=1),
+                dict(objectType='editor_document', id=document['id'], revision=1),
+                dict(objectType='asset', id=video.id, revision=video.revision)]
+    missing_plan = {key: value for key, value in payload.items() if key != 'directorPlan'}
+    refused = send('canvas.publishMedia', **missing_plan, versions=versions)
+    assert refused.status == 'rejected' and refused.issues[0].code == 'invalid_input'
+    assert projects.snapshot(pid) == accepted
+    wrong_basis = send('canvas.publishMedia', **payload, directorAcceptedAt=1, versions=versions)
+    assert wrong_basis.status == 'rejected' and wrong_basis.issues[0].code == 'revision_conflict'
+    receipt = send('canvas.publishMedia', **payload, directorAcceptedAt=accepted.eventCursor, versions=versions)
+    assert receipt.status == 'applied', receipt
+    reopened = projects.snapshot(pid)
+    provenance = next(asset.provenance for asset in reopened.assets if asset.id == video.id)
+    assert provenance.directorRender.acceptedProjectCursor == accepted.eventCursor
+    assert provenance.directorRender.sourceEditorId == document['id']
+    assert provenance.directorRender.sourceEditorRevision == 1
+    assert provenance.directorRender.plan.model_dump(exclude_none=True) == payload['directorPlan']
+    original = next(editor for editor in reopened.editorDocuments if editor.id == document['id'])
+    frozen = next(editor for editor in reopened.editorDocuments if editor.id == provenance.editorDocumentId)
+    assert original.data.shots == frozen.data.shots == accepted.editorDocuments[0].data.shots
+
+
+
+def test_accepted_director_render_publishes_original_recipe_after_later_edit(tmp_path):
+    projects, send, pid, item_id, document, video = director_publish_project(tmp_path, seconds=2, storyboard=True)
+    pose = document['data']['cameras'][0]['pose']
+    clip = dict(id='frozen-orbit', name='Accepted arc', presetId='orbit', algorithmVersion=1,
+                start=0, duration=2, startingPose=pose,
+                parameters=dict(center=pose['target'], sweep=60, orbitDirection='clockwise'))
+    document['data']['cameras'][0]['moveClips'] = [clip]
+    assert send('editor.save', document=document,
+                versions=[dict(objectType='editor_document', id=document['id'], revision=1)]).status == 'applied'
+    accepted = projects.snapshot(pid)
+    frozen = next(d for d in accepted.editorDocuments if str(d.id) == str(document['id']))
+    payload = director_publish_payload(pid, item_id, frozen.model_dump(mode='json'), [video])
+    changed = frozen.model_dump(mode='json')
+    changed['data']['cameras'][0]['moveClips'][0]['parameters']['sweep'] = 120
+    assert send('editor.save', document=changed,
+                versions=[dict(objectType='editor_document', id=frozen.id, revision=frozen.revision)]).status == 'applied'
+    versions = [dict(objectType='canvas_item', id=item_id, revision=1),
+                dict(objectType='asset', id=video.id, revision=video.revision)]
+    receipt = send('canvas.publishMedia', **payload, directorAcceptedAt=accepted.eventCursor, versions=versions)
+    assert receipt.status == 'applied', receipt
+    reopened = CreationProjects(LocalProjects(projects.local.repository)).snapshot(pid)
+    output = next(a for a in reopened.assets if a.id == video.id)
+    evidence = output.provenance.directorRender
+    assert evidence.sourceEditorRevision == frozen.revision
+    assert evidence.acceptedProjectCursor == accepted.eventCursor
+    execution = next(d for d in reopened.editorDocuments if d.id == output.provenance.editorDocumentId)
+    current = next(d for d in reopened.editorDocuments if d.id == frozen.id)
+    assert execution.data == frozen.data
+    assert current.data.cameras[0].moveClips[0].parameters.sweep == 120
+    assert send('canvas.publishMedia', command_id=receipt.commandId, **payload,
+                directorAcceptedAt=accepted.eventCursor, versions=versions) == receipt
+
+
+@pytest.mark.parametrize('tamper', ['recipe', 'cursor', 'lock', 'binding'])
+def test_accepted_render_rejects_forged_basis_and_current_target_changes(tmp_path, tamper):
+    projects, send, pid, item_id, document, video = director_publish_project(tmp_path, seconds=2, storyboard=True)
+    accepted = projects.snapshot(pid)
+    payload = director_publish_payload(pid, item_id, document, [video])
+    cursor = accepted.eventCursor
+    if tamper == 'recipe':
+        payload['document']['data'] = dict(payload['document']['data'], background='#abcdef')
+    elif tamper == 'cursor':
+        cursor = 1
+    elif tamper == 'lock':
+        assert send('canvas.update', itemId=item_id, locked=True,
+                    versions=[dict(objectType='canvas_item', id=item_id, revision=1)]).status == 'applied'
+    else:
+        replacement = dict(document, id=uuid4())
+        assert send('editor.create', document=replacement).status == 'applied'
+        # Forge a different existing source identity: the unchanged current
+        # target binding must reject the mismatch.
+        payload['sourceEditorId'] = replacement['id']
+    before = projects.snapshot(pid)
+    owner = next(i for i in before.canvasItems if i.id == item_id)
+    result = send('canvas.publishMedia', **payload, directorAcceptedAt=cursor,
+                  versions=[dict(objectType='canvas_item', id=item_id, revision=owner.revision),
+                            dict(objectType='asset', id=video.id, revision=video.revision)])
+    assert result.status == 'rejected'
+    assert projects.snapshot(pid) == before
+
+def test_director_publish_rejects_videos_longer_than_the_stage(tmp_path):
+    projects, send, pid, item_id, document, video = director_publish_project(tmp_path, seconds=7)
+    receipt = send('canvas.publishMedia', **director_publish_payload(pid, item_id, document, [video]),
+                   versions=[dict(objectType='canvas_item', id=item_id, revision=1),
+                             dict(objectType='editor_document', id=document['id'], revision=1),
+                             dict(objectType='asset', id=video.id, revision=video.revision)])
+    assert receipt.status == 'rejected', receipt
+
+
+def test_director_publish_rejects_videos_shorter_than_the_camera_stage(tmp_path):
+    projects, send, pid, item_id, document, video = director_publish_project(tmp_path, seconds=1)
+    receipt = send('canvas.publishMedia', **director_publish_payload(pid, item_id, document, [video]),
+                   versions=[dict(objectType='canvas_item', id=item_id, revision=1),
+                             dict(objectType='editor_document', id=document['id'], revision=1),
+                             dict(objectType='asset', id=video.id, revision=video.revision)])
+    assert receipt.status == 'rejected', receipt
+
+
+def test_director_publish_rejects_video_with_wrong_output_dimensions(tmp_path):
+    projects, send, pid, item_id, document, video = director_publish_project(tmp_path, seconds=1, size='64x64')
+    receipt = send('canvas.publishMedia', **director_publish_payload(pid, item_id, document, [video]),
+                   versions=[dict(objectType='canvas_item', id=item_id, revision=1),
+                             dict(objectType='editor_document', id=document['id'], revision=1),
+                             dict(objectType='asset', id=video.id, revision=video.revision)])
+    assert receipt.status == 'rejected', receipt
+
+
+def test_director_stills_reject_duplicate_asset_pins(tmp_path):
+    projects, pid, send, upload = stage_project(tmp_path)
+    info = upload('board.png', png_bytes())
+    assert send('asset.import', uploadHandle=info.id, name=info.name, expectedKind=info.kind).status == 'applied'
+    image = asset_ref(projects.snapshot(pid).assets[-1])
+    document = stage_document(pid, uuid4(), [])
+    document['data']['stills'] = [image.model_dump(mode='json'), image.model_dump(mode='json')]
+    # One asset backs at most one drawer entry; the contract rejects the
+    # document at parse time like other stage relation violations.
+    with pytest.raises(ValueError):
+        parse_command(dict(projectId=pid, commandId=uuid4(), type='editor.create',
+                           payload=dict(document=document)))

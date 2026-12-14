@@ -39,6 +39,10 @@ CONTRACT_MESSAGES = {
         '工程已关闭或会话已过期，请重新打开工程后再试。',
         'The project was closed or the session expired. Reopen the project and try again.',
     ),
+    'director_geometry_motion': (
+        '只有人物支持关节动作。请先移除几何体上的动作片段。',
+        'Only characters support joint motion. Remove motion clips from the shape first.',
+    ),
     'motion_source_limit': (
         '动效 {section} 超过 {limit} 字符上限（当前 {size} 字符）。请缩短内容。',
         'Motion {section} exceeds the {limit} character limit ({size} characters). Shorten the source.',
@@ -200,6 +204,11 @@ def contract_error(code: str, **fields: str) -> PydanticCustomError:
 
 def contract_message(code: str | None, language: str | None, message: str,
                      fields: dict[str, str] | None = None) -> str | None:
+    if code == 'invalid_input':
+        for key in ('director_geometry_motion',):
+            if message == contract_text(key):
+                code = key
+                break
     if code not in CONTRACT_MESSAGES:
         return None
     if fields is None:

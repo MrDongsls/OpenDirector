@@ -1,10 +1,10 @@
 """Typed retained editors. AssetRef replaces transient src/data/blob URLs."""
-import re
 from math import ceil, floor, isfinite
+import re
 from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import Field, StrictBool, StrictFloat, StrictInt, StrictStr, field_validator, model_validator
+from pydantic import ConfigDict, Field, StrictBool, StrictFloat, StrictInt, StrictStr, field_validator, model_validator
 
 from opendirector.domain.rule_facts import (
     TIMELINE_FONT_LIMIT, TIMELINE_OVERLAY_LIMIT, TIMELINE_TEXT_MAX_LENGTH, TIMELINE_TEXT_TOTAL_LENGTH,
@@ -14,7 +14,7 @@ from .assets import AssetRef
 from .character_workshop import CharacterWorkshopData
 from .base import Contract, Identifier, NonNegative, Number, Point, Positive, PositiveInt, ProjectEntity, unique
 
-Color = Annotated[str, Field(pattern=r'^#[0-9a-fA-F]{6}$')]
+Color = Annotated[str, Field(pattern=r'^#[0-9a-fA-F]{6}$', examples=['#000000'])]
 Unit = Annotated[float, Field(strict=True, ge=0, le=1)]
 
 
@@ -359,10 +359,23 @@ class StageTransform(Contract):
         return self
 
 
+class StageBezierTransition(Contract):
+    kind: Literal['bezier'] = Field(description='Cubic Bezier interpolation for the outgoing segment.')
+    controlPoints: tuple[Unit, Unit, Unit, Unit] = Field(description='Normalized x1, y1, x2 and y2 control points.')
+
+
+class StageTransformTransitions(Contract):
+    position: StageBezierTransition | None = Field(default=None, description='Outgoing position interpolation.')
+    rotation: StageBezierTransition | None = Field(default=None, description='Outgoing rotation interpolation.')
+    scale: StageBezierTransition | None = Field(default=None, description='Outgoing scale interpolation.')
+
+
 class TransformFrame(Contract):
     id: Identifier = Field(description='Stable object ID.')
     time: NonNegative = Field(description='Keyframe time in seconds.')
     value: StageTransform = Field(description='Keyframed transform or camera pose.')
+    keyedChannels: tuple[Literal['position', 'rotation', 'scale'], ...] | None = Field(default=None, description='Transform properties explicitly keyed at this frame.')
+    transitions: StageTransformTransitions | None = Field(default=None, description='Per-property interpolation for the outgoing segment.')
 
 
 class StageMotion(Contract):
@@ -380,7 +393,7 @@ class MotionClip(Contract):
 
 class StageObject(StageTransform):
     id: Identifier = Field(description='Stable object ID.')
-    kind: Literal['person', 'box', 'sphere', 'gltf'] = Field(description='Business object or media type.')
+    kind: Literal['person', 'box', 'sphere', 'gltf', 'cylinder', 'cone', 'pyramid', 'torus', 'plane', 'capsule', 'disk', 'arc', 'halfCylinder'] = Field(description='Business object or media type.')
     name: str = Field(max_length=255, description='User-visible name.')
     color: Color = Field(description='Serialized display color.')
     visible: StrictBool = Field(default=True, description='Whether this object is displayed.')
@@ -431,9 +444,17 @@ class StageObject(StageTransform):
 
 
 class StageCamera(Contract):
+    model_config = ConfigDict(json_schema_extra={'examples': [{
+        'position': {'x': 0, 'y': 0, 'z': 1},
+        'target': {'x': 0, 'y': 0, 'z': 0},
+        'fov': 45,
+        'roll': 0,
+    }]})
+
     position: Vector3 = Field(description='Position in the owning canvas or stage.')
     target: Vector3 = Field(description='Camera look-at position.')
     fov: Annotated[float, Field(strict=True, gt=0, lt=180)] = Field(description='Camera vertical field of view in degrees.')
+    roll: Annotated[float, Field(strict=True, ge=-3.141592653589793, le=3.141592653589793)] = Field(default=0.0, description='Roll around the view axis in radians.')
 
     @model_validator(mode='after')
     def direction(self):
@@ -448,11 +469,81 @@ class CameraFrame(Contract):
     value: StageCamera = Field(description='Keyframed transform or camera pose.')
 
 
+class CameraVectorFrame(Contract):
+    id: Identifier = Field(description='Stable channel keyframe ID.')
+    time: NonNegative = Field(description='Keyframe time in seconds.')
+    value: Vector3 = Field(description='Keyframed camera vector.')
+    holdIncoming: StrictBool = Field(default=False, exclude_if=lambda v: not v, description="Hold the preceding ordinary key until this timestamp, instead of interpolating toward this key. Explicitly authored incoming step; independent of movement ownership.")
+    manualBoundary: StrictBool = Field(default=False, exclude_if=lambda v: not v, description='Explicit ordinary-key ownership boundary: earlier movement holds yield at this timestamp, including constant segments. Does not retain a movement recipe.')
+    transition: StageBezierTransition | None = Field(default=None, description='Interpolation for the outgoing segment.')
+
+
+class CameraNumberFrame(Contract):
+    id: Identifier = Field(description='Stable channel keyframe ID.')
+    time: NonNegative = Field(description='Keyframe time in seconds.')
+    value: Annotated[float, Field(strict=True, gt=0, lt=180)] = Field(description='Keyframed camera vertical field of view in degrees; historical channel name is focalLength, not millimetres.')
+    holdIncoming: StrictBool = Field(default=False, exclude_if=lambda v: not v, description="Hold the preceding ordinary key until this timestamp, instead of interpolating toward this key. Explicitly authored incoming step; independent of movement ownership.")
+    manualBoundary: StrictBool = Field(default=False, exclude_if=lambda v: not v, description='Explicit ordinary-key ownership boundary: earlier movement holds yield at this timestamp, including constant segments. Does not retain a movement recipe.')
+    transition: StageBezierTransition | None = Field(default=None, description='Interpolation for the outgoing segment.')
+
+
+class CameraRollFrame(Contract):
+    id: Identifier = Field(description='Stable channel keyframe ID.')
+    time: NonNegative = Field(description='Keyframe time in seconds.')
+    value: Annotated[float, Field(strict=True, ge=-3.141592653589793, le=3.141592653589793)] = Field(description='Keyframed camera roll in radians around the view axis; zero is level.')
+    holdIncoming: StrictBool = Field(default=False, exclude_if=lambda v: not v, description="Hold the preceding ordinary key until this timestamp, instead of interpolating toward this key. Explicitly authored incoming step; independent of movement ownership.")
+    manualBoundary: StrictBool = Field(default=False, exclude_if=lambda v: not v, description='Explicit ordinary-key ownership boundary: earlier movement holds yield at this timestamp, including constant segments. Does not retain a movement recipe.')
+    transition: StageBezierTransition | None = Field(default=None, description='Interpolation for the outgoing segment.')
+
+
+class CameraChannels(Contract):
+    position: tuple[CameraVectorFrame, ...] = Field(default=(), description='Independent camera position channel.')
+    target: tuple[CameraVectorFrame, ...] = Field(default=(), description='Independent camera target channel.')
+    roll: tuple[CameraRollFrame, ...] = Field(default=(), description='Independent camera roll channel in radians around the view axis.')
+    focalLength: tuple[CameraNumberFrame, ...] = Field(default=(), description='Independent vertical field-of-view channel in degrees; historical name focalLength does not mean millimetres.')
+
+    @classmethod
+    def from_keyframes(cls, data):
+        frames = data['keyframes']
+        return cls(
+            position=[dict(id=f.id, time=f.time, value=f.value.position) for f in frames],
+            target=[dict(id=f.id, time=f.time, value=f.value.target) for f in frames],
+            roll=[dict(id=f.id, time=f.time, value=f.value.roll) for f in frames],
+            focalLength=[dict(id=f.id, time=f.time, value=f.value.fov) for f in frames],
+        )
+
+
+class CameraMoveParameters(Contract):
+    anchor: Vector3 | None = Field(default=None, exclude_if=lambda value: value is None, description="Required dolly-zoom fixed world framing anchor in metres, equal to captured starting target. Owns position, target and focalLength (vertical FOV degrees). Positive distance moves toward anchor, negative away; lens stays within 1–179 degrees throughout. No subject tracking.")
+    angle: Annotated[float, Field(strict=True, ge=-180, le=180)] | None = Field(default=None, exclude_if=lambda value: value is None, description="Required signed roll angle −180–180, additive to static rig roll; positive rotates about camera backward. Required pan/tilt angle in degrees: pan .1–180, tilt .1–89. Pan left/right rotates the sightline about world Y; tilt rotates about captured horizontal camera-right. Only target is owned, evaluated relative to independently sampled position.")
+    tiltDirection: Literal["up", "down"] | None = Field(default=None, exclude_if=lambda value: value is None, description="Required tilt direction; up rotates the opening sightline toward world +Y, down toward -Y. Singular up/view paths reject.")
+    center: Vector3 | None = Field(default=None, exclude_if=lambda value: value is None, description="Required fixed world-space orbit center in metres; capture starting target by default.")
+    orbitDirection: Literal["clockwise", "counterclockwise"] | None = Field(default=None, exclude_if=lambda value: value is None, description="World Y rotation: clockwise moves +Z toward +X, viewed from +Y.")
+    sweep: Annotated[float, Field(strict=True, ge=.1, le=360)] | None = Field(default=None, exclude_if=lambda value: value is None, description="Required orbit sweep in degrees; half-arc requires exactly 180. Position and target rotate together, preserving opening composition.")
+    distance: Annotated[float, Field(strict=True, ge=-10000, le=10000)] = Field(default=1, description='Resolved travel in metres: dolly-zoom requires signed distance with absolute value .001–10000, positive toward anchor and negative away. Other distance presets require positive .001–10000.')
+    direction: Literal['left', 'right'] | None = Field(default=None, exclude_if=lambda value: value is None, description='Lateral direction relative to the horizontal opening sightline; required for lateral moves.')
+    viewingPolicy: Literal['fixed-target', 'parallel-sightline'] | None = Field(default=None, exclude_if=lambda value: value is None, description='Required for translations: hold the captured world target or translate both camera and target.')
+
+
+class CameraMoveClip(Contract):
+    id: Identifier = Field(description='Stable movement identity, retained through edits and history.')
+    name: str = Field(default='', max_length=255, description='Optional user name; otherwise use localized preset name.')
+    presetId: str = Field(description='Versioned preset ID: push-in, pull-out, lateral, rise, descend, orbit, half-arc, pan-left, pan-right, tilt, roll, dolly-zoom. Unknown IDs reject on write.')
+    algorithmVersion: Annotated[int, Field(strict=True, ge=1)] = Field(default=1, description='Sampling algorithm version; currently 1.')
+    start: Number = Field(description='Absolute start in seconds, normalized at the application boundary.')
+    duration: Number = Field(description='Complete path duration in seconds; at least one stage frame.')
+    startingPose: StageCamera = Field(description='Explicit starting composition; timing edits do not resample it.')
+    parameters: CameraMoveParameters = Field(default_factory=CameraMoveParameters, description='Resolved path parameters.')
+
+
 class CameraRig(Contract):
     id: Identifier = Field(description='Stable object ID.')
     name: str = Field(max_length=255, description='User-visible name.')
+    aspectRatio: Literal['16:9', '2.39:1', '9:16', '1:1', '4:3', '3:4'] = Field(default='16:9', description='Camera output aspect ratio.')
     pose: StageCamera = Field(description='Camera position and look-at target.')
     keyframes: tuple[CameraFrame, ...] = Field(default=(), description='Ordered animation keyframes.')
+    channels: CameraChannels = Field(default_factory=CameraChannels.from_keyframes, description='Independent authoritative camera channels.')
+    moveClips: tuple[CameraMoveClip, ...] = Field(default=(), exclude_if=lambda value: not value, description='Parameterized camera moves; channel ownership is derived from the preset version.')
 
 
 class StageShot(Contract):
@@ -543,17 +634,15 @@ def default_stage_lights() -> tuple[StageLight, ...]:
     )
 
 
-def check_frames(frames, duration):
+def check_frames(frames):
     unique([frame.id for frame in frames], 'keyframe IDs')
     unique([frame.time for frame in frames], 'keyframe times')
-    if any(frame.time > duration for frame in frames):
-        raise ValueError('Keyframe exceeds stage duration')
 
 
-def check_intervals(items, duration):
+def check_intervals(items, duration=None):
     unique([item.id for item in items], 'interval IDs')
     ordered = sorted(items, key=lambda item: item.start)
-    if any(item.start + item.duration > duration + 1e-8 for item in ordered):
+    if duration is not None and any(item.start + item.duration > duration + 1e-8 for item in ordered):
         raise ValueError('Interval exceeds stage duration')
     if any(a.start + a.duration > b.start + 1e-8 for a, b in zip(ordered, ordered[1:])):
         raise ValueError('Stage intervals cannot overlap')
@@ -563,7 +652,8 @@ class DirectorData(Contract):
     background: Color = Field(description='Composition background color.')
     grid: bool = Field(default=True, description='Whether to display the stage grid.')
     duration: Positive = Field(description='Interval duration in seconds.')
-    aspectRatio: Literal['16:9', '9:16', '1:1', '4:3', '3:4'] = Field(default='16:9', description='Output width-to-height ratio.')
+    fps: Literal[24, 25, 30, 50, 60] = Field(default=30, description='Frames per second. 帧率。')
+    aspectRatio: Literal['16:9', '2.39:1', '9:16', '1:1', '4:3', '3:4'] = Field(default='16:9', description='Output width-to-height ratio.')
     cameras: tuple[CameraRig, ...] = Field(min_length=1, description='Editable stage cameras.')
     activeCameraId: Identifier = Field(description='Active stage camera ID.')
     cameraSource: Literal['camera', 'storyboard'] = Field(default='camera', description='Camera selection strategy.')
@@ -571,6 +661,14 @@ class DirectorData(Contract):
     objects: tuple[StageObject, ...] = Field(default=(), description='Editable stage objects.')
     environment: StageEnvironment = Field(default_factory=StageEnvironment, description='Authoritative environment reference and ground configuration. 权威环境引用和地面配置。')
     lights: tuple[StageLight, ...] = Field(default_factory=default_stage_lights, min_length=3, max_length=3, description='The three retained stage lights. 舞台保留的三盏灯光。')
+    stills: tuple[AssetRef, ...] = Field(default=(), description='Captured still frames pinned as project image assets, oldest first.')
+
+    @field_validator('fps', mode='before')
+    @classmethod
+    def stage_fps(cls, value):
+        if isinstance(value, bool) or not isinstance(value, int) or value not in {24, 25, 30, 50, 60}:
+            raise ValueError('Stage FPS must be one of 24, 25, 30, 50 or 60. 舞台帧率必须是 24、25、30、50 或 60。')
+        return value
 
     @model_validator(mode='after')
     def stage_relations(self):
@@ -580,17 +678,56 @@ class DirectorData(Contract):
         light_ids = [light.id for light in self.lights]
         if set(light_ids) != {'hemisphere', 'key', 'fill'}:
             raise ValueError('Stage lights must contain exactly one hemisphere, key and fill light. 舞台灯光必须各包含一盏半球光、主光和辅光。')
-        if self.activeCameraId not in camera_ids or any(shot.cameraId not in camera_ids for shot in self.shots):
+        # One asset can back at most one drawer entry; the read path keys
+        # drawer items by assetId.
+        unique([still.assetId for still in self.stills], 'stage still asset IDs')
+        if self.activeCameraId not in camera_ids:
             raise ValueError('Stage references an unknown camera')
-        check_intervals(self.shots, self.duration)
+        self.check_storyboard(camera_ids)
+        # A duration edit changes the playback window. Animation outside it remains authored.
+        for camera in self.cameras:
+            check_frames(camera.keyframes)
+            for channel in (camera.channels.position, camera.channels.target, camera.channels.roll, camera.channels.focalLength):
+                check_frames(channel)
+        for obj in self.objects:
+            check_frames(obj.keyframes)
+            check_intervals(obj.motionClips)
+        return self
+
+    def check_storyboard(self, camera_ids):
+        """Shot relations of a stored Director Stage document.
+
+        A document entering through a command defers them (see ``DirectorDataWrite``):
+        the write boundary checks the Storyboard once, on millisecond-normalized times
+        and with a stable issue code, before the stored model validates the result.
+        """
+        if any(shot.cameraId not in camera_ids for shot in self.shots):
+            raise ValueError('Stage references an unknown camera')
+        from .storyboard import storyboard_issue
+
+        # A continuous Storyboard uses millisecond boundaries. Legacy tracks
+        # that fail continuity can still load under the original interval rules.
+        shots = [shot.model_dump() for shot in self.shots]
+        if storyboard_issue(shots, self.duration, camera_ids) is not None:
+            check_intervals(self.shots, self.duration)
+        if any(shot.start + shot.duration > self.duration + 1e-8 for shot in self.shots):
+            raise ValueError('Interval exceeds stage duration')
         if self.cameraSource == 'storyboard' and not self.shots:
             raise ValueError('Local camera-shot playback needs shots')
-        for camera in self.cameras:
-            check_frames(camera.keyframes, self.duration)
-        for obj in self.objects:
-            check_frames(obj.keyframes, self.duration)
-            check_intervals(obj.motionClips, self.duration)
-        return self
+
+
+class DirectorDataWrite(DirectorData):
+    """A Director Stage document entering the project through a command.
+
+    It has the same fields and dump as the stored ``DirectorData``. Shot relations are
+    not checked while the command is parsed: both HTTP and Agent entry points parse the
+    payload before the application service runs, so checking here would reject the write
+    with a generic code before the write boundary could report the specific one. The
+    stored model still validates the committed snapshot as the last line of defence.
+    """
+
+    def check_storyboard(self, camera_ids):
+        return None
 
 
 class ToolSelection(Contract):
@@ -770,6 +907,11 @@ class DirectorDocument(EditorDocumentBase):
     data: DirectorData = Field(description='Typed editable document contents.')
 
 
+class DirectorDocumentWrite(EditorDocumentBase):
+    kind: Literal['director'] = Field(description='Business object or media type.')
+    data: DirectorDataWrite = Field(description='Typed editable document contents.')
+
+
 class MediaEditDocument(EditorDocumentBase):
     kind: Literal['media_edit'] = Field(description='Business object or media type.')
     data: MediaEditData = Field(description='Typed editable document contents.')
@@ -913,3 +1055,6 @@ class CharacterWorkshopDocument(EditorDocumentBase):
 
 EditorDocument = Annotated[CharacterWorkshopDocument | TimelineDocument | SubjectDocument | LayerDocument | ImageCropDocument | StackDocument |
     ToolDocument | DirectorDocument | MediaEditDocument | MotionDocument, Field(discriminator='kind')]
+# Documents entering the project through editor.create, editor.save and director.apply.
+EditorDocumentWrite = Annotated[CharacterWorkshopDocument | TimelineDocument | SubjectDocument | LayerDocument | ImageCropDocument | StackDocument |
+    ToolDocument | DirectorDocumentWrite | MediaEditDocument | MotionDocument, Field(discriminator='kind')]
