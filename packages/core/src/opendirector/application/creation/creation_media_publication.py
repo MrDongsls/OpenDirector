@@ -11,6 +11,8 @@ from uuid import UUID, uuid5
 from filelock import FileLock, Timeout
 
 from opendirector.domain.creation.contract_messages import contract_text
+from opendirector.domain.creation.assets import Asset, AssetProvenance
+from opendirector.ports.files import AssetFileWrite
 from opendirector.domain.creation.canvas import CanvasItem, canvas_origin
 from opendirector.domain.creation.commands import CanvasPublishMedia, MediaPublicationOutput, parse_command
 from opendirector.domain.creation.editors import MotionDocument
@@ -163,7 +165,9 @@ def publish_media(service, data, payload, *, staged=frozenset()):
         service._available(service.assets._reference(snapshot, ref))
     for output in payload.outputs:
         asset = service.assets._reference(snapshot, output.asset)
-        if asset.kind not in allowed or asset.provenance.source != 'upload' or asset.id in used:
+        # Uploads come from the browser session; agents register the same
+        # deliverables through artifact.publish. The invariant is freshness.
+        if asset.kind not in allowed or asset.provenance.source not in {'upload', 'agent_written'} or asset.id in used:
             raise ContractError('role_restricted', 'The output must be a real, type-matching asset that has not been published yet. 输出必须是尚未发布且类型匹配的真实素材。', asset.id)
         if asset.id not in staged:
             service._available(asset)
@@ -225,8 +229,11 @@ def publish_media(service, data, payload, *, staged=frozenset()):
         if any(i['id'] == str(output.itemId) for i in data['canvasItems']):
             raise ContractError('invalid_input', 'The output item identity already exists. 输出节点身份已存在。', output.itemId)
         record = service._get(data, 'asset', asset.id)
+        # The asset changes origin, not history: what the agent run recorded stays with it.
+        origin = asset.provenance.model_dump(mode='json')
         record['provenance'] = dict(source='rendered' if doc.kind in {'director', 'motion'} else 'edited', sourceItemId=str(owner.id),
-            editorDocumentId=str(doc.id), editorRevision=1, sources=[r.model_dump(mode='json') for r in dict((r.assetId, r) for r in sources).values()])
+            editorDocumentId=str(doc.id), editorRevision=1, sources=[r.model_dump(mode='json') for r in dict((r.assetId, r) for r in sources).values()],
+            **{key: origin[key] for key in ('agentRunId', 'agentRuntime', 'modelSnapshot') if origin.get(key) is not None})
         if doc.kind == 'director' and asset.kind == 'video':
             record['provenance']['directorRender'] = director_evidence
         result = TypeAdapter(CanvasItem).validate_python(dict(id=output.itemId, projectId=snapshot.project.id, kind=asset.kind,
@@ -234,6 +241,35 @@ def publish_media(service, data, payload, *, staged=frozenset()):
         data['canvasItems'].append(result.model_dump(mode='json'))
     # The frozen document belongs to this execution, never to the next draft.
     data['editorDocuments'].append(doc.model_dump(mode='json'))
+
+
+def publish_staged_video(canvas, command, item_id, name, handle, upload, *, session, source, document,
+                         source_asset=None, editor_id=None, plan=None, accepted_at=None, provenance=None):
+    project_id = command.projectId
+    asset_id = gateway().upload_asset_id(project_id, handle)
+    staged = Asset(id=asset_id, projectId=project_id, kind='video', name=name, path=f'assets/{asset_id}',
+        metadata=upload.metadata, fingerprint=upload.fingerprint, provenance=provenance or AssetProvenance(source='upload'))
+    write = AssetFileWrite(assetId=asset_id, uploadHandle=handle, fingerprint=staged.fingerprint, size=staged.metadata.size)
+
+    def publish(before):
+        data = before.model_dump(mode='json')
+        canvas._get(data, 'canvas_item', item_id)
+        owner = next(item for item in before.canvasItems if item.id == item_id)
+        lookup = canvas._placement_lookup({item['id']: item for item in data['canvasItems']})
+        origin = canvas_origin(str(owner.parentId) if owner.parentId is not None else None, lookup,
+            item_id=str(owner.id))
+        data['assets'].append(staged.model_dump(mode='json'))
+        publication = CanvasPublishMedia(itemId=owner.id, source=source_asset, document=document,
+            sourceEditorId=editor_id, directorPlan=plan, directorAcceptedAt=accepted_at, outputs=(
+            MediaPublicationOutput(itemId=uuid5(command.commandId, 'output'), asset=asset_ref(staged), title=name,
+                position={'x': origin.x + owner.position.x + owner.width + 48, 'y': origin.y + owner.position.y}),))
+        publish_media(canvas, data, publication, staged={asset_id})
+        return ProjectSnapshot.model_validate(data)
+
+    receipt = canvas.projects.commit(command, publish, session=session, source=source, files=(write,))
+    if receipt.status in {'rejected', 'noop'}:
+        canvas.projects.discard_uncommitted_files(project_id, (write,))
+    return receipt
 
 
 def motion_output_dimensions(width: int, height: int) -> tuple[float, float]:

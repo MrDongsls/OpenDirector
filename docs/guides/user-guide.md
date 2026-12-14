@@ -339,6 +339,12 @@ Hold a block and drag it sideways to change the order. The pointer is an open ha
 
 Let go and the blocks are arranged in the new order at once. Every block keeps its camera and its length, and the playhead moves to where the block you dragged now starts. The new order is saved as one step, so one undo takes it back. Let go where the order would not change, or press `Esc` while dragging, and the block returns to its place with nothing changed.
 
+### Ask the assistant to render a saved stage
+
+Save the stage first. The assistant can use `director.render` with the canvas item and document IDs and their current revisions. Local Chrome renders the saved camera or storyboard at the saved frame rate with a 1280-pixel long edge. The resulting MP4 appears next to the stage. If rendering fails or the stage changes before publication, check the receipt and retry with the current revisions and a new operation ID.
+
+The host needs the production web build and a browser with WebGL and H.264 encoding. Set `OPENDIRECTOR_CHROME_BIN` to select the executable. On a trusted test host without a GPU, `OPENDIRECTOR_DIRECTOR_SWIFTSHADER=1` enables software WebGL for this operation.
+
 ### Export a Director Stage Storyboard
 
 In the Director Stage, choose **Render preview MP4** and select **Storyboard**. The video starts at zero, cuts directly between cameras, and ends with the last block. The first output frame at or after a cut uses the next block's camera. Changing the output frame rate leaves the saved cut times intact. Camera and subject animation continue on the same timeline even if a camera appears in several blocks.

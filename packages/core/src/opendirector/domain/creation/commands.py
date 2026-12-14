@@ -459,6 +459,11 @@ class ResultSelect(Contract):
     resultId: UUID = Field(description='Generation result ID.')
 
 
+class DirectorRender(Contract):
+    itemId: UUID = Field(description='Saved Director Stage canvas item ID.')
+    documentId: UUID = Field(description='Bound Director Stage document ID.')
+
+
 class DirectorApply(Contract):
     document: DirectorDocumentWrite = Field(description='Authoritative Director Stage document applied atomically.')
 
@@ -656,6 +661,8 @@ class CommandBase(Contract):
             required = [('canvas_item', payload.itemId), ('asset', payload.asset.assetId)]
         elif self.type == 'canvas.move':
             required = [('canvas_item', item.itemId) for item in payload.items]
+        elif self.type == 'director.render':
+            required = [('canvas_item', payload.itemId), ('editor_document', payload.documentId)]
         elif self.type == 'asset.updateMetadata':
             required = [('asset', payload.assetId)]
         elif self.type == 'asset.writeText' and payload.previousAsset:
@@ -759,6 +766,7 @@ _COMMANDS = (
     ('DirectorCameraMoveRetimeCommand', 'director.cameraMove.retime', DirectorCameraMoveRetime, 'Move or stretch a camera move in bounded time. Stretch: uniform speed, updated travel. Half-arc: full path. No ripple.'),
     ('DirectorCameraMoveConvertCommand', 'director.cameraMove.convert', DirectorCameraMoveConvert, 'Atomically convert a recipe to editable keys on owned channels, preserving sampled motion and holds; undo restores it.'),
     ('DirectorCameraMoveDeleteCommand', 'director.cameraMove.delete', DirectorCameraMoveDelete, 'Delete one movement and its derived influence; undo restores the recipe.'),
+    ('DirectorRenderCommand', 'director.render', DirectorRender, 'Render the saved camera or storyboard at the stage frame rate in local Chrome and publish a linked MP4 on the canvas.'),
     ('DirectorApplyCommand', 'director.apply', DirectorApply, 'Apply an authoritative Director Stage document atomically.'),
     ('DirectorStoryboardAppendCommand', 'director.storyboard.append', DirectorStoryboardAppend, 'Append an existing camera to the end of the continuous Director Stage Storyboard.'),
     ('DirectorStoryboardReorderCommand', 'director.storyboard.reorder', DirectorStoryboardReorder, 'Reorder the continuous Storyboard by block ID, preserving durations and camera references.'),
@@ -844,7 +852,7 @@ IssueCode = Literal[CameraMoveIssueCode, TimelineIssueCode, StoryboardIssueCode,
                     'opendev_magi_model', 'opendev_magi_key', 'opendev_magi_prompt', 'opendev_magi_url',
                     'opendev_magi_reference_count', 'opendev_magi_local_reference', 'opendev_magi_reference_model',
                     'capability_unavailable', 'capability_paused', 'capability_connection_changed',
-                    'capability_unsupported', 'preview_expired', 'storage_unavailable', 'submission_unknown', 'provider_error',
+                    'director_render_failed', 'capability_unsupported', 'preview_expired', 'storage_unavailable', 'submission_unknown', 'provider_error',
                     'audio_music_unsupported', 'audio_mode_required', 'audio_task_unsupported', 'seed_audio_base_url',
                     'audio_reference_image', 'audio_reference_audio', 'audio_reference_count', 'audio_reference_mix',
                     'audio_reference_video', 'audio_dubbing_video', 'audio_dubbing_source', 'audio_separation_video',

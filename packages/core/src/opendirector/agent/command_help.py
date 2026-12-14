@@ -8,7 +8,7 @@ from opendirector.domain.creation.contract_messages import contract_text, kebab
 from opendirector.domain.projects import ProjectError
 
 EXCLUDED = {'project.create', 'project.trash', 'project.restore', 'asset.import', 'job.checkpoint',
-            'canvas.applyEdit', 'canvas.publishMedia', 'timeline.publishRender'}
+            'canvas.applyEdit'}
 
 COMMANDS = {name: model for name, model in COMMAND_MODELS.items()
             if name not in EXCLUDED}

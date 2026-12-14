@@ -6077,6 +6077,7 @@
               "capability_unavailable",
               "capability_paused",
               "capability_connection_changed",
+              "director_render_failed",
               "capability_unsupported",
               "preview_expired",
               "storage_unavailable",
@@ -6411,6 +6412,7 @@
                 "director.cameraMove.put": "#/$defs/DirectorCameraMovePutCommand",
                 "director.cameraMove.retime": "#/$defs/DirectorCameraMoveRetimeCommand",
                 "director.duration.set": "#/$defs/DirectorSetDurationCommand",
+                "director.render": "#/$defs/DirectorRenderCommand",
                 "director.storyboard.append": "#/$defs/DirectorStoryboardAppendCommand",
                 "director.storyboard.delete": "#/$defs/DirectorStoryboardDeleteCommand",
                 "director.storyboard.reorder": "#/$defs/DirectorStoryboardReorderCommand",
@@ -6620,6 +6622,9 @@
               },
               {
                 "$ref": "#/$defs/DirectorCameraMoveDeleteCommand"
+              },
+              {
+                "$ref": "#/$defs/DirectorRenderCommand"
               },
               {
                 "$ref": "#/$defs/DirectorApplyCommand"
@@ -8289,6 +8294,88 @@
           "frameRate"
         ],
         "title": "DirectorOutputPlan",
+        "type": "object"
+      },
+      "DirectorRender": {
+        "additionalProperties": false,
+        "properties": {
+          "itemId": {
+            "description": "Saved Director Stage canvas item ID.",
+            "format": "uuid",
+            "title": "Itemid",
+            "type": "string"
+          },
+          "documentId": {
+            "description": "Bound Director Stage document ID.",
+            "format": "uuid",
+            "title": "Documentid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "itemId",
+          "documentId"
+        ],
+        "title": "DirectorRender",
+        "type": "object"
+      },
+      "DirectorRenderCommand": {
+        "additionalProperties": false,
+        "description": "Render the saved camera or storyboard at the stage frame rate in local Chrome and publish a linked MP4 on the canvas.",
+        "properties": {
+          "commandId": {
+            "description": "Stable command ID for idempotent replay.",
+            "format": "uuid",
+            "title": "Commandid",
+            "type": "string"
+          },
+          "projectId": {
+            "description": "Owning project ID.",
+            "format": "uuid",
+            "title": "Projectid",
+            "type": "string"
+          },
+          "type": {
+            "const": "director.render",
+            "description": "Command discriminator.",
+            "title": "Type",
+            "type": "string"
+          },
+          "expectedVersions": {
+            "default": [],
+            "description": "Current versions of mutated existing objects; payload revision fields do not replace these.",
+            "items": {
+              "$ref": "#/$defs/ObjectVersion"
+            },
+            "title": "Expectedversions",
+            "type": "array"
+          },
+          "expectedPreview": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Fingerprint of the confirmed impact preview.",
+            "title": "Expectedpreview"
+          },
+          "payload": {
+            "$ref": "#/$defs/DirectorRender",
+            "description": "Render the saved camera or storyboard at the stage frame rate in local Chrome and publish a linked MP4 on the canvas."
+          }
+        },
+        "required": [
+          "commandId",
+          "projectId",
+          "type",
+          "payload"
+        ],
+        "title": "DirectorRenderCommand",
         "type": "object"
       },
       "DirectorRenderEvidence": {
@@ -25666,6 +25753,7 @@
             "director.cameraMove.put": "#/$defs/DirectorCameraMovePutCommand",
             "director.cameraMove.retime": "#/$defs/DirectorCameraMoveRetimeCommand",
             "director.duration.set": "#/$defs/DirectorSetDurationCommand",
+            "director.render": "#/$defs/DirectorRenderCommand",
             "director.storyboard.append": "#/$defs/DirectorStoryboardAppendCommand",
             "director.storyboard.delete": "#/$defs/DirectorStoryboardDeleteCommand",
             "director.storyboard.reorder": "#/$defs/DirectorStoryboardReorderCommand",
@@ -25875,6 +25963,9 @@
           },
           {
             "$ref": "#/$defs/DirectorCameraMoveDeleteCommand"
+          },
+          {
+            "$ref": "#/$defs/DirectorRenderCommand"
           },
           {
             "$ref": "#/$defs/DirectorApplyCommand"
@@ -32368,6 +32459,7 @@
               "capability_unavailable",
               "capability_paused",
               "capability_connection_changed",
+              "director_render_failed",
               "capability_unsupported",
               "preview_expired",
               "storage_unavailable",
@@ -32704,6 +32796,7 @@
                 "director.cameraMove.put": "#/$defs/DirectorCameraMovePutCommand",
                 "director.cameraMove.retime": "#/$defs/DirectorCameraMoveRetimeCommand",
                 "director.duration.set": "#/$defs/DirectorSetDurationCommand",
+                "director.render": "#/$defs/DirectorRenderCommand",
                 "director.storyboard.append": "#/$defs/DirectorStoryboardAppendCommand",
                 "director.storyboard.delete": "#/$defs/DirectorStoryboardDeleteCommand",
                 "director.storyboard.reorder": "#/$defs/DirectorStoryboardReorderCommand",
@@ -32913,6 +33006,9 @@
               },
               {
                 "$ref": "#/$defs/DirectorCameraMoveDeleteCommand"
+              },
+              {
+                "$ref": "#/$defs/DirectorRenderCommand"
               },
               {
                 "$ref": "#/$defs/DirectorApplyCommand"
@@ -34633,6 +34729,90 @@
           "frameRate"
         ],
         "title": "DirectorOutputPlan",
+        "type": "object"
+      },
+      "DirectorRender": {
+        "additionalProperties": false,
+        "properties": {
+          "itemId": {
+            "description": "Saved Director Stage canvas item ID.",
+            "format": "uuid",
+            "title": "Itemid",
+            "type": "string"
+          },
+          "documentId": {
+            "description": "Bound Director Stage document ID.",
+            "format": "uuid",
+            "title": "Documentid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "itemId",
+          "documentId"
+        ],
+        "title": "DirectorRender",
+        "type": "object"
+      },
+      "DirectorRenderCommand": {
+        "additionalProperties": false,
+        "description": "Render the saved camera or storyboard at the stage frame rate in local Chrome and publish a linked MP4 on the canvas.",
+        "properties": {
+          "commandId": {
+            "description": "Stable command ID for idempotent replay.",
+            "format": "uuid",
+            "title": "Commandid",
+            "type": "string"
+          },
+          "projectId": {
+            "description": "Owning project ID.",
+            "format": "uuid",
+            "title": "Projectid",
+            "type": "string"
+          },
+          "type": {
+            "const": "director.render",
+            "description": "Command discriminator.",
+            "title": "Type",
+            "type": "string"
+          },
+          "expectedVersions": {
+            "default": [],
+            "description": "Current versions of mutated existing objects; payload revision fields do not replace these.",
+            "items": {
+              "$ref": "#/$defs/ObjectVersion"
+            },
+            "title": "Expectedversions",
+            "type": "array"
+          },
+          "expectedPreview": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Fingerprint of the confirmed impact preview.",
+            "title": "Expectedpreview"
+          },
+          "payload": {
+            "$ref": "#/$defs/DirectorRender",
+            "description": "Render the saved camera or storyboard at the stage frame rate in local Chrome and publish a linked MP4 on the canvas."
+          }
+        },
+        "required": [
+          "commandId",
+          "projectId",
+          "type",
+          "expectedVersions",
+          "expectedPreview",
+          "payload"
+        ],
+        "title": "DirectorRenderCommand",
         "type": "object"
       },
       "DirectorRenderEvidence": {
@@ -52637,6 +52817,7 @@
             "director.cameraMove.put": "#/$defs/DirectorCameraMovePutCommand",
             "director.cameraMove.retime": "#/$defs/DirectorCameraMoveRetimeCommand",
             "director.duration.set": "#/$defs/DirectorSetDurationCommand",
+            "director.render": "#/$defs/DirectorRenderCommand",
             "director.storyboard.append": "#/$defs/DirectorStoryboardAppendCommand",
             "director.storyboard.delete": "#/$defs/DirectorStoryboardDeleteCommand",
             "director.storyboard.reorder": "#/$defs/DirectorStoryboardReorderCommand",
@@ -52846,6 +53027,9 @@
           },
           {
             "$ref": "#/$defs/DirectorCameraMoveDeleteCommand"
+          },
+          {
+            "$ref": "#/$defs/DirectorRenderCommand"
           },
           {
             "$ref": "#/$defs/DirectorApplyCommand"

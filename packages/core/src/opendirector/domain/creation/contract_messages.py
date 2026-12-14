@@ -39,6 +39,12 @@ CONTRACT_MESSAGES = {
         '工程已关闭或会话已过期，请重新打开工程后再试。',
         'The project was closed or the session expired. Reopen the project and try again.',
     ),
+    'director_render_failed': (
+        '导演台渲染失败。请检查场景素材、前端构建，以及本机浏览器的三维渲染和视频编码支持。',
+        'Director render failed. Check stage assets, local Chrome WebGL and H.264 encoding support, and the web build.',
+    ),
+    'director_render_busy': ('此导演台视频正在渲染。', 'This Director video is already rendering.'),
+    'director_render_binding': ('导演台节点与文档不匹配。', 'The Director Stage item and document do not match.'),
     'director_geometry_motion': (
         '只有人物支持关节动作。请先移除几何体上的动作片段。',
         'Only characters support joint motion. Remove motion clips from the shape first.',
@@ -205,7 +211,7 @@ def contract_error(code: str, **fields: str) -> PydanticCustomError:
 def contract_message(code: str | None, language: str | None, message: str,
                      fields: dict[str, str] | None = None) -> str | None:
     if code == 'invalid_input':
-        for key in ('director_geometry_motion',):
+        for key in ('director_geometry_motion', 'director_render_binding'):
             if message == contract_text(key):
                 code = key
                 break
