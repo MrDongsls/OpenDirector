@@ -1533,47 +1533,47 @@ export function DirectorStage({
             <StagePanelHeading icon={<CanvasIcon name="rail-stage" />}>
               {t("editors.stage.ui.assetLibrary")}
             </StagePanelHeading>
-              <div className="cw-stage-add">
-                {(["person", "box", "sphere"] as const).map((kind) => (
-                  <button key={kind} onClick={() => addObject(kind)}>
-                    + {t(titles[kind])}
-                  </button>
-                ))}
-              </div>
-              <label className="cw-domain-field">
-                {t("editors.stage.ui.assetRole")}
-                <select aria-label={t("editors.stage.ui.assetRole")} value={assetRole} onChange={(event) => setAssetRole(event.target.value as StageAssetRole)}>
-                  <option value="character">{t("editors.stage.ui.assetCharacter")}</option>
-                  <option value="scene">{t("editors.stage.ui.assetScene")}</option>
-                </select>
-              </label>
-              <label className="cw-domain-field">
-                {t("editors.stage.ui.importAsset")}
-                <input type="file" accept=".glb,.gltf,.obj,.fbx" disabled={assetImporting}
-                  onChange={(event) => {
-                    const file = event.target.files?.[0];
-                    event.target.value = "";
-                    if (file) void importAsset(file);
-                  }} />
-              </label>
-              {assetNotice && <p className="cw-domain-note" role="status">{assetNotice}</p>}
-              <label className="cw-domain-field">
-                {t("editors.stage.ui.backgroundAdd")}
-                <input type="file" accept="image/*" disabled={backgroundImporting}
-                  onChange={(event) => {
-                    const file = event.target.files?.[0];
-                    event.target.value = "";
-                    if (file) void importBackground(file);
-                  }} />
-              </label>
-              {backgroundNotice && <p className="cw-domain-note" role="status">{backgroundNotice}</p>}
-              <StageEnvironmentControls stage={stage} backgroundAssets={backgroundAssets}
-                includeBackgroundAsset onApplyPreset={applyEnvironmentPreset} onEdit={edit} />
-              <p className="cw-domain-note">
-                {t("editors.stage.ui.orbitHint")}
-                <br />
-                {t("editors.stage.ui.selectHint")}
-              </p>
+            <div className="cw-stage-add">
+              {(["person", "box", "sphere"] as const).map((kind) => (
+                <button key={kind} onClick={() => addObject(kind)}>
+                  + {t(titles[kind])}
+                </button>
+              ))}
+            </div>
+            <label className="cw-domain-field">
+              {t("editors.stage.ui.assetRole")}
+              <select aria-label={t("editors.stage.ui.assetRole")} value={assetRole} onChange={(event) => setAssetRole(event.target.value as StageAssetRole)}>
+                <option value="character">{t("editors.stage.ui.assetCharacter")}</option>
+                <option value="scene">{t("editors.stage.ui.assetScene")}</option>
+              </select>
+            </label>
+            <label className="cw-stage-upload">
+              + {t("editors.stage.ui.importAsset")}
+              <input type="file" accept=".glb,.gltf,.obj,.fbx" disabled={assetImporting}
+                onChange={(event) => {
+                  const file = event.target.files?.[0];
+                  event.target.value = "";
+                  if (file) void importAsset(file);
+                }} />
+            </label>
+            {assetNotice && <p className="cw-domain-note" role="status">{assetNotice}</p>}
+            <label className="cw-stage-upload">
+              + {t("editors.stage.ui.backgroundAdd")}
+              <input type="file" accept="image/*" disabled={backgroundImporting}
+                onChange={(event) => {
+                  const file = event.target.files?.[0];
+                  event.target.value = "";
+                  if (file) void importBackground(file);
+                }} />
+            </label>
+            {backgroundNotice && <p className="cw-domain-note" role="status">{backgroundNotice}</p>}
+            <StageEnvironmentControls stage={stage} backgroundAssets={backgroundAssets}
+              includeBackgroundAsset onApplyPreset={applyEnvironmentPreset} onEdit={edit} />
+            <p className="cw-domain-note">
+              {t("editors.stage.ui.orbitHint")}
+              <br />
+              {t("editors.stage.ui.selectHint")}
+            </p>
           </aside>
           <aside className="cw-stage-right">
             <section className="cw-stage-right-tree-panel">
@@ -1588,7 +1588,9 @@ export function DirectorStage({
                 onChange={setQuery}
               />
               <div className="cw-stage-object-list">
-                {stage.objects.filter((item) => item.name.toLowerCase().includes(query.trim().toLowerCase())).map((item) => (
+                {stage.objects
+                  .filter((item) => item.name.toLowerCase().includes(query.trim().toLowerCase()))
+                  .map((item) => (
                   <button
                     key={item.id}
                     aria-pressed={selected === item.id}

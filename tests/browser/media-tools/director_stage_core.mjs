@@ -92,6 +92,17 @@ try {
     await saved();
     await button(m.add).click();
     await button(m.apply).waitFor();
+    const consoleRoot = page.locator(".cw-stage-console");
+    const bounds = await consoleRoot.boundingBox();
+    assert.equal(bounds.width, page.viewportSize().width);
+    assert.equal(bounds.height, page.viewportSize().height);
+    const panel = (name) => consoleRoot.locator(".cw-stage-" + name).boundingBox();
+    const [left, scene, right, bottom, top] = await Promise.all(
+      ["left", "scene", "right", "bottom", "topbar"].map(panel),
+    );
+    assert.ok(left.x + left.width <= scene.x + 1 && scene.x + scene.width <= right.x + 1);
+    assert.ok(top.y + top.height <= scene.y && scene.y + scene.height <= bottom.y + 1);
+    assert.ok(scene.width > bounds.width / 2 && scene.height > bounds.height / 2);
     await button(m.person).click();
     const position = page
       .locator(".cw-stage-inspector .cw-stage-vector")
