@@ -13,6 +13,7 @@ from pydantic import Field
 
 from opendirector.domain.creation.assets import AssetInputError, MediaMetadata, UploadInfo
 from opendirector.domain.creation.base import Contract, Fingerprint, MediaKind
+from opendirector.domain.creation.contract_messages import contract_text
 from opendirector.domain.projects import ProjectError
 from opendirector.media.docx import DOCX_MIME, read_docx
 from opendirector.infrastructure.creation_files import file_identity, upload_directory
@@ -30,9 +31,6 @@ def asset_name(value):
     if not value or len(value) > 255 or any(ord(char) < 32 or char in '/\\' for char in value):
         raise AssetInputError('素材名称不能为空，最长 255 字符，且不能包含路径或控制字符。')
     return value
-
-
-STAGE_MODEL_TOO_LARGE = '舞台模型文件应不超过 100 MiB，与浏览器导入上限一致。Stage model files must not exceed 100 MiB, matching the browser import limit.'
 
 
 def upload_asset_id(project_id, handle):
@@ -141,7 +139,7 @@ def inspect_file(path: Path, name: str, *, expected_kind=None, verify_packets=Fa
             raise ProjectError('媒体尺寸、时长或音频信息无效，请检查文件。') from None
     if prefix.startswith(b'glTF') and size >= 12:
         if size > MAX_STAGE_MODEL_BYTES:
-            raise ProjectError(STAGE_MODEL_TOO_LARGE, 413)
+            raise ProjectError(contract_text('stage_model_too_large'), 413, code='stage_model_too_large')
         version, total = int.from_bytes(prefix[4:8], 'little'), int.from_bytes(prefix[8:12], 'little')
         if version == 2 and 12 <= total <= size:
             document = None
@@ -176,7 +174,7 @@ def inspect_file(path: Path, name: str, *, expected_kind=None, verify_packets=Fa
                                          selfContained=not _has_external_gltf_resources(parsed),
                                          animationNames=_gltf_animation_names(parsed))
     elif suffix == '.gltf':
-        raise ProjectError(STAGE_MODEL_TOO_LARGE, 413)
+        raise ProjectError(contract_text('stage_model_too_large'), 413, code='stage_model_too_large')
     with path.open('rb') as stream:
         mime = 'application/pdf' if stream.read(5) == b'%PDF-' else 'application/octet-stream'
     return 'file', MediaMetadata(size=size, mimeType=mime)

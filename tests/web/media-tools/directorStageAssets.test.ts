@@ -452,6 +452,48 @@ test("director saves materialize object thumbnail captures as image assets", asy
     { name: "Stage board-默认人物-thumbnail.png", kind: "image" },
   ]);
 });
+test("director saves use safe filenames for both a model and its thumbnail", async () => {
+  const base = stageWithPerson();
+  const stage = parseLocalStageValue({
+    ...base,
+    objects: [
+      ...base.objects,
+      {
+        ...base.objects[0]!,
+        id: "walker",
+        kind: "gltf",
+        name: "Walker/" + "a".repeat(245),
+        thumbnailCapture: "data:image/png;base64,aVBoTkc=",
+        role: "character",
+        format: "glb",
+        source: "data:application/octet-stream;base64,R0xGQg==",
+        animationNames: ["Walk"],
+        hasAnimation: true,
+        motionClips: [],
+      },
+    ],
+  });
+  const write = directorWrite({
+    id: "director-node",
+    title: "Set/A",
+    localStage: stage,
+  });
+  const document = await write.document;
+  assert.equal(document.kind, "director");
+  const objects = document.data.objects as {
+    kind: string;
+    asset?: { assetId: string };
+    source?: string;
+  }[];
+  const walker = objects.find((object) => object.kind === "gltf")!;
+  assert.equal(walker.asset?.assetId, "imported-2");
+  assert.equal(walker.source, undefined);
+  assert.deepEqual(write.imported, [
+    { name: "Set_A-Walker_" + "a".repeat(237) + ".png", kind: "image" },
+    { name: "Walker_" + "a".repeat(243) + ".glb", kind: "file" },
+  ]);
+});
+
 test("director saves register unsaved model bytes as project assets", async () => {
   const base = stageWithPerson();
   const stage = parseLocalStageValue({

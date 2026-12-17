@@ -1620,7 +1620,10 @@ export class CreationProjection {
               (thumbnailCapture
                 ? await this.importResource({
                     kind: "image",
-                    title: `${node.data.title ?? tNow("errors.backend.directorStageTitle")}-${object.name}-thumbnail`,
+                    title: stageUploadTitle(
+                      `${node.data.title ?? tNow("errors.backend.directorStageTitle")}-${object.name}-thumbnail`,
+                      "png",
+                    ),
                     src: thumbnailCapture,
                   })
                 : undefined);

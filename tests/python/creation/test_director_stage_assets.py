@@ -308,6 +308,12 @@ def test_oversized_stage_models_are_rejected_before_parsing(tmp_path):
     with pytest.raises(ProjectError) as gltf_error:
         upload('scene.gltf', b'{"asset":' + b' ' * oversized)
     assert gltf_error.value.status == 413
+    from opendirector_api.localization import localized_error_for_language
+    for error in (glb_error.value, gltf_error.value):
+        assert error.code == "stage_model_too_large"
+        fields = dict(status=error.status, code=error.code, chinese=str(error))
+        assert localized_error_for_language("en-US", **fields) == "Stage model files must not exceed 100 MiB."
+        assert localized_error_for_language("zh-CN", **fields) == "舞台模型文件不能超过 100 MiB。"
     # Oversized JSON without a model suffix stays a generic file, not a stage error.
     info = upload('data.json', b'{"payload":' + b' ' * oversized)
     assert info.kind == 'file' and info.metadata.mimeType == 'application/octet-stream'

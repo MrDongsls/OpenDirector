@@ -3,6 +3,10 @@ import re
 from pydantic_core import PydanticCustomError
 
 CONTRACT_MESSAGES = {
+    'stage_model_too_large': (
+        '舞台模型文件不能超过 100 MiB。',
+        'Stage model files must not exceed 100 MiB.',
+    ),
     'xlsx_invalid': (
         '无法读取此工作簿。请检查文件是否损坏，另存为未加密的工作簿副本后重试。',
         'Cannot read this workbook. Check for damage, save an unencrypted copy and try again.',
