@@ -31,4 +31,3 @@ export function copyStageViewportPixels(
   const { x, y, width, height } = rect;
   context.drawImage(source, x, source.height - y - height, width, height, 0, 0, width, height);
 }
-
