@@ -1,4 +1,4 @@
-import { makeGlb, makePng } from "./director_stage_fixture.mjs";
+import { observeStageRender, makeGlb, makePng } from "./director_stage_fixture.mjs";
 import assert from "node:assert/strict";
 const { chromium } = await import(
   process.env.PLAYWRIGHT_MODULE ?? "playwright-core"
@@ -154,7 +154,9 @@ try {
     assert.equal(stage.data.cameras[0].name, "Acceptance camera");
     assert.equal(stage.data.duration, 0.5);
     await open(item.id);
+    const busy = await observeStageRender(page);
     await button(m.render).click();
+    assert.equal(await busy.evaluate((state) => state.result), true);
     await button(m.publish).click();
     await button(m.published).waitFor();
     const published = await get(api);

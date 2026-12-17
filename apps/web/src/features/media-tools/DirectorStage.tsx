@@ -1254,11 +1254,12 @@ export function DirectorStage({
   };
   const renderVideo = async () => {
     if (!runtime.current) return;
+    const basis = stageRef.current;
     const controller = new AbortController();
     exporting.current?.abort();
     exporting.current = controller;
     const snapshot = parseLocalStageValue(
-      { ...stageRef.current, cameraSource: "camera" },
+      { ...basis, cameraSource: "camera" },
       t,
     );
     setPlaying(false);
@@ -1340,7 +1341,7 @@ export function DirectorStage({
           renderer!.render(scene, camera);
         },
       });
-      if (active.current && !controller.signal.aborted) setRendered(blob);
+      if (active.current && !controller.signal.aborted && stageRef.current === basis) setRendered(blob);
     } catch (reason) {
       if (active.current && !controller.signal.aborted)
         setError(
@@ -1430,7 +1431,7 @@ export function DirectorStage({
             event.preventDefault();
             commit.close();
           }
-          cycleTabFocus(event, consoleRef.current);
+          cycleTabFocus(event, consoleRef.current, renderProgress === null ? undefined : ".cw-render-status button");
         }}
       >
         <div className="cw-stage-center">
@@ -1456,7 +1457,7 @@ export function DirectorStage({
                 percent: Math.round(renderProgress * 100),
               })}
             </span>
-            <button onClick={() => exporting.current?.abort()}>
+            <button autoFocus onClick={() => exporting.current?.abort()}>
               {t("editors.stage.ui.cancelRender")}
             </button>
           </div>
@@ -1493,7 +1494,7 @@ export function DirectorStage({
             </button>
           </div>
         )}
-        <fieldset className="cw-stage-panels" disabled={renderProgress !== null}>
+        <fieldset className="cw-stage-panels" disabled={renderProgress !== null} inert={renderProgress !== null}>
           <header className="cw-stage-topbar">
             <div className="cw-stage-identity">
               <h2 id={consoleId} title={node.data.title}>{t("editors.stage.ui.brand")}</h2>
