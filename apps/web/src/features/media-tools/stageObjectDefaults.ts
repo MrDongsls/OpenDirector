@@ -1,4 +1,4 @@
-import type { StageObject } from "./stageDocument.ts";
+import type { StageObject } from "./stageConsoleDocument.ts";
 
 export function defaultStageObjectColor(kind: StageObject["kind"]): string {
   if (kind === "person") return "#d0d0d0";

@@ -10,12 +10,9 @@ const messages = {
     preset: "Environment preset",
     light: "Key light",
     intensity: "Key light intensity",
-    assetRole: "Imported asset role",
     background: "Background image",
     apply: "Apply edits",
-    close: "Close editor",
     camera: "Camera name",
-    person: "+ Person",
     duration: "Stage duration",
     render: "Render preview MP4",
     publish: "Add preview video to canvas",
@@ -28,12 +25,9 @@ const messages = {
     preset: "环境预设",
     light: "主光",
     intensity: "主光强度",
-    assetRole: "导入素材角色",
     background: "背景图片",
     apply: "应用编辑",
-    close: "关闭编辑器",
     camera: "机位名称",
-    person: "+ 人物",
     duration: "舞台总时长",
     render: "合成预演 MP4",
     publish: "将预演视频加入画布",
@@ -55,10 +49,12 @@ try {
     const m = messages[locale];
     const context = await browser.newContext({ locale });
     const page = await context.newPage();
+    await page.setViewportSize({ width: 1700, height: 1100 });
     page.on("pageerror", (error) => console.log(error.message));
     page.setDefaultTimeout(30000);
     await page.addInitScript((value) => {
       localStorage.setItem("opendirector.modelSetup.v1", "dismissed");
+      localStorage.setItem("opendirector.stageHelp.v1", "seen");
       localStorage.setItem("opendirector.locale.v1", value);
     }, locale);
     const headers = { "X-OpenDirector-Request": "1" };
@@ -96,14 +92,12 @@ try {
     const bounds = await consoleRoot.boundingBox();
     assert.equal(bounds.width, page.viewportSize().width);
     assert.equal(bounds.height, page.viewportSize().height);
-    const panel = (name) => consoleRoot.locator(".cw-stage-" + name).boundingBox();
-    const [left, scene, right, bottom, top] = await Promise.all(
-      ["left", "scene", "right", "bottom", "topbar"].map(panel),
-    );
-    assert.ok(left.x + left.width <= scene.x + 1 && scene.x + scene.width <= right.x + 1);
-    assert.ok(top.y + top.height <= scene.y && scene.y + scene.height <= bottom.y + 1);
-    assert.ok(scene.width > bounds.width / 2 && scene.height > bounds.height / 2);
-    await button(m.person).click();
+    const en = locale === "en-US";
+    const tab = (name) => page.getByRole("tab", { name, exact: true }).click();
+    const tree = page.locator(".cw-stage-right-tree");
+    const camera = tree.locator('[role="group"]').last().locator('[role="treeitem"] button').first();
+    await page.locator('[data-stage-placement-kind="person"]').first().click();
+    await page.mouse.click(830, 590);
     const position = page
       .locator(".cw-stage-inspector .cw-stage-vector")
       .first()
@@ -111,23 +105,29 @@ try {
       .first();
     await position.fill("1.25");
     await position.press("Tab");
+    await camera.click();
     await page.getByLabel(m.camera, { exact: true }).fill("Acceptance camera");
+    await button(en ? "Dynamic" : "动态").click();
     await page.getByLabel(m.duration, { exact: true }).fill("0.5");
     const field = (label) => page.getByLabel(label, { exact: true });
-    await field(m.assetRole).selectOption("scene");
-    await page.locator('input[accept*=".glb"]').setInputFiles({
+    await field(m.duration).press("Tab");
+    await tab(en ? "Objects" : "物体");
+    const chooser = page.waitForEvent("filechooser");
+    await page.locator(".cw-stage-import-button").click();
+    await (await chooser).setFiles({
       name: "StageProp.glb", mimeType: "model/gltf-binary", buffer: makeGlb(),
     });
-    await button("StageProp").waitFor();
+    await tree.getByRole("button", { name: "StageProp", exact: true }).waitFor();
+    await tab(en ? "Background" : "背景");
     await field(m.preset).selectOption("moonlit");
     await button(m.light).click();
     await field(m.intensity).fill("4.2");
     await field(m.intensity).press("Tab");
-    await page.locator('.cw-stage-objects input[accept="image/*"]').setInputFiles({
+    await field(en ? "Add background" : "添加背景").setInputFiles({
       name: "Sky.png", mimeType: "image/png", buffer: makePng(64, 32, [20, 120, 210]),
     });
     await page.waitForFunction(() =>
-      [...document.querySelectorAll(".cw-stage-objects select")].some(
+      [...document.querySelectorAll(".cw-stage-console select")].some(
         (select) => select.selectedOptions[0]?.textContent === "Sky.png",
       ),
     );
@@ -156,6 +156,8 @@ try {
     await open(item.id);
     const busy = await observeStageRender(page);
     await button(m.render).click();
+    await button(en ? "Export" : "导出").click();
+    await button(m.publish).waitFor();
     assert.equal(await busy.evaluate((state) => state.result), true);
     await button(m.publish).click();
     await button(m.published).waitFor();
@@ -199,15 +201,18 @@ try {
       }
     }, `${api}/assets/${output.id}/content`);
     await open(item.id);
+    await camera.click();
     assert.equal(
       await page.getByLabel(m.camera, { exact: true }).inputValue(),
       "Acceptance camera",
     );
-    assert.equal(await position.inputValue(), "1.25");
-    await button("StageProp").waitFor();
+    await tree.locator('[role="treeitem"] button').first().click();
+    assert.equal(Number(await position.inputValue()), 1.25);
+    await tree.getByRole("button", { name: "StageProp", exact: true }).waitFor();
+    await tab(en ? "Background" : "背景");
     assert.equal(await field(m.background).inputValue(), stage.data.environment.backgroundAsset.assetId);
     await button(m.light).click();
-    assert.equal(await field(m.intensity).inputValue(), "4.2");
+    assert.equal(Number(await field(m.intensity).inputValue()), 4.2);
     await context.close();
     console.log(
       `PASS Director Stage core (${locale}): save, publish playable MP4, reload, reopen`,

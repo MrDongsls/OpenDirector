@@ -3313,6 +3313,8 @@ export function WorkspaceView({ rt, editingState, editSession }: {
           }
         >
           <DirectorStage
+            projectId={doc.id}
+            isRegisteredAsset={(ref) => creationClient(doc.id).snapshot.assets.some((asset) => asset.id === ref.assetId)}
             backgroundAssets={creationClient(doc.id).snapshot.assets.filter((asset) => asset.kind === "image")}
             resolveAssetUrl={resolveStageAssetUrl}
             onImportBackground={(file) =>
