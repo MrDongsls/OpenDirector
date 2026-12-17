@@ -1,0 +1,72 @@
+{
+  "save": {
+    "commandId": "9a07dced-fdd5-5cd6-a990-bd6a4e271e15",
+    "projectId": "5e0908a1-5b34-4ed7-b580-ade02655eb44",
+    "inputFingerprint": "69c3e5c744f10a6d1b5f6b1751f22868cdb57f650c668d4d90cc9736ba85586c",
+    "status": "applied",
+    "changed": [
+      {
+        "objectType": "editor_document",
+        "id": "21c597a1-da3f-49b7-a00d-fed2f36639e8",
+        "revision": 2
+      }
+    ],
+    "jobIds": [],
+    "issues": [],
+    "eventCursor": 3
+  },
+  "render": {
+    "commandId": "b601a182-9c94-520b-8118-9a9549d4bc3c",
+    "projectId": "5e0908a1-5b34-4ed7-b580-ade02655eb44",
+    "inputFingerprint": "642706b63907ba27578e2ce94642e68538cf2ce4c33deff92875584883b3bbdb",
+    "status": "applied",
+    "changed": [
+      {
+        "objectType": "asset",
+        "id": "7c4922c2-6e03-518e-a013-3b4986b3a09c",
+        "revision": 1
+      },
+      {
+        "objectType": "canvas_item",
+        "id": "73b0b05c-b9bc-588f-a2cd-a60a4c50a6b0",
+        "revision": 1
+      },
+      {
+        "objectType": "editor_document",
+        "id": "79d8e8ce-afcf-5000-af0b-b606a80214fd",
+        "revision": 1
+      }
+    ],
+    "jobIds": [],
+    "issues": [],
+    "eventCursor": 4
+  },
+  "provenance": {
+    "source": "rendered",
+    "jobId": null,
+    "toolTaskId": null,
+    "sourceItemId": "916fedc4-e262-4473-9245-1b2ac9cf1ca4",
+    "editorDocumentId": "79d8e8ce-afcf-5000-af0b-b606a80214fd",
+    "editorRevision": 1,
+    "directorRender": {
+      "acceptedProjectCursor": 3,
+      "sourceEditorId": "21c597a1-da3f-49b7-a00d-fed2f36639e8",
+      "sourceEditorRevision": 2,
+      "plan": {
+        "cameraSource": "storyboard",
+        "cameraId": null,
+        "width": 1280,
+        "height": 720,
+        "durationSeconds": 6.0,
+        "frameRate": 30.0
+      }
+    },
+    "sources": [],
+    "inputFingerprint": null,
+    "agentRunId": "dfde0bfc-92f9-433b-963c-44ee2fc27079",
+    "agentRuntime": "codex",
+    "modelSnapshot": null,
+    "prompt": null,
+    "importedFrom": null
+  }
+}

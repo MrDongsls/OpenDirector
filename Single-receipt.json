@@ -1,0 +1,72 @@
+{
+  "save": {
+    "commandId": "2e4bc42c-d184-56ad-b5de-09a3b9f7223d",
+    "projectId": "3bd8313f-8666-4038-b686-96e3d7467bae",
+    "inputFingerprint": "b4593025c3e9eec7a266c0c7ca60e13d142306854a6f760f934c40799398e4e0",
+    "status": "applied",
+    "changed": [
+      {
+        "objectType": "editor_document",
+        "id": "950d20e3-e472-4355-89de-0a6c9e427061",
+        "revision": 2
+      }
+    ],
+    "jobIds": [],
+    "issues": [],
+    "eventCursor": 3
+  },
+  "render": {
+    "commandId": "132706d4-2186-5829-b524-dd80276fa127",
+    "projectId": "3bd8313f-8666-4038-b686-96e3d7467bae",
+    "inputFingerprint": "6bf1fb99c550498dde8ba64d922a7dddfddf33918084896d03099414797b2b2f",
+    "status": "applied",
+    "changed": [
+      {
+        "objectType": "asset",
+        "id": "826baef3-5f45-5805-9a2c-31dddf186a2a",
+        "revision": 1
+      },
+      {
+        "objectType": "canvas_item",
+        "id": "941b9820-a967-54ac-a2eb-b0479b636369",
+        "revision": 1
+      },
+      {
+        "objectType": "editor_document",
+        "id": "1841c9ee-9a74-5083-b249-ed7ae32efc63",
+        "revision": 1
+      }
+    ],
+    "jobIds": [],
+    "issues": [],
+    "eventCursor": 4
+  },
+  "provenance": {
+    "source": "rendered",
+    "jobId": null,
+    "toolTaskId": null,
+    "sourceItemId": "c3ea008a-8b97-426e-9f44-7157f64baa94",
+    "editorDocumentId": "1841c9ee-9a74-5083-b249-ed7ae32efc63",
+    "editorRevision": 1,
+    "directorRender": {
+      "acceptedProjectCursor": 3,
+      "sourceEditorId": "950d20e3-e472-4355-89de-0a6c9e427061",
+      "sourceEditorRevision": 2,
+      "plan": {
+        "cameraSource": "camera",
+        "cameraId": "Wide",
+        "width": 1280,
+        "height": 720,
+        "durationSeconds": 6.0,
+        "frameRate": 30.0
+      }
+    },
+    "sources": [],
+    "inputFingerprint": null,
+    "agentRunId": "4b613a3a-289c-425a-91cd-9f4e66502063",
+    "agentRuntime": "codex",
+    "modelSnapshot": null,
+    "prompt": null,
+    "importedFrom": null
+  }
+}
