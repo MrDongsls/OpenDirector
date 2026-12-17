@@ -5265,11 +5265,30 @@ try {
 
   await blocks.nth(2).click();
   await previewSource.first().selectOption("storyboard");
-  await deleteCamera.click();
-  await blockById(tail.id).waitFor({ state: "detached" });
-  const cascaded = await storedPreview(1, "camera cascade persisted");
-  assert.deepEqual(cascaded.data.cameras.map((camera) => camera.id), [ON_MARKER]);
-  assert.deepEqual(cascaded.data.shots, [head]);
+  const deletePreviewCamera = async (label) => {
+    const before = await previewDocument();
+    const deletion = page.waitForResponse((response) => {
+      if (!response.url().endsWith("/commands") || response.request().method() !== "POST") return false;
+      const command = response.request().postDataJSON();
+      const operations = command.type === "creation.batch" ? command.payload.operations : [command];
+      return operations.some(({ type, payload }) =>
+        type === "director.camera.delete" && payload.documentId === repeating.id);
+    });
+    const [response] = await Promise.all([deletion, deleteCamera.click()]);
+    const receipt = await response.json();
+    const alreadyDeleted = !before.data.cameras.some(({ id }) => id === AWAY);
+    assert.equal(receipt.status, alreadyDeleted ? "noop" : "applied", JSON.stringify(receipt.issues));
+    const result = receipt.directorStoryboard?.find(({ operation, documentId }) =>
+      operation === "director.camera.delete" && documentId === repeating.id);
+    assert.deepEqual(result?.removedBlockIds, [middle.id, tail.id]);
+    const cascaded = await storedPreview(1, label);
+    assert.equal(cascaded.revision, result.version);
+    if (alreadyDeleted) assert.deepEqual(cascaded, before);
+    assert.deepEqual(cascaded.data.cameras.map((camera) => camera.id), [ON_MARKER]);
+    assert.deepEqual(cascaded.data.shots, [head]);
+    await blockById(tail.id).waitFor({ state: "detached" });
+  };
+  await deletePreviewCamera("camera cascade persisted");
   assert.equal((await blockStates())[0].selected, "false");
   assert.equal(await shownSource(), "storyboard");
   assert.equal(await deleteCamera.isEnabled(), false, "the last camera is protected");
@@ -5347,9 +5366,7 @@ try {
 
   await previewSource.first().selectOption(cameraOption(AWAY));
   await blocks.nth(2).click();
-  await deleteCamera.click();
-  await blockById(tail.id).waitFor({ state: "detached" });
-  await storedPreview(1, "concrete preview camera deleted");
+  await deletePreviewCamera("concrete preview camera deleted");
   assert.equal(await shownSource(), cameraOption(ON_MARKER));
   await previewSource.first().selectOption("storyboard");
   await removeBlock(0, head);
