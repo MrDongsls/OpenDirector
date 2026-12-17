@@ -59,6 +59,8 @@ test("interactive reference policy enforces ports and source capabilities while 
     [timeline, video],
     [image, tool],
     [external, image],
+    [image, external],
+    [video, external],
     [video, image],
   ]) {
     const next = applyCommand(doc, {

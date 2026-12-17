@@ -30,8 +30,8 @@ export const downstreamKinds: Partial<
   Record<CanvasNodeKind, readonly CanvasNodeKind[]>
 > = {
   text: ["text", "image", "video", "motion"],
-  image: ["text", "image", "video", "audio", "timeline", "subject", "external", "motion", "character_workshop"],
-  video: ["text", "video", "audio", "timeline", "subject", "external", "motion", "character_workshop"],
+  image: ["text", "image", "video", "audio", "timeline", "subject", "motion", "character_workshop"],
+  video: ["text", "video", "audio", "timeline", "subject", "motion", "character_workshop"],
   audio: ["text", "video", "audio", "timeline", "motion"],
   subject: ["image", "video", "audio"],
 };

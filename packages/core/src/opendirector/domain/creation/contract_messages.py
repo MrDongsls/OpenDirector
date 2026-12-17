@@ -4,7 +4,7 @@ from pydantic_core import PydanticCustomError
 
 CONTRACT_MESSAGES = {
     'stage_model_too_large': (
-        '舞台模型文件不能超过 100 MiB。',
+        '舞台模型文件不能超过 104,857,600 字节。',
         'Stage model files must not exceed 100 MiB.',
     ),
     'xlsx_invalid': (
