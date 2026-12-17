@@ -2547,14 +2547,7 @@ export function DirectorStage({
         restoredEnvironment,
         resolveAssetUrl,
         stillBackgroundIsCurrent,
-      ).then(() => {
-        // The restore put the plain colour back for as long as the texture takes to
-        // load again, so a picture made either side of a still is made once more.
-        if (
-          stillBackgroundIsCurrent() &&
-          Boolean(restoredEnvironment.backgroundAsset)
-        )
-      });
+      );
       const restoredGround = current.scene.getObjectByName(STAGE_GROUND_NAME);
       if (restoredGround instanceof THREE.Mesh) {
         if (previousGroundVisible !== undefined)
