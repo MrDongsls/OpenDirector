@@ -730,6 +730,17 @@
       ]
     },
     {
+      "file": "media-tools/director_stage_fixture.mjs",
+      "helper": true,
+      "note": "Model and background image fixtures for Director Stage."
+    },
+    {
+      "file": "media-tools/director_stage_core.mjs",
+      "lanes": [
+        "gate"
+      ]
+    },
+    {
       "file": "media-tools/structured_editors.mjs",
       "lanes": [
         "gate"

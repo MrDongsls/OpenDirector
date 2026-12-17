@@ -72,6 +72,10 @@ const workflows = [
     script: "tests/browser/canvas/canvas_toolbar_topbar.mjs",
   },
   {
+    name: "director stage core",
+    script: "tests/browser/media-tools/director_stage_core.mjs",
+  },
+  {
     name: "structured editors",
     script: "tests/browser/media-tools/structured_editors.mjs",
     args: ["--publish"],
