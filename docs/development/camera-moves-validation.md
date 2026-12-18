@@ -3,7 +3,7 @@
 Earlier implementation evidence is preserved below; the latest combined review is
 recorded under [Review integration acceptance](#review-integration-acceptance--2026-12-04).
 
-This record covers the production browser camera-movement workflow and its frozen video output. The implementation and reproducible fixture are delivered with this document. The comparison baseline is `521a642a`; exact source and production bundle SHA-256 values, every latency sample and output fingerprints are retained in [the measurement record](camera-moves-validation.samples.json). The patched build was measured before committing; its source/bundle fingerprints identify that tree without attributing uncommitted changes to the baseline commit.
+This record covers the production browser camera-movement workflow and its frozen video output. The implementation and reproducible fixture are delivered with this document. The comparison baseline is `521a642a`; exact source and production bundle SHA-256 values, every latency sample and output fingerprints are retained in [the measurement record](https://github.com/MrDongsls/OpenDirector/blob/60da682427ada77bf61db6273bfa5cca6419a05e/docs/development/camera-moves-validation.samples.json). The patched build was measured before committing; its source/bundle fingerprints identify that tree without attributing uncommitted changes to the baseline commit.
 
 ## Workload and boundaries
 
@@ -170,7 +170,7 @@ Production draft geometry measurement (2026-12-04): headless Chromium 159,
 SwiftShader, 1700 × 1100, DPR 1. Each action kind has twelve raw samples with
 two warmups excluded from nearest-rank percentiles. The complete raw samples,
 host, source and production bundle hashes are retained in
-[camera-move-geometry.samples.json](camera-move-geometry.samples.json).
+[camera-move-geometry.samples.json](https://github.com/MrDongsls/OpenDirector/blob/60da682427ada77bf61db6273bfa5cca6419a05e/docs/development/camera-move-geometry.samples.json).
 
 | Action | Feedback P90 | Ready median | Ready P90 |
 | --- | ---: | ---: | ---: |
@@ -194,7 +194,7 @@ DPR 1。每类十二个原始样本，排除前两个预热后计算最近秩百
 This section records the combined camera-movement, shared catalog and
 temporary geometry changes. Earlier sections and their original
 samples remain historical evidence. The `reviewIntegration` record in
-[camera-moves-validation.samples.json](camera-moves-validation.samples.json)
+[camera-moves-validation.samples.json](https://github.com/MrDongsls/OpenDirector/blob/60da682427ada77bf61db6273bfa5cca6419a05e/docs/development/camera-moves-validation.samples.json)
 contains the new raw samples, project identities, environment, exact source and
 production bundle hashes, accepted recipes, media fingerprints and output
 summaries. The final runtime was built from integrated base
