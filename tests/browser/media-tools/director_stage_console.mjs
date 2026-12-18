@@ -1,27 +1,12 @@
 /** Console-phase acceptance: controls cheat-sheet and
  * transform sliders over the fullscreen console. */
 import assert from "node:assert/strict";
-const { chromium } = await import(
-  process.env.PLAYWRIGHT_MODULE ?? "playwright-core"
-);
-
-const base = process.env.CREATION_WEB_URL ?? "http://127.0.0.1:5179";
-const api = process.env.CREATION_API_URL ?? "http://127.0.0.1:8019";
-const headers = {
-  "X-OpenDirector-Request": "1",
-  "Content-Type": "application/json",
-};
-
-async function call(path, body, extra = {}) {
-  const response = await fetch(api + path, {
-    headers: { ...headers, ...extra },
-    ...(body ? { method: "POST", body: JSON.stringify(body) } : {}),
-  });
-  assert.ok(response.ok, `${response.status}: ${await response.clone().text()}`);
-  return response.json();
-}
-
-assert.equal((await call("/api/creation-test-health")).isolated, true);
+import {
+  base,
+  createStageProject,
+  launchStageBrowser,
+  pollStageState,
+} from "../support/directorStage.mjs";
 
 /** The view every stage opens with. The viewport camera is the director's own and
  * never a stage camera, so a point of the stage is put on screen from here. */
@@ -59,21 +44,8 @@ const directorViewPoint = (point, box) => {
   };
 };
 
-const projectId = crypto.randomUUID();
-await call(`/api/creation/projects/${projectId}/commands`, {
-  commandId: crypto.randomUUID(),
-  projectId,
-  type: "project.create",
-  payload: { name: `Console ${projectId.slice(0, 8)}` },
-});
-const state = () => call(`/api/creation/projects/${projectId}`);
-const browser = await chromium.launch({
-  headless: true,
-  ...(process.env.CHROMIUM_PATH
-    ? { executablePath: process.env.CHROMIUM_PATH }
-    : {}),
-  args: ["--no-sandbox", "--enable-unsafe-swiftshader"],
-});
+const { projectId, state } = await createStageProject("Console");
+const browser = await launchStageBrowser();
 const page = await browser.newPage({
   locale: "en-US",
   viewport: { width: 1700, height: 1100 },
@@ -85,17 +57,7 @@ page.setDefaultTimeout(20000);
 const errors = [];
 page.on("pageerror", (error) => errors.push(error.message));
 
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-const until = async (predicate, label) => {
-  const deadline = Date.now() + 20000;
-  let snapshot;
-  while (Date.now() < deadline) {
-    snapshot = await state();
-    if (predicate(snapshot)) return snapshot;
-    await sleep(100);
-  }
-  throw new Error(`Timeout: ${label}; snapshot: ${JSON.stringify(snapshot)}`);
-};
+const until = pollStageState(state);
 const stageDoc = (snapshot) =>
   snapshot.editorDocuments.find((candidate) => candidate.kind === "director");
 
