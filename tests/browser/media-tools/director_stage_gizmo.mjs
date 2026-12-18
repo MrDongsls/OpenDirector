@@ -4,9 +4,12 @@
  * the keyframe writer the numeric fields use.
  * DIRECTOR_STAGE_LOCALE runs the same flow in another UI language. */
 import assert from "node:assert/strict";
-const { chromium } = await import(
-  process.env.PLAYWRIGHT_MODULE ?? "playwright-core"
-);
+import {
+  base,
+  createStageProject,
+  launchStageBrowser,
+  pollStageState,
+} from "../support/directorStage.mjs";
 
 const locale = process.env.DIRECTOR_STAGE_LOCALE ?? "en-US";
 const L = {
@@ -73,42 +76,8 @@ const L = {
 }[locale];
 assert.ok(L, `Unsupported DIRECTOR_STAGE_LOCALE: ${locale}`);
 
-const base = process.env.CREATION_WEB_URL ?? "http://127.0.0.1:5179";
-const api = process.env.CREATION_API_URL ?? "http://127.0.0.1:8019";
-const headers = {
-  "X-OpenDirector-Request": "1",
-  "Content-Type": "application/json",
-};
-
-async function call(path, body) {
-  const response = await fetch(api + path, {
-    headers,
-    ...(body
-      ? { method: "POST", body: JSON.stringify(body) }
-      : {}),
-  });
-  assert.ok(response.ok, `${response.status}: ${await response.clone().text()}`);
-  return response.json();
-}
-
-assert.equal((await call("/api/creation-test-health")).isolated, true);
-
-const projectId = crypto.randomUUID();
-await call(`/api/creation/projects/${projectId}/commands`, {
-  commandId: crypto.randomUUID(),
-  projectId,
-  type: "project.create",
-  payload: { name: `Director Stage gizmo ${projectId.slice(0, 8)}` },
-});
-
-const state = () => call(`/api/creation/projects/${projectId}`);
-const browser = await chromium.launch({
-  headless: true,
-  ...(process.env.CHROMIUM_PATH
-    ? { executablePath: process.env.CHROMIUM_PATH }
-    : {}),
-  args: ["--no-sandbox", "--enable-unsafe-swiftshader"],
-});
+const { projectId, state } = await createStageProject("Director Stage gizmo");
+const browser = await launchStageBrowser();
 const page = await browser.newPage({
   locale,
   viewport: { width: 1700, height: 1100 },
@@ -121,16 +90,7 @@ page.setDefaultTimeout(20000);
 const errors = [];
 page.on("pageerror", (error) => errors.push(error.message));
 
-const until = async (predicate, label) => {
-  const deadline = Date.now() + 20000;
-  let snapshot;
-  while (Date.now() < deadline) {
-    snapshot = await state();
-    if (predicate(snapshot)) return snapshot;
-    await page.waitForTimeout(100);
-  }
-  throw new Error(`Timeout: ${label}; snapshot: ${JSON.stringify(snapshot)}`);
-};
+const until = pollStageState(state, { page });
 
 const director = (snapshot, itemId) => {
   const item = snapshot.canvasItems.find((candidate) => candidate.id === itemId);
