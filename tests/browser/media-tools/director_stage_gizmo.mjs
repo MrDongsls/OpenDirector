@@ -4,6 +4,7 @@
  * the keyframe writer the numeric fields use.
  * DIRECTOR_STAGE_LOCALE runs the same flow in another UI language. */
 import assert from "node:assert/strict";
+import { makeSubjectStageFile } from "./director_stage_fixture.mjs";
 import {
   base,
   createStageProject,
@@ -381,52 +382,7 @@ try {
   // to this one entry, so the later one-undo expectations still hold.
   await page
     .locator('input[type="file"][accept^="application/json"]')
-    .setInputFiles({
-      name: "seed.stage.json",
-      mimeType: "application/json",
-      buffer: Buffer.from(
-        JSON.stringify({
-          format: "opendirector-local-stage",
-          version: 2,
-          background: "#151923",
-          grid: true,
-          duration: 6,
-          fps: 30,
-          aspectRatio: "16:9",
-          activeCameraId: "camera-1",
-          cameraSource: "camera",
-          shots: [],
-          cameras: [
-            {
-              id: "camera-1",
-              name: "Camera 1",
-              pose: {
-                position: { x: 5, y: 3.5, z: 7 },
-                target: { x: 0, y: 1, z: 0 },
-                fov: 45,
-              },
-              keyframes: [],
-            },
-          ],
-          objects: [
-            {
-              id: "seed-subject",
-              kind: "person",
-              name: "Subject",
-              color: "#a09af9",
-              position: { x: 0, y: 0, z: 0 },
-              rotation: { x: 0, y: 0, z: 0 },
-              scale: { x: 1, y: 1, z: 1 },
-              visible: true,
-              locked: false,
-              opacity: 1,
-              keyframes: [],
-              motionClips: [],
-            },
-          ],
-        }),
-      ),
-    });
+    .setInputFiles(makeSubjectStageFile());
   await waitForFieldValue(L.positionY, 0);
 
   const positionY = page.getByLabel(L.positionY, { exact: true });
