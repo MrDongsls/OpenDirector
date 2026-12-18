@@ -6,6 +6,46 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { isDeepStrictEqual } from "node:util";
+
+// The first visible instance supplies defaults. Only recording can change them.
+// Keep one row per element in each case so layout changes are easy to diff.
+function serializeBaseline(snapshots) {
+  const elements = {};
+  const cases = [];
+  for (const [key, snapshot] of Object.entries(snapshots)) {
+    const rows = Object.entries(snapshot).map(([name, element]) => {
+      const label = JSON.stringify(name);
+      if (element === null) return `      ${label}: null`;
+      const { box, style, attrs, parent } = element;
+      const base = (elements[name] ??= { style, attrs, parent });
+      const row = { box };
+      if (!isDeepStrictEqual(style, base.style)) row.style = style;
+      if (parent !== base.parent) row.parent = parent;
+      const changed = Object.entries(attrs).filter(([k, v]) => base.attrs[k] !== v);
+      if (changed.length) row.attrs = Object.fromEntries(changed);
+      return `      ${label}: ${JSON.stringify(row)}`;
+    });
+    cases.push(`    ${JSON.stringify(key)}: {\n${rows.join(",\n")}\n    }`);
+  }
+  const defaults = JSON.stringify(elements, null, 2).replaceAll("\n", "\n  ");
+  const text = `{\n  "elements": ${defaults},\n  "cases": {\n${cases.join(",\n")}\n  }\n}\n`;
+  assert.deepEqual(parseBaseline(text), snapshots);
+  return text;
+}
+
+function parseBaseline(text) {
+  const { elements, cases } = JSON.parse(text);
+  for (const snapshot of Object.values(cases)) {
+    for (const [name, row] of Object.entries(snapshot)) {
+      if (row === null) continue;
+      const base = elements[name];
+      snapshot[name] = { ...base, ...row, attrs: { ...base.attrs, ...row.attrs } };
+    }
+  }
+  return cases;
+}
+
 const { chromium } = await import(
   process.env.PLAYWRIGHT_MODULE ?? "playwright-core"
 );
@@ -22,7 +62,7 @@ const baselinePath = new URL(
 const recording = process.env.DIRECTOR_STAGE_RECORD_SHELL === "1";
 const expected = recording
   ? {}
-  : JSON.parse(fs.readFileSync(baselinePath, "utf8"));
+  : parseBaseline(fs.readFileSync(baselinePath, "utf8"));
 const actual = {};
 const headers = {
   "X-OpenDirector-Request": "1",
@@ -257,7 +297,7 @@ try {
   }
   if (recording) {
     fs.mkdirSync(new URL("../fixtures", import.meta.url), { recursive: true });
-    fs.writeFileSync(baselinePath, JSON.stringify(actual, null, 2) + "\n");
+    fs.writeFileSync(baselinePath, serializeBaseline(actual));
   } else assert.deepEqual(Object.keys(actual), Object.keys(expected));
   fs.writeFileSync(
     path.join(output, "geometry.json"),
