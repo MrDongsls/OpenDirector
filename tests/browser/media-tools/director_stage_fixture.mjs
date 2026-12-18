@@ -5,6 +5,60 @@ import { fileURLToPath } from "node:url";
 import { writeFileSync } from "node:fs";
 import { deflateSync } from "node:zlib";
 
+export function makeSubjectStageFile({
+  cameraName = "Camera 1",
+  subjectName = "Subject",
+  position = { x: 0, y: 0, z: 0 },
+  rotation = { x: 0, y: 0, z: 0 },
+  scale = { x: 1, y: 1, z: 1 },
+} = {}) {
+  const stage = {
+    format: "opendirector-local-stage",
+    version: 2,
+    background: "#151923",
+    grid: true,
+    duration: 6,
+    fps: 30,
+    aspectRatio: "16:9",
+    activeCameraId: "camera-1",
+    cameraSource: "camera",
+    shots: [],
+    cameras: [
+      {
+        id: "camera-1",
+        name: cameraName,
+        pose: {
+          position: { x: 5, y: 3.5, z: 7 },
+          target: { x: 0, y: 1, z: 0 },
+          fov: 45,
+        },
+        keyframes: [],
+      },
+    ],
+    objects: [
+      {
+        id: "seed-subject",
+        kind: "person",
+        name: subjectName,
+        color: "#a09af9",
+        position,
+        rotation,
+        scale,
+        visible: true,
+        locked: false,
+        opacity: 1,
+        keyframes: [],
+        motionClips: [],
+      },
+    ],
+  };
+  return {
+    name: "seed.stage.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify(stage)),
+  };
+}
+
 function baseDocument() {
   return {
     asset: { version: "2.0" },

@@ -1,6 +1,7 @@
 /** Fourth-phase Director Stage acceptance: captured stills and preview MP4s
  * become tracked project assets that the timeline can reference. */
 import assert from "node:assert/strict";
+import { makeSubjectStageFile } from "./director_stage_fixture.mjs";
 import {
   base,
   createStageProject,
@@ -85,52 +86,7 @@ try {
   // duration, which the step below then changes to 1.
   await page
     .locator('input[type="file"][accept^="application/json"]')
-    .setInputFiles({
-      name: "seed.stage.json",
-      mimeType: "application/json",
-      buffer: Buffer.from(
-        JSON.stringify({
-          format: "opendirector-local-stage",
-          version: 2,
-          background: "#151923",
-          grid: true,
-          duration: 6,
-          fps: 30,
-          aspectRatio: "16:9",
-          activeCameraId: "camera-1",
-          cameraSource: "camera",
-          shots: [],
-          cameras: [
-            {
-              id: "camera-1",
-              name: "Camera 1",
-              pose: {
-                position: { x: 5, y: 3.5, z: 7 },
-                target: { x: 0, y: 1, z: 0 },
-                fov: 45,
-              },
-              keyframes: [],
-            },
-          ],
-          objects: [
-            {
-              id: "seed-subject",
-              kind: "person",
-              name: "Subject",
-              color: "#a09af9",
-              position: { x: 0, y: 0, z: 0 },
-              rotation: { x: 0, y: 0, z: 0 },
-              scale: { x: 1, y: 1, z: 1 },
-              visible: true,
-              locked: false,
-              opacity: 1,
-              keyframes: [],
-              motionClips: [],
-            },
-          ],
-        }),
-      ),
-    });
+    .setInputFiles(makeSubjectStageFile());
   await page.getByLabel("Position X", { exact: true }).waitFor();
   // The console opens in static mode; the timeline transport with the stage
   // duration lives in dynamic mode.

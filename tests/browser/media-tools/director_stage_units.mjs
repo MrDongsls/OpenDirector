@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { makeSubjectStageFile } from "./director_stage_fixture.mjs";
 import {
   base,
   createStageProject,
@@ -165,52 +166,15 @@ try {
   // measured at their tightest.
   await page
     .locator('input[type="file"][accept^="application/json"]')
-    .setInputFiles({
-      name: "seed.stage.json",
-      mimeType: "application/json",
-      buffer: Buffer.from(
-        JSON.stringify({
-          format: "opendirector-local-stage",
-          version: 2,
-          background: "#151923",
-          grid: true,
-          duration: 6,
-          fps: 30,
-          aspectRatio: "16:9",
-          activeCameraId: "camera-1",
-          cameraSource: "camera",
-          shots: [],
-          cameras: [
-            {
-              id: "camera-1",
-              name: L.cameraRow,
-              pose: {
-                position: { x: 5, y: 3.5, z: 7 },
-                target: { x: 0, y: 1, z: 0 },
-                fov: 45,
-              },
-              keyframes: [],
-            },
-          ],
-          objects: [
-            {
-              id: "seed-subject",
-              kind: "person",
-              name: L.subject,
-              color: "#a09af9",
-              position: { x: -0.05, y: -0.05, z: -19.99 },
-              rotation: { x: 0, y: 0.6, z: 0 },
-              scale: { x: 1.2, y: 1, z: 1 },
-              visible: true,
-              locked: false,
-              opacity: 1,
-              keyframes: [],
-              motionClips: [],
-            },
-          ],
-        }),
-      ),
-    });
+    .setInputFiles(
+      makeSubjectStageFile({
+        cameraName: L.cameraRow,
+        subjectName: L.subject,
+        position: { x: -0.05, y: -0.05, z: -19.99 },
+        rotation: { x: 0, y: 0.6, z: 0 },
+        scale: { x: 1.2, y: 1, z: 1 },
+      }),
+    );
   await waitForFieldValue(`${L.position} Z`, "-19.99");
 
   // The subject's transform: metres, degrees, and nothing for a ratio.
