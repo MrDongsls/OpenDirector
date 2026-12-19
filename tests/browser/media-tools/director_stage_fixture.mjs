@@ -326,3 +326,22 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   );
   console.log(destination);
 }
+
+export function observeStageRender(page) {
+  return page.evaluateHandle(() => {
+    const state = { result: false };
+    const root = document.querySelector(".cw-stage-console");
+    const observer = new MutationObserver(() => {
+      const progress = root.querySelector(".cw-render-status progress");
+      if (!progress) return;
+      observer.disconnect();
+      const cancel = progress.parentElement.querySelector("button");
+      const tab = new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true });
+      cancel.dispatchEvent(tab);
+      state.result = root.querySelector(".cw-stage-panels").inert &&
+        cancel === document.activeElement && !cancel.disabled && tab.defaultPrevented;
+    });
+    observer.observe(root, { childList: true, subtree: true });
+    return state;
+  });
+}

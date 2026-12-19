@@ -2,13 +2,20 @@
 import asyncio
 from copy import deepcopy
 import json
+from pathlib import Path
 from uuid import uuid4
 
 import pytest
 from project_paths import project_dir
-from pydantic import ValidationError
+from pydantic import TypeAdapter, ValidationError
 
-from opendirector.domain.creation.commands import parse_command
+from opendirector.agent.tools import AgentTools
+from opendirector.application.creation.creation_canvas import CreationCanvas
+from opendirector.domain.creation.camera_moves import (
+    CAMERA_MOVE_PRESETS, animation_impact, controlled_channels, effective_pose, effective_roll,
+    endpoint, replace_animation, sample_channel, seam_details,
+)
+from opendirector.domain.creation.commands import Query, parse_command
 from opendirector.domain.creation.project import ProjectSnapshot
 from opendirector.domain.creation.validation import ContractError
 from opendirector.domain.projects import ProjectError
@@ -35,6 +42,35 @@ def send(store, project_id, kind, *, session=None, versions=(), **payload):
 
 def ver(kind, obj):
     return dict(objectType=kind, id=obj.id, revision=obj.revision)
+
+
+def create_document(project, document):
+    store, pid, session = project
+    assert send(store, pid, 'editor.create', session=session, document=document).status == 'applied'
+
+
+def edit_document(project, kind, current, **payload):
+    store, pid, session = project
+    return send(store, pid, kind, session=session, versions=[ver('editor_document', current)], **payload)
+
+
+def put_move(project, current, document_id, clip, **options):
+    return edit_document(project, 'director.cameraMove.put', current,
+                         documentId=document_id, cameraId='camera-1', clip=clip, **options)
+
+
+def stage_query(pid, kind, **values):
+    return TypeAdapter(Query).validate_python(dict(queryId=uuid4(), projectId=pid, type=kind, **values))
+
+
+def http_client(local, session, language=None):
+    from fastapi.testclient import TestClient
+    from opendirector_api.main import create_app
+
+    headers = {'X-OpenDirector-Request': '1', 'X-OpenDirector-Session': session}
+    if language is not None:
+        headers['Accept-Language'] = language
+    return TestClient(create_app(local), headers=headers)
 
 
 CAMERA = dict(position=dict(x=5, y=3.5, z=7), target=dict(x=0, y=1, z=0), fov=45)
@@ -190,8 +226,7 @@ def test_director_stage_identity_survives_save_undo_redo_and_reload(project):
         camera_keyframes=[dict(id='cam-6', time=6, value=dict(CAMERA, position=dict(x=2, y=3.5, z=7)))],
         object_keyframes=[dict(id='obj-6', time=6, value=dict(TRANSFORM, position=dict(x=2, y=0, z=0)))])
     saved_document['data']['fps'] = 60
-    saved = send(store, pid, 'director.apply', session=session,
-        versions=[ver('editor_document', document)], document=saved_document)
+    saved = edit_document(project, 'director.apply', document, document=saved_document)
     assert saved.status == 'applied', saved
     saved_item, edited = stage()
     assert saved_item.id == item.id and edited.id == document.id
@@ -201,15 +236,13 @@ def test_director_stage_identity_survives_save_undo_redo_and_reload(project):
     assert [f.time for f in edited.data.objects[0].keyframes] == [6]
     assert edited.data.objects[0].id == document.data.objects[0].id
 
-    assert send(store, pid, 'history.undo', session=session,
-        versions=[ver('editor_document', edited)], targetCommandId=saved.commandId).status == 'applied'
+    assert edit_document(project, 'history.undo', edited, targetCommandId=saved.commandId).status == 'applied'
     undo_item, undo_document = stage()
     assert (undo_item.id, undo_document.id) == (item.id, document.id)
     assert undo_document.revision == 3 and undo_document.data == document.data
     assert undo_item.binding == item.binding
 
-    assert send(store, pid, 'history.redo', session=session,
-        versions=[ver('editor_document', undo_document)], targetCommandId=saved.commandId).status == 'applied'
+    assert edit_document(project, 'history.redo', undo_document, targetCommandId=saved.commandId).status == 'applied'
     redo_item, redo_document = stage()
     assert (redo_item.id, redo_document.id) == (item.id, document.id)
     assert redo_document.revision == 4 and redo_document.data == edited.data
@@ -251,16 +284,14 @@ def test_director_apply_is_director_only_atomic_and_idempotent(project):
     lock_only = director_document(pid, document_id)
     lock_only['revision'] = current.revision
     lock_only['data']['objects'][0]['locked'] = True
-    locked_receipt = send(store, pid, 'director.apply', session=session,
-        versions=[ver('editor_document', current)], document=lock_only)
+    locked_receipt = edit_document(project, 'director.apply', current, document=lock_only)
     assert locked_receipt.status == 'applied'
     current = next(d for d in store.snapshot(pid).editorDocuments if d.id == document_id)
     locked = director_document(pid, document_id)
     locked['revision'] = current.revision
     locked['data']['objects'][0]['locked'] = True
     locked['data']['objects'][0]['position'] = {'x': 3, 'y': 0, 'z': 0}
-    rejected = send(store, pid, 'director.apply', session=session,
-        versions=[ver('editor_document', current)], document=locked)
+    rejected = edit_document(project, 'director.apply', current, document=locked)
     assert rejected.status == 'rejected' and rejected.issues[0].code == 'role_restricted'
     unchanged = next(d for d in store.snapshot(pid).editorDocuments if d.id == document_id)
     assert unchanged == current
@@ -269,8 +300,7 @@ def test_director_apply_is_director_only_atomic_and_idempotent(project):
     editor_save_bypass['revision'] = current.revision
     editor_save_bypass['data']['objects'][0]['locked'] = True
     editor_save_bypass['data']['objects'][0]['position'] = {'x': 4, 'y': 0, 'z': 0}
-    bypass = send(store, pid, 'editor.save', session=session,
-        versions=[ver('editor_document', current)], document=editor_save_bypass)
+    bypass = edit_document(project, 'editor.save', current, document=editor_save_bypass)
     assert bypass.status == 'rejected' and bypass.issues[0].code == 'role_restricted'
     assert next(d for d in store.snapshot(pid).editorDocuments if d.id == document_id) == current
 
@@ -278,8 +308,7 @@ def test_director_apply_is_director_only_atomic_and_idempotent(project):
     unlock['revision'] = current.revision
     unlock['data']['objects'][0]['locked'] = False
     unlock['data']['objects'][0]['position'] = current.data.objects[0].position.model_dump(mode='json')
-    unlocked = send(store, pid, 'director.apply', session=session,
-        versions=[ver('editor_document', current)], document=unlock)
+    unlocked = edit_document(project, 'director.apply', current, document=unlock)
     assert unlocked.status == 'applied'
     current = next(d for d in store.snapshot(pid).editorDocuments if d.id == document_id)
     item = next(i for i in store.snapshot(pid).canvasItems if i.id == item_id)
@@ -298,7 +327,7 @@ def test_director_apply_is_director_only_atomic_and_idempotent(project):
 # --- Continuous Storyboard: one edit list, validated where data enters the project ---
 
 def test_storyboard_time_normalizes_to_milliseconds_with_javascript_rounding():
-    from opendirector.domain.creation.storyboard import normalize_storyboard_time
+    from opendirector.domain.creation.director_storyboard import normalize_storyboard_time
     # Halfway products round toward positive infinity, exactly as JavaScript's
     # Math.round does. Python's round() would send the even ones down instead
     # (0.0, 1.0, 3.0, 1.234, 7.0), which is why both sides pin one explicit rule.
@@ -312,7 +341,7 @@ def shot(identity, camera, start, duration):
 
 
 def storyboard_code(duration, shots, cameras=('camera-1',)):
-    from opendirector.domain.creation.storyboard import storyboard_issue
+    from opendirector.domain.creation.director_storyboard import storyboard_issue
     issue = storyboard_issue(shots, duration, cameras)
     return None if issue is None else issue.issue.code
 
@@ -361,7 +390,7 @@ def test_storyboard_invariant_reports_each_violation_with_its_stable_code(durati
 
 def test_storyboard_issue_names_the_document_and_the_offending_block():
     from opendirector.domain.storyboard_errors import STORYBOARD_MESSAGES
-    from opendirector.domain.creation.storyboard import storyboard_issue
+    from opendirector.domain.creation.director_storyboard import storyboard_issue
     document_id = uuid4()
     issue = storyboard_issue([shot('a', 'camera-1', 0, 1), shot('b', 'camera-1', 2, 1)], 6, {'camera-1'},
                              object_id=document_id)
@@ -410,8 +439,7 @@ def test_director_writes_reject_a_discontinuous_storyboard_and_change_nothing(pr
     current = stored_stage(store, pid, document_id)
     # Applying and saving replace the whole document; both are the same write boundary.
     for kind in ('director.apply', 'editor.save'):
-        receipt = send(store, pid, kind, session=session, versions=[ver('editor_document', current)],
-                       document=applied_document(pid, current, shots))
+        receipt = edit_document(project, kind, current, document=applied_document(pid, current, shots))
         assert receipt.status == 'rejected', receipt
         assert [(issue.code, issue.objectId, issue.field) for issue in receipt.issues] == [(code, document_id, field)]
         assert stored_stage(store, pid, document_id) == current
@@ -665,7 +693,7 @@ def test_appending_shares_command_identity_versions_and_locks_with_other_writes(
     assert stored_stage(store, pid, document_id) == applied
     # Only a Director Stage document carries a Storyboard.
     stack = dict(id=uuid4(), projectId=pid, revision=1, kind='stack', inputConnections=[], data=dict(nodeIds=[]))
-    assert send(store, pid, 'editor.create', session=session, document=stack).status == 'applied'
+    create_document(project, stack)
     other = next(d for d in store.snapshot(pid).editorDocuments if d.id == stack['id'])
     receipt = append(store, pid, session, other, 'block-a')
     assert (receipt.status, receipt.issues[0].code) == ('rejected', 'role_restricted')
@@ -696,8 +724,7 @@ def test_an_appended_block_is_one_undo_step_and_redo_restores_it(project):
     after = stored_stage(store, pid, document_id)
     assert [(s.id, s.start, s.duration) for s in after.data.shots] == [('block-a', 0.0, 2.0), ('block-b', 2.0, 2.0)]
 
-    undone = send(store, pid, 'history.undo', session=session, versions=[ver('editor_document', after)],
-                  targetCommandId=second.commandId)
+    undone = edit_document(project, 'history.undo', after, targetCommandId=second.commandId)
     assert undone.status == 'applied', undone
     one = stored_stage(store, pid, document_id)
     # Exactly the appended block is gone; nothing else in the document moved.
@@ -705,8 +732,7 @@ def test_an_appended_block_is_one_undo_step_and_redo_restores_it(project):
     assert one.data.model_dump(mode='json', exclude={'shots'}) == after.data.model_dump(mode='json', exclude={'shots'})
     assert one.revision == after.revision + 1
 
-    redone = send(store, pid, 'history.redo', session=session, versions=[ver('editor_document', one)],
-                  targetCommandId=second.commandId)
+    redone = edit_document(project, 'history.redo', one, targetCommandId=second.commandId)
     assert redone.status == 'applied', redone
     again = stored_stage(store, pid, document_id)
     # The same block comes back with the same identity, order and times.
@@ -714,9 +740,6 @@ def test_an_appended_block_is_one_undo_step_and_redo_restores_it(project):
 
 
 def read_storyboard(store, pid, document_id):
-    from pydantic import TypeAdapter
-    from opendirector.application.creation.creation_canvas import CreationCanvas
-    from opendirector.domain.creation.commands import Query
     query = TypeAdapter(Query).validate_python(dict(
         type='director.storyboard.get', queryId=uuid4(), projectId=pid, objectId=document_id))
     result = CreationCanvas(store).query_snapshot(query)
@@ -764,20 +787,18 @@ def test_the_storyboard_query_names_a_missing_or_foreign_document(project):
         read_storyboard(store, pid, uuid4())
     assert missing.value.issue.code == 'missing_object'
     stack = dict(id=uuid4(), projectId=pid, revision=1, kind='stack', inputConnections=[], data=dict(nodeIds=[]))
-    assert send(store, pid, 'editor.create', session=session, document=stack).status == 'applied'
+    create_document(project, stack)
     with pytest.raises(ContractError) as foreign:
         read_storyboard(store, pid, stack['id'])
     assert foreign.value.issue.code == 'role_restricted'
 
 
 def test_storyboard_rejections_reach_the_canvas_in_the_callers_language(project):
-    from fastapi.testclient import TestClient
     from opendirector.domain.storyboard_errors import STORYBOARD_MESSAGES
-    from opendirector_api.main import create_app
     store, pid, session = project
     document_id, _ = create_director_stage(store, pid, session)
     current = stored_stage(store, pid, document_id)
-    http = TestClient(create_app(store.local), headers={'X-OpenDirector-Request': '1', 'X-OpenDirector-Session': session})
+    http = http_client(store.local, session)
     path = f'/api/creation/projects/{pid}/commands'
     for kind, payload, code in (
             ('director.apply', dict(document=applied_document(pid, current, [shot('a', 'camera-1', 1, 1)])),
@@ -797,9 +818,6 @@ def test_storyboard_rejections_reach_the_canvas_in_the_callers_language(project)
 
 
 def test_the_canvas_and_the_agent_reach_the_same_storyboard_state_and_rejection_codes(tmp_path):
-    from fastapi.testclient import TestClient
-    from opendirector.agent.tools import AgentTools
-    from opendirector_api.main import create_app
     local = LocalProjects(tmp_path)
     document_id = uuid4()
 
@@ -817,7 +835,7 @@ def test_the_canvas_and_the_agent_reach_the_same_storyboard_state_and_rejection_
         document = director_document(pid, document_id)
         document['data']['duration'] = 5
         assert send(store, pid, 'editor.create', session=session, document=document).status == 'applied'
-        http = TestClient(create_app(local), headers={'X-OpenDirector-Request': '1', 'X-OpenDirector-Session': session})
+        http = http_client(local, session)
         tools = AgentTools(store, None, None)
         commands, queries = f'/api/creation/projects/{pid}/commands', f'/api/creation/projects/{pid}/queries'
 
@@ -894,8 +912,7 @@ def test_the_canvas_and_the_agent_reach_the_same_storyboard_state_and_rejection_
 
 def test_storyboard_times_and_verdicts_match_the_typescript_domain_case_for_case():
     """tests/fixtures/director-storyboard.json drives tests/web/media-tools/canvasStage.test.ts with the same cases."""
-    from pathlib import Path
-    from opendirector.domain.creation.storyboard import (
+    from opendirector.domain.creation.director_storyboard import (
         appended_block, normalize_storyboard_time, storyboard_issue, storyboard_state)
     fixture = json.loads((Path(__file__).parents[2] / 'fixtures' / 'director-storyboard.json').read_text(encoding='utf-8'))
     for case in fixture['times']:
@@ -919,8 +936,7 @@ def test_storyboard_times_and_verdicts_match_the_typescript_domain_case_for_case
 
 def test_storyboard_reorders_match_the_typescript_domain_case_for_case():
     """tests/fixtures/director-storyboard.json drives tests/web/media-tools/canvasStage.test.ts with the same cases."""
-    from pathlib import Path
-    from opendirector.domain.creation.storyboard import pack_storyboard, storyboard_end, storyboard_issue
+    from opendirector.domain.creation.director_storyboard import pack_storyboard, storyboard_end, storyboard_issue
     fixture = json.loads((Path(__file__).parents[2] / 'fixtures' / 'director-storyboard.json').read_text(encoding='utf-8'))
     for case in fixture['reorders']:
         by_id = {i: shot(i, c, s, d) for i, c, s, d in case['shots']}
@@ -939,14 +955,13 @@ def test_a_reorder_stores_each_case_of_the_shared_fixture(project):
     rounded to milliseconds are kept and are laid out from the values as stored.
     """
     store, pid, session = project
-    from pathlib import Path
     fixture = json.loads((Path(__file__).parents[2] / 'fixtures' / 'director-storyboard.json').read_text(encoding='utf-8'))
     for case in fixture['reorders']:
         identity = store_legacy_stage(store, pid, session, [
             shot(i, c, s, d) for i, c, s, d in case['shots']], duration=case['duration'])
         before = stored_stage(store, pid, identity)
-        receipt = send(store, pid, 'director.storyboard.reorder', session=session,
-                       versions=[ver('editor_document', before)], documentId=identity, blockIds=case['order'])
+        receipt = edit_document(project, 'director.storyboard.reorder', before, documentId=identity,
+            blockIds=case['order'])
         assert receipt.status in ('applied', 'noop'), (case['name'], receipt)
         stored = stored_stage(store, pid, identity).data.shots
         assert [(s.id, s.cameraId, s.start, s.duration) for s in stored] == [
@@ -961,9 +976,8 @@ def test_storyboard_reorder_preserves_repeated_cameras_and_durations(project):
         shots=[shot('a', 'camera-1', 0, 2), shot('b', 'camera-1', 2, 1.25),
                shot('c', 'camera-1', 3.25, 2), shot('d', 'camera-1', 5.25, 0.75)])
     current = stored_stage(store, pid, document_id)
-    receipt = send(store, pid, 'director.storyboard.reorder', session=session,
-                   versions=[ver('editor_document', current)], documentId=document_id,
-                   blockIds=['d', 'a', 'b', 'c'])
+    receipt = edit_document(project, 'director.storyboard.reorder', current, documentId=document_id,
+        blockIds=['d', 'a', 'b', 'c'])
     assert receipt.status == 'applied'
     state = read_storyboard(store, pid, document_id)
     assert [(b['id'], b['cameraId'], b['start'], b['duration']) for b in state['blocks']] == [
@@ -977,31 +991,29 @@ def test_storyboard_resize_shifts_later_blocks_and_is_one_history_step(project):
         store, pid, session, duration=10,
         shots=[shot('a', 'camera-1', 0, 2), shot('b', 'camera-1', 2, 1), shot('c', 'camera-1', 3, 1)])
     before = stored_stage(store, pid, document_id)
-    resized = send(store, pid, 'director.storyboard.resize', session=session,
-                   versions=[ver('editor_document', before)], documentId=document_id, blockId='b', duration=2.25)
+    resized = edit_document(project, 'director.storyboard.resize', before, documentId=document_id, blockId='b',
+        duration=2.25)
     assert resized.status == 'applied'
     after = stored_stage(store, pid, document_id)
     assert after.data.shots[-1].start == 4.25
     assert after.data.shots[-1].duration == 1
     assert before.data.model_dump(exclude={'shots'}) == after.data.model_dump(exclude={'shots'})
-    undone = send(store, pid, 'history.undo', session=session,
-                  versions=[ver('editor_document', after)], targetCommandId=resized.commandId)
+    undone = edit_document(project, 'history.undo', after, targetCommandId=resized.commandId)
     assert undone.status == 'applied', undone
     assert stored_stage(store, pid, document_id).data == before.data
     restored = stored_stage(store, pid, document_id)
-    redone = send(store, pid, 'history.redo', session=session,
-                  versions=[ver('editor_document', restored)], targetCommandId=resized.commandId)
+    redone = edit_document(project, 'history.redo', restored, targetCommandId=resized.commandId)
     assert redone.status == 'applied'
     assert stored_stage(store, pid, document_id).data == after.data
     for duration, reason in ((0, 'storyboard_duration_invalid'), (8, 'storyboard_exceeds_duration')):
         current = stored_stage(store, pid, document_id)
-        rejected = send(store, pid, 'director.storyboard.resize', session=session,
-                        versions=[ver('editor_document', current)], documentId=document_id, blockId='c', duration=duration)
+        rejected = edit_document(project, 'director.storyboard.resize', current, documentId=document_id,
+            blockId='c', duration=duration)
         assert rejected.status == 'rejected' and rejected.issues[0].code == reason
         assert stored_stage(store, pid, document_id) == current
     current = stored_stage(store, pid, document_id)
-    assert send(store, pid, 'director.storyboard.resize', session=session,
-                versions=[ver('editor_document', current)], documentId=document_id, blockId='c', duration=2).status == 'applied'
+    assert edit_document(project, 'director.storyboard.resize', current, documentId=document_id, blockId='c',
+        duration=2).status == 'applied'
     assert read_storyboard(store, pid, document_id)['storyboardEnd'] == 6.25
 
 
@@ -1060,9 +1072,6 @@ def test_storyboard_batch_rolls_back_a_reorder_when_resize_fails(project):
 
 
 def test_storyboard_edits_use_the_same_canvas_and_agent_contract(tmp_path):
-    from fastapi.testclient import TestClient
-    from opendirector.agent.tools import AgentTools
-    from opendirector_api.main import create_app
 
     local = LocalProjects(tmp_path)
     store = CreationProjects(local)
@@ -1079,7 +1088,7 @@ def test_storyboard_edits_use_the_same_canvas_and_agent_contract(tmp_path):
         data['shots'] = [shot('a', 'camera-1', 0, 2), shot('b', 'camera-2', 2, 1),
                          shot('c', 'camera-2', 3, 1)]
         assert send(store, pid, 'editor.create', session=session, document=document).status == 'applied'
-        http = TestClient(create_app(local), headers={'X-OpenDirector-Request': '1', 'X-OpenDirector-Session': session})
+        http = http_client(local, session)
         tools = AgentTools(store, None, None)
 
         receipts = []
@@ -1136,8 +1145,8 @@ def test_storyboard_delete_ripples_middle_first_and_last_blocks(project):
     for deleted, expected in [('b', [('a', 0, 1.25), ('c', 1.25, 0.75)]),
                               ('a', [('c', 0, 0.75)]), ('c', [])]:
         before = stored_stage(store, pid, document_id)
-        receipt = send(store, pid, 'director.storyboard.delete', session=session,
-                       versions=[ver('editor_document', before)], documentId=document_id, blockId=deleted)
+        receipt = edit_document(project, 'director.storyboard.delete', before, documentId=document_id,
+            blockId=deleted)
         assert receipt.status == 'applied'
         assert [(b['id'], b['start'], b['duration']) for b in read_storyboard(store, pid, document_id)['blocks']] == expected
 
@@ -1152,7 +1161,7 @@ def test_director_camera_delete_cascades_once_and_rolls_back_a_failed_batch(proj
     data['cameraSource'] = 'storyboard'
     data['shots'] = [shot('a', 'camera-2', 0, 1), shot('b', 'camera-1', 1, 1.25),
                      shot('c', 'camera-2', 2.25, 2), shot('d', 'camera-1', 4.25, 0.75)]
-    assert send(store, pid, 'editor.create', session=session, document=document).status == 'applied'
+    create_document(project, document)
     before = stored_stage(store, pid, document_id)
     versions = [ver('editor_document', before)]
     operation = dict(type='director.camera.delete', payload=dict(documentId=document_id, cameraId='camera-2'))
@@ -1169,8 +1178,7 @@ def test_director_camera_delete_cascades_once_and_rolls_back_a_failed_batch(proj
     assert after.data.activeCameraId == 'camera-1'
     assert after.data.cameraSource == 'storyboard'
     assert [(b.id, b.start, b.duration) for b in after.data.shots] == [('b', 0, 1.25), ('d', 1.25, 0.75)]
-    assert send(store, pid, 'history.undo', session=session, versions=[ver('editor_document', after)],
-                targetCommandId=deleted.commandId).status == 'applied'
+    assert edit_document(project, 'history.undo', after, targetCommandId=deleted.commandId).status == 'applied'
     assert stored_stage(store, pid, document_id).data == before.data
 
 
@@ -1181,7 +1189,7 @@ def test_deleting_last_storyboard_block_replaces_the_stored_preview_source(proje
     document['data']['cameras'].append({**document['data']['cameras'][0], 'id': 'camera-2'})
     document['data'].update(activeCameraId='camera-2', cameraSource='storyboard',
                             shots=[shot('a', 'camera-2', 0, 1)])
-    assert send(store, pid, 'editor.create', session=session, document=document).status == 'applied'
+    create_document(project, document)
     before = stored_stage(store, pid, document['id'])
     target = {'blockId': 'a'} if delete_kind == 'director.storyboard.delete' else {'cameraId': 'camera-2'}
     assert send(store, pid, delete_kind, session=session, versions=[ver('editor_document', before)],
@@ -1193,9 +1201,6 @@ def test_deleting_last_storyboard_block_replaces_the_stored_preview_source(proje
 
 @pytest.mark.parametrize('source', ['ui', 'agent'])
 def test_stage_duration_clamps_with_the_same_receipt_and_preserves_animation(project, source):
-    from fastapi.testclient import TestClient
-    from opendirector.agent.tools import AgentTools
-    from opendirector_api.main import create_app
 
     store, pid, session = project
     identity = uuid4()
@@ -1205,9 +1210,9 @@ def test_stage_duration_clamps_with_the_same_receipt_and_preserves_animation(pro
         object_keyframes=[dict(id='object-tail', time=5, value=TRANSFORM)],
     )
     document['data']['shots'] = [shot('a', 'camera-1', 0, 3.201)]
-    assert send(store, pid, 'editor.create', session=session, document=document).status == 'applied'
+    create_document(project, document)
     before = stored_stage(store, pid, identity)
-    http = TestClient(create_app(store.local), headers={'X-OpenDirector-Request': '1', 'X-OpenDirector-Session': session})
+    http = http_client(store.local, session)
     tools = AgentTools(store, None, None)
 
     def set_duration(seconds, revision):
@@ -1274,7 +1279,7 @@ def test_storyboard_batch_receipt_preserves_each_applied_operation_in_order(proj
     identity = uuid4()
     document = director_document(pid, identity)
     document['data']['shots'] = [shot('a', 'camera-1', 0, 1), shot('b', 'camera-1', 1, 2)]
-    assert send(store, pid, 'editor.create', session=session, document=document).status == 'applied'
+    create_document(project, document)
     before = stored_stage(store, pid, identity)
     result = send(store, pid, 'creation.batch', session=session,
                   versions=[ver('editor_document', before)], operations=[
@@ -1289,8 +1294,8 @@ def test_storyboard_batch_receipt_preserves_each_applied_operation_in_order(proj
         (1, 2, ('b', 'a'), [('b', 0, 0, 3), ('a', 1, 3, 1)]),
     ]
     updated = stored_stage(store, pid, identity)
-    noop = send(store, pid, 'director.storyboard.reorder', session=session,
-                versions=[ver('editor_document', updated)], documentId=identity, blockIds=['b', 'a'])
+    noop = edit_document(project, 'director.storyboard.reorder', updated, documentId=identity,
+        blockIds=['b', 'a'])
     assert (noop.status, noop.directorStoryboard[0].version,
             noop.directorStoryboard[0].affectedBlockIds) == ('noop', 2, ())
 
@@ -1312,8 +1317,7 @@ def test_duration_clamp_keeps_the_raw_tail_of_legacy_storyboard(project):
     store, pid, session = project
     identity = store_legacy_stage(store, pid, session, [shot('a', 'camera-1', 0, 1.0004)])
     before = stored_stage(store, pid, identity)
-    result = send(store, pid, 'director.duration.set', session=session,
-                  versions=[ver('editor_document', before)], documentId=identity, duration=0.5)
+    result = edit_document(project, 'director.duration.set', before, documentId=identity, duration=0.5)
     assert result.status == 'applied'
     assert result.directorDurations[0].appliedDuration == 1.0004
     assert stored_stage(store, pid, identity).data.shots == before.data.shots
@@ -1345,15 +1349,12 @@ def camera_move(identity='push-1', **changes):
 
 
 def test_camera_move_commands_preview_replay_delete_and_history(project):
-    from opendirector.application.creation.creation_canvas import CreationCanvas
-    from opendirector.domain.creation.commands import Query
-    from pydantic import TypeAdapter
     store, pid, session = project
     document_id = uuid4()
     assert send(store,pid,'editor.create',session=session,document=director_document(pid,document_id)).status == 'applied'
     service = CreationCanvas(store)
     def query(kind, **values):
-        return service.query_snapshot(TypeAdapter(Query).validate_python(dict(queryId=uuid4(),projectId=pid,type=kind,**values)))
+        return service.query_snapshot(stage_query(pid, kind, **values))
     before = store.snapshot(pid)
     catalog = query('director.cameraMove.presets')
     assert [(p['id'],p['algorithmVersion'],p['parameters'].get('distance',p['parameters'].get('sweep',p['parameters'].get('angle')))['unit']) for p in catalog] == [('push-in',1,'m'),('pull-out',1,'m'),('lateral',1,'m'),('rise',1,'m'),('descend',1,'m'),('orbit',1,'deg'),('half-arc',1,'deg'),('pan-left',1,'deg'),('pan-right',1,'deg'),('tilt',1,'deg'),('roll',1,'deg'),('dolly-zoom',1,'m')]
@@ -1368,15 +1369,16 @@ def test_camera_move_commands_preview_replay_delete_and_history(project):
     assert query('director.cameraMove.get',objectId=document_id)['cameras'][0]['clips'][0]['id'] == 'push-1'
     # A dedicated edit is also a no-op when the recipe is unchanged.
     current = stored_stage(store,pid,document_id)
-    unchanged = send(store,pid,'director.cameraMove.put',session=session,versions=[ver('editor_document',current)],documentId=document_id,cameraId='camera-1',clip=camera_move())
+    unchanged = put_move(project, current, document_id, camera_move())
     assert unchanged.status == 'noop'
-    deleted = send(store,pid,'director.cameraMove.delete',session=session,versions=[ver('editor_document',current)],documentId=document_id,cameraId='camera-1',clipId='push-1')
+    deleted = edit_document(project, 'director.cameraMove.delete', current, documentId=document_id,
+        cameraId='camera-1', clipId='push-1')
     assert deleted.status == 'applied' and not stored_stage(store,pid,document_id).data.cameras[0].moveClips
     current = stored_stage(store,pid,document_id)
-    assert send(store,pid,'history.undo',session=session,versions=[ver('editor_document',current)],targetCommandId=deleted.commandId).status == 'applied'
+    assert edit_document(project, 'history.undo', current, targetCommandId=deleted.commandId).status == 'applied'
     assert stored_stage(store,pid,document_id).data.cameras[0].moveClips[0].id == 'push-1'
     current = stored_stage(store,pid,document_id)
-    assert send(store,pid,'history.redo',session=session,versions=[ver('editor_document',current)],targetCommandId=deleted.commandId).status == 'applied'
+    assert edit_document(project, 'history.redo', current, targetCommandId=deleted.commandId).status == 'applied'
     assert not stored_stage(store,pid,document_id).data.cameras[0].moveClips
 
 
@@ -1394,7 +1396,7 @@ def test_generic_saves_cannot_bypass_camera_move_admission(project,kind,change,r
     current=stored_stage(store,pid,document_id)
     proposed=current.model_dump(mode='json')
     proposed['data']['cameras'][0]['moveClips']=[camera_move(**change)]
-    rejected=send(store,pid,kind,session=session,versions=[ver('editor_document',current)],document=proposed)
+    rejected=edit_document(project, kind, current, document=proposed)
     assert rejected.status == 'rejected' and rejected.issues[0].code == reason
     assert stored_stage(store,pid,document_id) == current
 
@@ -1405,25 +1407,22 @@ def test_camera_move_preserves_static_keys_and_independent_lens_but_rejects_span
     raw=director_document(pid,document_id)
     raw['data']['cameras'][0]['channels']=dict(position=[dict(id='static',time=0,value=CAMERA['position'])],target=[],roll=[],focalLength=[dict(id='wide',time=0,value=45),dict(id='tight',time=6,value=30)])
     raw['data']['cameras'][0]['moveClips']=[camera_move()]
-    assert send(store,pid,'editor.create',session=session,document=raw).status == 'applied'
+    create_document(project, raw)
     current=stored_stage(store,pid,document_id)
     proposed=current.model_dump(mode='json')
     proposed['data']['cameras'][0]['channels']['position'].append(dict(id='outside',time=6,value=dict(x=10,y=3.5,z=7)))
-    rejected=send(store,pid,'director.apply',session=session,versions=[ver('editor_document',current)],document=proposed)
+    rejected=edit_document(project, 'director.apply', current, document=proposed)
     assert rejected.status == 'rejected' and rejected.issues[0].code == 'camera_move_animation'
-    rejected=send(store,pid,'director.duration.set',session=session,versions=[ver('editor_document',current)],documentId=document_id,duration=2)
+    rejected=edit_document(project, 'director.duration.set', current, documentId=document_id, duration=2)
     assert rejected.status == 'rejected' and rejected.issues[0].code == 'camera_move_timing'
     proposed=current.model_dump(mode='json');proposed['data']['fps']=60
-    assert send(store,pid,'director.apply',session=session,versions=[ver('editor_document',current)],document=proposed).status == 'applied'
+    assert edit_document(project, 'director.apply', current, document=proposed).status == 'applied'
     clip=stored_stage(store,pid,document_id).data.cameras[0].moveClips[0]
     assert (clip.start,clip.duration)==(1,2)
 
 
 @pytest.mark.parametrize("preset,policy", [("push-in",None),("lateral","fixed-target"),("lateral","parallel-sightline"),("rise","fixed-target"),("descend","parallel-sightline")])
 def test_camera_move_ui_and_agent_share_discovery_preflight_receipts_and_persisted_recipes(tmp_path,preset,policy):
-    from fastapi.testclient import TestClient
-    from opendirector.agent.tools import AgentTools
-    from opendirector_api.main import create_app
     local=LocalProjects(tmp_path)
     def recipe(*args,**kwargs):
         return camera_move(*args,presetId=preset,parameters=dict(distance=1,**(dict(viewingPolicy=policy,**(dict(direction='right') if preset=='lateral' else {})) if policy else {})),**kwargs)
@@ -1431,7 +1430,7 @@ def test_camera_move_ui_and_agent_share_discovery_preflight_receipts_and_persist
         store=CreationProjects(local);pid=uuid4();document_id=uuid4();session=str(uuid4())
         send(store,pid,'project.create',name=source);store.open(pid,session)
         send(store,pid,'editor.create',session=session,document=director_document(pid,document_id))
-        http=TestClient(create_app(local),headers={'X-OpenDirector-Request':'1','X-OpenDirector-Session':session,'Accept-Language':'en-US'})
+        http=http_client(local, session, 'en-US')
         tools=AgentTools(store,None,None)
         async def read(kind,**values):
             query=dict(type=kind,**values)
@@ -1472,7 +1471,7 @@ def test_camera_move_constant_keys_use_effective_baseline_and_different_cameras_
     import copy
     other=copy.deepcopy(camera);other['id']='camera-2';other['moveClips'][0]['id']='move-2'
     raw['data']['cameras'].append(other)
-    assert send(store,pid,'editor.create',session=session,document=raw).status=='applied'
+    create_document(project, raw)
     current=stored_stage(store,pid,document_id)
     assert len(current.data.cameras)==2 and all(camera.moveClips for camera in current.data.cameras)
 
@@ -1497,7 +1496,8 @@ def test_camera_move_honors_command_identity_versions_canvas_locks_and_leases(pr
     item=next(item for item in store.snapshot(pid).canvasItems if item.id==item_id)
     assert send(store,pid,'canvas.update',session=session,versions=[ver('canvas_item',item)],itemId=item.id,locked=True).status=='applied'
     current=stored_stage(store,pid,document_id)
-    rejected=send(store,pid,'director.cameraMove.delete',session=session,versions=[ver('editor_document',current)],documentId=document_id,cameraId='camera-1',clipId='push-1')
+    rejected=edit_document(project, 'director.cameraMove.delete', current, documentId=document_id,
+        cameraId='camera-1', clipId='push-1')
     assert rejected.status=='rejected' and rejected.issues[0].code=='role_restricted'
     assert stored_stage(store,pid,document_id)==current
 
@@ -1507,13 +1507,14 @@ def test_camera_deletion_removes_owned_moves_atomically_and_invalid_batch_has_no
     import copy
     other=copy.deepcopy(raw['data']['cameras'][0]);other['id']='camera-2';other['moveClips']=[camera_move()]
     raw['data']['cameras'].append(other)
-    assert send(store,pid,'editor.create',session=session,document=raw).status=='applied'
+    create_document(project, raw)
     current=stored_stage(store,pid,document_id)
     rejected=send(store,pid,'creation.batch',session=session,versions=[ver('editor_document',current)],operations=[
         dict(type='director.cameraMove.delete',payload=dict(documentId=document_id,cameraId='camera-2',clipId='push-1')),
         dict(type='director.cameraMove.put',payload=dict(documentId=document_id,cameraId='camera-1',clip=camera_move('bad',duration=.001)))])
     assert rejected.status=='rejected' and stored_stage(store,pid,document_id)==current
-    receipt=send(store,pid,'director.camera.delete',session=session,versions=[ver('editor_document',current)],documentId=document_id,cameraId='camera-2')
+    receipt=edit_document(project, 'director.camera.delete', current, documentId=document_id,
+        cameraId='camera-2')
     assert receipt.status=='applied'
     remaining=stored_stage(store,pid,document_id).data.cameras
     assert len(remaining)==1 and not remaining[0].moveClips
@@ -1521,13 +1522,11 @@ def test_camera_deletion_removes_owned_moves_atomically_and_invalid_batch_has_no
 
 @pytest.mark.parametrize('language,fragment',[('en-US','frame'),('zh-CN','一帧')])
 def test_camera_move_rejections_are_localized_at_http_boundary(project,language,fragment):
-    from fastapi.testclient import TestClient
-    from opendirector_api.main import create_app
     store,pid,session=project;document_id=uuid4()
     send(store,pid,'editor.create',session=session,document=director_document(pid,document_id))
     current=stored_stage(store,pid,document_id)
     command=parse_command(dict(commandId=uuid4(),projectId=pid,type='director.cameraMove.put',expectedVersions=[ver('editor_document',current)],payload=dict(documentId=document_id,cameraId='camera-1',clip=camera_move(duration=.001))))
-    http=TestClient(create_app(store.local),headers={'X-OpenDirector-Request':'1','X-OpenDirector-Session':session,'Accept-Language':language})
+    http=http_client(store.local, session, language)
     response=http.post(f'/api/creation/projects/{pid}/commands',json=command.model_dump(mode='json'))
     assert response.status_code==200 and response.json()['status']=='rejected'
     assert fragment in response.json()['issues'][0]['message']
@@ -1538,23 +1537,17 @@ def test_camera_move_explicit_starting_composition_is_atomic_and_preserves_anima
     store, pid, session = project
     raw = director_document(pid, uuid4())
     identity = raw['id']
-    assert send(store, pid, 'editor.create', session=session, document=raw).status == 'applied'
+    create_document(project, raw)
     before = stored_stage(store, pid, identity)
     pose = dict(position=dict(x=0, y=2, z=12), target=dict(x=0, y=2, z=0), fov=60)
     recipe = camera_move(startingPose=pose)
-    from pydantic import TypeAdapter
-    from opendirector.domain.creation.commands import Query
-    from opendirector.application.creation.creation_canvas import CreationCanvas
-    preview = CreationCanvas(store).query_snapshot(TypeAdapter(Query).validate_python(dict(
-        queryId=uuid4(), projectId=pid, type='director.cameraMove.preview', objectId=identity,
-        cameraId='camera-1', clip=recipe, applyStartingComposition=True)))
+    preview = CreationCanvas(store).query_snapshot(stage_query(pid, 'director.cameraMove.preview',
+        objectId=identity, cameraId='camera-1', clip=recipe, applyStartingComposition=True))
     assert preview['canApply'] is True
     assert preview['affectedRange']['start'] == 0
     assert preview['startingComposition']['after']['fov'] == 60
     assert stored_stage(store, pid, identity) == before
-    applied = send(store, pid, 'director.cameraMove.put', session=session,
-                   versions=[ver('editor_document', before)], documentId=identity, cameraId='camera-1',
-                   clip=recipe, applyStartingComposition=True)
+    applied = put_move(project, before, identity, recipe, applyStartingComposition=True)
     assert applied.status == 'applied', applied
     saved = stored_stage(store, pid, identity)
     assert saved.data.cameras[0].pose.model_dump(mode='json') == {**pose, 'roll': 0}
@@ -1566,31 +1559,27 @@ def test_camera_move_composition_update_preserves_independently_edited_lens(proj
     raw = director_document(pid, uuid4())
     identity = raw['id']
     raw['data']['cameras'][0]['moveClips'] = [camera_move()]
-    assert send(store, pid, 'editor.create', session=session, document=raw).status == 'applied'
+    create_document(project, raw)
     before = stored_stage(store, pid, identity)
     edited = before.model_dump(mode='json')
     edited['data']['cameras'][0]['pose']['fov'] = 70
-    assert send(store, pid, 'editor.save', session=session,
-                versions=[ver('editor_document', before)], document=edited).status == 'applied'
+    assert edit_document(project, 'editor.save', before, document=edited).status == 'applied'
     before = stored_stage(store, pid, identity)
     recipe = camera_move()
     recipe['startingPose']['position']['z'] += 1
-    applied = send(store, pid, 'director.cameraMove.put', session=session,
-                   versions=[ver('editor_document', before)], documentId=identity,
-                   cameraId='camera-1', clip=recipe, applyStartingComposition=True)
+    applied = put_move(project, before, identity, recipe, applyStartingComposition=True)
     assert applied.status == 'applied', applied
     assert stored_stage(store, pid, identity).data.cameras[0].pose.fov == 70
 
 
 def test_agent_camera_move_cannot_overwrite_animated_lens_with_starting_composition(project):
-    from opendirector.agent.tools import AgentTools
     store, pid, session = project
     raw = director_document(pid, uuid4())
     camera = raw['data']['cameras'][0]
     camera['channels'] = dict(position=[], target=[], roll=[], focalLength=[
         dict(id='wide', time=0, value=40), dict(id='tight', time=4, value=60)])
     identity = raw['id']
-    assert send(store, pid, 'editor.create', session=session, document=raw).status == 'applied'
+    create_document(project, raw)
     before = stored_stage(store, pid, identity)
     recipe = camera_move(startingPose=dict(position=dict(x=0,y=2,z=12),target=dict(x=0,y=2,z=0),fov=70))
     tools = AgentTools(store, None, None)
@@ -1612,18 +1601,16 @@ def test_agent_camera_move_cannot_overwrite_animated_lens_with_starting_composit
 
 @pytest.mark.parametrize('language,fragment', [('en-US', 'field-of-view'), ('zh-CN', '视场角')])
 def test_camera_move_composition_lens_rejection_is_readable_through_http(project, language, fragment):
-    from fastapi.testclient import TestClient
-    from opendirector_api.main import create_app
     store, pid, session = project
     raw = director_document(pid, uuid4())
     raw['data']['cameras'][0]['channels'] = dict(position=[],target=[],roll=[],focalLength=[
         dict(id='wide',time=0,value=40),dict(id='tight',time=4,value=60)])
-    assert send(store,pid,'editor.create',session=session,document=raw).status == 'applied'
+    create_document(project, raw)
     before = stored_stage(store,pid,raw['id'])
     recipe = camera_move(startingPose={**CAMERA,'fov':70})
     command = parse_command(dict(commandId=uuid4(),projectId=pid,type='director.cameraMove.put',
         expectedVersions=[ver('editor_document',before)],payload=dict(documentId=raw['id'],cameraId='camera-1',clip=recipe,applyStartingComposition=True)))
-    http = TestClient(create_app(store.local),headers={'X-OpenDirector-Request':'1','X-OpenDirector-Session':session,'Accept-Language':language})
+    http = http_client(store.local, session, language)
     response = http.post(f'/api/creation/projects/{pid}/commands',json=command.model_dump(mode='json'))
     assert response.status_code == 200
     result = response.json()
@@ -1642,12 +1629,11 @@ def test_camera_move_composition_cannot_overwrite_animation_or_break_later_join(
             dict(id='b',time=4,value=dict(x=8,y=3.5,z=7))],target=[],roll=[],focalLength=[])
     else:
         camera['moveClips'] = [camera_move()]
-    assert send(store,pid,'editor.create',session=session,document=raw).status == 'applied'
+    create_document(project, raw)
     before = stored_stage(store,pid,raw['id'])
     proposed = camera_move('later' if not animated else 'new',start=4, duration=1,
         startingPose=dict(position=dict(x=0,y=2,z=12),target=dict(x=0,y=2,z=0),fov=50))
-    result = send(store,pid,'director.cameraMove.put',session=session,
-        versions=[ver('editor_document',before)],documentId=raw['id'],cameraId='camera-1',clip=proposed,applyStartingComposition=True)
+    result = put_move(project, before, raw['id'], proposed, applyStartingComposition=True)
     assert result.status == 'rejected'
     assert result.issues[0].code == ('camera_move_animation' if animated else 'camera_move_seam')
     assert stored_stage(store,pid,raw['id']) == before
@@ -1658,20 +1644,18 @@ def test_camera_move_retime_preserves_uniform_speed_and_other_content(project):
     identity = uuid4()
     raw = director_document(pid, identity)
     raw['data']['cameras'][0]['moveClips'] = [camera_move(start=1.1, duration=2)]
-    assert send(store, pid, 'editor.create', session=session, document=raw).status == 'applied'
+    create_document(project, raw)
     before = stored_stage(store, pid, identity)
-    result = send(store, pid, 'director.cameraMove.retime', session=session,
-        versions=[ver('editor_document', before)], documentId=identity, cameraId='camera-1',
-        clipId='push-1', edge='move', time=2.22, snapToFrame=True)
+    result = edit_document(project, 'director.cameraMove.retime', before, documentId=identity,
+        cameraId='camera-1', clipId='push-1', edge='move', time=2.22, snapToFrame=True)
     assert result.status == 'applied', result
     moved = stored_stage(store, pid, identity)
     clip = moved.data.cameras[0].moveClips[0]
     assert (clip.start, clip.duration) == (2.233333333, 2)
     assert clip.startingPose == before.data.cameras[0].moveClips[0].startingPose
     assert moved.data.shots == before.data.shots
-    result = send(store, pid, 'director.cameraMove.retime', session=session,
-        versions=[ver('editor_document', moved)], documentId=identity, cameraId='camera-1',
-        clipId='push-1', edge='left', time=1.25, snapToFrame=False)
+    result = edit_document(project, 'director.cameraMove.retime', moved, documentId=identity,
+        cameraId='camera-1', clipId='push-1', edge='left', time=1.25, snapToFrame=False)
     assert result.status == 'applied', result
     stretched = stored_stage(store, pid, identity).data.cameras[0].moveClips[0]
     assert (stretched.start, stretched.duration) == (1.25, 2.983333333)
@@ -1690,23 +1674,21 @@ def test_camera_move_retime_rejects_atomically_without_ripple(project, edge, tim
     raw['data']['cameras'][0]['pose'] = baseline
     later_pose = {**baseline, 'position': dict(x=0, y=0, z=9)}
     raw['data']['cameras'][0]['moveClips'] = [camera_move(startingPose=baseline), camera_move('later', start=4, duration=1, startingPose=later_pose)]
-    assert send(store, pid, 'editor.create', session=session, document=raw).status == 'applied'
+    create_document(project, raw)
     before = store.snapshot(pid)
     current = stored_stage(store, pid, identity)
-    result = send(store, pid, 'director.cameraMove.retime', session=session,
-        versions=[ver('editor_document', current)], documentId=identity, cameraId='camera-1',
-        clipId='push-1', edge=edge, time=time, snapToFrame=False)
+    result = edit_document(project, 'director.cameraMove.retime', current, documentId=identity,
+        cameraId='camera-1', clipId='push-1', edge=edge, time=time, snapToFrame=False)
     assert (result.status, result.issues[0].code) == ('rejected', code)
     assert store.snapshot(pid) == before
 
 
 def test_agent_camera_move_retime_uses_receipts_identity_versions_and_noop(project):
-    from opendirector.agent.tools import AgentTools
     store, pid, session = project
     identity = uuid4()
     raw = director_document(pid, identity)
     raw['data']['cameras'][0]['moveClips'] = [camera_move()]
-    assert send(store, pid, 'editor.create', session=session, document=raw).status == 'applied'
+    create_document(project, raw)
     current = stored_stage(store, pid, identity)
     tools = AgentTools(store, None, None)
     cmd = dict(type='director.cameraMove.retime', expectedVersions=[dict(objectType='editor_document',id=str(identity),revision=current.revision)],
@@ -1728,15 +1710,12 @@ def test_agent_camera_move_retime_uses_receipts_identity_versions_and_noop(proje
 
 @pytest.mark.parametrize('preset,policy', [('lateral','fixed-target'),('lateral','parallel-sightline'),('rise','fixed-target'),('descend','parallel-sightline')])
 def test_translation_moves_share_discovery_preview_and_durable_commands(project,preset,policy):
-    from opendirector.application.creation.creation_canvas import CreationCanvas
-    from opendirector.domain.creation.commands import Query
-    from pydantic import TypeAdapter
     store,pid,session = project
     identity = uuid4()
     assert send(store,pid,'editor.create',session=session,document=director_document(pid,identity)).status == 'applied'
     service=CreationCanvas(store)
     def query(kind,**values):
-        return service.query_snapshot(TypeAdapter(Query).validate_python(dict(queryId=uuid4(),projectId=pid,type=kind,**values)))
+        return service.query_snapshot(stage_query(pid, kind, **values))
     catalog=query('director.cameraMove.presets')
     preset_contract=next(p for p in catalog if p['id']==preset)
     assert preset_contract['parameters']['viewingPolicy']['enum'] == ['fixed-target','parallel-sightline']
@@ -1745,7 +1724,7 @@ def test_translation_moves_share_discovery_preview_and_durable_commands(project,
     preview=query('director.cameraMove.preview',objectId=identity,cameraId='camera-1',clip=clip)
     assert preview['canApply'] and preview['controlledChannels'] == ['position','target']
     current=stored_stage(store,pid,identity)
-    receipt=send(store,pid,'director.cameraMove.put',session=session,versions=[ver('editor_document',current)],documentId=identity,cameraId='camera-1',clip=clip)
+    receipt=put_move(project, current, identity, clip)
     assert receipt.status=='applied'
     saved=query('director.cameraMove.get',objectId=identity)['cameras'][0]['clips'][0]
     assert saved['parameters']==clip['parameters'] and saved['presetId']==preset
@@ -1754,41 +1733,39 @@ def test_translation_moves_share_discovery_preview_and_durable_commands(project,
     raw['data']['cameras'][0]['channels']['focalLength']=[dict(id='wide',time=0,value=45),dict(id='tight',time=6,value=30)]
     raw['data']['cameras'][0]['channels']['roll']=[dict(id='up',time=0,value=0.0),dict(id='bank',time=6,value=0.19739555984988078)]
     current=stored_stage(store,pid,identity)
-    assert send(store,pid,'editor.save',session=session,versions=[ver('editor_document',current)],document=raw).status=='applied'
+    assert edit_document(project, 'editor.save', current, document=raw).status=='applied'
     assert query('director.cameraMove.get',objectId=identity)['cameras'][0]['clips'][0]==saved
 
 def test_translation_policy_joins_holds_and_rejections_are_atomic(project):
-    from opendirector.application.creation.creation_canvas import CreationCanvas
-    from opendirector.domain.creation.commands import Query
-    from pydantic import TypeAdapter
     store,pid,session=project
     identity=uuid4();raw=director_document(pid,identity)
     pose=dict(position=dict(x=0,y=2,z=10),target=dict(x=0,y=2,z=0),fov=45)
     raw['data']['cameras'][0]['pose']=pose
-    assert send(store,pid,'editor.create',session=session,document=raw).status=='applied'
+    create_document(project, raw)
     first=camera_move('truck',presetId='lateral',start=1,duration=1,startingPose=pose,parameters=dict(distance=4,direction='right',viewingPolicy='parallel-sightline'))
     current=stored_stage(store,pid,identity)
-    assert send(store,pid,'director.cameraMove.put',session=session,versions=[ver('editor_document',current)],documentId=identity,cameraId='camera-1',clip=first).status=='applied'
+    assert put_move(project, current, identity, first).status=='applied'
     joined=dict(position=dict(x=4,y=2,z=10),target=dict(x=4,y=2,z=0),fov=45)
     second=camera_move('rise',presetId='rise',start=3,duration=1,startingPose=joined,parameters=dict(distance=2,viewingPolicy='fixed-target'))
     current=stored_stage(store,pid,identity)
-    assert send(store,pid,'director.cameraMove.put',session=session,versions=[ver('editor_document',current)],documentId=identity,cameraId='camera-1',clip=second).status=='applied'
+    assert put_move(project, current, identity, second).status=='applied'
     before=store.snapshot(pid)
     for change,code in [({'start':1.5},'camera_move_overlap'),({'startingPose':pose},'camera_move_seam'),({'parameters':dict(distance=2)},'camera_move_geometry')]:
         current=stored_stage(store,pid,identity)
-        rejected=send(store,pid,'director.cameraMove.put',session=session,versions=[ver('editor_document',current)],documentId=identity,cameraId='camera-1',clip={**second,**change})
+        rejected=put_move(project, current, identity, {**second, **change})
         assert rejected.status=='rejected' and rejected.issues[0].code==code
         assert store.snapshot(pid)==before
     changed=stored_stage(store,pid,identity).model_dump(mode='json')
     changed['data']['cameras'][0]['channels']['target']=[dict(id='before',time=0,value=pose['target']),dict(id='after',time=6,value=dict(x=1,y=2,z=0))]
     current=stored_stage(store,pid,identity)
-    rejected=send(store,pid,'editor.save',session=session,versions=[ver('editor_document',current)],document=changed)
+    rejected=edit_document(project, 'editor.save', current, document=changed)
     assert rejected.status=='rejected' and rejected.issues[0].code=='camera_move_animation'
     assert store.snapshot(pid)==before
     # A target crossing is rejected even when the start and end are both separated.
     vertical=dict(position=dict(x=0,y=0,z=0),target=dict(x=0,y=1,z=0),fov=45)
     crossing=camera_move('truck',presetId='rise',startingPose=vertical,parameters=dict(distance=2,viewingPolicy='fixed-target'))
-    preview=CreationCanvas(store).query_snapshot(TypeAdapter(Query).validate_python(dict(queryId=uuid4(),projectId=pid,type='director.cameraMove.preview',objectId=identity,cameraId='camera-1',clip=crossing)))
+    preview=CreationCanvas(store).query_snapshot(stage_query(pid, 'director.cameraMove.preview',
+        objectId=identity, cameraId='camera-1', clip=crossing))
     assert not preview['canApply'] and preview['reason']=='camera_move_geometry'
     assert store.snapshot(pid)==before
 
@@ -1796,22 +1773,19 @@ def test_camera_move_rejects_unrepresentable_displacement_without_partial_writes
     store,pid,session=project;identity=uuid4();raw=director_document(pid,identity)
     pose=dict(position=dict(x=1e18,y=2,z=0),target=dict(x=0,y=2,z=0),fov=45)
     raw['data']['cameras'][0]['pose']=pose
-    assert send(store,pid,'editor.create',session=session,document=raw).status=='applied'
+    create_document(project, raw)
     before=store.snapshot(pid);current=stored_stage(store,pid,identity)
     clip=camera_move(startingPose=pose,parameters=dict(distance=.001))
-    result=send(store,pid,'director.cameraMove.put',session=session,versions=[ver('editor_document',current)],documentId=identity,cameraId='camera-1',clip=clip)
+    result=put_move(project, current, identity, clip)
     assert result.status=='rejected' and result.issues[0].code=='camera_move_geometry'
     assert store.snapshot(pid)==before
 
 @pytest.mark.parametrize('preset,sweep', [('orbit',90),('half-arc',180)])
 def test_orbit_moves_share_typed_discovery_preview_and_durable_edit(project,preset,sweep):
-    from opendirector.application.creation.creation_canvas import CreationCanvas
-    from opendirector.domain.creation.commands import Query
-    from pydantic import TypeAdapter
     store,pid,session=project; identity=uuid4()
     assert send(store,pid,'editor.create',session=session,document=director_document(pid,identity)).status=='applied'
     def query(kind,**values):
-        return CreationCanvas(store).query_snapshot(TypeAdapter(Query).validate_python(dict(queryId=uuid4(),projectId=pid,type=kind,**values)))
+        return CreationCanvas(store).query_snapshot(stage_query(pid, kind, **values))
     contract=next(p for p in query('director.cameraMove.presets') if p['id']==preset)
     assert contract['parameters']['sweep']['unit']=='deg'
     assert contract['parameters']['orbitDirection']['enum']==['clockwise','counterclockwise']
@@ -1821,17 +1795,17 @@ def test_orbit_moves_share_typed_discovery_preview_and_durable_edit(project,pres
     for direction in ['clockwise','counterclockwise']:
         clip['parameters']['orbitDirection']=direction
         current=stored_stage(store,pid,identity)
-        receipt=send(store,pid,'director.cameraMove.put',session=session,versions=[ver('editor_document',current)],documentId=identity,cameraId='camera-1',clip=clip)
+        receipt=put_move(project, current, identity, clip)
         assert receipt.status=='applied',receipt
         assert query('director.cameraMove.get',objectId=identity)['cameras'][0]['clips'][0]['parameters']==clip['parameters']
 
 def test_orbit_rejects_derived_overflow_and_zero_radius_atomically(project):
     store,pid,session=project;identity=uuid4();document=director_document(pid,identity)
-    assert send(store,pid,'editor.create',session=session,document=document).status=='applied'
+    create_document(project, document)
     current=stored_stage(store,pid,identity);before=store.snapshot(pid)
     for center in [dict(x=-1e308,y=0,z=-1e308),document['data']['cameras'][0]['pose']['position']]:
         clip=camera_move(presetId='orbit',parameters=dict(center=center,orbitDirection='clockwise',sweep=360))
-        receipt=send(store,pid,'director.cameraMove.put',session=session,versions=[ver('editor_document',current)],documentId=identity,cameraId='camera-1',clip=clip)
+        receipt=put_move(project, current, identity, clip)
         assert receipt.status=='rejected' and receipt.issues[0].code=='camera_move_geometry',receipt
         assert store.snapshot(pid)==before
 
@@ -1839,18 +1813,18 @@ def test_orbit_endpoint_joins_share_seam_overlap_and_hold_ownership(project):
     store,pid,session=project;identity=uuid4();document=director_document(pid,identity)
     pose=dict(position=dict(x=0,y=2,z=10),target=dict(x=0,y=1,z=0),fov=45)
     document['data']['cameras'][0]['pose']=pose
-    assert send(store,pid,'editor.create',session=session,document=document).status=='applied'
+    create_document(project, document)
     first=camera_move('arc',presetId='half-arc',start=1,duration=1,startingPose=pose,parameters=dict(center=dict(x=0,y=1,z=0),orbitDirection='clockwise',sweep=180))
     current=stored_stage(store,pid,identity)
-    assert send(store,pid,'director.cameraMove.put',session=session,versions=[ver('editor_document',current)],documentId=identity,cameraId='camera-1',clip=first).status=='applied'
+    assert put_move(project, current, identity, first).status=='applied'
     joined=dict(position=dict(x=0,y=2,z=-10),target=dict(x=0,y=1,z=0),fov=45)
     second=camera_move('return',presetId='orbit',start=3,duration=1,startingPose=joined,parameters=dict(center=dict(x=0,y=1,z=0),orbitDirection='counterclockwise',sweep=90))
     current=stored_stage(store,pid,identity)
-    assert send(store,pid,'director.cameraMove.put',session=session,versions=[ver('editor_document',current)],documentId=identity,cameraId='camera-1',clip=second).status=='applied'
+    assert put_move(project, current, identity, second).status=='applied'
     before=store.snapshot(pid)
     for change,code in [({'start':1.5},'camera_move_overlap'),({'startingPose':pose},'camera_move_seam'),({'parameters':dict(center=joined['position'],orbitDirection='clockwise',sweep=90)},'camera_move_geometry')]:
         current=stored_stage(store,pid,identity)
-        receipt=send(store,pid,'director.cameraMove.put',session=session,versions=[ver('editor_document',current)],documentId=identity,cameraId='camera-1',clip={**second,**change})
+        receipt=put_move(project, current, identity, {**second, **change})
         assert receipt.status=='rejected' and receipt.issues[0].code==code,receipt
         assert store.snapshot(pid)==before
 
@@ -1858,10 +1832,10 @@ def test_orbit_rejects_finite_midpath_viewing_vector_collapse(project):
     store,pid,session=project;identity=uuid4();document=director_document(pid,identity)
     pose=dict(position=dict(x=0,y=0,z=10),target=dict(x=0,y=0,z=0),fov=45)
     document['data']['cameras'][0]['pose']=pose
-    assert send(store,pid,'editor.create',session=session,document=document).status=='applied'
+    create_document(project, document)
     current=stored_stage(store,pid,identity);before=store.snapshot(pid)
     clip=camera_move(presetId='orbit',startingPose=pose,parameters=dict(center=dict(x=1e18,y=0,z=0),orbitDirection='clockwise',sweep=180))
-    receipt=send(store,pid,'director.cameraMove.put',session=session,versions=[ver('editor_document',current)],documentId=identity,cameraId='camera-1',clip=clip)
+    receipt=put_move(project, current, identity, clip)
     assert receipt.status=='rejected' and receipt.issues[0].code=='camera_move_geometry'
     assert store.snapshot(pid)==before
 
@@ -1870,29 +1844,27 @@ def test_orbit_rejects_finite_midpath_viewing_vector_collapse(project):
 
 @pytest.mark.parametrize('preset,params',[('pan-left',dict(angle=90)),('pan-right',dict(angle=90)),('tilt',dict(angle=60,tiltDirection='up'))])
 def test_angular_moves_discover_target_ownership_and_preserve_independent_position(project,preset,params):
-    from opendirector.application.creation.creation_canvas import CreationCanvas
-    from opendirector.domain.creation.commands import Query
-    from pydantic import TypeAdapter
     store,pid,session=project;identity=uuid4()
     document=director_document(pid,identity)
     pose=dict(position=dict(x=0,y=0,z=10),target=dict(x=0,y=0,z=0),fov=45)
     document['data']['cameras'][0]['pose']=pose
-    assert send(store,pid,'editor.create',session=session,document=document).status=='applied'
+    create_document(project, document)
     def query(kind,**values):
-        return CreationCanvas(store).query_snapshot(TypeAdapter(Query).validate_python(dict(queryId=uuid4(),projectId=pid,type=kind,**values)))
+        return CreationCanvas(store).query_snapshot(stage_query(pid, kind, **values))
     contract=next(p for p in query('director.cameraMove.presets') if p['id']==preset)
     assert contract['controlledChannels']==['target']
     assert contract['parameters']['angle']['unit']=='deg'
     clip=camera_move(presetId=preset,startingPose=pose,parameters=params)
     assert query('director.cameraMove.preview',objectId=identity,cameraId='camera-1',clip=clip)['canApply']
     current=stored_stage(store,pid,identity)
-    receipt=send(store,pid,'director.cameraMove.put',session=session,versions=[ver('editor_document',current)],documentId=identity,cameraId='camera-1',clip=clip)
+    receipt=put_move(project, current, identity, clip)
     assert receipt.status=='applied',receipt
     current=stored_stage(store,pid,identity)
     data=current.data.model_dump(mode='json')
     data['cameras'][0]['channels']['position']=[dict(id='p0',time=0,value=dict(x=0,y=0,z=10)),dict(id='start',time=1,value=dict(x=0,y=0,z=10)),dict(id='p1',time=4,value=dict(x=3,y=2,z=12))]
     data['cameras'][0]['channels']['focalLength']=[dict(id='f0',time=0,value=45),dict(id='f1',time=4,value=30)]
-    result=send(store,pid,'editor.save',session=session,versions=[ver('editor_document',current)],document={**current.model_dump(mode='json'),'data':data})
+    result=edit_document(project, 'editor.save', current,
+        document={**current.model_dump(mode='json'), 'data': data})
     assert result.status=='applied',result
     queried=query('director.cameraMove.get',objectId=identity)['cameras'][0]['clips'][0]
     assert queried['id']==clip['id'] and queried['parameters']['angle']==params['angle']
@@ -1900,17 +1872,18 @@ def test_angular_moves_discover_target_ownership_and_preserve_independent_positi
     preview=query('director.cameraMove.preview',objectId=identity,cameraId='camera-1',clip=changed,applyStartingComposition=True)
     assert preview['canApply'] and preview['preservedChannels']==['position','roll','focalLength']
     current=stored_stage(store,pid,identity)
-    receipt=send(store,pid,'director.cameraMove.put',session=session,versions=[ver('editor_document',current)],documentId=identity,cameraId='camera-1',clip=changed,applyStartingComposition=True)
+    receipt=put_move(project, current, identity, changed, applyStartingComposition=True)
     assert receipt.status=='applied',receipt
     saved=stored_stage(store,pid,identity)
     assert saved.data.cameras[0].channels.position==current.data.cameras[0].channels.position
     assert saved.data.cameras[0].channels.focalLength==current.data.cameras[0].channels.focalLength
     reopened=CreationProjects(LocalProjects(store.local.repository))
     assert stored_stage(reopened,pid,identity)==saved
-    deleted=send(store,pid,'director.cameraMove.delete',session=session,versions=[ver('editor_document',saved)],documentId=identity,cameraId='camera-1',clipId=clip['id'])
+    deleted=edit_document(project, 'director.cameraMove.delete', saved, documentId=identity, cameraId='camera-1',
+        clipId=clip['id'])
     assert deleted.status=='applied'
     current=stored_stage(store,pid,identity)
-    assert send(store,pid,'history.undo',session=session,versions=[ver('editor_document',current)],targetCommandId=deleted.commandId).status=='applied'
+    assert edit_document(project, 'history.undo', current, targetCommandId=deleted.commandId).status=='applied'
     assert stored_stage(store,pid,identity).data.cameras[0].moveClips==saved.data.cameras[0].moveClips
 
 
@@ -1921,16 +1894,16 @@ def test_angular_effective_position_join_and_malformed_other_recipe_reject_atomi
     camera['channels']=dict(position=[dict(id='a',time=0,value=pose['position']),dict(id='start',time=1,value=pose['position']),dict(id='b',time=6,value=dict(x=6,y=0,z=10))])
     first=camera_move('left',presetId='pan-left',startingPose=pose,parameters=dict(angle=90))
     camera['moveClips']=[first]
-    assert send(store,pid,'editor.create',session=session,document=document).status=='applied'
+    create_document(project, document)
     second=camera_move('right',presetId='pan-right',start=3,startingPose=dict(position=dict(x=2.4,y=0,z=10),target=dict(x=-7.6,y=0,z=10),fov=45),parameters=dict(angle=90))
     current=stored_stage(store,pid,identity)
-    assert send(store,pid,'director.cameraMove.put',session=session,versions=[ver('editor_document',current)],documentId=identity,cameraId='camera-1',clip=second).status=='applied'
+    assert put_move(project, current, identity, second).status=='applied'
     current=stored_stage(store,pid,identity);raw=current.model_dump(mode='json')
     raw['data']['cameras'][0]['channels']['position'][2]['value']['x']=12
-    assert send(store,pid,'editor.save',session=session,versions=[ver('editor_document',current)],document=raw).status=='applied'
+    assert edit_document(project, 'editor.save', current, document=raw).status=='applied'
     current=stored_stage(store,pid,identity);raw=current.model_dump(mode='json');before=store.snapshot(pid)
     raw['data']['cameras'][0]['moveClips'].append(camera_move('invalid',presetId='orbit',start=5,duration=1,parameters=dict(distance=1)))
-    receipt=send(store,pid,'editor.save',session=session,versions=[ver('editor_document',current)],document=raw)
+    receipt=edit_document(project, 'editor.save', current, document=raw)
     assert receipt.status=='rejected' and receipt.issues[0].code=='camera_move_geometry',receipt
     assert store.snapshot(pid)==before
 
@@ -1939,7 +1912,7 @@ def test_angular_invalid_geometry_rejects_put_and_generic_save_atomically(projec
     store,pid,session=project;identity=uuid4();document=director_document(pid,identity)
     pose=dict(position=dict(x=0,y=0,z=10),target=dict(x=0,y=0,z=0),fov=45)
     camera=document['data']['cameras'][0];camera['pose']=pose
-    assert send(store,pid,'editor.create',session=session,document=document).status=='applied'
+    create_document(project, document)
     current=stored_stage(store,pid,identity);raw=current.model_dump(mode='json');camera=raw['data']['cameras'][0]
     if case=='huge-position':camera['channels']['position']=[dict(id='huge',time=0,value=dict(x=1e308,y=0,z=10))]
     if case=='zero':pose={**pose,'target':pose['position']}
@@ -1951,17 +1924,16 @@ def test_angular_invalid_geometry_rejects_put_and_generic_save_atomically(projec
     camera['moveClips']=[clip]
     before=store.snapshot(pid)
     if case=='zero':
-        from pydantic import ValidationError
         with pytest.raises(ValidationError):
-            send(store,pid,'editor.save',session=session,versions=[ver('editor_document',current)],document=raw)
+            edit_document(project, 'editor.save', current, document=raw)
         assert store.snapshot(pid)==before
         return
-    receipt=send(store,pid,'editor.save',session=session,versions=[ver('editor_document',current)],document=raw)
+    receipt=edit_document(project, 'editor.save', current, document=raw)
     assert receipt.status=='rejected' and receipt.issues[0].code=='camera_move_geometry',receipt
     assert store.snapshot(pid)==before
     # Cases whose invalid geometry is entirely in the recipe also use the dedicated command.
     if case not in {'interior','animated-zero','huge-position'}:
-        receipt=send(store,pid,'director.cameraMove.put',session=session,versions=[ver('editor_document',current)],documentId=identity,cameraId='camera-1',clip=clip)
+        receipt=put_move(project, current, identity, clip)
         assert receipt.status=='rejected' and receipt.issues[0].code=='camera_move_geometry',receipt
         assert store.snapshot(pid)==before
 
@@ -1972,10 +1944,10 @@ def test_angular_join_to_position_move_uses_effective_static_key_baseline(projec
     camera=document['data']['cameras'][0];camera['pose']=pose
     camera['channels']=dict(position=[dict(id='static',time=0,value=dict(x=5,y=0,z=10))])
     camera['moveClips']=[camera_move('pan',presetId='pan-left',startingPose={**pose,'position':dict(x=5,y=0,z=10)},parameters=dict(angle=90))]
-    assert send(store,pid,'editor.create',session=session,document=document).status=='applied'
+    create_document(project, document)
     current=stored_stage(store,pid,identity)
     next_clip=camera_move('push',start=3,duration=1,startingPose=dict(position=dict(x=5,y=0,z=10),target=dict(x=-5,y=0,z=15),fov=45))
-    receipt=send(store,pid,'director.cameraMove.put',session=session,versions=[ver('editor_document',current)],documentId=identity,cameraId='camera-1',clip=next_clip)
+    receipt=put_move(project, current, identity, next_clip)
     assert receipt.status=='applied',receipt
 
 
@@ -1983,26 +1955,26 @@ def test_angular_positive_start_checks_actual_manual_target_before_accepting_uno
     store,pid,session=project;identity=uuid4();document=director_document(pid,identity)
     pose=dict(position=dict(x=0,y=0,z=10),target=dict(x=0,y=0,z=0),fov=45)
     document['data']['cameras'][0]['pose']=pose
-    assert send(store,pid,'editor.create',session=session,document=document).status=='applied'
+    create_document(project, document)
     current=stored_stage(store,pid,identity);before=store.snapshot(pid)
     stale=camera_move(presetId='pan-left',startingPose={**pose,'position':dict(x=1,y=0,z=10)},parameters=dict(angle=30))
-    receipt=send(store,pid,'director.cameraMove.put',session=session,versions=[ver('editor_document',current)],documentId=identity,cameraId='camera-1',clip=stale)
+    receipt=put_move(project, current, identity, stale)
     assert receipt.status=='rejected' and receipt.issues[0].code=='camera_move_seam'
     assert store.snapshot(pid)==before
     correct={**stale,'startingPose':pose}
-    assert send(store,pid,'director.cameraMove.put',session=session,versions=[ver('editor_document',current)],documentId=identity,cameraId='camera-1',clip=correct).status=='applied'
+    assert put_move(project, current, identity, correct).status=='applied'
     current=stored_stage(store,pid,identity);raw=current.model_dump(mode='json');before=store.snapshot(pid)
     raw['data']['cameras'][0]['channels']['position']=[dict(id='a',time=0,value=pose['position']),dict(id='b',time=4,value=dict(x=4,y=0,z=10))]
-    receipt=send(store,pid,'editor.save',session=session,versions=[ver('editor_document',current)],document=raw)
+    receipt=edit_document(project, 'editor.save', current, document=raw)
     assert receipt.status=='rejected' and receipt.issues[0].code=='camera_move_seam'
     assert store.snapshot(pid)==before
     raw['data']['cameras'][0]['channels']['position'].insert(1,dict(id='start',time=1,value=pose['position']))
-    assert send(store,pid,'editor.save',session=session,versions=[ver('editor_document',current)],document=raw).status=='applied'
+    assert edit_document(project, 'editor.save', current, document=raw).status=='applied'
     # At time zero the recipe defines the opening target; there is no preceding frame.
     current=stored_stage(store,pid,identity);raw=current.model_dump(mode='json')
     raw['data']['cameras'][0]['moveClips'][0]['start']=0
     raw['data']['cameras'][0]['channels']['position'].pop(1)
-    assert send(store,pid,'editor.save',session=session,versions=[ver('editor_document',current)],document=raw).status=='applied'
+    assert edit_document(project, 'editor.save', current, document=raw).status=='applied'
 
 
 def test_angular_rejects_finite_manual_position_keys_with_overflowing_interpolation_delta(project):
@@ -2010,38 +1982,37 @@ def test_angular_rejects_finite_manual_position_keys_with_overflowing_interpolat
     pose=dict(position=dict(x=0,y=0,z=0),target=dict(x=0,y=0,z=-1e307),fov=45)
     camera=document['data']['cameras'][0];camera['pose']=pose
     camera['channels']=dict(position=[dict(id='a',time=0,value=dict(x=-1e308,y=0,z=0)),dict(id='b',time=4,value=dict(x=1e308,y=0,z=0))])
-    assert send(store,pid,'editor.create',session=session,document=document).status=='applied'
+    create_document(project, document)
     current=stored_stage(store,pid,identity);before=store.snapshot(pid)
     clip=camera_move(presetId='pan-left',start=0,startingPose=pose,parameters=dict(angle=30))
-    receipt=send(store,pid,'director.cameraMove.put',session=session,versions=[ver('editor_document',current)],documentId=identity,cameraId='camera-1',clip=clip)
+    receipt=put_move(project, current, identity, clip)
     assert receipt.status=='rejected' and receipt.issues[0].code=='camera_move_geometry',receipt
     assert store.snapshot(pid)==before
 
 
 def test_roll_discovery_commands_preserve_independent_channels_and_bank(project):
-    from opendirector.domain.creation.camera_moves import CAMERA_MOVE_PRESETS
     contract=next(p for p in CAMERA_MOVE_PRESETS if p['id']=='roll')
     assert contract['controlledChannels']==['roll']
     assert contract['parameters']['angle']['min']==-180
     store,pid,session=project;identity=uuid4();document=director_document(pid,identity)
     pose=dict(position=dict(x=0,y=0,z=10),target=dict(x=0,y=0,z=0),fov=45,roll=.5)
     document['data']['cameras'][0]['pose']=pose
-    assert send(store,pid,'editor.create',session=session,document=document).status=='applied'
+    create_document(project, document)
     current=stored_stage(store,pid,identity)
     clip=camera_move(presetId='roll',startingPose=pose,parameters=dict(angle=-90))
-    result=send(store,pid,'director.cameraMove.put',session=session,versions=[ver('editor_document',current)],documentId=identity,cameraId='camera-1',clip=clip)
+    result=put_move(project, current, identity, clip)
     assert result.status=='applied',result
     current=stored_stage(store,pid,identity);raw=current.model_dump(mode='json')
     raw['data']['cameras'][0]['pose']['position']['x']=2
     raw['data']['cameras'][0]['pose']['fov']=60
-    result=send(store,pid,'editor.save',session=session,versions=[ver('editor_document',current)],document=raw)
+    result=edit_document(project, 'editor.save', current, document=raw)
     assert result.status=='applied',result
     reopened=stored_stage(store,pid,identity)
     assert reopened.data.cameras[0].pose.position.x==2
     assert reopened.data.cameras[0].pose.fov==60
     assert reopened.data.cameras[0].moveClips[0].parameters.angle==-90
     clip['name']='renamed after independent edits'
-    result=send(store,pid,'director.cameraMove.put',session=session,versions=[ver('editor_document',reopened)],documentId=identity,cameraId='camera-1',clip=clip)
+    result=put_move(project, reopened, identity, clip)
     assert result.status=='applied',result
     updated=stored_stage(store,pid,identity)
     assert updated.data.cameras[0].pose.position.x==2 and updated.data.cameras[0].pose.fov==60
@@ -2052,7 +2023,7 @@ def test_roll_rejects_unrenderable_paths_and_bank_conflicts_atomically(project,c
     store,pid,session=project;identity=uuid4();raw=director_document(pid,identity)
     pose=dict(position=dict(x=0,y=0,z=10),target=dict(x=0,y=0,z=0),fov=45)
     raw['data']['cameras'][0]['pose']=pose
-    assert send(store,pid,'editor.create',session=session,document=raw).status=='applied'
+    create_document(project, raw)
     current=stored_stage(store,pid,identity);raw=current.model_dump(mode='json');camera=raw['data']['cameras'][0]
     parameters=dict(angle=90)
     if case=='animated-roll':camera['channels']['roll']=[dict(id='a',time=0,value=0.0),dict(id='b',time=6,value=0.4)]
@@ -2060,7 +2031,7 @@ def test_roll_rejects_unrenderable_paths_and_bank_conflicts_atomically(project,c
     if case=='stale-roll':clip['startingPose']={**pose,'roll':0.9}
     camera['moveClips']=[clip]
     before=store.snapshot(pid)
-    receipt=send(store,pid,'editor.save',session=session,versions=[ver('editor_document',current)],document=raw)
+    receipt=edit_document(project, 'editor.save', current, document=raw)
     assert receipt.status=='rejected',receipt
     assert receipt.issues[0].code==('camera_move_animation' if case=='animated-roll' else 'camera_move_seam' if case=='stale-roll' else 'camera_move_geometry')
     assert store.snapshot(pid)==before
@@ -2070,30 +2041,28 @@ def test_roll_validation_rejects_malformed_later_curves_without_partial_write(pr
     store,pid,session=project;identity=uuid4();raw=director_document(pid,identity)
     pose=dict(position=dict(x=0,y=0,z=10),target=dict(x=0,y=0,z=0),fov=45)
     raw['data']['cameras'][0]['pose']=pose
-    assert send(store,pid,'editor.create',session=session,document=raw).status=='applied'
+    create_document(project, raw)
     current=stored_stage(store,pid,identity);raw=current.model_dump(mode='json')
     raw['data']['cameras'][0]['moveClips']=[camera_move('r',presetId='roll',startingPose=pose,parameters=dict(angle=90)),camera_move('bad',presetId='orbit',start=3,duration=1,startingPose=pose,parameters={})]
     before=store.snapshot(pid)
-    result=send(store,pid,'editor.save',session=session,versions=[ver('editor_document',current)],document=raw)
+    result=edit_document(project, 'editor.save', current, document=raw)
     assert result.status=='rejected' and result.issues[0].code=='camera_move_geometry'
     assert store.snapshot(pid)==before
 
 
 @pytest.mark.parametrize('language,fragment',[('en-US','Roll requires'),('zh-CN','滚转需要')])
 def test_roll_geometry_rejections_are_readable_in_both_languages(project,language,fragment):
-    from fastapi.testclient import TestClient
-    from opendirector_api.main import create_app
     store,pid,session=project;identity=uuid4()
     send(store,pid,'editor.create',session=session,document=director_document(pid,identity))
     current=stored_stage(store,pid,identity)
     current=stored_stage(store,pid,identity)
     updated=current.model_dump(mode='json')
     updated['data']['cameras'][0]['channels']['position']=[dict(id='a',time=0,value=dict(x=1e308,y=0,z=10)),dict(id='b',time=4,value=dict(x=-1e308,y=0,z=10))]
-    assert send(store,pid,'editor.save',session=session,versions=[ver('editor_document',current)],document=updated).status=='applied'
+    assert edit_document(project, 'editor.save', current, document=updated).status=='applied'
     current=stored_stage(store,pid,identity)
     clip=camera_move(presetId='roll',parameters=dict(angle=90))
     command=parse_command(dict(commandId=uuid4(),projectId=pid,type='director.cameraMove.put',expectedVersions=[ver('editor_document',current)],payload=dict(documentId=identity,cameraId='camera-1',clip=clip)))
-    http=TestClient(create_app(store.local),headers={'X-OpenDirector-Request':'1','X-OpenDirector-Session':session,'Accept-Language':language})
+    http=http_client(store.local, session, language)
     response=http.post(f'/api/creation/projects/{pid}/commands',json=command.model_dump(mode='json'))
     assert response.status_code==200 and response.json()['status']=='rejected'
     assert response.json()['issues'][0]['code']=='camera_move_geometry'
@@ -2102,16 +2071,13 @@ def test_roll_geometry_rejections_are_readable_in_both_languages(project,languag
 
 
 def test_dolly_zoom_commands_expose_coupled_fov_and_preserve_anchor_recipe_after_reopen(project):
-    from opendirector.application.creation.creation_canvas import CreationCanvas
-    from opendirector.domain.creation.commands import Query
-    from pydantic import TypeAdapter
     store,pid,session=project
     did=uuid4();raw=director_document(pid,did)
     pose=dict(position=dict(x=0,y=0,z=10),target=dict(x=0,y=0,z=0),fov=90)
     raw['data']['cameras'][0]['pose']=pose
-    assert send(store,pid,'editor.create',session=session,document=raw).status=='applied'
+    create_document(project, raw)
     service=CreationCanvas(store)
-    def query(kind,**values):return service.query_snapshot(TypeAdapter(Query).validate_python(dict(queryId=uuid4(),projectId=pid,type=kind,**values)))
+    def query(kind,**values):return service.query_snapshot(stage_query(pid, kind, **values))
     contract=next(p for p in query('director.cameraMove.presets') if p['id']=='dolly-zoom')
     assert contract['controlledChannels']==['position','target','focalLength']
     clip=camera_move(presetId='dolly-zoom',startingPose=pose,parameters=dict(anchor=dict(x=0,y=0,z=0),distance=5))
@@ -2122,7 +2088,7 @@ def test_dolly_zoom_commands_expose_coupled_fov_and_preserve_anchor_recipe_after
     assert preview['coupledLens']['endFov']==pytest.approx(126.86989764584402)
     assert store.snapshot(pid)==before
     current=stored_stage(store,pid,did)
-    receipt=send(store,pid,'director.cameraMove.put',session=session,versions=[ver('editor_document',current)],documentId=did,cameraId='camera-1',clip=clip)
+    receipt=put_move(project, current, did, clip)
     assert receipt.status=='applied'
     reopened=CreationProjects(LocalProjects(store.local.repository)).snapshot(pid)
     saved=next(d for d in reopened.editorDocuments if d.id==did)
@@ -2135,7 +2101,7 @@ def test_dolly_zoom_rejects_unprovable_projection_and_channel_conflicts_atomical
     store,pid,session=project;did=uuid4();raw=director_document(pid,did)
     pose=dict(position=dict(x=0,y=0,z=10),target=dict(x=0,y=0,z=0),fov=90)
     raw['data']['cameras'][0]['pose']=pose
-    assert send(store,pid,'editor.create',session=session,document=raw).status=='applied'
+    create_document(project, raw)
     clip=camera_move(presetId='dolly-zoom',startingPose=pose,parameters=dict(anchor=dict(x=0,y=0,z=0),distance=5))
     if case=='missing-anchor':del clip['parameters']['anchor']
     if case=='off-axis':clip['parameters']['anchor']['x']=1
@@ -2151,20 +2117,16 @@ def test_dolly_zoom_rejects_unprovable_projection_and_channel_conflicts_atomical
     if case=='lens-keys':
         updated=current.model_dump(mode='json')
         updated['data']['cameras'][0]['channels']['focalLength']=[dict(id='a',time=0,value=90),dict(id='b',time=6,value=60)]
-        assert send(store,pid,'editor.save',session=session,versions=[ver('editor_document',current)],document=updated).status=='applied'
+        assert edit_document(project, 'editor.save', current, document=updated).status=='applied'
         current=stored_stage(store,pid,did)
     before=store.snapshot(pid)
-    receipt=send(store,pid,'director.cameraMove.put',session=session,versions=[ver('editor_document',current)],documentId=did,cameraId='camera-1',clip=clip)
+    receipt=put_move(project, current, did, clip)
     assert receipt.status=='rejected'
     assert receipt.issues[0].code in {'camera_move_geometry','camera_move_animation'}
     assert store.snapshot(pid)==before
 
 
 def test_camera_move_review_discloses_spanning_curve_and_binds_replacement(project):
-    from opendirector.application.creation.creation_canvas import CreationCanvas
-    from opendirector.domain.creation.commands import Query
-    from pydantic import TypeAdapter
-    from opendirector.domain.creation.camera_moves import sample_channel
     store, pid, session = project
     identity = uuid4()
     raw = director_document(pid, identity)
@@ -2172,12 +2134,13 @@ def test_camera_move_review_discloses_spanning_curve_and_binds_replacement(proje
         dict(id='a',time=0,value=dict(x=9,y=3.5,z=7)),
         dict(id='b',time=.5,value=CAMERA['position'],transition=dict(kind='bezier',controlPoints=[.2,.7,.6,.9])),
         dict(id='c',time=5,value=dict(x=3,y=3.5,z=7))],target=[],roll=[],focalLength=[])
-    assert send(store,pid,'editor.create',session=session,document=raw).status == 'applied'
+    create_document(project, raw)
     current=stored_stage(store,pid,identity)
     camera=current.data.cameras[0].model_dump(mode='json')
     pose={**CAMERA,'position':sample_channel(camera,'position',1)}
     clip=camera_move('m'*100,startingPose=pose)
-    query=lambda: CreationCanvas(store).query_snapshot(TypeAdapter(Query).validate_python(dict(queryId=uuid4(),projectId=pid,type='director.cameraMove.preview',objectId=identity,cameraId='camera-1',clip=clip)))
+    query=lambda: CreationCanvas(store).query_snapshot(stage_query(pid, 'director.cameraMove.preview',
+        objectId=identity, cameraId='camera-1', clip=clip))
     before=store.snapshot(pid)
     review=query()
     assert not review['canApply'] and review['reason']=='camera_move_animation'
@@ -2187,10 +2150,10 @@ def test_camera_move_review_discloses_spanning_curve_and_binds_replacement(proje
     assert set(review['impact']['reasons'])=={'interpolation','boundary_anchor','endpoint_hold'}
     assert review['replacement']['canApply']
     assert store.snapshot(pid)==before
-    rejected=send(store,pid,'director.cameraMove.put',session=session,versions=[ver('editor_document',current)],documentId=identity,cameraId='camera-1',clip=clip)
+    rejected=put_move(project, current, identity, clip)
     assert rejected.status=='rejected'
     approved=review['replacement']['review']
-    receipt=send(store,pid,'director.cameraMove.put',session=session,versions=[ver('editor_document',current)],documentId=identity,cameraId='camera-1',clip=clip,replacementReview=approved)
+    receipt=put_move(project, current, identity, clip, replacementReview=approved)
     assert receipt.status=='applied'
     replay=parse_command(dict(commandId=receipt.commandId,projectId=pid,type='director.cameraMove.put',expectedVersions=[ver('editor_document',current)],payload=dict(documentId=identity,cameraId='camera-1',clip=clip,replacementReview=approved)))
     assert store.execute(replay,session=session)==receipt
@@ -2198,23 +2161,23 @@ def test_camera_move_review_discloses_spanning_curve_and_binds_replacement(proje
     saved_camera=saved.data.cameras[0].model_dump(mode='json')
     for t in [i/200 for i in range(100)]:
         assert sample_channel(saved_camera,'position',t)==sample_channel(camera,'position',t)
-    from opendirector.domain.creation.camera_moves import effective_pose
     from math import hypot
     end=effective_pose(saved_camera,3)
     assert hypot(*(end['position'][axis]-pose['position'][axis] for axis in ('x','y','z')))==pytest.approx(1)
     assert effective_pose(saved_camera,6)==end
     assert len(saved_camera['channels']['position'])==3
     assert saved_camera['channels']['position'][-1]['time']==1
-    deleted=send(store,pid,'director.cameraMove.delete',session=session,versions=[ver('editor_document',saved)],documentId=identity,cameraId='camera-1',clipId=clip['id'])
+    deleted=edit_document(project, 'director.cameraMove.delete', saved, documentId=identity, cameraId='camera-1',
+        clipId=clip['id'])
     assert deleted.status=='applied'
     assert stored_stage(store,pid,identity).data.cameras[0].channels.position==saved.data.cameras[0].channels.position
     current=stored_stage(store,pid,identity)
-    assert send(store,pid,'history.undo',session=session,versions=[ver('editor_document',current)],targetCommandId=deleted.commandId).status=='applied'
+    assert edit_document(project, 'history.undo', current, targetCommandId=deleted.commandId).status=='applied'
     current=stored_stage(store,pid,identity)
-    assert send(store,pid,'history.undo',session=session,versions=[ver('editor_document',current)],targetCommandId=receipt.commandId).status=='applied'
+    assert edit_document(project, 'history.undo', current, targetCommandId=receipt.commandId).status=='applied'
     restored=stored_stage(store,pid,identity)
     assert restored.data==before.editorDocuments[0].data
-    stale=send(store,pid,'director.cameraMove.put',session=session,versions=[ver('editor_document',restored)],documentId=identity,cameraId='camera-1',clip=clip,replacementReview=approved)
+    stale=put_move(project, restored, identity, clip, replacementReview=approved)
     assert stale.status=='rejected' and stale.issues[0].code=='camera_move_review_stale'
 
 
@@ -2223,7 +2186,7 @@ def test_whole_document_save_cannot_erase_curve_to_evade_replacement_review(proj
     store,pid,session=project
     identity=uuid4()
     raw=director_document(pid,identity,camera_keyframes=[dict(id='a',time=0,value=CAMERA),dict(id='b',time=5,value={**CAMERA,'position':dict(x=3,y=3.5,z=7)})])
-    assert send(store,pid,'editor.create',session=session,document=raw).status=='applied'
+    create_document(project, raw)
     current=stored_stage(store,pid,identity)
     proposed=current.model_dump(mode='json')
     proposed['data']['cameras'][0]['channels']['position']=[]
@@ -2234,7 +2197,7 @@ def test_whole_document_save_cannot_erase_curve_to_evade_replacement_review(proj
         erased=__import__('copy').deepcopy(proposed);erased['data']['cameras'][0].pop('moveClips')
         receipt=send(store,pid,kind,session=session,versions=[ver('editor_document',current)],operations=[dict(type='editor.save',payload=dict(document=erased)),dict(type='director.cameraMove.put',payload=dict(documentId=identity,cameraId='camera-1',clip=camera_move()))])
     else:
-        receipt=send(store,pid,kind,session=session,versions=[ver('editor_document',current)],document=proposed)
+        receipt=edit_document(project, kind, current, document=proposed)
     assert receipt.status=='rejected' and receipt.issues[0].code=='camera_move_review_required'
     assert store.snapshot(pid)==before
 
@@ -2243,10 +2206,6 @@ def test_whole_document_save_cannot_erase_curve_to_evade_replacement_review(proj
     ('push-in','position'),('pull-out','position'),('lateral','position'),('rise','position'),('descend','position'),
     ('orbit','position'),('half-arc','position'),('pan-left','target'),('pan-right','target'),('tilt','target'),('roll','roll'),('dolly-zoom','focalLength')])
 def test_all_presets_share_reviewed_channel_replacement_and_failed_apply_rolls_back(project,preset,channel):
-    from opendirector.application.creation.creation_canvas import CreationCanvas
-    from opendirector.domain.creation.commands import Query
-    from opendirector.domain.creation.camera_moves import sample_channel,effective_pose
-    from pydantic import TypeAdapter
     store,pid,session=project;identity=uuid4();raw=director_document(pid,identity)
     pose=dict(position=dict(x=0,y=2,z=10),target=dict(x=0,y=2,z=0),fov=45)
     camera=raw['data']['cameras'][0];camera['pose']=pose
@@ -2254,29 +2213,31 @@ def test_all_presets_share_reviewed_channel_replacement_and_failed_apply_rolls_b
     last=55 if channel=='focalLength' else 0.4 if channel=='roll' else {**first,'x':.2}
     camera['channels']=dict(position=[],target=[],roll=[],focalLength=[])
     camera['channels'][channel]=[dict(id='first',time=0,value=first),dict(id='last',time=5,value=last)]
-    assert send(store,pid,'editor.create',session=session,document=raw).status=='applied'
+    create_document(project, raw)
     current=stored_stage(store,pid,identity);base=current.data.cameras[0].model_dump(mode='json')
     opening=effective_pose(base,1)
     params=dict(distance=1,viewingPolicy='fixed-target',direction='right',center=opening['target'],orbitDirection='clockwise',sweep=180 if preset=='half-arc' else 90,angle=30,tiltDirection='up',anchor=opening['target'])
     clip=camera_move(presetId=preset,startingPose=opening,parameters=params)
     def review(recipe):
-        return CreationCanvas(store).query_snapshot(TypeAdapter(Query).validate_python(dict(queryId=uuid4(),projectId=pid,type='director.cameraMove.preview',objectId=identity,cameraId='camera-1',clip=recipe)))
+        return CreationCanvas(store).query_snapshot(stage_query(pid, 'director.cameraMove.preview',
+            objectId=identity, cameraId='camera-1', clip=recipe))
     checked=review(clip)
     assert checked['impact']['channels']==[channel]
     assert not checked['canApply'] and checked['replacement']['canApply'],checked
     before=store.snapshot(pid)
     changed={**clip,'name':'edited after review'}
-    rejected=send(store,pid,'director.cameraMove.put',session=session,versions=[ver('editor_document',current)],documentId=identity,cameraId='camera-1',clip=changed,replacementReview=checked['replacement']['review'])
+    rejected=put_move(project, current, identity, changed, replacementReview=checked['replacement']['review'])
     assert rejected.status=='rejected' and rejected.issues[0].code=='camera_move_review_stale'
     assert store.snapshot(pid)==before
     if preset=='push-in':
         invalid={**clip,'parameters':dict(distance=50)}
         invalid_review=review(invalid)
         assert not invalid_review['replacement']['canApply']
-        rejected=send(store,pid,'director.cameraMove.put',session=session,versions=[ver('editor_document',current)],documentId=identity,cameraId='camera-1',clip=invalid,replacementReview=invalid_review['replacement']['review'])
+        rejected=put_move(project, current, identity, invalid,
+            replacementReview=invalid_review['replacement']['review'])
         assert rejected.status=='rejected' and rejected.issues[0].code=='camera_move_geometry'
         assert store.snapshot(pid)==before
-    receipt=send(store,pid,'director.cameraMove.put',session=session,versions=[ver('editor_document',current)],documentId=identity,cameraId='camera-1',clip=clip,replacementReview=checked['replacement']['review'])
+    receipt=put_move(project, current, identity, clip, replacementReview=checked['replacement']['review'])
     assert receipt.status=='applied',receipt
     reopened=CreationProjects(LocalProjects(store.local.repository)).snapshot(pid)
     saved=next(d for d in reopened.editorDocuments if d.id==identity)
@@ -2287,23 +2248,20 @@ def test_all_presets_share_reviewed_channel_replacement_and_failed_apply_rolls_b
 
 
 def test_replacement_preserves_distinct_channel_boundaries_and_earlier_bezier_samples(project):
-    from opendirector.application.creation.creation_canvas import CreationCanvas
-    from opendirector.domain.creation.commands import Query
-    from opendirector.domain.creation.camera_moves import sample_channel,effective_pose
-    from pydantic import TypeAdapter
     store,pid,session=project;identity=uuid4();raw=director_document(pid,identity)
     camera=raw['data']['cameras'][0]
     camera['channels']=dict(position=[
         dict(id='p0',time=0,value=dict(x=9,y=3.5,z=7),transition=dict(kind='bezier',controlPoints=[.1,.9,.6,.2])),
         dict(id='p1',time=1,value=CAMERA['position']),dict(id='p3',time=3,value=CAMERA['position']),dict(id='p5',time=5,value=dict(x=3,y=3.5,z=7))],
         target=[dict(id='t0',time=0,value=CAMERA['target']),dict(id='t1',time=.5,value=CAMERA['target'],transition=dict(kind='bezier',controlPoints=[.2,.8,.7,.9])),dict(id='t4',time=4,value=dict(x=1,y=1,z=0))],roll=[],focalLength=[])
-    assert send(store,pid,'editor.create',session=session,document=raw).status=='applied'
+    create_document(project, raw)
     current=stored_stage(store,pid,identity);original=current.data.cameras[0].model_dump(mode='json')
     clip=camera_move(start=2,startingPose=effective_pose(original,2))
-    checked=CreationCanvas(store).query_snapshot(TypeAdapter(Query).validate_python(dict(queryId=uuid4(),projectId=pid,type='director.cameraMove.preview',objectId=identity,cameraId='camera-1',clip=clip)))
+    checked=CreationCanvas(store).query_snapshot(stage_query(pid, 'director.cameraMove.preview',
+        objectId=identity, cameraId='camera-1', clip=clip))
     assert checked['impact']['affectedRange']==dict(start=.5,end=6)
     assert checked['impact']['channelRanges']==dict(position=dict(start=2,end=6),target=dict(start=.5,end=6))
-    receipt=send(store,pid,'director.cameraMove.put',session=session,versions=[ver('editor_document',current)],documentId=identity,cameraId='camera-1',clip=clip,replacementReview=checked['replacement']['review'])
+    receipt=put_move(project, current, identity, clip, replacementReview=checked['replacement']['review'])
     assert receipt.status=='applied',receipt
     saved=stored_stage(store,pid,identity).data.cameras[0].model_dump(mode='json')
     for i in range(400):
@@ -2313,10 +2271,6 @@ def test_replacement_preserves_distinct_channel_boundaries_and_earlier_bezier_sa
 
 
 def test_reviewed_replacement_http_and_agent_share_atomic_draft_and_stale_basis(tmp_path):
-    from fastapi.testclient import TestClient
-    from opendirector.agent.tools import AgentTools
-    from opendirector_api.main import create_app
-    from opendirector.domain.creation.camera_moves import effective_pose
     local=LocalProjects(tmp_path)
     async def journey(source):
         store=CreationProjects(local);pid=uuid4();identity=uuid4();session=str(uuid4())
@@ -2326,7 +2280,7 @@ def test_reviewed_replacement_http_and_agent_share_atomic_draft_and_stale_basis(
         current=stored_stage(store,pid,identity)
         clip=camera_move(startingPose=effective_pose(current.data.cameras[0].model_dump(mode='json'),1))
         tools=AgentTools(store,None,None)
-        http=TestClient(create_app(local),headers={'X-OpenDirector-Request':'1','X-OpenDirector-Session':session,'Accept-Language':'en-US'})
+        http=http_client(local, session, 'en-US')
         async def invoke(tool,value):
             if source=='agent': return await tools.execute(pid,uuid4(),session,'review',tool,value,[],None)
             path='queries' if tool=='query' else 'commands'
@@ -2356,15 +2310,12 @@ def test_reviewed_replacement_http_and_agent_share_atomic_draft_and_stale_basis(
 
 @pytest.mark.parametrize('later_change',['recipe','curve'])
 def test_batch_cannot_change_reviewed_recipe_or_controlled_curves_after_approval(project,later_change):
-    from opendirector.application.creation.creation_canvas import CreationCanvas
-    from opendirector.domain.creation.commands import Query
-    from opendirector.domain.creation.camera_moves import effective_pose
-    from pydantic import TypeAdapter
     store,pid,session=project;identity=uuid4();raw=director_document(pid,identity,camera_keyframes=[dict(id='a',time=0,value=CAMERA),dict(id='b',time=5,value={**CAMERA,'position':dict(x=3,y=3.5,z=7)})])
-    assert send(store,pid,'editor.create',session=session,document=raw).status=='applied'
+    create_document(project, raw)
     current=stored_stage(store,pid,identity)
     clip=camera_move(startingPose=effective_pose(current.data.cameras[0].model_dump(mode='json'),1))
-    checked=CreationCanvas(store).query_snapshot(TypeAdapter(Query).validate_python(dict(queryId=uuid4(),projectId=pid,type='director.cameraMove.preview',objectId=identity,cameraId='camera-1',clip=clip)))
+    checked=CreationCanvas(store).query_snapshot(stage_query(pid, 'director.cameraMove.preview',
+        objectId=identity, cameraId='camera-1', clip=clip))
     first=dict(type='director.cameraMove.put',payload=dict(documentId=identity,cameraId='camera-1',clip=clip,replacementReview=checked['replacement']['review']))
     if later_change=='recipe':
         last=dict(type='director.cameraMove.put',payload=dict(documentId=identity,cameraId='camera-1',clip={**clip,'name':'Changed after approval'}))
@@ -2373,24 +2324,22 @@ def test_batch_cannot_change_reviewed_recipe_or_controlled_curves_after_approval
         camera['channels']['position']=[];camera['keyframes']=[];camera['pose']=clip['startingPose'];camera['moveClips']=[clip]
         last=dict(type='editor.save',payload=dict(document=changed))
     before=store.snapshot(pid)
-    rejected=send(store,pid,'creation.batch',session=session,versions=[ver('editor_document',current)],operations=[first,last])
+    rejected=edit_document(project, 'creation.batch', current, operations=[first, last])
     assert rejected.status=='rejected' and rejected.issues[0].code=='camera_move_review_stale',rejected
     assert store.snapshot(pid)==before
 
 
 def test_camera_move_preview_discloses_channel_seam_and_explicit_scoped_alignment(project):
-    from opendirector.application.creation.creation_canvas import CreationCanvas
-    from opendirector.domain.creation.commands import Query
-    from pydantic import TypeAdapter
     store,pid,session=project
     identity=uuid4()
     raw=director_document(pid,identity)
     raw['data']['cameras'][0]['moveClips']=[camera_move()]
-    assert send(store,pid,'editor.create',session=session,document=raw).status=='applied'
+    create_document(project, raw)
     current=stored_stage(store,pid,identity)
     proposed=camera_move('next',start=3,duration=1)
     before=store.snapshot(pid)
-    preview=CreationCanvas(store).query_snapshot(TypeAdapter(Query).validate_python(dict(queryId=uuid4(),projectId=pid,type='director.cameraMove.preview',objectId=identity,cameraId='camera-1',clip=proposed)))
+    preview=CreationCanvas(store).query_snapshot(stage_query(pid, 'director.cameraMove.preview',
+        objectId=identity, cameraId='camera-1', clip=proposed))
     assert preview['reason']=='camera_move_seam'
     seam=preview['seams'][0]
     assert (seam['clipId'],seam['time'],seam['channel'],seam['tolerance'])==('next',3,'position',1e-6)
@@ -2405,7 +2354,7 @@ def test_camera_move_preview_discloses_channel_seam_and_explicit_scoped_alignmen
     assert reopened.editorDocuments[0].data.cameras[0].moveClips[1].startingPose.model_dump()==aligned['startingPose']
     latest=stored_stage(store,pid,identity)
     assert latest.data.cameras[0].moveClips[0]==current.data.cameras[0].moveClips[0]
-    assert send(store,pid,'history.undo',session=session,versions=[ver('editor_document',latest)],targetCommandId=receipt.commandId).status=='applied'
+    assert edit_document(project, 'history.undo', latest, targetCommandId=receipt.commandId).status=='applied'
     assert stored_stage(store,pid,identity).data==current.data
 
 
@@ -2426,14 +2375,13 @@ def test_camera_move_admission_tolerates_noise_but_rejects_actual_channel_discon
 
 
 def test_camera_move_manual_resume_matches_anchor_and_survives_reopening(project):
-    from opendirector.domain.creation.camera_moves import effective_pose
     import copy
     store,pid,session=project;identity=uuid4()
     raw=director_document(pid,identity)
     c=raw['data']['cameras'][0]
     c['moveClips']=[camera_move(start=.25,duration=1.25)]
     c['channels']=dict(position=[],target=[dict(id='resume',time=2.25,value=CAMERA['target']),dict(id='later',time=4.25,value={**CAMERA['target'],'x':2})],roll=[],focalLength=[])
-    assert send(store,pid,'editor.create',session=session,document=raw).status=='applied'
+    create_document(project, raw)
     reloaded=CreationProjects(LocalProjects(store.local.repository)).snapshot(pid).editorDocuments[0]
     saved=reloaded.data.cameras[0].model_dump(mode='json')
     assert effective_pose(saved,2)['target']['x']==0
@@ -2441,23 +2389,22 @@ def test_camera_move_manual_resume_matches_anchor_and_survives_reopening(project
     assert effective_pose(saved,4.25)['target']['x']==2
     before=stored_stage(store,pid,identity)
     bad=before.model_dump(mode='json');bad['data']['cameras'][0]['channels']['target'][0]['value']['x']=.1
-    result=send(store,pid,'editor.save',session=session,versions=[ver('editor_document',before)],document=bad)
+    result=edit_document(project, 'editor.save', before, document=bad)
     assert result.status=='rejected' and result.issues[0].code=='camera_move_animation'
     assert stored_stage(store,pid,identity)==before
 
 
 def test_editing_earlier_endpoint_requires_explicit_neighbor_alignment_in_one_atomic_save(project):
-    from opendirector.domain.creation.camera_moves import endpoint,seam_details
     import copy
     store,pid,session=project;identity=uuid4()
     raw=director_document(pid,identity)
     first=camera_move(start=.125,duration=1.375)
     second=camera_move('next',start=1.5,duration=1.125,startingPose=endpoint(first))
     raw['data']['cameras'][0]['moveClips']=[first,second]
-    assert send(store,pid,'editor.create',session=session,document=raw).status=='applied'
+    create_document(project, raw)
     before=stored_stage(store,pid,identity)
     changed=copy.deepcopy(first);changed['parameters']['distance']=2
-    rejected=send(store,pid,'director.cameraMove.put',session=session,versions=[ver('editor_document',before)],documentId=identity,cameraId='camera-1',clip=changed)
+    rejected=put_move(project, before, identity, changed)
     assert rejected.status=='rejected' and '.next.position@1.5s' in rejected.issues[0].field
     assert stored_stage(store,pid,identity)==before
     document=before.model_dump(mode='json');camera=document['data']['cameras'][0];camera['moveClips'][0]=changed
@@ -2471,27 +2418,25 @@ def test_editing_earlier_endpoint_requires_explicit_neighbor_alignment_in_one_at
     assert after.data.cameras[0].moveClips[1].parameters==before.data.cameras[0].moveClips[1].parameters
     stale=store.execute(command.model_copy(update={'commandId':uuid4()}),session=session)
     assert stale.status=='rejected' and stale.issues[0].code=='revision_conflict'
-    assert send(store,pid,'history.undo',session=session,versions=[ver('editor_document',after)],targetCommandId=receipt.commandId).status=='applied'
+    assert edit_document(project, 'history.undo', after, targetCommandId=receipt.commandId).status=='applied'
     assert stored_stage(store,pid,identity).data==before.data
 
 
 def test_preview_preserves_continuous_manual_suffix_and_reviews_discontinuous_suffix_replacement(project):
-    from opendirector.application.creation.creation_canvas import CreationCanvas
-    from opendirector.domain.creation.commands import Query
-    from pydantic import TypeAdapter
     store,pid,session=project;identity=uuid4()
     raw=director_document(pid,identity)
     camera=raw['data']['cameras'][0]
     camera['channels']=dict(position=[],target=[dict(id='resume',time=2.25,value=CAMERA['target']),dict(id='middle',time=3.25,value={**CAMERA['target'],'x':1}),dict(id='last',time=4.25,value={**CAMERA['target'],'x':3})],roll=[],focalLength=[])
-    assert send(store,pid,'editor.create',session=session,document=raw).status=='applied'
+    create_document(project, raw)
     def preview(clip):
-        return CreationCanvas(store).query_snapshot(TypeAdapter(Query).validate_python(dict(queryId=uuid4(),projectId=pid,type='director.cameraMove.preview',objectId=identity,cameraId='camera-1',clip=clip)))
+        return CreationCanvas(store).query_snapshot(stage_query(pid, 'director.cameraMove.preview',
+            objectId=identity, cameraId='camera-1', clip=clip))
     proposed=camera_move(start=.25,duration=1.25)
     good=preview(proposed)
     assert good['canApply'] and good['impact']['channels']==[]
     current=stored_stage(store,pid,identity);bad=current.model_dump(mode='json')
     bad['data']['cameras'][0]['channels']['target'][0]['value']['x']=.1
-    assert send(store,pid,'editor.save',session=session,versions=[ver('editor_document',current)],document=bad).status=='applied'
+    assert edit_document(project, 'editor.save', current, document=bad).status=='applied'
     reviewed=preview(proposed)
     assert not reviewed['canApply'] and reviewed['reason']=='camera_move_animation'
     assert reviewed['impact']['channels']==['target']
@@ -2499,33 +2444,30 @@ def test_preview_preserves_continuous_manual_suffix_and_reviews_discontinuous_su
     assert reviewed['replacement']['canApply']
     assert any(s['kind']=='manual_anchor' and s['time']==2.25 and s['alignedClip'] is None for s in reviewed['seams'])
     current=stored_stage(store,pid,identity)
-    result=send(store,pid,'director.cameraMove.put',session=session,versions=[ver('editor_document',current)],documentId=identity,cameraId='camera-1',clip=proposed,replacementReview=reviewed['replacement']['review'])
+    result=put_move(project, current, identity, proposed, replacementReview=reviewed['replacement']['review'])
     assert result.status=='applied'
 
 
 def test_slow_roll_suffix_resumes_without_pairwise_tolerance_hiding_authored_motion(project):
-    from opendirector.domain.creation.camera_moves import effective_roll
     store,pid,session=project;identity=uuid4()
     raw=director_document(pid,identity)
     c=raw['data']['cameras'][0]
     c['moveClips']=[camera_move(presetId='roll',start=.25,duration=1.25,parameters=dict(angle=0))]
     c['channels']=dict(position=[],target=[],focalLength=[],roll=[dict(id=f'roll-{i}',time=2+i*.1,value=i*5e-7) for i in range(21)])
-    assert send(store,pid,'editor.create',session=session,document=raw).status=='applied'
+    create_document(project, raw)
     saved=stored_stage(store,pid,identity).data.cameras[0].model_dump(mode='json')
     assert abs(effective_roll(saved,4)-1e-5)<1e-12
 
 
 @pytest.mark.parametrize('target_x',[0,1])
 def test_first_zero_time_angular_preview_matches_absolute_target_admission(project,target_x):
-    from opendirector.application.creation.creation_canvas import CreationCanvas
-    from opendirector.domain.creation.commands import Query
-    from pydantic import TypeAdapter
     store,pid,session=project;identity=uuid4()
     raw=director_document(pid,identity)
     raw['data']['cameras'][0]['pose']=dict(position=dict(x=0,y=0,z=10),target=dict(x=0,y=0,z=0),fov=45)
-    assert send(store,pid,'editor.create',session=session,document=raw).status=='applied'
+    create_document(project, raw)
     clip=camera_move('opening-pan',presetId='pan-right',start=0,duration=1,startingPose=dict(position=dict(x=1,y=0,z=10),target=dict(x=target_x,y=0,z=0),fov=45),parameters=dict(angle=30))
-    preview=CreationCanvas(store).query_snapshot(TypeAdapter(Query).validate_python(dict(queryId=uuid4(),projectId=pid,type='director.cameraMove.preview',objectId=identity,cameraId='camera-1',clip=clip)))
+    preview=CreationCanvas(store).query_snapshot(stage_query(pid, 'director.cameraMove.preview',
+        objectId=identity, cameraId='camera-1', clip=clip))
     if target_x==0:
         assert preview['canApply'] and preview['seams']==[]
         chosen=clip
@@ -2536,17 +2478,16 @@ def test_first_zero_time_angular_preview_matches_absolute_target_admission(proje
         assert seam['channel']=='target' and seam['expected']==dict(x=0,y=0,z=0)
         chosen=seam['alignedClip']
     current=stored_stage(store,pid,identity)
-    result=send(store,pid,'director.cameraMove.put',session=session,versions=[ver('editor_document',current)],documentId=identity,cameraId='camera-1',clip=chosen)
+    result=put_move(project, current, identity, chosen)
     assert result.status=='applied'
 
 
 def test_camera_move_conversion_materializes_owned_motion_and_undo_restores_recipe(project):
-    from opendirector.domain.creation.camera_moves import effective_pose
     store,pid,session=project
     did=uuid4()
     raw=director_document(pid,did)
     raw['data']['cameras'][0]['moveClips']=[camera_move()]
-    assert send(store,pid,'editor.create',session=session,document=raw).status=='applied'
+    create_document(project, raw)
     before=stored_stage(store,pid,did)
     original=before.data.cameras[0].model_dump(mode='json')
     command=parse_command(dict(commandId=uuid4(),projectId=pid,type='director.cameraMove.convert',expectedVersions=[ver('editor_document',before)],payload=dict(documentId=did,cameraId='camera-1',clipId='push-1')))
@@ -2561,7 +2502,7 @@ def test_camera_move_conversion_materializes_owned_motion_and_undo_restores_reci
     assert camera['channels']['focalLength']==original['channels']['focalLength']
     for time in [0,.5,1,1.25,2,3,4,6]:
         assert all(abs(effective_pose(camera,time)[ch][a]-effective_pose(original,time)[ch][a])<1e-5 for ch in ('position','target') for a in ('x','y','z'))
-    assert send(store,pid,'history.undo',session=session,versions=[ver('editor_document',after)],targetCommandId=receipt.commandId).status=='applied'
+    assert edit_document(project, 'history.undo', after, targetCommandId=receipt.commandId).status=='applied'
     restored=stored_stage(store,pid,did)
     assert restored.data.cameras==before.data.cameras
 
@@ -2577,16 +2518,16 @@ def test_camera_move_conversion_materializes_owned_motion_and_undo_restores_reci
 ])
 def test_camera_move_conversion_preserves_every_supported_output_timestamp(project,preset,parameters):
     from math import hypot
-    from opendirector.domain.creation.camera_moves import effective_pose,controlled_channels
     store,pid,session=project;did=uuid4()
     raw=director_document(pid,did)
     pose=dict(position=dict(x=0,y=0,z=10),target=dict(x=0,y=0,z=0),fov=45,roll=.12)
     raw['data']['cameras'][0]['pose']=pose
     move=camera_move('bake',presetId=preset,startingPose=pose,parameters=parameters,start=.375,duration=2.125)
     raw['data']['cameras'][0]['moveClips']=[move]
-    assert send(store,pid,'editor.create',session=session,document=raw).status=='applied'
+    create_document(project, raw)
     before=stored_stage(store,pid,did);original=before.data.cameras[0].model_dump(mode='json')
-    receipt=send(store,pid,'director.cameraMove.convert',session=session,versions=[ver('editor_document',before)],documentId=did,cameraId='camera-1',clipId='bake')
+    receipt=edit_document(project, 'director.cameraMove.convert', before, documentId=did, cameraId='camera-1',
+        clipId='bake')
     assert receipt.status=='applied',json.dumps(receipt.model_dump(mode='json'))
     after=stored_stage(store,pid,did);camera=after.data.cameras[0].model_dump(mode='json')
     reopened=CreationProjects(LocalProjects(store.local.repository)).snapshot(pid).editorDocuments[0]
@@ -2611,21 +2552,20 @@ def test_camera_move_conversion_preserves_every_supported_output_timestamp(proje
     # Save raw fixtures for cross-runtime/renderer validation, outside the repo.
     import os
     if directory:=os.environ.get('CAMERA_CONVERSION_FIXTURES'):
-        from pathlib import Path
         Path(directory).mkdir(parents=True,exist_ok=True)
         Path(directory,f'{preset}.json').write_text(json.dumps(dict(before=before.data.model_dump(mode='json'),after=after.data.model_dump(mode='json'),maxima=maxima,times=times)))
 
 
 def test_converted_later_move_releases_prior_hold_preserves_preroll_and_remains_editable(project):
-    from opendirector.domain.creation.camera_moves import effective_pose,endpoint
     store,pid,session=project;did=uuid4()
     raw=director_document(pid,did)
     first=camera_move('first',start=1,duration=1)
     second=camera_move('second',start=3,duration=1,startingPose=endpoint(first))
     raw['data']['cameras'][0]['moveClips']=[first,second]
-    assert send(store,pid,'editor.create',session=session,document=raw).status=='applied'
+    create_document(project, raw)
     before=stored_stage(store,pid,did);original=before.data.cameras[0].model_dump(mode='json')
-    receipt=send(store,pid,'director.cameraMove.convert',session=session,versions=[ver('editor_document',before)],documentId=did,cameraId='camera-1',clipId='second')
+    receipt=edit_document(project, 'director.cameraMove.convert', before, documentId=did, cameraId='camera-1',
+        clipId='second')
     assert receipt.status=='applied'
     after=stored_stage(store,pid,did);converted=after.data.cameras[0].model_dump(mode='json')
     assert converted['moveClips']==original['moveClips'][:1]
@@ -2636,7 +2576,7 @@ def test_converted_later_move_releases_prior_hold_preserves_preroll_and_remains_
     keys=edited['data']['cameras'][0]['channels']['position']
     end=next(k for k in keys if k['time']==4)
     end['value']['x']+=.25
-    assert send(store,pid,'editor.save',session=session,versions=[ver('editor_document',after)],document=edited).status=='applied'
+    assert edit_document(project, 'editor.save', after, document=edited).status=='applied'
     camera=stored_stage(store,pid,did).data.cameras[0].model_dump(mode='json')
     assert effective_pose(camera,4)['position']['x']==end['value']['x']
     assert camera['moveClips']==original['moveClips'][:1]
@@ -2644,7 +2584,6 @@ def test_converted_later_move_releases_prior_hold_preserves_preroll_and_remains_
 
 @pytest.mark.parametrize('channel',['position','target','roll','focalLength'])
 def test_conversion_preserves_authentic_incoming_bezier_segment(project,channel):
-    from opendirector.domain.creation.camera_moves import sample_channel
     store,pid,session=project;did=uuid4();raw=director_document(pid,did)
     camera=raw['data']['cameras'][0]
     pose=dict(position=dict(x=0,y=0,z=10),target=dict(x=0,y=0,z=0),fov=45)
@@ -2657,9 +2596,10 @@ def test_conversion_preserves_authentic_incoming_bezier_segment(project,channel)
     preset='roll' if channel=='roll' else 'dolly-zoom' if channel=='focalLength' else 'push-in'
     parameters=dict(angle=90) if channel=='roll' else dict(distance=2,anchor=pose['target']) if channel=='focalLength' else dict(distance=2)
     camera['moveClips']=[camera_move('bake',start=1,duration=2,startingPose=pose,presetId=preset,parameters=parameters)]
-    assert send(store,pid,'editor.create',session=session,document=raw).status=='applied'
+    create_document(project, raw)
     before=stored_stage(store,pid,did);a=before.data.cameras[0].model_dump(mode='json')
-    receipt=send(store,pid,'director.cameraMove.convert',session=session,versions=[ver('editor_document',before)],documentId=did,cameraId='camera-1',clipId='bake')
+    receipt=edit_document(project, 'director.cameraMove.convert', before, documentId=did, cameraId='camera-1',
+        clipId='bake')
     assert receipt.status=='applied',receipt
     b=stored_stage(store,pid,did).data.cameras[0].model_dump(mode='json')
     for i in range(101):
@@ -2670,7 +2610,6 @@ def test_conversion_preserves_authentic_incoming_bezier_segment(project,channel)
 
 @pytest.mark.parametrize('preset',['dolly-zoom'])
 def test_conversion_releases_each_owned_channel_after_an_earlier_recipe_and_keeps_manual_suffix(project,preset):
-    from opendirector.domain.creation.camera_moves import effective_pose,endpoint,sample_channel
     store,pid,session=project;did=uuid4();raw=director_document(pid,did)
     pose=dict(position=dict(x=0,y=0,z=10),target=dict(x=0,y=0,z=0),fov=45)
     camera=raw['data']['cameras'][0];camera['pose']=pose
@@ -2689,7 +2628,8 @@ def test_conversion_releases_each_owned_channel_after_an_earlier_recipe_and_keep
     created=send(store,pid,'editor.create',session=session,document=raw)
     assert created.status=='applied',[i.code for i in created.issues]
     before=stored_stage(store,pid,did);a=before.data.cameras[0].model_dump(mode='json')
-    receipt=send(store,pid,'director.cameraMove.convert',session=session,versions=[ver('editor_document',before)],documentId=did,cameraId='camera-1',clipId='second')
+    receipt=edit_document(project, 'director.cameraMove.convert', before, documentId=did, cameraId='camera-1',
+        clipId='second')
     assert receipt.status=='applied',[i.code for i in receipt.issues]
     after=stored_stage(store,pid,did);b=after.data.cameras[0].model_dump(mode='json')
     assert b['moveClips']==a['moveClips'][:1]
@@ -2698,7 +2638,7 @@ def test_conversion_releases_each_owned_channel_after_an_earlier_recipe_and_keep
             t=i/fps;pa,pb=effective_pose(a,t),effective_pose(b,t)
             assert all(abs(pa[ch][x]-pb[ch][x])<3e-5 for ch in ('position','target') for x in ('x','y','z'))
             assert abs(pa['fov']-pb['fov'])<3e-5
-    assert send(store,pid,'history.undo',session=session,versions=[ver('editor_document',after)],targetCommandId=receipt.commandId).status=='applied'
+    assert edit_document(project, 'history.undo', after, targetCommandId=receipt.commandId).status=='applied'
     assert stored_stage(store,pid,did).data.cameras==before.data.cameras
 
 
@@ -2733,9 +2673,10 @@ def test_conversion_precision_refusal_preserves_authoritative_project(project):
     store,pid,session=project;did=uuid4();raw=director_document(pid,did)
     pose=dict(position=dict(x=0,y=0,z=1e12),target=dict(x=0,y=0,z=0),fov=45)
     raw['data']['cameras'][0].update(pose=pose,moveClips=[camera_move('huge',presetId='orbit',startingPose=pose,parameters=dict(center=pose['target'],sweep=270,orbitDirection='clockwise'))])
-    assert send(store,pid,'editor.create',session=session,document=raw).status=='applied'
+    create_document(project, raw)
     before=store.snapshot(pid);current=stored_stage(store,pid,did)
-    receipt=send(store,pid,'director.cameraMove.convert',session=session,versions=[ver('editor_document',current)],documentId=did,cameraId='camera-1',clipId='huge')
+    receipt=edit_document(project, 'director.cameraMove.convert', current, documentId=did, cameraId='camera-1',
+        clipId='huge')
     assert receipt.status=='rejected' and receipt.issues[0].code=='camera_move_conversion_precision'
     assert store.snapshot(pid)==before
 
@@ -2743,23 +2684,23 @@ def test_conversion_precision_refusal_preserves_authoritative_project(project):
 def test_conversion_undo_refuses_later_committed_key_changes_without_partial_restoration(project):
     store,pid,session=project;did=uuid4();raw=director_document(pid,did)
     raw['data']['cameras'][0]['moveClips']=[camera_move()]
-    assert send(store,pid,'editor.create',session=session,document=raw).status=='applied'
+    create_document(project, raw)
     before=stored_stage(store,pid,did)
-    receipt=send(store,pid,'director.cameraMove.convert',session=session,versions=[ver('editor_document',before)],documentId=did,cameraId='camera-1',clipId='push-1')
+    receipt=edit_document(project, 'director.cameraMove.convert', before, documentId=did, cameraId='camera-1',
+        clipId='push-1')
     assert receipt.status=='applied'
     converted=stored_stage(store,pid,did);changed=converted.model_dump(mode='json')
     changed['data']['cameras'][0]['channels']['position'][-1]['value']['x']+=1
-    assert send(store,pid,'editor.save',session=session,versions=[ver('editor_document',converted)],document=changed).status=='applied'
+    assert edit_document(project, 'editor.save', converted, document=changed).status=='applied'
     edited=stored_stage(store,pid,did)
     for basis in (converted,edited):
-        failed=send(store,pid,'history.undo',session=session,versions=[ver('editor_document',basis)],targetCommandId=receipt.commandId)
+        failed=edit_document(project, 'history.undo', basis, targetCommandId=receipt.commandId)
         assert failed.status=='rejected' and failed.issues[0].code=='revision_conflict'
         assert stored_stage(store,pid,did)==edited
 
 
 def test_camera_move_lost_response_reconciles_original_receipt_after_later_edit_and_disk_reopen(project):
     """The accepted operation stays historical evidence, not the latest camera state."""
-    from opendirector.domain.creation.camera_moves import effective_pose
     store, pid, session = project
     identity = uuid4()
     assert send(store, pid, 'editor.create', session=session,
@@ -2772,9 +2713,7 @@ def test_camera_move_lost_response_reconciles_original_receipt_after_later_edit_
     original_receipt = store.execute(operation, session=session)
     accepted = stored_stage(store, pid, identity)
     # The response is lost, and an Agent has already changed this same logical clip.
-    edited = send(store, pid, 'director.cameraMove.put', session=session,
-                  versions=[ver('editor_document', accepted)], documentId=identity,
-                  cameraId='camera-1', clip=camera_move(parameters=dict(distance=2)))
+    edited = put_move(project, accepted, identity, camera_move(parameters=dict(distance=2)))
     assert edited.status == 'applied'
     latest = store.snapshot(pid)
     reopened = CreationProjects(LocalProjects(store.local.repository))
@@ -2800,13 +2739,12 @@ def test_camera_move_lost_response_reconciles_original_receipt_after_later_edit_
 
 @pytest.mark.parametrize('kind', ['director.duration.set', 'editor.save', 'director.apply'])
 def test_duration_rejection_identifies_every_out_of_bounds_move_without_partial_write(project, kind):
-    from copy import deepcopy
     store,pid,session=project; identity=uuid4(); raw=director_document(pid,identity)
     raw['data']['cameras'][0]['moveClips']=[camera_move('opening', start=1,duration=2)]
     other=deepcopy(raw['data']['cameras'][0]);other['id']='camera-2'
     other['moveClips']=[camera_move('closing',start=4,duration=1)]
     raw['data']['cameras'].append(other)
-    assert send(store,pid,'editor.create',session=session,document=raw).status=='applied'
+    create_document(project, raw)
     before=stored_stage(store,pid,identity)
     proposed=before.model_dump(mode='json');proposed['data']['duration']=2
     payload=dict(documentId=identity,duration=2) if kind=='director.duration.set' else dict(document=proposed)
@@ -2820,10 +2758,6 @@ def test_duration_rejection_identifies_every_out_of_bounds_move_without_partial_
 @pytest.mark.parametrize('source', ['ui', 'agent'])
 @pytest.mark.parametrize('language', ['en-US', 'zh-CN'])
 def test_related_camera_edits_share_atomic_dependencies_and_explicit_duration_companions(tmp_path, source, language):
-    from copy import deepcopy
-    from fastapi.testclient import TestClient
-    from opendirector.agent.tools import AgentTools
-    from opendirector_api.main import create_app
     async def journey():
         local=LocalProjects(tmp_path);store=CreationProjects(local);pid=uuid4();identity=uuid4();session=str(uuid4())
         send(store,pid,'project.create',name='Lifecycle');store.open(pid,session)
@@ -2834,7 +2768,7 @@ def test_related_camera_edits_share_atomic_dependencies_and_explicit_duration_co
         raw['data']['cameras'].append(other)
         raw['data']['shots']=[dict(id='a1',cameraId='camera-1',start=0,duration=1),dict(id='b',cameraId='camera-2',start=1,duration=1),dict(id='a2',cameraId='camera-1',start=2,duration=1)]
         assert send(store,pid,'editor.create',session=session,document=raw).status=='applied'
-        http=TestClient(create_app(local),headers={'X-OpenDirector-Request':'1','X-OpenDirector-Session':session,'Accept-Language':language})
+        http=http_client(local, session, language)
         tools=AgentTools(store,None,None)
         async def write(kind,**payload):
             before=stored_stage(store,pid,identity)
@@ -2886,9 +2820,6 @@ def test_related_camera_edits_share_atomic_dependencies_and_explicit_duration_co
     asyncio.run(journey())
 
 def test_duration_rejection_retains_many_long_conflict_identities_in_a_bounded_receipt(project):
-    from copy import deepcopy
-    from fastapi.testclient import TestClient
-    from opendirector_api.main import create_app
     store,pid,session=project;identity=uuid4();raw=director_document(pid,identity)
     template=raw['data']['cameras'][0];raw['data']['cameras']=[]
     expected=[]
@@ -2898,9 +2829,9 @@ def test_duration_rejection_retains_many_long_conflict_identities_in_a_bounded_r
         camera['moveClips']=[camera_move(clip_id,start=4,duration=1)]
         raw['data']['cameras'].append(camera);expected.append(dict(cameraId=camera['id'],clipId=clip_id))
     raw['data']['activeCameraId']=raw['data']['cameras'][0]['id']
-    assert send(store,pid,'editor.create',session=session,document=raw).status=='applied'
+    create_document(project, raw)
     before=stored_stage(store,pid,identity)
-    with TestClient(create_app(store.local),headers={'X-OpenDirector-Request':'1','X-OpenDirector-Session':session,'Accept-Language':'en-US'}) as http:
+    with http_client(store.local, session, 'en-US') as http:
         response=http.post(f'/api/creation/projects/{pid}/commands',json=dict(commandId=str(uuid4()),projectId=str(pid),type='director.duration.set',expectedVersions=[dict(objectType='editor_document',id=str(identity),revision=before.revision)],payload=dict(documentId=str(identity),duration=2)))
         assert response.status_code==200,response.text
         receipt=response.json();assert receipt['status']=='rejected'
@@ -2912,13 +2843,8 @@ def test_duration_rejection_retains_many_long_conflict_identities_in_a_bounded_r
 
 def test_ui_camera_move_contract_matches_public_agent_catalog(project):
     """Generated UI metadata must expose the same choices as agent queries."""
-    from pathlib import Path
-    from opendirector.application.creation.creation_canvas import CreationCanvas
-    from opendirector.domain.creation.commands import Query
-    from pydantic import TypeAdapter
     store, pid, _ = project
-    query = TypeAdapter(Query).validate_python(dict(
-        queryId=uuid4(), projectId=pid, type='director.cameraMove.presets'))
+    query = stage_query(pid, 'director.cameraMove.presets')
     catalog = CreationCanvas(store).query_snapshot(query)
     contract = Path(__file__).resolve().parents[3] / 'apps/web/src/contracts/cameraMovePresets.json'
     assert json.loads(contract.read_text()) == list(catalog)
@@ -2931,18 +2857,14 @@ def test_retired_camera_move_contracts_reject_without_writing(project, changes):
     store, pid, session = project
     identity = uuid4()
     raw = director_document(pid, identity)
-    assert send(store, pid, 'editor.create', session=session, document=raw).status == 'applied'
+    create_document(project, raw)
     current = stored_stage(store, pid, identity)
     before = store.snapshot(pid)
     if 'easing' in changes:
         with pytest.raises(ValidationError):
-            send(store, pid, 'director.cameraMove.put', session=session,
-                versions=[ver('editor_document', current)], documentId=identity,
-                cameraId='camera-1', clip=camera_move(**changes))
+            put_move(project, current, identity, camera_move(**changes))
     else:
-        result = send(store, pid, 'director.cameraMove.put', session=session,
-            versions=[ver('editor_document', current)], documentId=identity,
-            cameraId='camera-1', clip=camera_move(**changes))
+        result = put_move(project, current, identity, camera_move(**changes))
         assert result.status == 'rejected'
     assert store.snapshot(pid) == before
 
@@ -2952,18 +2874,16 @@ def test_camera_move_retime_clamps_both_left_boundaries_at_zero(project):
     identity = uuid4()
     raw = director_document(pid, identity)
     raw['data']['cameras'][0]['moveClips'] = [camera_move(start=1, duration=2)]
-    assert send(store, pid, 'editor.create', session=session, document=raw).status == 'applied'
+    create_document(project, raw)
     current = stored_stage(store, pid, identity)
-    result = send(store, pid, 'director.cameraMove.retime', session=session,
-        versions=[ver('editor_document', current)], documentId=identity,
+    result = edit_document(project, 'director.cameraMove.retime', current, documentId=identity,
         cameraId='camera-1', clipId='push-1', edge='left', time=-50, snapToFrame=False)
     assert result.status == 'applied'
     current = stored_stage(store, pid, identity)
     clip = current.data.cameras[0].moveClips[0]
     assert clip.start == 0 and clip.duration == 3
     assert clip.parameters.distance == pytest.approx(1.5)
-    result = send(store, pid, 'director.cameraMove.retime', session=session,
-        versions=[ver('editor_document', current)], documentId=identity,
+    result = edit_document(project, 'director.cameraMove.retime', current, documentId=identity,
         cameraId='camera-1', clipId='push-1', edge='move', time=-50, snapToFrame=False)
     assert result.status == 'noop'
 
@@ -2971,27 +2891,20 @@ def test_camera_move_retime_clamps_both_left_boundaries_at_zero(project):
 # Recorded through the public preview query before the admission refactor.
 # Keep exact results (including review hashes), not recomputed expectations.
 def _camera_move_admission_characterizations():
-    from pathlib import Path
     return json.loads((Path(__file__).parents[2] / 'fixtures' / 'camera_move_admission.json').read_text())['cases']
 
 
 @pytest.mark.parametrize('case', _camera_move_admission_characterizations(), ids=lambda case: case['id'])
 def test_camera_move_admission_preserves_recorded_preview_and_review_basis(project, case):
-    from copy import deepcopy
     from uuid import UUID
-    from pydantic import TypeAdapter
-    from opendirector.application.creation.creation_canvas import CreationCanvas
-    from opendirector.domain.creation.commands import Query
     store, pid, session = project
     document_id = UUID(case['expected']['documentId'])
     document = director_document(pid, document_id)
     document['data'] = deepcopy(case['data'])
-    assert send(store, pid, 'editor.create', session=session, document=document).status == 'applied'
+    create_document(project, document)
     before = store.snapshot(pid)
-    query = TypeAdapter(Query).validate_python(dict(
-        queryId=uuid4(), projectId=pid, type='director.cameraMove.preview',
-        objectId=document_id, cameraId='camera-1', clip=case['clip'],
-        applyStartingComposition=case['composition']))
+    query = stage_query(pid, 'director.cameraMove.preview', objectId=document_id, cameraId='camera-1',
+        clip=case['clip'], applyStartingComposition=case['composition'])
     assert CreationCanvas(store).query_snapshot(query) == case['expected']
     assert store.snapshot(pid) == before
     # This approval was recorded before extraction. The unchanged document version
@@ -3036,18 +2949,15 @@ def test_geometry_motion_rejected_before_commit_but_existing_data_still_loads(pr
 
 
 def test_moving_pan_conversion_matches_canvas_between_keys(project):
-    from pathlib import Path
-    from opendirector.domain.creation.camera_moves import effective_pose
     fixture = json.loads(Path(__file__).parents[2].joinpath('fixtures').joinpath('stage-pan.json').read_text())
     store, pid, session = project
     did, _ = create_director_stage(store, pid, session)
     before = stored_stage(store, pid, did)
     doc = applied_document(pid, before, [], duration=2, cameras=[fixture['camera']])
-    assert send(store, pid, 'director.apply', session=session, versions=[ver('editor_document', before)],
-                document=doc).status == 'applied'
+    assert edit_document(project, 'director.apply', before, document=doc).status == 'applied'
     applied = stored_stage(store, pid, did)
-    receipt = send(store, pid, 'director.cameraMove.convert', session=session,
-                   versions=[ver('editor_document', applied)], documentId=did, cameraId='camera-1', clipId='pan')
+    receipt = edit_document(project, 'director.cameraMove.convert', applied, documentId=did, cameraId='camera-1',
+        clipId='pan')
     assert receipt.status == 'applied', receipt.issues
     for saved, tolerance in [(applied, 1e-9), (stored_stage(store, pid, did), 3e-5)]:
         camera = saved.data.cameras[0].model_dump(mode='json')
@@ -3058,8 +2968,6 @@ def test_moving_pan_conversion_matches_canvas_between_keys(project):
 
 
 def test_curved_replacement_discloses_incoming_tangent_without_deleting_earlier_keys():
-    from opendirector.domain.creation.camera_moves import animation_impact, replace_animation
-    from pathlib import Path
     camera = json.loads(Path(__file__).parents[2].joinpath('fixtures').joinpath('stage-pan.json').read_text())['camera']
     camera['moveClips'] = []
     clip = camera_move(start=1.25, duration=.5)
@@ -3072,7 +2980,6 @@ def test_curved_replacement_discloses_incoming_tangent_without_deleting_earlier_
 
 
 def test_locked_geometry_with_old_motion_can_be_unlocked_then_repaired():
-    from opendirector.application.creation.creation_canvas import CreationCanvas
     from opendirector.domain.creation.contract_messages import contract_message
     doc = director_document(uuid4(), uuid4())
     doc['data']['objects'][0].update(kind='box', locked=True, motionClips=[
@@ -3094,7 +3001,6 @@ def test_locked_geometry_with_old_motion_can_be_unlocked_then_repaired():
 
 
 def test_unlocking_one_invalid_object_preserves_siblings_until_their_own_repair():
-    from opendirector.application.creation.creation_canvas import CreationCanvas
     doc = director_document(uuid4(), uuid4())
     first = doc['data']['objects'][0]
     first.update(kind='box', locked=True, motionClips=[

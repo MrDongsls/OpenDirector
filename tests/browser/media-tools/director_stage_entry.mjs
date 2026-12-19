@@ -2,9 +2,13 @@
  * DIRECTOR_STAGE_LOCALE runs the same flow in another UI language (default en-US). */
 import assert from "node:assert/strict";
 import { makeCorruptGlb, makeGlb } from "./director_stage_fixture.mjs";
-const { chromium } = await import(
-  process.env.PLAYWRIGHT_MODULE ?? "playwright-core"
-);
+import {
+  buttonNamed,
+  base,
+  createStageProject,
+  launchStageBrowser,
+  pollStageState,
+} from "../support/directorStage.mjs";
 
 const locale = process.env.DIRECTOR_STAGE_LOCALE ?? "en-US";
 const L = {
@@ -112,42 +116,8 @@ const L = {
 }[locale];
 assert.ok(L, `Unsupported DIRECTOR_STAGE_LOCALE: ${locale}`);
 
-const base = process.env.CREATION_WEB_URL ?? "http://127.0.0.1:5179";
-const api = process.env.CREATION_API_URL ?? "http://127.0.0.1:8019";
-const headers = {
-  "X-OpenDirector-Request": "1",
-  "Content-Type": "application/json",
-};
-
-async function call(path, body) {
-  const response = await fetch(api + path, {
-    headers,
-    ...(body
-      ? { method: "POST", body: JSON.stringify(body) }
-      : {}),
-  });
-  assert.ok(response.ok, `${response.status}: ${await response.clone().text()}`);
-  return response.json();
-}
-
-assert.equal((await call("/api/creation-test-health")).isolated, true);
-
-const projectId = crypto.randomUUID();
-await call(`/api/creation/projects/${projectId}/commands`, {
-  commandId: crypto.randomUUID(),
-  projectId,
-  type: "project.create",
-  payload: { name: `Director Stage entry ${projectId.slice(0, 8)}` },
-});
-
-const state = () => call(`/api/creation/projects/${projectId}`);
-const browser = await chromium.launch({
-  headless: true,
-  ...(process.env.CHROMIUM_PATH
-    ? { executablePath: process.env.CHROMIUM_PATH }
-    : {}),
-  args: ["--no-sandbox", "--enable-unsafe-swiftshader"],
-});
+const { projectId, state } = await createStageProject("Director Stage entry");
+const browser = await launchStageBrowser();
 const page = await browser.newPage({
   locale,
   viewport: { width: 1700, height: 1100 },
@@ -160,16 +130,7 @@ page.setDefaultTimeout(20000);
 const errors = [];
 page.on("pageerror", (error) => errors.push(error.message));
 
-const until = async (predicate, label) => {
-  const deadline = Date.now() + 20000;
-  let snapshot;
-  while (Date.now() < deadline) {
-    snapshot = await state();
-    if (predicate(snapshot)) return snapshot;
-    await page.waitForTimeout(100);
-  }
-  throw new Error(`Timeout: ${label}; snapshot: ${JSON.stringify(snapshot)}`);
-};
+const until = pollStageState(state, { page });
 
 const director = (snapshot, itemId) => {
   const item = snapshot.canvasItems.find(
@@ -250,18 +211,12 @@ try {
   await page.goto(`${base}/ai-tool/ai-canvas/${projectId}?creation=unified`);
   await page.getByText(L.saved, { exact: true }).waitFor();
 
-  const directStage = page.getByRole("button", {
-    name: locale === "zh-CN" ? "添加导演台" : "Add Director Stage",
-    exact: true,
-  });
+  const directStage = buttonNamed(page, locale === "zh-CN" ? "添加导演台" : "Add Director Stage");
   if (await directStage.count()) {
     assert.equal(await directStage.isEnabled(), true);
     await directStage.click();
   } else {
-    const addStage = page.getByRole("button", {
-      name: locale === "zh-CN" ? "添加节点" : "Add node",
-      exact: true,
-    });
+    const addStage = buttonNamed(page, locale === "zh-CN" ? "添加节点" : "Add node");
     await addStage.waitFor();
     assert.equal(await addStage.isEnabled(), true);
     await addStage.click();
@@ -271,9 +226,7 @@ try {
     }).click();
   }
 
-  await page
-    .getByRole("button", { name: L.apply, exact: true })
-    .waitFor();
+  await buttonNamed(page, L.apply).waitFor();
   const created = await until((snapshot) => {
     const result = director(snapshot);
     return result.item?.kind === "external" && result.document?.kind === "director";
@@ -293,13 +246,13 @@ try {
   // Environment controls edit the persisted document through the same local
   // history/apply path as camera and object edits.
   await page.getByRole("tab", { name: L.background, exact: true }).click();
-  await page.getByRole("button", { name: L.backgroundAll, exact: true }).waitFor();
+  await buttonNamed(page, L.backgroundAll).waitFor();
   assert.equal(
-    await page.getByRole("button", { name: L.backgroundPanoramic, exact: true }).count(),
+    await buttonNamed(page, L.backgroundPanoramic).count(),
     1,
   );
   assert.equal(
-    await page.getByRole("button", { name: L.backgroundFlat, exact: true }).count(),
+    await buttonNamed(page, L.backgroundFlat).count(),
     1,
   );
   assert.equal(await page.getByText(L.backgroundCanvasImages, { exact: true }).count(), 1);
@@ -331,13 +284,13 @@ try {
   await page.getByLabel(L.environmentPreset, { exact: true }).selectOption("moonlit");
   assert.equal(await page.getByLabel(L.environmentPreset, { exact: true }).inputValue(), "moonlit");
   assert.equal(await page.getByLabel(L.exposure, { exact: true }).inputValue(), "0.8");
-  await page.getByRole("button", { name: L.keyLight, exact: true }).click();
+  await buttonNamed(page, L.keyLight).click();
   assert.equal(await page.getByLabel(L.keyIntensity, { exact: true }).inputValue(), "2.4");
   await page.getByLabel(L.groundColor, { exact: true }).fill("#405060");
   await page.getByLabel(L.groundVisible, { exact: true }).uncheck();
   await page.getByLabel(L.exposure, { exact: true }).fill("2.25");
   await page.getByLabel(L.keyIntensity, { exact: true }).fill("4.2");
-  await page.getByRole("button", { name: L.apply, exact: true }).click();
+  await buttonNamed(page, L.apply).click();
   const environmentCommitted = await until((snapshot) => {
     const result = director(snapshot, itemId);
     return (
@@ -357,8 +310,8 @@ try {
   assert.equal(savedEnvironment.lights.find((light) => light.id === "key").intensity, 4.2);
 
   await page.locator(`.react-flow__node[data-id="${itemId}"]`).click();
-  await page.getByRole("button", { name: L.openStage, exact: true }).click();
-  await page.getByRole("button", { name: L.apply, exact: true }).waitFor();
+  await buttonNamed(page, L.openStage).click();
+  await buttonNamed(page, L.apply).waitFor();
   await page.getByRole("tab", { name: L.background, exact: true }).click();
   assert.equal(await page.getByLabel(L.groundColor, { exact: true }).inputValue(), "#405060");
   assert.equal(await page.getByLabel(L.groundVisible, { exact: true }).isChecked(), false);
@@ -367,7 +320,7 @@ try {
     await page.getByLabel(L.backgroundAsset, { exact: true }).inputValue(),
     backgroundAsset.id,
   );
-  await page.getByRole("button", { name: L.keyLight, exact: true }).click();
+  await buttonNamed(page, L.keyLight).click();
   assert.equal(await page.getByLabel(L.keyIntensity, { exact: true }).inputValue(), "4.2");
 
   // Corrupt GLB JSON, plain non-GLB bytes, external GLTF, and GLB with
@@ -417,17 +370,14 @@ try {
       mimeType: "model/gltf-binary",
       buffer: makeGlb(),
     });
-  await page
-    .locator(".cw-stage-right-tree")
-    .getByRole("button", { name: "acceptance", exact: true })
+  await buttonNamed(page
+    .locator(".cw-stage-right-tree"), "acceptance")
     .waitFor();
   await page.getByText(L.noAnimationNote, { exact: true }).waitFor();
 
   // The export carries no model bytes, so it must name imports that exist
   // only as browser URLs instead of writing unopenable objects.
-  await page
-    .getByRole("button", { name: L.exportJson, exact: true })
-    .click();
+  await buttonNamed(page, L.exportJson).click();
   await page
     .getByText(L.exportUnsavedImportsNotice, { exact: true })
     .waitFor();
@@ -443,20 +393,19 @@ try {
   await page
     .getByText(L.importForeignAssetsNotice, { exact: true })
     .waitFor();
-  await page
-    .locator(".cw-stage-right-tree")
-    .getByRole("button", { name: "acceptance", exact: true })
+  await buttonNamed(page
+    .locator(".cw-stage-right-tree"), "acceptance")
     .waitFor();
 
   const previewMode = page.getByRole("group", { name: L.previewMode, exact: true });
-  await previewMode.getByRole("button", { name: L.staticPreview, exact: true }).waitFor();
+  await buttonNamed(previewMode, L.staticPreview).waitFor();
   assert.equal(
-    await previewMode.getByRole("button", { name: L.staticPreview, exact: true }).getAttribute("aria-pressed"),
+    await buttonNamed(previewMode, L.staticPreview).getAttribute("aria-pressed"),
     "true",
   );
   const timeline = page.getByTestId("director-stage-timeline");
   assert.equal(await timeline.count(), 0);
-  await previewMode.getByRole("button", { name: L.dynamicPreview, exact: true }).click();
+  await buttonNamed(previewMode, L.dynamicPreview).click();
   await timeline.waitFor();
   assert.equal(await timeline.getAttribute("aria-label"), L.timeline);
   // The imported model is the stage's only subject; its identity drives the
@@ -573,9 +522,8 @@ try {
   );
 
   const inspector = page.locator(".cw-stage-inspector");
-  await page
-    .locator(".cw-stage-right-tree")
-    .getByRole("button", { name: "acceptance", exact: true })
+  await buttonNamed(page
+    .locator(".cw-stage-right-tree"), "acceptance")
     .click();
   assert.equal(await inspector.getByLabel(L.cameraName, { exact: true }).count(), 0);
   const cameraTreeItem = page
@@ -756,35 +704,32 @@ try {
     .press("Home");
   await page.getByRole("slider", { name: L.playhead, exact: true }).fill("1");
   const heldTime = await page.getByRole("slider", { name: L.playhead, exact: true }).inputValue();
-  await previewMode.getByRole("button", { name: L.dynamicPreview, exact: true }).click();
+  await buttonNamed(previewMode, L.dynamicPreview).click();
   await new Promise((resolve) => setTimeout(resolve, 350));
   assert.equal(
     await page.getByRole("slider", { name: L.playhead, exact: true }).inputValue(),
     heldTime,
     "switching to dynamic mode must not start playback",
   );
-  await previewMode.getByRole("button", { name: L.staticPreview, exact: true }).click();
+  await buttonNamed(previewMode, L.staticPreview).click();
   assert.equal(await timeline.count(), 0);
   await new Promise((resolve) => setTimeout(resolve, 100));
   assert.equal(await timeline.count(), 0);
-  await previewMode.getByRole("button", { name: L.dynamicPreview, exact: true }).click();
+  await buttonNamed(previewMode, L.dynamicPreview).click();
   await timeline.waitFor();
   await page
     .getByRole("slider", { name: L.playhead, exact: true })
     .press("End");
-  await page
-    .locator(".cw-stage-right-tree")
-    .getByRole("button", { name: "acceptance", exact: true })
+  await buttonNamed(page
+    .locator(".cw-stage-right-tree"), "acceptance")
     .click();
   await page.getByLabel(L.positionX, { exact: true }).fill("2");
-  await page
-    .getByRole("button", { name: L.recordKeyframe, exact: true })
-    .click();
+  await buttonNamed(page, L.recordKeyframe).click();
   const positionPoint = timeline.getByRole("button", {
     name: /Acceptance camera.*Position.*6\.00 seconds|Acceptance camera.*位置.*6\.00 秒/,
   });
   await positionPoint.waitFor();
-  await page.getByRole("button", { name: L.apply, exact: true }).click();
+  await buttonNamed(page, L.apply).click();
 
   const committed = await until((snapshot) => {
     const result = director(snapshot, itemId);
@@ -828,9 +773,8 @@ try {
 
   // Applying saves and closes the stage editor in one step.
   // The toolbar undo carries an aria-label; the stage modal's undo is plain text.
-  const undo = page
-    .locator(".cw-undo-controls")
-    .getByRole("button", { name: L.undo, exact: true });
+  const undo = buttonNamed(page
+    .locator(".cw-undo-controls"), L.undo);
   await undo.waitFor();
   assert.equal(await undo.isEnabled(), true);
   await undo.click();
@@ -878,12 +822,8 @@ try {
   assert.equal(redoneImported.asset.assetId, importedAssetId);
 
   await page.locator(`.react-flow__node[data-id="${itemId}"]`).click();
-  await page
-    .getByRole("button", { name: L.openStage, exact: true })
-    .click();
-  await page
-    .getByRole("button", { name: L.apply, exact: true })
-    .waitFor();
+  await buttonNamed(page, L.openStage).click();
+  await buttonNamed(page, L.apply).waitFor();
   await page
     .locator(".cw-stage-right-tree [role=group]")
     .last()
@@ -894,11 +834,10 @@ try {
     await page.getByLabel(L.cameraName, { exact: true }).inputValue(),
     "Acceptance camera",
   );
-  await page
-    .locator(".cw-stage-left")
-    .getByRole("button", { name: "acceptance", exact: true })
+  await buttonNamed(page
+    .locator(".cw-stage-left"), "acceptance")
     .waitFor();
-  await previewMode.getByRole("button", { name: L.dynamicPreview, exact: true }).click();
+  await buttonNamed(previewMode, L.dynamicPreview).click();
   await timeline.waitFor();
   const reopenedTargetTrack = timeline.locator(
     '.cw-stage-track-row[data-track-kind="camera-channel"]',
@@ -919,12 +858,8 @@ try {
   );
   await reopenedTargetTrack.locator(".cw-stage-track-point").first().waitFor();
   assert.deepEqual(director(await state(), itemId).document, director(redone, itemId).document);
-  await page
-    .getByRole("button", { name: L.closeEditor, exact: true })
-    .click();
-  await page
-    .getByRole("button", { name: L.apply, exact: true })
-    .waitFor({ state: "detached" });
+  await buttonNamed(page, L.closeEditor).click();
+  await buttonNamed(page, L.apply).waitFor({ state: "detached" });
   assert.deepEqual(errors, []);
   console.log(
     JSON.stringify({

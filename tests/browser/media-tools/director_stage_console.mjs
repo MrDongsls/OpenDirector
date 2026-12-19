@@ -1,79 +1,17 @@
 /** Console-phase acceptance: controls cheat-sheet and
  * transform sliders over the fullscreen console. */
+import { projectToViewport } from "../support/directorStageProjection.mjs";
 import assert from "node:assert/strict";
-const { chromium } = await import(
-  process.env.PLAYWRIGHT_MODULE ?? "playwright-core"
-);
+import {
+  buttonNamed,
+  base,
+  createStageProject,
+  launchStageBrowser,
+  pollStageState,
+} from "../support/directorStage.mjs";
 
-const base = process.env.CREATION_WEB_URL ?? "http://127.0.0.1:5179";
-const api = process.env.CREATION_API_URL ?? "http://127.0.0.1:8019";
-const headers = {
-  "X-OpenDirector-Request": "1",
-  "Content-Type": "application/json",
-};
-
-async function call(path, body, extra = {}) {
-  const response = await fetch(api + path, {
-    headers: { ...headers, ...extra },
-    ...(body ? { method: "POST", body: JSON.stringify(body) } : {}),
-  });
-  assert.ok(response.ok, `${response.status}: ${await response.clone().text()}`);
-  return response.json();
-}
-
-assert.equal((await call("/api/creation-test-health")).isolated, true);
-
-/** The view every stage opens with. The viewport camera is the director's own and
- * never a stage camera, so a point of the stage is put on screen from here. */
-const DIRECTOR_VIEW = {
-  eye: { x: 8, y: 6, z: 10 },
-  target: { x: 0, y: 1, z: 0 },
-  fov: 45,
-};
-const DIRECTOR_BASIS = (() => {
-  const sub = (a, b) => ({ x: a.x - b.x, y: a.y - b.y, z: a.z - b.z });
-  const cross = (a, b) => ({
-    x: a.y * b.z - a.z * b.y,
-    y: a.z * b.x - a.x * b.z,
-    z: a.x * b.y - a.y * b.x,
-  });
-  const dot = (a, b) => a.x * b.x + a.y * b.y + a.z * b.z;
-  const unit = (a) => {
-    const length = Math.hypot(a.x, a.y, a.z);
-    return { x: a.x / length, y: a.y / length, z: a.z / length };
-  };
-  const forward = unit(sub(DIRECTOR_VIEW.target, DIRECTOR_VIEW.eye));
-  const right = unit(cross(forward, { x: 0, y: 1, z: 0 }));
-  return { sub, dot, forward, right, up: cross(right, forward) };
-})();
-/** Where a point of the stage lies on screen in the director view, inside the box
- * of the viewport. */
-const directorViewPoint = (point, box) => {
-  const view = DIRECTOR_BASIS.sub(point, DIRECTOR_VIEW.eye);
-  const halfHeight =
-    DIRECTOR_BASIS.dot(view, DIRECTOR_BASIS.forward) *
-    Math.tan((DIRECTOR_VIEW.fov * Math.PI) / 360);
-  return {
-    x: box.x + ((DIRECTOR_BASIS.dot(view, DIRECTOR_BASIS.right) / (halfHeight * (box.width / box.height)) + 1) / 2) * box.width,
-    y: box.y + ((1 - DIRECTOR_BASIS.dot(view, DIRECTOR_BASIS.up) / halfHeight) / 2) * box.height,
-  };
-};
-
-const projectId = crypto.randomUUID();
-await call(`/api/creation/projects/${projectId}/commands`, {
-  commandId: crypto.randomUUID(),
-  projectId,
-  type: "project.create",
-  payload: { name: `Console ${projectId.slice(0, 8)}` },
-});
-const state = () => call(`/api/creation/projects/${projectId}`);
-const browser = await chromium.launch({
-  headless: true,
-  ...(process.env.CHROMIUM_PATH
-    ? { executablePath: process.env.CHROMIUM_PATH }
-    : {}),
-  args: ["--no-sandbox", "--enable-unsafe-swiftshader"],
-});
+const { projectId, state } = await createStageProject("Console");
+const browser = await launchStageBrowser();
 const page = await browser.newPage({
   locale: "en-US",
   viewport: { width: 1700, height: 1100 },
@@ -85,17 +23,7 @@ page.setDefaultTimeout(20000);
 const errors = [];
 page.on("pageerror", (error) => errors.push(error.message));
 
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-const until = async (predicate, label) => {
-  const deadline = Date.now() + 20000;
-  let snapshot;
-  while (Date.now() < deadline) {
-    snapshot = await state();
-    if (predicate(snapshot)) return snapshot;
-    await sleep(100);
-  }
-  throw new Error(`Timeout: ${label}; snapshot: ${JSON.stringify(snapshot)}`);
-};
+const until = pollStageState(state);
 const stageDoc = (snapshot) =>
   snapshot.editorDocuments.find((candidate) => candidate.kind === "director");
 
@@ -103,12 +31,8 @@ let itemId;
 try {
   await page.goto(`${base}/ai-tool/ai-canvas/${projectId}?creation=unified`);
   await page.getByText("Saved on this device", { exact: true }).waitFor();
-  await page
-    .getByRole("button", { name: "Add Director Stage", exact: true })
-    .click();
-  await page
-    .getByRole("button", { name: "Apply edits", exact: true })
-    .waitFor();
+  await buttonNamed(page, "Add Director Stage").click();
+  await buttonNamed(page, "Apply edits").waitFor();
   const created = await until(
     (snapshot) => stageDoc(snapshot)?.kind === "director",
     "created director document",
@@ -129,9 +53,7 @@ try {
   );
   const firstHelp = page.getByRole("dialog", { name: "Director console controls" });
   await firstHelp.getByText("Left-drag · orbit").waitFor();
-  await firstHelp
-    .getByRole("button", { name: "Close help", exact: true })
-    .click();
+  await buttonNamed(firstHelp, "Close help").click();
   assert.equal(
     await page
       .getByRole("dialog", { name: "Director console controls" })
@@ -190,9 +112,7 @@ try {
     0,
   );
   // The top-bar entry reopens the same panel; Escape owns the close.
-  await page
-    .getByRole("button", { name: "Shortcuts", exact: true })
-    .click();
+  await buttonNamed(page, "Shortcuts").click();
   const reopened = page.getByRole("dialog", { name: "Director console controls" });
   await reopened.waitFor();
   await reopened.hover();
@@ -205,7 +125,7 @@ try {
     "Escape closes the help panel without guard-closing the editor",
   );
   assert.equal(
-    await page.getByRole("button", { name: "Apply edits", exact: true }).count(),
+    await buttonNamed(page, "Apply edits").count(),
     1,
     "the editor itself stays open",
   );
@@ -216,10 +136,7 @@ try {
     .locator('.cw-stage-object-grid button[data-stage-placement-kind="person"]')
     .first()
     .click();
-  const positionGroup = page.getByRole("button", {
-    name: "Position",
-    exact: true,
-  });
+  const positionGroup = buttonNamed(page, "Position");
   await positionGroup.waitFor();
   assert.equal(
     await positionGroup.getAttribute("aria-expanded"),
@@ -240,14 +157,12 @@ try {
   });
   await positionSlider.waitFor();
   assert.equal(
-    await page.getByRole("button", { name: "Rotation", exact: true }).count(),
+    await buttonNamed(page, "Rotation").count(),
     1,
     "rotation groups do not append a redundant degrees suffix",
   );
   assert.equal(
-    await page
-      .getByRole("button", { name: "Rotation (degrees)", exact: true })
-      .count(),
+    await buttonNamed(page, "Rotation (degrees)").count(),
     0,
     "rotation groups omit the old degrees suffix",
   );
@@ -376,12 +291,8 @@ try {
     Number((initialPositionX + 0.06).toFixed(2)),
     "dragging uses hundredth increments",
   );
-  await page
-    .getByRole("button", { name: "Apply edits", exact: true })
-    .click();
-  await page
-    .getByRole("button", { name: "Apply edits", exact: true })
-    .waitFor({ state: "detached" });
+  await buttonNamed(page, "Apply edits").click();
+  await buttonNamed(page, "Apply edits").waitFor({ state: "detached" });
   const saved = await until(
     (snapshot) =>
       stageDoc(snapshot)?.data.objects.some(
@@ -399,18 +310,13 @@ try {
   // property panel follows the selected scene object rather than the asset
   // library tab.
   await page.locator(`.react-flow__node[data-id="${itemId}"]`).click();
-  await page
-    .getByRole("button", { name: "Open Director Stage", exact: true })
-    .click();
-  await page
-    .getByRole("button", { name: "Apply edits", exact: true })
-    .waitFor();
+  await buttonNamed(page, "Open Director Stage").click();
+  await buttonNamed(page, "Apply edits").waitFor();
   await page
     .getByRole("tab", { name: "Cameras", exact: true })
     .click();
-  await page
-    .getByRole("treeitem")
-    .getByRole("button", { name: "Camera 1", exact: true })
+  await buttonNamed(page
+    .getByRole("treeitem"), "Camera 1")
     .click();
   assert.equal(
     await page.getByLabel("Camera name", { exact: true }).inputValue(),
@@ -420,9 +326,8 @@ try {
   // A camera is added by placing a preset on a subject: the preset is armed, the
   // subject is clicked where the director's view shows it, and the new camera is
   // the one selected. Selecting in the tree moves nothing else.
-  await page
-    .getByRole("treeitem")
-    .getByRole("button", { name: "Person 1", exact: true })
+  await buttonNamed(page
+    .getByRole("treeitem"), "Person 1")
     .click();
   const subjectAxis = (axis) =>
     page.getByLabel(`Position ${axis}`, { exact: true }).inputValue();
@@ -431,15 +336,12 @@ try {
     y: Number(await subjectAxis("Y")),
     z: Number(await subjectAxis("Z")),
   };
-  const preset = page.getByRole("button", {
-    name: "Front medium",
-    exact: true,
-  });
+  const preset = buttonNamed(page, "Front medium");
   await preset.click();
   assert.equal(await preset.getAttribute("aria-pressed"), "true");
   const sceneBox = await page.locator(".cw-stage-scene").boundingBox();
   assert.ok(sceneBox);
-  const subjectPoint = directorViewPoint(
+  const subjectPoint = projectToViewport(
     { x: subject.x, y: subject.y + 0.9, z: subject.z },
     sceneBox,
   );
@@ -450,7 +352,7 @@ try {
     "Camera 2",
     "placing a preset selects the new camera in the inspector",
   );
-  const cameraPreview = page.getByRole("button", { name: "Camera preview", exact: true });
+  const cameraPreview = buttonNamed(page, "Camera preview");
   assert.equal(await cameraPreview.getAttribute("aria-expanded"), "true");
   // The camera preview shows the camera that was placed: its selector is the same
   // element the inspector shows.
@@ -467,12 +369,8 @@ try {
   assert.equal(await cameraPreview.getAttribute("aria-expanded"), "true");
 
   // The preview selection is editor-local: the moved object stays as saved.
-  await page
-    .getByRole("button", { name: "Apply edits", exact: true })
-    .click();
-  await page
-    .getByRole("button", { name: "Apply edits", exact: true })
-    .waitFor({ state: "detached" });
+  await buttonNamed(page, "Apply edits").click();
+  await buttonNamed(page, "Apply edits").waitFor({ state: "detached" });
   const final = await state();
   assert.ok(
     final.editorDocuments

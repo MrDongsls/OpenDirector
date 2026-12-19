@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import test from "node:test";
+import { execFileSync } from "node:child_process";
+import test, { before } from "node:test";
+import { fileURLToPath } from "node:url";
+import { pythonExecutable } from "../../browser/host.mjs";
 import type {
   CanvasItem,
   CanvasItemBase,
@@ -9,6 +12,11 @@ import type {
   ProjectSnapshot,
   TimelineDocument,
 } from "../../../apps/web/src/contracts/index.ts";
+
+before(() => {
+  const script = fileURLToPath(new URL("../../../scripts/generate_contracts.py", import.meta.url));
+  execFileSync(pythonExecutable(), [script, "--check", "--materialize"], { stdio: "inherit" });
+});
 
 // Compile-time checks exercise the generated inheritance and both discriminators.
 const emptyImage: ImageCanvasItemInput = {

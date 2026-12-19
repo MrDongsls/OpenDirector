@@ -9,10 +9,14 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-
-const { chromium } = await import(
-  process.env.PLAYWRIGHT_MODULE ?? "playwright-core"
-);
+import {
+  base,
+  createStageProject,
+  launchStageBrowser,
+  api,
+  headers,
+  call,
+} from "../support/directorStage.mjs";
 
 const locale = process.env.DIRECTOR_STAGE_LOCALE ?? "en-US";
 const L = {
@@ -69,24 +73,6 @@ const L = {
 }[locale];
 assert.ok(L, `Unsupported DIRECTOR_STAGE_LOCALE: ${locale}`);
 
-const base = process.env.CREATION_WEB_URL ?? "http://127.0.0.1:5179";
-const api = process.env.CREATION_API_URL ?? "http://127.0.0.1:8019";
-const headers = {
-  "X-OpenDirector-Request": "1",
-  "Content-Type": "application/json",
-};
-
-async function call(pathname, body) {
-  const response = await fetch(api + pathname, {
-    headers,
-    ...(body ? { method: "POST", body: JSON.stringify(body) } : {}),
-  });
-  assert.ok(response.ok, `${response.status}: ${await response.clone().text()}`);
-  return response.json();
-}
-
-assert.equal((await call("/api/creation-test-health")).isolated, true);
-
 /** The view every stage opens with. The viewport camera is the director's own and
  * never a stage camera, so a point of the stage is put on screen from here. */
 const DIRECTOR_VIEW = {
@@ -123,21 +109,8 @@ const directorViewPoint = (point, box) => {
   };
 };
 
-const projectId = crypto.randomUUID();
-await call(`/api/creation/projects/${projectId}/commands`, {
-  commandId: crypto.randomUUID(),
-  projectId,
-  type: "project.create",
-  payload: { name: `Stage visual ${projectId.slice(0, 8)}` },
-});
-
-const browser = await chromium.launch({
-  headless: true,
-  ...(process.env.CHROMIUM_PATH
-    ? { executablePath: process.env.CHROMIUM_PATH }
-    : {}),
-  args: ["--no-sandbox", "--enable-unsafe-swiftshader"],
-});
+const { projectId } = await createStageProject("Stage visual");
+const browser = await launchStageBrowser();
 const viewportWidth = Number(process.env.VISUAL_WIDTH ?? 1700);
 const viewportHeight = Number(process.env.VISUAL_HEIGHT ?? 1100);
 const page = await browser.newPage({

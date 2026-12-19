@@ -5,28 +5,39 @@ import {
   sampleStageCamera,
   parseLocalStageValue,
 } from "../../../apps/web/src/features/media-tools/stageDocument.ts";
+import type { CameraMoveClip } from "../../../apps/web/src/features/media-tools/stageCameraMoves.ts";
 
-test("a persisted push-in samples the complete path and holds its endpoint without changing lens animation", () => {
-  const stage = createLocalStage();
-  const camera = stage.cameras[0]!;
-  camera.pose = {
+function frontPose() {
+  return {
     position: { x: 0, y: 0, z: 10 },
     target: { x: 0, y: 0, z: 0 },
     fov: 45,
   };
-  camera.moveClips = [
-    {
-      id: "move-1",
-      name: "",
-      presetId: "push-in",
-      algorithmVersion: 1,
-      start: 1,
-      duration: 2,
-      startingPose: structuredClone(camera.pose),
-      parameters: { distance: 4 },
+}
 
-    },
-  ];
+function dolly(
+  id: string,
+  presetId: "push-in" | "pull-out",
+  startingPose: CameraMoveClip["startingPose"],
+  distance: number,
+): CameraMoveClip {
+  return {
+    id,
+    name: "",
+    presetId,
+    algorithmVersion: 1,
+    start: 1,
+    duration: 2,
+    startingPose,
+    parameters: { distance },
+  };
+}
+
+test("a persisted push-in samples the complete path and holds its endpoint without changing lens animation", () => {
+  const stage = createLocalStage();
+  const camera = stage.cameras[0]!;
+  camera.pose = frontPose();
+  camera.moveClips = [dolly("move-1", "push-in", structuredClone(camera.pose), 4)];
   const reopened = parseLocalStageValue(stage);
   assert.equal(reopened.cameras[0]!.moveClips?.[0]?.id, "move-1");
   assert.equal(sampleStageCamera(reopened, camera.id, 0).position.z, 10);
@@ -40,11 +51,7 @@ test("pull-out preserves independent lens keys and static baseline keys; ownersh
   const { editStageCameraAt } = await import("../../../apps/web/src/features/media-tools/stageDocument.ts");
   const stage = createLocalStage();
   const camera = stage.cameras[0]!;
-  camera.pose = {
-    position: { x: 0, y: 0, z: 10 },
-    target: { x: 0, y: 0, z: 0 },
-    fov: 45,
-  };
+  camera.pose = frontPose();
   camera.channels!.position = [
     { id: "static", time: 0, value: { x: 0, y: 0, z: 10 } },
   ];
@@ -52,19 +59,7 @@ test("pull-out preserves independent lens keys and static baseline keys; ownersh
     { id: "wide", time: 0, value: 45 },
     { id: "tight", time: 6, value: 30 },
   ];
-  camera.moveClips = [
-    {
-      id: "pull-1",
-      name: "",
-      presetId: "pull-out",
-      algorithmVersion: 1,
-      start: 1,
-      duration: 2,
-      startingPose: camera.pose,
-      parameters: { distance: 4 },
-
-    },
-  ];
+  camera.moveClips = [dolly("pull-1", "pull-out", camera.pose, 4)];
   const parsed = parseLocalStageValue(stage);
   assert.equal(sampleStageCamera(parsed, camera.id, 2).position.z, 12);
   assert.equal(sampleStageCamera(parsed, camera.id, 6).position.z, 14);
@@ -81,19 +76,7 @@ test("pull-out preserves independent lens keys and static baseline keys; ownersh
 test("same-camera overlaps, crossing the target and unknown algorithms reject without dropping recipes", () => {
   const stage = createLocalStage();
   const camera = stage.cameras[0]!;
-  camera.moveClips = [
-    {
-      id: "move-1",
-      name: "",
-      presetId: "push-in",
-      algorithmVersion: 1,
-      start: 1,
-      duration: 2,
-      startingPose: camera.pose,
-      parameters: { distance: 1 },
-
-    },
-  ];
+  camera.moveClips = [dolly("move-1", "push-in", camera.pose, 1)];
   const unsupported = structuredClone(stage);
   unsupported.cameras[0]!.moveClips![0]!.algorithmVersion = 2 as 1;
   assert.throws(() => parseLocalStageValue(unsupported));
@@ -118,23 +101,7 @@ test("a constant channel is the effective baseline even when it differs from the
   camera.channels!.target = [
     { id: "target", time: 0, value: { x: 0, y: 0, z: 0 } },
   ];
-  camera.moveClips = [
-    {
-      id: "move",
-      name: "",
-      presetId: "push-in",
-      algorithmVersion: 1,
-      start: 1,
-      duration: 2,
-      startingPose: {
-        position: { x: 0, y: 0, z: 10 },
-        target: { x: 0, y: 0, z: 0 },
-        fov: 45,
-      },
-      parameters: { distance: 4 },
-
-    },
-  ];
+  camera.moveClips = [dolly("move", "push-in", frontPose(), 4)];
   const parsed = parseLocalStageValue(stage);
   assert.equal(sampleStageCamera(parsed, camera.id, 0).position.z, 10);
   assert.equal(sampleStageCamera(parsed, camera.id, 3).position.z, 6);
@@ -147,19 +114,7 @@ test("recipe-only changes create a single undoable history step and keep the sam
   const initial = createLocalStage();
   const next = structuredClone(initial);
   const camera = next.cameras[0]!;
-  camera.moveClips = [
-    {
-      id: "move",
-      name: "",
-      presetId: "push-in",
-      algorithmVersion: 1,
-      start: 1,
-      duration: 2,
-      startingPose: camera.pose,
-      parameters: { distance: 1 },
-
-    },
-  ];
+  camera.moveClips = [dolly("move", "push-in", camera.pose, 1)];
   assert.equal(sameLocalStage(initial, next), false);
   const applied = commitStageHistory(createStageHistory(initial), next);
   assert.equal(applied.past.length, 1);

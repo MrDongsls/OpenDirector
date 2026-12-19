@@ -8,39 +8,66 @@ import os from "node:os";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 
-// The first visible instance supplies defaults. Only recording can change them.
-// Keep one row per element in each case so layout changes are easy to diff.
+// Derive defaults from the recording only. Missing elements remain explicit nulls.
+// Keep a single row per field group and per element in every scenario.
+const differences = (value, base) =>
+  Object.fromEntries(Object.entries(value).filter(([key, item]) => item !== base[key]));
+
+function formatGroup(name, fields) {
+  const rows = Object.entries(fields).map(
+    ([key, value]) => `      ${JSON.stringify(key)}: ${JSON.stringify(value)}`,
+  );
+  return `    ${JSON.stringify(name)}: {\n${rows.join(",\n")}\n    }`;
+}
+
 function serializeBaseline(snapshots) {
   const elements = {};
   const cases = [];
+  let defaults;
   for (const [key, snapshot] of Object.entries(snapshots)) {
-    const rows = Object.entries(snapshot).map(([name, element]) => {
-      const label = JSON.stringify(name);
-      if (element === null) return `      ${label}: null`;
-      const { box, style, attrs, parent } = element;
-      const base = (elements[name] ??= { style, attrs, parent });
-      const row = { box };
-      if (!isDeepStrictEqual(style, base.style)) row.style = style;
-      if (parent !== base.parent) row.parent = parent;
-      const changed = Object.entries(attrs).filter(([k, v]) => base.attrs[k] !== v);
-      if (changed.length) row.attrs = Object.fromEntries(changed);
-      return `      ${label}: ${JSON.stringify(row)}`;
-    });
-    cases.push(`    ${JSON.stringify(key)}: {\n${rows.join(",\n")}\n    }`);
+    const rows = {};
+    for (const [name, element] of Object.entries(snapshot)) {
+      if (element === null) {
+        rows[name] = null;
+        continue;
+      }
+      defaults ??= { style: element.style, attrs: element.attrs };
+      const base = (elements[name] ??= element);
+      const row = (rows[name] = {});
+      for (const field of ["box", "style", "attrs"]) {
+        if (!isDeepStrictEqual(element[field], base[field]))
+          row[field] = differences(element[field], base[field]);
+      }
+      if (element.parent !== base.parent) row.parent = element.parent;
+    }
+    cases.push(formatGroup(key, rows));
   }
-  const defaults = JSON.stringify(elements, null, 2).replaceAll("\n", "\n  ");
-  const text = `{\n  "elements": ${defaults},\n  "cases": {\n${cases.join(",\n")}\n  }\n}\n`;
+  const definitions = Object.entries(elements).map(([name, base]) =>
+    formatGroup(name, {
+      box: base.box,
+      style: differences(base.style, defaults.style),
+      attrs: differences(base.attrs, defaults.attrs),
+      parent: base.parent,
+    }),
+  );
+  const shared = JSON.stringify(defaults, null, 2).replaceAll("\n", "\n  ");
+  const text = `{\n  "defaults": ${shared},\n  "elements": {\n${definitions.join(",\n")}\n  },\n  "cases": {\n${cases.join(",\n")}\n  }\n}\n`;
   assert.deepEqual(parseBaseline(text), snapshots);
   return text;
 }
 
 function parseBaseline(text) {
-  const { elements, cases } = JSON.parse(text);
+  const { defaults, elements, cases } = JSON.parse(text);
   for (const snapshot of Object.values(cases)) {
     for (const [name, row] of Object.entries(snapshot)) {
       if (row === null) continue;
       const base = elements[name];
-      snapshot[name] = { ...base, ...row, attrs: { ...base.attrs, ...row.attrs } };
+      snapshot[name] = {
+        box: { ...base.box, ...row.box },
+        style: { ...defaults.style, ...base.style, ...row.style },
+        attrs: { ...defaults.attrs, ...base.attrs, ...row.attrs },
+        parent: Object.hasOwn(row, "parent") ? row.parent : base.parent,
+      };
     }
   }
   return cases;

@@ -2,46 +2,16 @@
  * timeline into the same sampled MP4. Runs against the isolated fixture. */
 import assert from "node:assert/strict";
 import { makeAnimatedGlb } from "./director_stage_fixture.mjs";
-const { chromium } = await import(
-  process.env.PLAYWRIGHT_MODULE ?? "playwright-core"
-);
+import {
+  buttonNamed,
+  base,
+  createStageProject,
+  launchStageBrowser,
+  pollStageState,
+} from "../support/directorStage.mjs";
 
-const base = process.env.CREATION_WEB_URL ?? "http://127.0.0.1:5179";
-const api = process.env.CREATION_API_URL ?? "http://127.0.0.1:8019";
-const headers = {
-  "X-OpenDirector-Request": "1",
-  "Content-Type": "application/json",
-};
-
-async function call(path, body) {
-  const response = await fetch(api + path, {
-    headers,
-    ...(body
-      ? { method: "POST", body: JSON.stringify(body) }
-      : {}),
-  });
-  assert.ok(response.ok, `${response.status}: ${await response.clone().text()}`);
-  return response.json();
-}
-
-assert.equal((await call("/api/creation-test-health")).isolated, true);
-
-const projectId = crypto.randomUUID();
-await call(`/api/creation/projects/${projectId}/commands`, {
-  commandId: crypto.randomUUID(),
-  projectId,
-  type: "project.create",
-  payload: { name: `Director animation ${projectId.slice(0, 8)}` },
-});
-
-const state = () => call(`/api/creation/projects/${projectId}`);
-const browser = await chromium.launch({
-  headless: true,
-  ...(process.env.CHROMIUM_PATH
-    ? { executablePath: process.env.CHROMIUM_PATH }
-    : {}),
-  args: ["--no-sandbox", "--enable-unsafe-swiftshader"],
-});
+const { projectId, state } = await createStageProject("Director animation");
+const browser = await launchStageBrowser();
 const page = await browser.newPage({
   locale: "en-US",
   viewport: { width: 1700, height: 1100 },
@@ -53,16 +23,7 @@ page.setDefaultTimeout(20000);
 const errors = [];
 page.on("pageerror", (error) => errors.push(error.message));
 
-const until = async (predicate, label) => {
-  const deadline = Date.now() + 20000;
-  let snapshot;
-  while (Date.now() < deadline) {
-    snapshot = await state();
-    if (predicate(snapshot)) return snapshot;
-    await page.waitForTimeout(100);
-  }
-  throw new Error(`Timeout: ${label}; snapshot: ${JSON.stringify(snapshot)}`);
-};
+const until = pollStageState(state, { page });
 
 const directorDocument = (snapshot) =>
   snapshot.editorDocuments.find(
@@ -72,12 +33,8 @@ const directorDocument = (snapshot) =>
 try {
   await page.goto(`${base}/ai-tool/ai-canvas/${projectId}?creation=unified`);
   await page.getByText("Saved on this device", { exact: true }).waitFor();
-  await page
-    .getByRole("button", { name: "Add Director Stage", exact: true })
-    .click();
-  await page
-    .getByRole("button", { name: "Apply edits", exact: true })
-    .waitFor();
+  await buttonNamed(page, "Add Director Stage").click();
+  await buttonNamed(page, "Apply edits").waitFor();
   await until(
     (snapshot) => directorDocument(snapshot)?.kind === "director",
     "created director document",
@@ -86,7 +43,7 @@ try {
     (item) => item.kind === "external",
   ).id;
 
-  await page.getByRole("button", { name: "Dynamic", exact: true }).click();
+  await buttonNamed(page, "Dynamic").click();
   await page.getByLabel("Stage duration", { exact: true }).fill("2");
   await page.getByLabel("Stage duration", { exact: true }).press("Enter");
   await until((snapshot) => directorDocument(snapshot)?.data.duration === 2, "stage duration saved");
@@ -100,9 +57,8 @@ try {
   await page
     .getByText("Imported walker · 1 animation clips", { exact: true })
     .waitFor();
-  await page
-    .getByRole("tree")
-    .getByRole("button", { name: "walker", exact: true })
+  await buttonNamed(page
+    .getByRole("tree"), "walker")
     .waitFor();
 
   const playhead = page.getByRole("slider", { name: "Stage playhead", exact: true });
@@ -151,9 +107,7 @@ try {
     ]);
 
   await playhead.fill("1");
-  await page
-    .getByRole("button", { name: "Add motion at playhead", exact: true })
-    .click();
+  await buttonNamed(page, "Add motion at playhead").click();
   await page.getByLabel("Motion 1", { exact: true }).waitFor();
   await playhead.fill("0.1");
   await page.waitForTimeout(200);
@@ -176,25 +130,18 @@ try {
     `leaving the motion clip restores the authored rest pose (mean=${restoreDiff.mean}, max=${restoreDiff.max})`,
   );
 
-  await page
-    .getByRole("button", { name: "Render preview MP4", exact: true })
-    .click();
+  await buttonNamed(page, "Render preview MP4").click();
   // The render button opens the export dialog; the defaults (active camera,
   // standard quality, 30 FPS) match what this flow used to render directly.
-  await page
-    .getByRole("dialog", { name: "Export video" })
-    .getByRole("button", { name: "Export", exact: true })
+  await buttonNamed(page
+    .getByRole("dialog", { name: "Export video" }), "Export")
     .click();
   await page
     .getByText("Preview MP4 complete · 1280×720 · 30 fps", { exact: true })
     .waitFor({ timeout: 240000 });
   // Applying saves and closes the stage editor in one step.
-  await page
-    .getByRole("button", { name: "Apply edits", exact: true })
-    .click();
-  await page
-    .getByRole("button", { name: "Apply edits", exact: true })
-    .waitFor({ state: "detached" });
+  await buttonNamed(page, "Apply edits").click();
+  await buttonNamed(page, "Apply edits").waitFor({ state: "detached" });
 
   const committed = await until((snapshot) => {
     const document = directorDocument(snapshot);
@@ -221,9 +168,7 @@ try {
     "the animated model registers as a project asset",
   );
 
-  await page
-    .getByRole("button", { name: "Apply edits", exact: true })
-    .waitFor({ state: "detached" });
+  await buttonNamed(page, "Apply edits").waitFor({ state: "detached" });
   assert.deepEqual(errors, []);
   console.log(
     JSON.stringify({

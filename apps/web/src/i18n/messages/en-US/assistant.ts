@@ -81,7 +81,7 @@ export const assistant = {
   "assistant.panel.send": "Send message",
   "assistant.panel.stop": "Stop reply",
   "assistant.panel.upload": "Upload reference",
-  "assistant.panel.uploadHint": "Upload images, video, audio, text or DOCX scripts",
+  "assistant.panel.uploadHint": "Upload images, video, audio, text, DOCX scripts, XLSX shot lists or CSV files",
   "assistant.panel.mention": "Reference project assets",
   "assistant.panel.mentionHint": "Reference project assets (@)",
   "assistant.panel.insertReferenceFailed": "Could not insert the reference. Try again.",
@@ -179,7 +179,15 @@ export const assistant = {
     "The Agent CLI exited before this turn finished. Check its sign-in and configuration; this turn keeps its output in the trace.",
   "assistant.failure.output":
     "The Agent CLI returned output this app cannot read, so this turn has no reply. Check its version and this turn's trace, or choose another runtime.",
+  "assistant.failure.budget":
+    "This turn's context is over the request budget. Shorten the current message or remove some attachments or references; alternatively, start a new conversation or clear archived conversations, then retry.",
+  "assistant.failure.compaction":
+    "Pi failed to compact the conversation context repeatedly, so this turn was stopped. Start a new conversation or switch to a model with larger context and output limits, then try again.",
   "assistant.reply.copy": "Copy",
+  "assistant.reply.locate": "Locate on canvas",
+  "assistant.reply.locateItem": "Show {title} on canvas",
+  "assistant.reply.locateRepeated": "Show {title} on canvas ({index}/{total})",
+  "assistant.reply.unavailable": "Item unavailable",
   "assistant.reply.suggestions": "Suggested replies",
   "assistant.reply.useSuggestion": "Use this suggestion as the draft text",
   "assistant.reply.copyReply": "Copy reply",
@@ -345,6 +353,7 @@ export const assistant = {
     other: " ({count} running)",
   },
   "assistant.activity.thinking": "Thinking…",
+  "assistant.activity.compacting": "Compacting context…",
   "assistant.activity.plan": "Running plan: {step}",
   "assistant.activity.replying": "Thinking…",
 

@@ -3,11 +3,16 @@
  * carries transform keyframes the same drag poses it at the playhead through
  * the keyframe writer the numeric fields use.
  * DIRECTOR_STAGE_LOCALE runs the same flow in another UI language. */
+import { projectToViewport } from "../support/directorStageProjection.mjs";
 import assert from "node:assert/strict";
 import { makeSubjectStageFile } from "./director_stage_fixture.mjs";
-const { chromium } = await import(
-  process.env.PLAYWRIGHT_MODULE ?? "playwright-core"
-);
+import {
+  buttonNamed,
+  base,
+  createStageProject,
+  launchStageBrowser,
+  pollStageState,
+} from "../support/directorStage.mjs";
 
 const locale = process.env.DIRECTOR_STAGE_LOCALE ?? "en-US";
 const L = {
@@ -74,42 +79,8 @@ const L = {
 }[locale];
 assert.ok(L, `Unsupported DIRECTOR_STAGE_LOCALE: ${locale}`);
 
-const base = process.env.CREATION_WEB_URL ?? "http://127.0.0.1:5179";
-const api = process.env.CREATION_API_URL ?? "http://127.0.0.1:8019";
-const headers = {
-  "X-OpenDirector-Request": "1",
-  "Content-Type": "application/json",
-};
-
-async function call(path, body) {
-  const response = await fetch(api + path, {
-    headers,
-    ...(body
-      ? { method: "POST", body: JSON.stringify(body) }
-      : {}),
-  });
-  assert.ok(response.ok, `${response.status}: ${await response.clone().text()}`);
-  return response.json();
-}
-
-assert.equal((await call("/api/creation-test-health")).isolated, true);
-
-const projectId = crypto.randomUUID();
-await call(`/api/creation/projects/${projectId}/commands`, {
-  commandId: crypto.randomUUID(),
-  projectId,
-  type: "project.create",
-  payload: { name: `Director Stage gizmo ${projectId.slice(0, 8)}` },
-});
-
-const state = () => call(`/api/creation/projects/${projectId}`);
-const browser = await chromium.launch({
-  headless: true,
-  ...(process.env.CHROMIUM_PATH
-    ? { executablePath: process.env.CHROMIUM_PATH }
-    : {}),
-  args: ["--no-sandbox", "--enable-unsafe-swiftshader"],
-});
+const { projectId, state } = await createStageProject("Director Stage gizmo");
+const browser = await launchStageBrowser();
 const page = await browser.newPage({
   locale,
   viewport: { width: 1700, height: 1100 },
@@ -122,16 +93,7 @@ page.setDefaultTimeout(20000);
 const errors = [];
 page.on("pageerror", (error) => errors.push(error.message));
 
-const until = async (predicate, label) => {
-  const deadline = Date.now() + 20000;
-  let snapshot;
-  while (Date.now() < deadline) {
-    snapshot = await state();
-    if (predicate(snapshot)) return snapshot;
-    await page.waitForTimeout(100);
-  }
-  throw new Error(`Timeout: ${label}; snapshot: ${JSON.stringify(snapshot)}`);
-};
+const until = pollStageState(state, { page });
 
 const director = (snapshot, itemId) => {
   const item = snapshot.canvasItems.find((candidate) => candidate.id === itemId);
@@ -159,8 +121,8 @@ const xHandlePoint = async () => {
     .locator(".cw-stage-scene")
     .boundingBox();
   assert.ok(box, "stage viewport is visible");
-  const center = projectToViewport(0, 0, 0, box);
-  const ahead = projectToViewport(1, 0, 0, box);
+  const center = projectToViewport({ x: 0, y: 0, z: 0 }, box);
+  const ahead = projectToViewport({ x: 1, y: 0, z: 0 }, box);
   const direction = { x: ahead.x - center.x, y: ahead.y - center.y };
   const length = Math.hypot(direction.x, direction.y);
   return {
@@ -218,43 +180,6 @@ const dragXHandle = async () =>
     },
   );
 
-/** Director view every fresh stage opens with. The projection helper below
- * mirrors the render camera's look-at math. */
-const DEFAULT_CAMERA = {
-  eye: { x: 8, y: 6, z: 10 },
-  target: { x: 0, y: 1, z: 0 },
-  fov: 45,
-};
-const sub3 = (a, b) => ({ x: a.x - b.x, y: a.y - b.y, z: a.z - b.z });
-const cross3 = (a, b) => ({
-  x: a.y * b.z - a.z * b.y,
-  y: a.z * b.x - a.x * b.z,
-  z: a.x * b.y - a.y * b.x,
-});
-const dot3 = (a, b) => a.x * b.x + a.y * b.y + a.z * b.z;
-const normalize3 = (a) => {
-  const length = Math.hypot(a.x, a.y, a.z);
-  return { x: a.x / length, y: a.y / length, z: a.z / length };
-};
-const VIEW_BASIS = (() => {
-  const forward = normalize3(sub3(DEFAULT_CAMERA.target, DEFAULT_CAMERA.eye));
-  const right = normalize3(cross3(forward, { x: 0, y: 1, z: 0 }));
-  return { forward, right, up: normalize3(cross3(right, forward)) };
-})();
-
-/** Projects a world point to viewport pixels under the default camera, so a
- * drag can find the gizmo of a subject that no longer sits at the origin. */
-const projectToViewport = (px, py, pz, box) => {
-  const view = sub3({ x: px, y: py, z: pz }, DEFAULT_CAMERA.eye);
-  const depth = dot3(view, VIEW_BASIS.forward);
-  const halfH = depth * Math.tan((DEFAULT_CAMERA.fov * Math.PI) / 360);
-  const halfW = halfH * (box.width / box.height);
-  return {
-    x: box.x + ((dot3(view, VIEW_BASIS.right) / halfW + 1) / 2) * box.width,
-    y: box.y + ((1 - dot3(view, VIEW_BASIS.up) / halfH) / 2) * box.height,
-  };
-};
-
 /** Drags the X translate handle of a subject at an arbitrary base position:
  * projects the base position and its +X offset to get the arrow's screen
  * direction at that depth, then pulls along it like dragXHandle does. */
@@ -264,18 +189,8 @@ const dragXHandleAt = async (position) =>
     async () => {
       const box = await page.locator(".cw-stage-scene").boundingBox();
       assert.ok(box, "stage viewport is visible");
-      const center = projectToViewport(
-        position.x,
-        position.y,
-        position.z,
-        box,
-      );
-      const ahead = projectToViewport(
-        position.x + 1,
-        position.y,
-        position.z,
-        box,
-      );
+      const center = projectToViewport(position, box);
+      const ahead = projectToViewport({ x: position.x + 1, y: position.y, z: position.z }, box);
       const dx = ahead.x - center.x,
         dy = ahead.y - center.y;
       const length = Math.hypot(dx, dy);
@@ -365,12 +280,10 @@ try {
   await page.goto(`${base}/ai-tool/ai-canvas/${projectId}?creation=unified`);
   await page.getByText(L.saved, { exact: true }).waitFor();
 
-  const addStage = page.getByRole("button", { name: L.addStage, exact: true });
+  const addStage = buttonNamed(page, L.addStage);
   await addStage.waitFor();
   await addStage.click();
-  await page
-    .getByRole("button", { name: L.apply, exact: true })
-    .waitFor();
+  await buttonNamed(page, L.apply).waitFor();
 
   // Wait for the stage surface before checking the mutually exclusive
   // transform tool state and starting the first drag.
@@ -500,7 +413,7 @@ try {
 
   const stageBox = await page.locator(".cw-stage-scene").boundingBox();
   assert.ok(stageBox, "stage viewport is visible for underground placement");
-  const undergroundCenter = projectToViewport(0, -0.45, 0, stageBox);
+  const undergroundCenter = projectToViewport({ x: 0, y: -0.45, z: 0 }, stageBox);
   const baseline = await page.locator(".cw-stage-scene").screenshot();
   const baselinePixels = await brightPixelsNear(
     baseline,
@@ -575,7 +488,7 @@ try {
   // projected camera endpoint must select the camera from the director view.
   const cameraBox = await page.locator(".cw-stage-scene").boundingBox();
   assert.ok(cameraBox, "stage viewport is visible for camera selection");
-  const cameraEndpoint = projectToViewport(5, 3.5, 7, cameraBox);
+  const cameraEndpoint = projectToViewport({ x: 5, y: 3.5, z: 7 }, cameraBox);
   await page.mouse.click(cameraEndpoint.x, cameraEndpoint.y);
   await page.waitForFunction(() =>
     document.querySelector(
@@ -595,14 +508,12 @@ try {
   // Cameras and viewpoints are independent scene selections. Both expose
   // only translation, while ordinary subjects keep all three gizmo modes.
   const stageTree = page.locator(".cw-stage-tree");
-  await stageTree.getByRole("button", { name: L.camera, exact: true }).click();
+  await buttonNamed(stageTree, L.camera).click();
   assert.equal(await moveGizmo.getAttribute("aria-pressed"), "true");
   await rotateGizmo.click();
   assert.equal(await moveGizmo.getAttribute("aria-pressed"), "true");
   assert.equal(await rotateGizmo.getAttribute("aria-pressed"), "false");
-  await stageTree
-    .getByRole("button", { name: L.viewpoint, exact: true })
-    .click();
+  await buttonNamed(stageTree, L.viewpoint).click();
   assert.equal(await moveGizmo.getAttribute("aria-pressed"), "true");
 
   // Moving the viewpoint is a stage edit, not a director-view navigation.
@@ -619,7 +530,7 @@ try {
     "viewpoint edits do not move the director view",
   );
   await page.getByLabel(L.targetX, { exact: true }).fill("0");
-  await stageTree.getByRole("button", { name: L.object, exact: true }).click();
+  await buttonNamed(stageTree, L.object).click();
   await moveGizmo.click();
 
   await dragXHandle();
@@ -634,9 +545,8 @@ try {
   // Placement edits are ordinary history entries: one undo restores the
   // original position without touching any other subject data. The canvas
   // toolbar undo carries an aria-label; scope to the modal's plain-text one.
-  const modalUndo = page
-    .locator(".cw-stage-console")
-    .getByRole("button", { name: L.undo, exact: true });
+  const modalUndo = buttonNamed(page
+    .locator(".cw-stage-console"), L.undo);
   await modalUndo.click();
   await page.waitForFunction(
     (label) => {
@@ -653,7 +563,7 @@ try {
   // numeric-field parking authored; the drag itself adds no frame. The camera
   // carries one frame as well: the viewpoint edit above keyed its target at the
   // playhead, back where it started.
-  await page.getByRole("button", { name: L.apply, exact: true }).click();
+  await buttonNamed(page, L.apply).click();
   const appliedUndo = await until((snapshot) => {
     const result = director(snapshot, snapshot.canvasItems.find(
       (candidate) => candidate.visible && candidate.kind === "external",
@@ -685,10 +595,8 @@ try {
   // recorded keyframe then keeps the subject draggable, posing it at the
   // playhead, with no camera-pose side effects.
   await page.locator(`.react-flow__node[data-id="${undoItemId}"]`).click();
-  await page.getByRole("button", { name: L.openStage, exact: true }).click();
-  await page
-    .getByRole("button", { name: L.apply, exact: true })
-    .waitFor();
+  await buttonNamed(page, L.openStage).click();
+  await buttonNamed(page, L.apply).waitFor();
   // Select the rotate tool explicitly. Its ring turns the subject around the
   // X axis without touching its position, and the upper-left arc carries no
   // translate arrows. It runs before the translate drag while the subject
@@ -737,12 +645,10 @@ try {
   // frame first, then drag the X handle again. The pose lands in the frame at
   // the playhead through the same writer as the numeric fields.
   const previewMode = page.getByRole("group", { name: L.previewMode, exact: true });
-  await previewMode.getByRole("button", { name: L.dynamicPreview, exact: true }).click();
+  await buttonNamed(previewMode, L.dynamicPreview).click();
   await page.getByTestId("director-stage-timeline").waitFor();
   await page.getByRole("slider", { name: L.playhead, exact: true }).press("Home");
-  await page
-    .getByRole("button", { name: L.recordKeyframe, exact: true })
-    .click();
+  await buttonNamed(page, L.recordKeyframe).click();
   await page.locator(".cw-stage-track-point.is-keyframe").first().waitFor();
   // Read the base transform fresh after recording and project it to the
   // moved gizmo; the timeline itself is the source of the keyframe state.
@@ -761,9 +667,8 @@ try {
   // button captured, and redo re-applies the dragged pose.
   await modalUndo.click();
   await waitForFieldValue(L.positionX, posedPosition.x);
-  await page
-    .locator(".cw-stage-console")
-    .getByRole("button", { name: L.redo, exact: true })
+  await buttonNamed(page
+    .locator(".cw-stage-console"), L.redo)
     .click();
   await waitForFieldValue(L.positionX, posedDragged);
 
@@ -771,7 +676,7 @@ try {
   // camera and viewpoint gizmos are the only controls allowed to author the
   // camera pose. The camera is selected, so its endpoints are on read in the
   // inspector and its gizmo is in the scene.
-  await stageTree.getByRole("button", { name: L.camera, exact: true }).click();
+  await buttonNamed(stageTree, L.camera).click();
   const beforeOrbitCameraX = await fieldNumber(L.cameraX);
   const beforeOrbitTargetX = await fieldNumber(L.targetX);
   const beforeOrbitReadout = await page
@@ -804,7 +709,7 @@ try {
     "the drag turned the director's view",
   );
 
-  await page.getByRole("button", { name: L.apply, exact: true }).click();
+  await buttonNamed(page, L.apply).click();
   const applied = await until((snapshot) => {
     const result = director(snapshot, undoItemId);
     return (
@@ -848,9 +753,7 @@ try {
   );
 
   // Apply already closed the editor; the modal is gone from the canvas.
-  await page
-    .getByRole("button", { name: L.apply, exact: true })
-    .waitFor({ state: "detached" });
+  await buttonNamed(page, L.apply).waitFor({ state: "detached" });
   assert.deepEqual(errors, []);
   console.log(
     JSON.stringify({

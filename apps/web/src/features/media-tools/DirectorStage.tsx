@@ -87,7 +87,7 @@ import {
   createDirectorStageViewState,
   directorStageViewReducer,
 } from "./directorStageViewState";
-import { constrainLayoutResize, layoutCssVariables, layoutResizeRange } from "./directorStageLayout.ts";
+import { LAYOUT_KEYS, constrainLayoutResize, layoutCssVariables, layoutResizeRange } from "./directorStageLayout.ts";
 import {
   groundObject,
   groundedPositionY,
@@ -133,7 +133,7 @@ import {
   fetchMediaSource,
   resolveMediaSource,
 } from "../../backend/creationClient.ts";
-import { useAssetMedia } from "../library/useAssetMedia.tsx";
+import { AssetMedia, useAssetMedia } from "../library/useAssetMedia.tsx";
 import { withMediaDuration } from "./editorMedia";
 import { mediaBlobDataUrl } from "./localMediaRuntime";
 import type { LinkedMediaResult } from "../canvas/linkedResults";
@@ -1423,35 +1423,26 @@ export function DirectorStage({
     target: DirectorStageResizeTarget,
     event: React.KeyboardEvent<HTMLDivElement>,
   ) => {
-    const direction =
-      target === "left"
-        ? event.key === "ArrowRight"
-          ? 1
-          : event.key === "ArrowLeft"
-            ? -1
-            : 0
-        : target === "right"
-          ? event.key === "ArrowLeft"
-            ? 1
-            : event.key === "ArrowRight"
-              ? -1
-              : 0
-          : event.key === "ArrowUp"
-            ? 1
-            : event.key === "ArrowDown"
-              ? -1
-              : 0;
+    const [grow, shrink] = target === "timeline" ? ["ArrowUp", "ArrowDown"]
+      : target === "left" ? ["ArrowRight", "ArrowLeft"] : ["ArrowLeft", "ArrowRight"];
+    const direction = event.key === grow ? 1 : event.key === shrink ? -1 : 0;
     if (!direction) return;
     event.preventDefault();
     event.stopPropagation();
-    const current =
-      target === "left"
-        ? stageLayout.leftWidth
-        : target === "right"
-          ? stageLayout.rightWidth
-          : stageLayout.timelineHeight;
+    const current = stageLayout[LAYOUT_KEYS[target]];
     setLayoutSize(target, current + direction * (event.shiftKey ? 32 : 8));
   };
+  const layoutResizer = (target: DirectorStageResizeTarget, label: MessageKey) => (
+    <StageLayoutResizer
+      target={target}
+      label={t(label)}
+      range={resizeRange(target)}
+      onBegin={beginLayoutResize}
+      onMove={updateLayoutResize}
+      onEnd={endLayoutResize}
+      onNudge={nudgeLayoutResize}
+    />
+  );
   draft.renderStage(stage);
   const previewStage = useMemo(
     () => storyboardPreview ? { ...stage, shots: storyboardPreview } : stage,
@@ -1492,6 +1483,9 @@ export function DirectorStage({
     <StagePreviewSourceSelect
       value={resolvedPreviewSource}
       cameras={stage.cameras}
+      storyboardReason={
+        storyboard.blocks.length ? null : t("editors.stage.ui.storyboardEmpty")
+      }
       onSelect={choosePreviewSource}
     />
   );
@@ -1656,28 +1650,21 @@ export function DirectorStage({
     closeMovement: () => setMovementDraft(null),
     movementNotice: (notice) => setAssetNotice(t(notice === "saved" ? "cameraMove.saved" : "cameraMove.converted")),
   };
-  const edit = (operation: (value: LocalStageDocument) => LocalStageDocument) => {
+  const guardEdit = (apply: StageEdit): StageEdit => (operation) => {
     try {
-      draft.edit(operation, conversionHistoryBusy, draftEffects);
+      apply(operation);
     } catch (reason) {
       setError(stageErrorMessage(reason, () => t("editors.stage.ui.editFailed")));
     }
   };
+  const edit = guardEdit((operation) => draft.edit(operation, conversionHistoryBusy, draftEffects));
   const beginValueDrag = () => draft.beginValueDrag(storyboardAppendingRef.current);
-  const previewValueEdit = (operation: (value: LocalStageDocument) => LocalStageDocument) => {
-    try {
-      draft.previewValueEdit(operation, storyboardAppendingRef.current, conversionHistoryBusy, draftEffects);
-    } catch (reason) {
-      setError(stageErrorMessage(reason, () => t("editors.stage.ui.editFailed")));
-    }
-  };
-  const commitValueEdit = (operation: (value: LocalStageDocument) => LocalStageDocument) => {
-    try {
-      draft.commitValueEdit(operation, conversionHistoryBusy, draftEffects);
-    } catch (reason) {
-      setError(stageErrorMessage(reason, () => t("editors.stage.ui.editFailed")));
-    }
-  };
+  const previewValueEdit = guardEdit((operation) =>
+    draft.previewValueEdit(operation, storyboardAppendingRef.current, conversionHistoryBusy, draftEffects),
+  );
+  const commitValueEdit = guardEdit((operation) =>
+    draft.commitValueEdit(operation, conversionHistoryBusy, draftEffects),
+  );
   const cancelValueDrag = () => draft.cancelValueDrag(draftEffects);
   const setSelectedTransition = (value: StageTransition) => {
     if (!selectedIntervalTarget) return;
@@ -1722,51 +1709,21 @@ export function DirectorStage({
     }
     draft.installHistory(next, direction, draftEffects);
   };
-  const editObject = (patch: Partial<StageObject>) => {
-    if (selected)
-      edit((current) =>
-        editStageObjectAt(current, selected, readLive().time, patch),
-      );
+  const objectEdit = (apply: StageEdit) => (patch: Partial<StageObject>) => {
+    if (!selected) return;
+    apply((current) => editStageObjectAt(current, selected, readLive().time, patch));
   };
-  const previewObject = (patch: Partial<StageObject>) => {
-    if (selected)
-      previewValueEdit((current) =>
-        editStageObjectAt(current, selected, readLive().time, patch),
-      );
-  };
-  const editCamera = (patch: Partial<StageCamera>) => {
+  const editObject = objectEdit(edit);
+  const previewObject = objectEdit(previewValueEdit);
+  const cameraEdit = (apply: StageEdit) => (patch: Partial<StageCamera>) => {
     if (!selectedCameraId) return;
-    edit((current) =>
-      editStageCameraAt(
-        current,
-        selectedCameraId,
-        readLive().time,
-        patch,
-      ),
+    apply((current) =>
+      editStageCameraAt(current, selectedCameraId, readLive().time, patch),
     );
   };
-  const previewCamera = (patch: Partial<StageCamera>) => {
-    if (!selectedCameraId) return;
-    previewValueEdit((current) =>
-      editStageCameraAt(
-        current,
-        selectedCameraId,
-        readLive().time,
-        patch,
-      ),
-    );
-  };
-  const commitCamera = (patch: Partial<StageCamera>) => {
-    if (!selectedCameraId) return;
-    commitValueEdit((current) =>
-      editStageCameraAt(
-        current,
-        selectedCameraId,
-        readLive().time,
-        patch,
-      ),
-    );
-  };
+  const editCamera = cameraEdit(edit);
+  const previewCamera = cameraEdit(previewValueEdit);
+  const commitCamera = cameraEdit(commitValueEdit);
   const clipEdit = (
     current: LocalStageDocument,
     objectId: string,
@@ -1787,26 +1744,50 @@ export function DirectorStage({
       ),
     });
   };
-  const updateClip = (id: string, patch: Partial<StageMotionClip>) => {
-    if (object)
-      edit((current) => clipEdit(current, object.id, id, patch));
+  const updateClip = (id: string, patch: Partial<StageMotionClip>, apply: StageEdit = edit) => {
+    if (object) apply((current) => clipEdit(current, object.id, id, patch));
   };
-  const previewClip = (id: string, patch: Partial<StageMotionClip>) => {
-    if (object)
-      previewValueEdit((current) => clipEdit(current, object.id, id, patch));
-  };
-  const commitClip = (id: string, patch: Partial<StageMotionClip>) => {
-    if (object)
-      commitValueEdit((current) => clipEdit(current, object.id, id, patch));
-  };
-  const clipLimits = (clip: StageMotionClip, index: number) => {
+  const motionFields = (clip: StageMotionClip, index: number) => {
     const following = object?.motionClips[index + 1];
-    return {
-      start: Math.max(0, (following?.start ?? stage.duration) - clip.duration),
-      duration: following
-        ? following.start - clip.start
-        : Math.max(1 / stage.fps, stage.duration - clip.start),
-    };
+    const maxStart = Math.max(0, (following?.start ?? stage.duration) - clip.duration);
+    const maxDuration = following
+      ? following.start - clip.start
+      : Math.max(1 / stage.fps, stage.duration - clip.start);
+    const field = (
+      label: MessageKey,
+      aria: MessageKey,
+      value: number,
+      min: number,
+      max: number,
+      patch: (next: number) => Partial<StageMotionClip>,
+    ) => (
+      <StageDragNumber
+        label={t(label)}
+        ariaLabel={t(aria, { number: index + 1 })}
+        value={value}
+        min={min}
+        max={max}
+        step={stageNumberStep}
+        formatValue={formatStageNumber}
+        onDragStart={beginValueDrag}
+        onDragCancel={cancelValueDrag}
+        onPreview={(next) => updateClip(clip.id, patch(next), previewValueEdit)}
+        onCommit={(next) => updateClip(clip.id, patch(next), commitValueEdit)}
+      />
+    );
+    return (
+      <>
+        {field("editors.stage.ui.startSeconds", "editors.stage.ui.motionStartAria",
+          clip.start, 0, maxStart, (start) => ({ start }))}
+        {field("editors.stage.ui.durationSeconds", "editors.stage.ui.motionDurationAria",
+          clip.duration, 0.1, maxDuration, (duration) => ({ duration }))}
+        {field("editors.stage.ui.speed", "editors.stage.ui.motionSpeedAria",
+          clip.motion.speed, stageMotionSpeedMin, stageMotionSpeedMax,
+          (speed) => ({ motion: { ...clip.motion, speed } }))}
+        {field("editors.stage.ui.amplitude", "editors.stage.ui.motionAmplitudeAria",
+          clip.motion.amount, 0, 1, (amount) => ({ motion: { ...clip.motion, amount } }))}
+      </>
+    );
   };
   const directorView = (viewport: StageRuntime): StageCamera => ({
     position: { x: viewport.camera.position.x, y: viewport.camera.position.y, z: viewport.camera.position.z },
@@ -3033,6 +3014,111 @@ export function DirectorStage({
   /** Captures at the encoder resolution through the shared sampler. The
    * saving state stays visible for the whole render-and-read pass so the
    * shoot button can honestly report in-flight work. */
+  const captureStill = async () => {
+    if (stillSaving) return;
+    setStillSaving(true);
+    try {
+      // Yield two painted frames so the saving label actually shows before
+      // the synchronous render-and-read pass blocks the main thread.
+      await new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+      );
+      if (!active.current) return;
+      const capture = captureOutputStill();
+      setStills((current) => [...current, { id: crypto.randomUUID(), capture }]);
+      setAssetNotice(t("editors.stage.ui.stillCaptured"));
+    } catch (reason) {
+      setError(
+        stageErrorMessage(reason, () => t("editors.stage.ui.screenshotFailed")),
+      );
+    } finally {
+      setStillSaving(false);
+    }
+  };
+  const stillName = (index: number) =>
+    t("editors.stage.ui.stillName", {
+      number: String(index + 1).padStart(2, "0"),
+    });
+  const selectedStillItems = stills.filter((item) =>
+    selectedStills.has(item.id),
+  );
+  const deleteSelectedStills = () => {
+    setStills((current) =>
+      current.filter((item) => !selectedStills.has(item.id)),
+    );
+    clearStillSelection();
+  };
+  const downloadSelectedStills = async () => {
+    for (const item of selectedStillItems) {
+      const name = `${stillName(stills.indexOf(item))}.png`;
+      try {
+        if (item.capture) download(item.capture, name, "image/png");
+        // Pinned items resolve their bytes from the view-only media URL.
+        else if (item.src)
+          downloadFile(await (await fetchMediaSource(item.src)).blob(), name);
+      } catch {
+        setError(t("editors.stage.ui.stillDownloadFailed"));
+      }
+    }
+  };
+  const addSelectedStillsToCanvas = async () => {
+    let added = 0;
+    try {
+      // Publishing needs a committed source: always prepare fresh (save the
+      // stage and stills draft, establish the linked publication). Reusing an
+      // MP4-era publication would freeze a document without captures made
+      // since that render, and the fingerprint gate rejects those stills.
+      const publisher = await onPrepareRender(
+        parseLocalStageValue(draft.stage, t),
+        stills,
+      );
+      // What just committed is the new baseline for the close guard and the
+      // auto-poster rule. Do not advance it when preparation failed.
+      committedBaseline.recordStills(stills);
+      committedBaseline.recordStage(draft.stage);
+      for (const item of selectedStillItems) {
+        try {
+          const abort = AbortSignal.timeout(30_000);
+          const src = item.capture
+            ? item.capture
+            : item.src
+              ? await mediaBlobDataUrl(
+                  await (await fetchMediaSource(item.src, { signal: abort })).blob(),
+                  abort,
+                )
+              : undefined;
+          if (!src) continue;
+          // One publish per still keeps each image an independent canvas
+          // node the user can place and edit on its own.
+          if (
+            await publisher({
+              kind: "image",
+              src,
+              mimeType: "image/png",
+              title: `${node.data.title} · ${stillName(stills.indexOf(item))}`,
+              media: { width: outputSize.width, height: outputSize.height },
+            })
+          )
+            added += 1;
+        } catch (reason) {
+          // A failed publish must not block the remaining stills, but the
+          // reason stays visible instead of disappearing silently.
+          setError(
+            stageErrorMessage(reason, () => t("editors.stage.ui.addCanvasFailed")),
+          );
+        }
+      }
+      setAssetNotice(
+        t("editors.stage.ui.stillsAddedToCanvas", { count: added }),
+      );
+    } catch (reason) {
+      setError(
+        stageErrorMessage(reason, () => t("editors.stage.ui.addCanvasFailed")),
+      );
+    }
+  };
+  const previewStill =
+    stills.find((item) => item.id === previewStillId) ?? null;
   const openExport = () => {
     // The dialog keeps its own rule: the Storyboard exactly when an edit list exists.
     // Without one it opens on the camera being previewed, as it did when choosing a
@@ -3248,7 +3334,8 @@ export function DirectorStage({
     const controller = new AbortController();
     exporting.current?.abort();
     exporting.current = controller;
-    const exportStage = parseLocalStageValue(draft.stage, t);
+    const basis = draft.stage;
+    const exportStage = parseLocalStageValue(basis, t);
     // Freeze the dialog selection and the stage before preparing publication.
     const size = stageOutputSize(exportStage.aspectRatio, clarity);
     setPlaying(false);
@@ -3343,7 +3430,7 @@ export function DirectorStage({
         renderer, scene, root, renderImported, size, plan, source, fps,
         signal: controller.signal, progress: setRenderProgress,
       });
-      if (active.current && !controller.signal.aborted) {
+      if (active.current && !controller.signal.aborted && draft.stage === basis) {
         setRendered(blob);
         setRenderedAt({ width: size.width, height: size.height, fps });
       }
@@ -3544,6 +3631,22 @@ export function DirectorStage({
     else commit.close();
   };
   const treeNeedle = treeQuery.trim().toLocaleLowerCase();
+  const filePicker = (
+    ref: typeof importInput, accept: string, label: MessageKey, load: (file: File) => Promise<void>,
+  ) => (
+    <input
+      className="cw-domain-file-input"
+      ref={ref}
+      type="file"
+      accept={accept}
+      aria-label={t(label)}
+      onChange={(event) => {
+        const file = event.target.files?.[0];
+        if (file) void load(file);
+        event.target.value = "";
+      }}
+    />
+  );
   const matchesTreeQuery = (name: string) =>
     !treeNeedle || name.toLocaleLowerCase().includes(treeNeedle);
   const sceneTree = (
@@ -3733,18 +3836,20 @@ export function DirectorStage({
             else requestClose();
           }
           if (event.key === "Tab") {
-            cycleTabFocus(event, consoleRef.current);
+            cycleTabFocus(event, consoleRef.current, renderProgress === null ? undefined : ".cw-render-status button");
           }
         }}
       >
       {/* The 3D frame is the base layer; every panel floats above it. */}
       <div
+        inert={renderProgress !== null}
         className="cw-stage-scene"
         ref={mount}
         role="img"
         aria-label={t("editors.stage.ui.stageAria")}
       />
       <div
+        inert={renderProgress !== null}
         className="cw-stage-gizmo"
         role="group"
         aria-label={t("editors.stage.ui.gizmoModeAria")}
@@ -3760,33 +3865,23 @@ export function DirectorStage({
           <CanvasIcon name="cursor" />
           <span className="cw-stage-visually-hidden">{t("editors.stage.ui.gizmoSelect")}</span>
         </button>
-        {(["translate", "rotate", "scale"] as const).map((axis) => (
-          <button
-            key={axis}
-            data-icon={axis === "translate" ? "↔" : axis === "rotate" ? "⟳" : "↗"}
-            data-tool={axis}
-            title={t(
-              axis === "translate"
-                ? "editors.stage.ui.gizmoMove"
-                : axis === "rotate"
-                  ? "editors.stage.ui.gizmoRotate"
-                  : "editors.stage.ui.gizmoScale",
-            )}
-            aria-pressed={activeGizmo === axis}
-            onClick={() =>
-              setGizmo(axis)
-            }
-          >
-            <CanvasIcon name={axis === "translate" ? "swapHorizontal" : axis === "rotate" ? "rotate" : "expand"} />
-            <span className="cw-stage-visually-hidden">{t(
-              axis === "translate"
-                ? "editors.stage.ui.gizmoMove"
-                : axis === "rotate"
-                  ? "editors.stage.ui.gizmoRotate"
-                  : "editors.stage.ui.gizmoScale",
-            )}</span>
-          </button>
-        ))}
+        {(["translate", "rotate", "scale"] as const).map((axis) => {
+          const label = t(axis === "translate" ? "editors.stage.ui.gizmoMove"
+            : axis === "rotate" ? "editors.stage.ui.gizmoRotate" : "editors.stage.ui.gizmoScale");
+          return (
+            <button
+              key={axis}
+              data-icon={axis === "translate" ? "↔" : axis === "rotate" ? "⟳" : "↗"}
+              data-tool={axis}
+              title={label}
+              aria-pressed={activeGizmo === axis}
+              onClick={() => setGizmo(axis)}
+            >
+              <CanvasIcon name={axis === "translate" ? "swapHorizontal" : axis === "rotate" ? "rotate" : "expand"} />
+              <span className="cw-stage-visually-hidden">{label}</span>
+            </button>
+          );
+        })}
         <button
           type="button"
           data-icon="⇩"
@@ -3858,7 +3953,7 @@ export function DirectorStage({
         ) : null}
       </div>
       {viewfinder && (
-        <div className="cw-stage-fovbar">
+        <div inert={renderProgress !== null} className="cw-stage-fovbar">
           <label>
             {t("editors.stage.ui.viewfinderFov")}
             <input
@@ -3889,7 +3984,7 @@ export function DirectorStage({
         <div className="cw-stage-mask" aria-hidden="true" />
       )}
       {selected && (
-        <div className="cw-stage-actionbar" ref={actionBarRef}>
+        <div inert={renderProgress !== null} className="cw-stage-actionbar" ref={actionBarRef}>
           <button
             onClick={duplicateObject}
           >
@@ -3917,6 +4012,7 @@ export function DirectorStage({
           preview shows; the stage's own --stage-aspect stays one value. */}
       <div
         ref={pipFrameRef}
+        inert={renderProgress !== null}
         className={`cw-stage-pipframe${cameraPreview ? "" : " is-collapsed"}`}
         style={
           { "--stage-pip-aspect": String(previewAspectRatio) } as React.CSSProperties
@@ -3983,6 +4079,109 @@ export function DirectorStage({
           </button>
         </div>
       </div>
+      {drawerOpen && (
+        <section
+          inert={renderProgress !== null}
+          className="cw-stage-drawer"
+          aria-label={t("editors.stage.ui.shotMaterials")}
+        >
+          <header className="cw-stage-drawer-head">
+            <h4>{t("editors.stage.ui.shotMaterials")}</h4>
+            <span className="cw-stage-drawer-count">{stills.length}</span>
+            <button
+              aria-label={t("editors.stage.ui.closeDrawer")}
+              onClick={() => setDrawerOpen(false)}
+            >
+              ×
+            </button>
+          </header>
+          <div className="cw-stage-drawer-toolbar">
+            <label>
+              <input
+                type="checkbox"
+                disabled={!stills.length}
+                checked={
+                  !!stills.length && selectedStills.size === stills.length
+                }
+                onChange={(event) =>
+                  setStillSelection(event.target.checked
+                    ? stills.map((item) => item.id)
+                    : [])
+                }
+              />
+              {t("editors.stage.ui.selectAllStills")}
+            </label>
+            <span>
+              {t("editors.stage.ui.selectedStillsCount", {
+                count: selectedStills.size,
+              })}
+            </span>
+          </div>
+          <ul className="cw-stage-drawer-list">
+            {stills.map((item, index) => {
+              const src = item.capture ?? item.src;
+              return (
+                <li key={item.id}>
+                  <div className="cw-stage-drawer-item">
+                    <input
+                      type="checkbox"
+                      checked={selectedStills.has(item.id)}
+                      onChange={() => toggleStill(item.id)}
+                      aria-label={stillName(index)}
+                    />
+                    <button
+                      className="cw-stage-drawer-preview"
+                      onClick={() => setPreviewStillId(item.id)}
+                      disabled={!src}
+                      aria-label={t("editors.stage.ui.previewStill", {
+                        name: stillName(index),
+                      })}
+                    >
+                      {src ? (
+                        <AssetMedia as="img" src={src} alt="" />
+                      ) : (
+                        <span className="cw-stage-drawer-missing">
+                          {t("editors.stage.ui.stillMissing")}
+                        </span>
+                      )}
+                      <span className="cw-stage-drawer-caption">
+                        <span>{stillName(index)}</span>
+                        <span>{stage.aspectRatio}</span>
+                      </span>
+                    </button>
+                  </div>
+                </li>
+              );
+            })}
+            {!stills.length && (
+              <li className="cw-stage-drawer-empty">
+                {t("editors.stage.ui.stillEmpty")}
+              </li>
+            )}
+          </ul>
+          <footer className="cw-stage-drawer-actions">
+            <button
+              disabled={!selectedStills.size}
+              onClick={deleteSelectedStills}
+            >
+              {t("editors.stage.ui.deleteSelectedStills")}
+            </button>
+            <button
+              disabled={!selectedStills.size}
+              onClick={() => void downloadSelectedStills()}
+            >
+              {t("editors.stage.ui.downloadSelectedStills")}
+            </button>
+            <button
+              className="cw-stage-drawer-primary"
+              disabled={!selectedStills.size}
+              onClick={() => void addSelectedStillsToCanvas()}
+            >
+              {t("editors.stage.ui.addStillsToCanvas")}
+            </button>
+          </footer>
+        </section>
+      )}
       {renderProgress !== null && (
         <div className="cw-render-status" role="status">
           <progress value={renderProgress} max={1} />
@@ -3991,12 +4190,12 @@ export function DirectorStage({
               percent: Math.round(renderProgress * 100),
             })}
           </span>
-          <button onClick={() => exporting.current?.abort()}>
+          <button autoFocus onClick={() => exporting.current?.abort()}>
             {t("editors.stage.ui.cancelRender")}
           </button>
         </div>
       )}
-      <fieldset className="cw-stage-panels" disabled={renderProgress !== null}>
+      <fieldset className="cw-stage-panels" disabled={renderProgress !== null} inert={renderProgress !== null}>
         <header className="cw-stage-topbar">
           <div className="cw-stage-identity">
             <h2 id={consoleId}>
@@ -4013,28 +4212,21 @@ export function DirectorStage({
               <CanvasIcon name="help" />
               <span className="cw-stage-visually-hidden">{t("editors.stage.ui.shortcuts")}</span>
             </button>
-            <button
-              data-icon="↶"
-              title={t("editors.stage.ui.undo")}
-              aria-label={t("editors.stage.ui.undo")}
-              disabled={movementConflict || conversionHistoryBusy || !draft.history.past.length || renderProgress !== null || storyboardAppending ||
-                storyboardBusy}
-              onClick={() => navigate("undo")}
-            >
-              <CanvasIcon name="undo" />
-              <span className="cw-stage-visually-hidden">{t("editors.stage.ui.undo")}</span>
-            </button>
-            <button
-              data-icon="↷"
-              title={t("editors.stage.ui.redo")}
-              aria-label={t("editors.stage.ui.redo")}
-              disabled={movementConflict || conversionHistoryBusy || !draft.history.future.length || renderProgress !== null || storyboardAppending ||
-                storyboardBusy}
-              onClick={() => navigate("redo")}
-            >
-              <CanvasIcon name="redo" />
-              <span className="cw-stage-visually-hidden">{t("editors.stage.ui.redo")}</span>
-            </button>
+            {(["undo", "redo"] as const).map((action) => {
+              const undo = action === "undo";
+              const label = t(undo ? "editors.stage.ui.undo" : "editors.stage.ui.redo");
+              const entries = undo ? draft.history.past : draft.history.future;
+              return (
+                <button key={action} data-icon={undo ? "↶" : "↷"} title={label} aria-label={label}
+                  disabled={movementConflict || conversionHistoryBusy || !entries.length ||
+                    renderProgress !== null || storyboardAppending || storyboardBusy}
+                  onClick={() => navigate(action)}
+                >
+                  <CanvasIcon name={action} />
+                  <span className="cw-stage-visually-hidden">{label}</span>
+                </button>
+              );
+            })}
             <button
               data-icon="⇩"
               title={t("editors.stage.ui.importJson")}
@@ -4097,6 +4289,28 @@ export function DirectorStage({
             onClick={openExport}
           >
             {t("editors.stage.ui.renderMp4")}
+          </button>
+          <button
+            className="cw-stage-topbar-icon"
+            title={t(stillSaving ? "editors.stage.ui.stillSaving" : "editors.stage.ui.screenshot")}
+            aria-label={t("editors.stage.ui.screenshot")}
+            disabled={!ready || stillSaving}
+            onClick={() => void captureStill()}
+          >
+            <StageAssetTabIcon tab="cameras" />
+          </button>
+          <button
+            className="cw-stage-topbar-icon"
+            title={t("editors.stage.ui.shotMaterials") + (stills.length ? ` (${stills.length})` : "")}
+            aria-label={t("editors.stage.ui.shotMaterials")}
+            aria-expanded={drawerOpen}
+            onClick={() => toggleDrawer()}
+          >
+            <svg viewBox="0 0 16 16" aria-hidden="true">
+              <path d="M5 2.5h7a1.5 1.5 0 0 1 1.5 1.5v7" />
+              <rect x="2" y="5" width="9" height="8.5" rx="1.25" />
+              <path d="m3.5 11.5 2.3-2.4 1.4 1.3 1.1-1 1.2 1.2M8.4 7.1h.01" />
+            </svg>
           </button>
           <button
             data-icon="⌗"
@@ -4426,15 +4640,7 @@ export function DirectorStage({
             </div>
           )}
         </aside>
-        <StageLayoutResizer
-          target="left"
-          label={t("editors.stage.ui.leftPanelWidthAria")}
-          range={resizeRange("left")}
-          onBegin={beginLayoutResize}
-          onMove={updateLayoutResize}
-          onEnd={endLayoutResize}
-          onNudge={nudgeLayoutResize}
-        />
+        {layoutResizer("left", "editors.stage.ui.leftPanelWidthAria")}
         <aside className="cw-stage-right">
               {sceneTree}
               <section className="cw-stage-inspector">
@@ -4582,94 +4788,7 @@ export function DirectorStage({
                                   )}
                                 </select>
                               </label>
-                              <StageDragNumber
-                                label={t("editors.stage.ui.startSeconds")}
-                                ariaLabel={t(
-                                  "editors.stage.ui.motionStartAria",
-                                  { number: index + 1 },
-                                )}
-                                value={clip.start}
-                                min={0}
-                                max={clipLimits(clip, index).start}
-                                step={stageNumberStep}
-                                formatValue={formatStageNumber}
-                                onDragStart={beginValueDrag}
-                                onDragCancel={cancelValueDrag}
-                                onPreview={(start) =>
-                                  previewClip(clip.id, { start })
-                                }
-                                onCommit={(start) =>
-                                  commitClip(clip.id, { start })
-                                }
-                              />
-                              <StageDragNumber
-                                label={t("editors.stage.ui.durationSeconds")}
-                                ariaLabel={t(
-                                  "editors.stage.ui.motionDurationAria",
-                                  { number: index + 1 },
-                                )}
-                                value={clip.duration}
-                                min={0.1}
-                                max={clipLimits(clip, index).duration}
-                                step={stageNumberStep}
-                                formatValue={formatStageNumber}
-                                onDragStart={beginValueDrag}
-                                onDragCancel={cancelValueDrag}
-                                onPreview={(duration) =>
-                                  previewClip(clip.id, { duration })
-                                }
-                                onCommit={(duration) =>
-                                  commitClip(clip.id, { duration })
-                                }
-                              />
-                              <StageDragNumber
-                                label={t("editors.stage.ui.speed")}
-                                ariaLabel={t(
-                                  "editors.stage.ui.motionSpeedAria",
-                                  { number: index + 1 },
-                                )}
-                                value={clip.motion.speed}
-                                min={stageMotionSpeedMin}
-                                max={stageMotionSpeedMax}
-                                step={stageNumberStep}
-                                formatValue={formatStageNumber}
-                                onDragStart={beginValueDrag}
-                                onDragCancel={cancelValueDrag}
-                                onPreview={(speed) =>
-                                  previewClip(clip.id, {
-                                    motion: { ...clip.motion, speed },
-                                  })
-                                }
-                                onCommit={(speed) =>
-                                  commitClip(clip.id, {
-                                    motion: { ...clip.motion, speed },
-                                  })
-                                }
-                              />
-                              <StageDragNumber
-                                label={t("editors.stage.ui.amplitude")}
-                                ariaLabel={t(
-                                  "editors.stage.ui.motionAmplitudeAria",
-                                  { number: index + 1 },
-                                )}
-                                value={clip.motion.amount}
-                                min={0}
-                                max={1}
-                                step={stageNumberStep}
-                                formatValue={formatStageNumber}
-                                onDragStart={beginValueDrag}
-                                onDragCancel={cancelValueDrag}
-                                onPreview={(amount) =>
-                                  previewClip(clip.id, {
-                                    motion: { ...clip.motion, amount },
-                                  })
-                                }
-                                onCommit={(amount) =>
-                                  commitClip(clip.id, {
-                                    motion: { ...clip.motion, amount },
-                                  })
-                                }
-                              />
+                              {motionFields(clip, index)}
                               <button
                                 onClick={() => {
                                   setPlaying(false);
@@ -4939,26 +5058,10 @@ export function DirectorStage({
             </div>
           </section>
         </aside>
-        <StageLayoutResizer
-          target="right"
-          label={t("editors.stage.ui.rightPanelWidthAria")}
-          range={resizeRange("right")}
-          onBegin={beginLayoutResize}
-          onMove={updateLayoutResize}
-          onEnd={endLayoutResize}
-          onNudge={nudgeLayoutResize}
-        />
+        {layoutResizer("right", "editors.stage.ui.rightPanelWidthAria")}
         {previewMode === "dynamic" && (
           <footer className="cw-stage-bottom">
-          <StageLayoutResizer
-            target="timeline"
-            label={t("editors.stage.ui.timelineHeightAria")}
-            range={resizeRange("timeline")}
-            onBegin={beginLayoutResize}
-            onMove={updateLayoutResize}
-            onEnd={endLayoutResize}
-            onNudge={nudgeLayoutResize}
-          />
+          {layoutResizer("timeline", "editors.stage.ui.timelineHeightAria")}
           <div className="cw-stage-timeline-shell">
           <div className="cw-stage-transport">
             <strong className="cw-stage-timeline-title">
@@ -5428,42 +5531,9 @@ export function DirectorStage({
           </div>
           </footer>
         )}
-          <input
-            className="cw-domain-file-input"
-            ref={importInput}
-            type="file"
-            accept="application/json,.json"
-            aria-label={t("editors.stage.ui.importAria")}
-            onChange={(event) => {
-              const file = event.target.files?.[0];
-              if (file) void importStage(file);
-              event.target.value = "";
-            }}
-          />
-          <input
-            className="cw-domain-file-input"
-            ref={assetInput}
-            type="file"
-            accept=".glb,.gltf,.obj,.fbx,model/gltf-binary,model/gltf+json"
-            aria-label={t("editors.stage.ui.importAsset")}
-            onChange={(event) => {
-              const file = event.target.files?.[0];
-              if (file) void importAsset(file);
-              event.target.value = "";
-            }}
-          />
-          <input
-            className="cw-domain-file-input"
-            ref={backgroundInput}
-            type="file"
-            accept="image/*,.heic,.heif"
-            aria-label={t("editors.stage.ui.backgroundAdd")}
-            onChange={(event) => {
-              const file = event.target.files?.[0];
-              if (file) void importBackground(file);
-              event.target.value = "";
-            }}
-          />
+          {filePicker(importInput, "application/json,.json", "editors.stage.ui.importAria", importStage)}
+          {filePicker(assetInput, ".glb,.gltf,.obj,.fbx,model/gltf-binary,model/gltf+json", "editors.stage.ui.importAsset", importAsset)}
+          {filePicker(backgroundInput, "image/*,.heic,.heif", "editors.stage.ui.backgroundAdd", importBackground)}
         </fieldset>
         {helpOpen && (
           <div
@@ -5633,6 +5703,39 @@ export function DirectorStage({
                 </button>
               </footer>
             </form>
+          </div>
+        )}
+        {previewStill && (
+          <div
+            ref={nestedDialogRef}
+            className="cw-stage-lightbox"
+            role="dialog"
+            aria-modal="true"
+            tabIndex={-1}
+            aria-label={stillName(stills.indexOf(previewStill))}
+            onKeyDown={(event) =>
+              trapNestedDialog(event, () => setPreviewStillId(null))
+            }
+          >
+            <figure>
+              <AssetMedia
+                as="img"
+                src={previewStill.capture ?? previewStill.src}
+                alt={stillName(stills.indexOf(previewStill))}
+              />
+              <figcaption>
+                <span>
+                  {stillName(stills.indexOf(previewStill))} ·{" "}
+                  {stage.aspectRatio}
+                </span>
+                <button
+                  autoFocus
+                  onClick={() => setPreviewStillId(null)}
+                >
+                  {t("editors.stage.ui.closePreview")}
+                </button>
+              </figcaption>
+            </figure>
           </div>
         )}
         {movementDraft && (

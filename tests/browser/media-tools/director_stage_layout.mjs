@@ -1,46 +1,16 @@
 /** First-phase Director Stage acceptance: resize the left and right panels
  * and the dynamic timeline with pointer and keyboard input. */
 import assert from "node:assert/strict";
-const { chromium } = await import(
-  process.env.PLAYWRIGHT_MODULE ?? "playwright-core"
-);
+import {
+  buttonNamed,
+  base,
+  createStageProject,
+  launchStageBrowser,
+  pollStageState,
+} from "../support/directorStage.mjs";
 
-const base = process.env.CREATION_WEB_URL ?? "http://127.0.0.1:5179";
-const api = process.env.CREATION_API_URL ?? "http://127.0.0.1:8019";
-const headers = {
-  "X-OpenDirector-Request": "1",
-  "Content-Type": "application/json",
-};
-
-async function call(path, body) {
-  const response = await fetch(api + path, {
-    headers,
-    ...(body ? { method: "POST", body: JSON.stringify(body) } : {}),
-  });
-  assert.ok(
-    response.ok,
-    `${response.status}: ${await response.clone().text()}`,
-  );
-  return response.json();
-}
-
-assert.equal((await call("/api/creation-test-health")).isolated, true);
-
-const projectId = crypto.randomUUID();
-await call(`/api/creation/projects/${projectId}/commands`, {
-  commandId: crypto.randomUUID(),
-  projectId,
-  type: "project.create",
-  payload: { name: `Director Stage layout ${projectId.slice(0, 8)}` },
-});
-const state = () => call(`/api/creation/projects/${projectId}`);
-const browser = await chromium.launch({
-  headless: true,
-  ...(process.env.CHROMIUM_PATH
-    ? { executablePath: process.env.CHROMIUM_PATH }
-    : {}),
-  args: ["--no-sandbox", "--enable-unsafe-swiftshader"],
-});
+const { projectId, state } = await createStageProject("Director Stage layout");
+const browser = await launchStageBrowser();
 const page = await browser.newPage({
   locale: "en-US",
   viewport: { width: 1700, height: 1100 },
@@ -53,19 +23,9 @@ page.setDefaultTimeout(20000);
 const errors = [];
 page.on("pageerror", (error) => errors.push(error.message));
 
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const stageDocument = (snapshot) =>
   snapshot.editorDocuments.find((candidate) => candidate.kind === "director");
-const until = async (predicate, label) => {
-  const deadline = Date.now() + 20000;
-  let snapshot;
-  while (Date.now() < deadline) {
-    snapshot = await state();
-    if (predicate(snapshot)) return snapshot;
-    await sleep(100);
-  }
-  throw new Error(`Timeout: ${label}; snapshot: ${JSON.stringify(snapshot)}`);
-};
+const until = pollStageState(state);
 
 const value = (locator) => locator.getAttribute("aria-valuenow");
 const numericValue = async (locator) => Number(await value(locator));
@@ -84,16 +44,14 @@ let itemId;
 try {
   await page.goto(`${base}/ai-tool/ai-canvas/${projectId}?creation=unified`);
   await page.getByText("Saved on this device", { exact: true }).waitFor();
-  const addStage = page.getByRole("button", { name: "Add Director Stage", exact: true });
+  const addStage = buttonNamed(page, "Add Director Stage");
   if (await addStage.count()) {
     await addStage.click();
   } else {
-    await page.getByRole("button", { name: "Add node", exact: true }).click();
+    await buttonNamed(page, "Add node").click();
     await page.getByRole("menuitem", { name: "Director Stage", exact: true }).click();
   }
-  await page
-    .getByRole("button", { name: "Apply edits", exact: true })
-    .waitFor();
+  await buttonNamed(page, "Apply edits").waitFor();
   const created = await until(
     (snapshot) => stageDocument(snapshot)?.kind === "director",
     "created director document",
@@ -126,9 +84,8 @@ try {
     "right panel grows when its separator moves left",
   );
 
-  await page
-    .getByRole("group", { name: "Preview mode", exact: true })
-    .getByRole("button", { name: "Dynamic", exact: true })
+  await buttonNamed(page
+    .getByRole("group", { name: "Preview mode", exact: true }), "Dynamic")
     .click();
   const timeline = page.getByTestId("director-stage-timeline-resizer");
   await timeline.waitFor();
@@ -196,10 +153,8 @@ try {
 
   // Layout is session-only. Applying and reopening the same document starts
   // from the default layout and does not write view dimensions to the project.
-  await page.getByRole("button", { name: "Apply edits", exact: true }).click();
-  await page
-    .getByRole("button", { name: "Apply edits", exact: true })
-    .waitFor({ state: "detached" });
+  await buttonNamed(page, "Apply edits").click();
+  await buttonNamed(page, "Apply edits").waitFor({ state: "detached" });
   const afterLayout = await state();
   assert.equal(stageDocument(afterLayout).id, stageDocument(created).id);
   // The first Apply captures a still for the node. Only that asset binding
@@ -213,13 +168,10 @@ try {
     initialStage,
     "layout resizing does not alter the persisted authored stage",
   );
-  await page
-    .locator(`.react-flow__node[data-id="${itemId}"]`)
-    .getByRole("button", { name: "Open director stage", exact: true })
+  await buttonNamed(page
+    .locator(`.react-flow__node[data-id="${itemId}"]`), "Open director stage")
     .click();
-  await page
-    .getByRole("button", { name: "Apply edits", exact: true })
-    .waitFor();
+  await buttonNamed(page, "Apply edits").waitFor();
   assert.equal(
     await numericValue(page.getByTestId("director-stage-left-resizer")),
     184,
