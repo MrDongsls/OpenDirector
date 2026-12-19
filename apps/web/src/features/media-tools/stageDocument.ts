@@ -207,25 +207,25 @@ export interface StageSample {
   objects: StageSampleObject[];
 }
 export const STAGE_ASSET_MAX_BYTES = 100 * 1024 * 1024;
-const record = (v: unknown): v is Record<string, unknown> =>
+export const record = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
-const finite = (v: unknown): v is number =>
+export const finite = (v: unknown): v is number =>
   typeof v === "number" && Number.isFinite(v);
-const vector = (v: unknown): v is Vector3Value =>
+export const vector = (v: unknown): v is Vector3Value =>
   record(v) && finite(v.x) && finite(v.y) && finite(v.z);
 const nonempty = (v: unknown): v is string =>
   typeof v === "string" && !!v.trim();
 const color = (v: unknown): v is string =>
   typeof v === "string" && /^#[0-9a-f]{6}$/i.test(v);
 const stageLightIds = ["hemisphere", "key", "fill"] as const;
-const defaultStageEnvironment = (): StageEnvironment => ({
+export const defaultStageEnvironment = (): StageEnvironment => ({
   preset: "studio",
   groundColor: "#181818",
   groundVisible: true,
   exposure: 1,
   backgroundAsset: null,
 });
-const defaultStageLights = (): StageLight[] => [
+export const defaultStageLights = (): StageLight[] => [
   { id: "hemisphere", color: "#ffffff", intensity: 2.4, position: { x: 0, y: 1, z: 0 }, castShadow: false },
   { id: "key", color: "#ffffff", intensity: 3.5, position: { x: 5, y: 10, z: 6 }, castShadow: true },
   { id: "fill", color: "#ffffff", intensity: 1.6, position: { x: -6, y: 5, z: -5 }, castShadow: false },
@@ -250,9 +250,9 @@ const imageAssetRef = (v: unknown): v is AssetRef =>
   v.kind === "image";
 const imageDataUrl = (v: unknown): v is string =>
   typeof v === "string" && /^data:image\/png;base64,[A-Za-z0-9+/]+=*$/.test(v);
-const sameVector = (a: Vector3Value, b: Vector3Value) =>
+export const sameVector = (a: Vector3Value, b: Vector3Value) =>
   a.x === b.x && a.y === b.y && a.z === b.z;
-function parseTransform(
+export function parseTransform(
   v: unknown,
   t: Translate = defaultTranslate,
 ): StageTransform {
@@ -703,7 +703,7 @@ const sameCamera = (a: StageCamera, b: StageCamera) =>
   sameVector(a.position, b.position) &&
   sameVector(a.target, b.target) &&
   a.fov === b.fov;
-const sameAsset = (a: AssetRef | undefined, b: AssetRef | undefined) =>
+export const sameAsset = (a: AssetRef | undefined, b: AssetRef | undefined) =>
   a === b ||
   (!!a &&
     !!b &&

@@ -37,10 +37,27 @@ from opendirector.integrations.chat_completions import ChatCompletions
 
 
 BUNDLED_INSTALL_ERROR = ('内置 Agent 依赖安装不完整或无法运行，请重新执行 pip install --force-reinstall opendirector；源码安装使用 pip install -e .。')
+GIT_DEPENDENCY_ERROR = '内置 Agent 需要 Git：请安装 Git 并确保 git 在 PATH 中，然后重启服务。'
 
 
 def bundled_engine() -> str:
     return 'pi' if (BUNDLED / 'pi').is_dir() else 'opencode'
+
+
+async def git_available() -> bool:
+    try:
+        process = await asyncio.create_subprocess_exec(
+            'git', '--version', stdin=asyncio.subprocess.DEVNULL,
+            stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL,
+            start_new_session=True)
+    except OSError:
+        return False
+    try:
+        await asyncio.wait_for(process.communicate(), 5)
+    except (OSError, TimeoutError):
+        await terminate(process, group=True)
+        return False
+    return process.returncode == 0
 
 
 def pi_entry() -> Path:
@@ -56,7 +73,7 @@ def version_command(binary: str) -> tuple[list[str], dict[str, str]]:
 def executable(runtime: str) -> str | None:
     if runtime == 'default':
         if bundled_engine() == 'pi':
-            host = os.environ.get('OPENDIRECTOR_DESKTOP_EXECUTABLE')
+            host = os.environ.get('OPENDIRECTOR_DESKTOP_EXECUTABLE') or os.environ.get('OPENDIRECTOR_PI_NODE')
             return host if host and Path(host).is_absolute() and Path(host).is_file() and pi_entry().is_file() else None
         for name in ('opencode.exe', 'opencode'):
             path = ROOT / 'node_modules/opencode-ai/bin' / name
@@ -68,6 +85,17 @@ def executable(runtime: str) -> str | None:
 
 
 _CODEX_ISOLATION: dict[tuple[str, ...], tuple[str, ...]] = {}
+
+
+def _socket_parent(runtime: str) -> Path | None:
+    if os.name == 'nt':
+        return None
+    if runtime == 'deepseek' and sys.platform == 'linux':
+        # dsh mounts a private /tmp. Keep the per-turn socket visible to
+        # its CLI but outside the writable workspace.
+        runtime_dir = Path('/run/user') / str(os.getuid())
+        return runtime_dir if runtime_dir.is_dir() and os.access(runtime_dir, os.W_OK | os.X_OK) else Path.home()
+    return Path('/tmp')
 
 
 def codex_environment(base: dict[str, str] | None = None) -> dict[str, str]:
@@ -401,15 +429,15 @@ class NativeRuntime:
         pending = set()
         token = secrets.token_urlsafe(32)
         process = pump = stderr_task = waiting_guard = None
-        with TemporaryDirectory(prefix='od-agent-', dir=None if os.name == 'nt' else '/tmp') as temporary:
+        with TemporaryDirectory(prefix='od-agent-', dir=_socket_parent(runtime)) as temporary:
             reuse_workspace = session_directory is not None and runtime in {'codex', 'claude', 'workbuddy', 'deepseek', 'pi', 'antigravity'}
-            candidate_work = (directory / 'agent-runs' / str(turn_id) / 'work').resolve()
+            candidate_work = run.work_directory()
             if reuse_workspace:
                 work = session_directory
             elif not candidate_work.exists():
                 work = candidate_work
             else:
-                work = (directory / 'agent-runs' / str(uuid4()) / 'work').resolve()
+                work = run.work_directory(uuid4())
             work.mkdir(parents=True, exist_ok=reuse_workspace)
             gateway.execution_directory = work
             # OpenCode emits session events in the session's original instance
@@ -426,13 +454,15 @@ class NativeRuntime:
                     await permissions.enter_async_context(native_owner_access(work,
                         **({'initialized': True} if reuse_workspace else {})))
                 if runtime == 'opencode':
-                    git = await asyncio.create_subprocess_exec(
-                        'git', 'init', '--quiet', '--template=', cwd=work,
-                        # The desktop host is already reading its control pipe.
-                        # Git for Windows can block inspecting that inherited handle.
-                        stdin=asyncio.subprocess.DEVNULL,
-                        stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE,
-                    )
+                    try:
+                        git = await asyncio.create_subprocess_exec(
+                            'git', 'init', '--quiet', '--template=', cwd=work,
+                            stdin=asyncio.subprocess.DEVNULL,
+                            stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE,
+                        )
+                    except OSError as error:
+                        raise ProjectError(GIT_DEPENDENCY_ERROR, 503,
+                                           code='agent_dependency_unavailable') from error
                     _, error = await git.communicate()
                     if git.returncode:
                         raise ProjectError(f'无法初始化画布执行目录：{error.decode(errors="replace").strip()}', 503)

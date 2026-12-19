@@ -447,103 +447,11 @@ export function snapStageTimelineTime(
   return nearest?.candidate ?? at;
 }
 
-const linearTransition = (): StageTransition => ({ kind: "linear" });
-
-function intervalTrack(stage: LocalStageDocument, target: StageTimelineIntervalTarget): StageTimelineTrack | undefined {
-  const trackId = `${target.kind}:${target.sourceId}:${target.channel}`;
-  const track = projectStageTimeline(stage).tracks.find((item) => item.id === trackId);
-  const interval = track && stageTimelineIntervals(track).find(
-    (item) => item.start.id === target.startPointId && item.end.id === target.endPointId,
-  );
-  return interval ? track : undefined;
-}
-
-export function stageTimelineIntervalTransition(
-  stage: LocalStageDocument,
-  target: StageTimelineIntervalTarget,
-): StageTransition {
-  if (!intervalTrack(stage, target)) return linearTransition();
-  if (target.kind === "camera") {
-    const camera = stage.cameras.find((item) => item.id === target.sourceId);
-    const frame = camera && cameraChannelsOf(camera)[target.channel].find(
-      (item) => item.id === target.startPointId,
-    );
-    return frame?.transition ? clone(frame.transition) : linearTransition();
-  }
-  const object = stage.objects.find((item) => item.id === target.sourceId);
-  const frame = object?.keyframes.find((item) => item.id === target.startPointId);
-  const transition = frame?.transitions?.[target.channel];
-  return transition ? clone(transition) : linearTransition();
-}
-
-export function setStageTimelineIntervalTransition(
-  stage: LocalStageDocument,
-  target: StageTimelineIntervalTarget,
-  value: StageTransition,
-): LocalStageDocument {
-  if (!intervalTrack(stage, target)) return stage;
-  if (target.kind === "object" && stage.objects.find((o) => o.id === target.sourceId)?.locked)
-    return stage;
-  const transition: StageBezierTransition | undefined = value.kind === "bezier" ? clone(value) : undefined;
-  if (target.kind === "camera") {
-    return parseLocalStageValue({
-      ...stage,
-      cameras: stage.cameras.map((camera) => {
-        if (camera.id !== target.sourceId) return camera;
-        const channels = cameraChannelsOf(camera);
-        return {
-          ...camera,
-          channels: {
-            ...channels,
-            [target.channel]: channels[target.channel].map((frame) =>
-              frame.id === target.startPointId ? { ...frame, transition } : frame,
-            ),
-          },
-        };
-      }),
-    });
-  }
-  return parseLocalStageValue({
-    ...stage,
-    objects: stage.objects.map((object) => {
-      if (object.id !== target.sourceId) return object;
-      return {
-        ...object,
-        keyframes: object.keyframes.map((frame) => {
-          if (frame.id !== target.startPointId) return frame;
-          const transitions = { ...frame.transitions, [target.channel]: transition };
-          if (!transition) delete transitions[target.channel];
-          return { ...frame, transitions: Object.keys(transitions).length ? transitions : undefined };
-        }),
-      };
-    }),
-  });
-}
-
 function withCameraChannels(stage: LocalStageDocument, cameraId: string, channels: StageCameraChannels) {
   return parseLocalStageValue({
     ...stage,
     cameras: stage.cameras.map(camera => camera.id === cameraId ? { ...camera, channels, keyframes: [] } : camera),
   });
-}
-
-export function recordStageCameraPathPoint(
-  stage: LocalStageDocument,
-  cameraId: string,
-  time: number,
-  view: Pick<StageCamera, "position" | "target">,
-  mode: "position" | "target" | "both",
-): LocalStageDocument {
-  const camera = stage.cameras.find((item) => item.id === cameraId);
-  if (!camera) throw new Error(defaultTranslate("editors.stage.error.cameraMissing"));
-  const at = snapStageTime(stage, time);
-  const channels = mode === "both" ? (["position", "target"] as const) : [mode] as const;
-  if (camera.moveClips?.some((clip) => at >= clip.start && at < clip.start + clip.duration &&
-      channels.some((key) => cameraMoveControlledChannels(clip).includes(key))))
-    throw new Error(defaultTranslate("cameraMove.animation"));
-  const next = { ...cameraChannelsOf(camera) };
-  for (const channel of channels) next[channel] = putStageFrame(next[channel], at, view[channel]);
-  return withCameraChannels(stage, cameraId, next);
 }
 
 /** Add one explicit channel keyframe without changing sibling channels. */
@@ -717,41 +625,4 @@ export function removeStageTimelineKeyframe(
       };
     }),
   });
-}
-
-export function applyStageCameraPath(
-  stage: LocalStageDocument,
-  cameraId: string,
-  start: number,
-  end: number,
-  paths: Partial<Record<"position" | "target", readonly Vector3Value[]>>,
-): LocalStageDocument {
-  const rig = stage.cameras.find(camera => camera.id === cameraId);
-  if (!rig) throw new Error(defaultTranslate("editors.stage.error.cameraMissing"));
-  if (!(start >= 0 && end <= stage.duration && end > start))
-    throw new Error(defaultTranslate("editors.stage.ui.pathFrames"));
-  start = snapStageTime(stage, start);
-  end = snapStageTime(stage, end);
-  const channels = { ...cameraChannelsOf(rig) };
-  for (const channel of ["position", "target"] as const) {
-    const points = paths[channel];
-    if (!points) continue;
-    if (rig.moveClips?.some(clip => clip.start <= end && clip.start + clip.duration > start &&
-        cameraMoveControlledChannels(clip).includes(channel)))
-      throw new Error(defaultTranslate("cameraMove.animation"));
-    const existing = channels[channel];
-    const selected = existing.filter(key => key.time >= start && key.time <= end);
-    if (points.length && selected.length === points.length) {
-      const values = new Map(selected.map((key, i) => [key.id, points[i]!]));
-      channels[channel] = existing.map(key => ({ ...key, value: values.get(key.id) ?? key.value }));
-      continue;
-    }
-    const times = points.map((_, i) => snapStageTime(stage, start + (end - start) * i / (points.length - 1)));
-    if (points.length < 2 || new Set(times).size !== points.length)
-      throw new Error(defaultTranslate("editors.stage.ui.pathFrames"));
-    let keys = existing.filter(key => key.time < start || key.time > end || times.includes(key.time));
-    points.forEach((value, i) => { keys = putStageFrame(keys, times[i]!, value); });
-    channels[channel] = keys;
-  }
-  return withCameraChannels(stage, cameraId, channels);
 }

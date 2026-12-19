@@ -3,11 +3,8 @@ import {
   channelAt, mixFov, mixRoll, transitionProgress, mixVector, sampleStageCameraRigPose,
   sampleStageSpatialChannel,
 } from "./stageCameraSampling.ts";
-import { cameraMoveControlledChannels } from "./stageCameraMoveSampling.ts";
+import { cameraMoveControlledChannels, type CameraMoveClip } from "./stageCameraMoveSampling.ts";
 export { transitionProgress, sampleStageCameraRigPose } from "./stageCameraSampling.ts";
-import {
-  type CameraMoveClip,
-} from "./stageCameraMoves.ts";
 import {
   normalizeStoryboardTime, storyboardBlockEnd,
 } from "./stageStoryboardRules.ts";
@@ -19,16 +16,21 @@ import { defaultTranslate } from "../assistant/assistantTranslate.ts";
 import { type StageMotion } from "./stageMotion.ts";
 import type { AssetRef } from "../../contracts/generated.ts";
 
-export interface Vector3Value {
-  x: number;
-  y: number;
-  z: number;
-}
-export interface StageTransform {
-  position: Vector3Value;
-  rotation: Vector3Value;
-  scale: Vector3Value;
-}
+import {
+  STAGE_RATIOS, defaultStageCamera, defaultStageEnvironment, defaultStageLights,
+  finite, record, vector, parseTransform, sameAsset, sameVector,
+  parseLocalStageValue as readStage, parseImportedStageValue as readImportedStage,
+  type StageCamera as ProjectCamera, type StageObject as ProjectObject,
+  type StageEnvironment, type StageLight, type StageShot, type StageTransform,
+  type Vector3Value,
+} from "./stageDocument.ts";
+export {
+  STAGE_RATIOS, probeStageAsset, STAGE_ASSET_MAX_BYTES, defaultStageCamera,
+  type StageAssetFormat, type StageAssetRole, type StageEnvironment,
+  type StageEnvironmentPreset, type StageLight, type StageLightId,
+  type StageMotionClip, type StageShot, type StageTransform, type Vector3Value,
+} from "./stageDocument.ts";
+
 export interface StageBezierTransition {
   kind: "bezier";
   controlPoints: [number, number, number, number];
@@ -45,21 +47,8 @@ export interface StageTransformFrame {
   keyedChannels?: StageTransformChannel[];
   transitions?: StageTransformTransitions;
 }
-export interface StageMotionClip {
-  id: string;
-  start: number;
-  duration: number;
-  motion: StageMotion;
-}
-export type StageAssetRole = "character" | "scene";
-export type StageAssetFormat = "glb" | "gltf";
-export interface StageObject extends StageTransform {
-  id: string;
-  kind:
-    | "person"
-    | "box"
-    | "sphere"
-    | "gltf"
+export interface StageObject extends Omit<ProjectObject, "kind" | "keyframes"> {
+  kind: ProjectObject["kind"]
     | "cylinder"
     | "cone"
     | "pyramid"
@@ -69,32 +58,9 @@ export interface StageObject extends StageTransform {
     | "disk"
     | "arc"
     | "halfCylinder";
-  name: string;
-  color: string;
-  visible: boolean;
-  locked: boolean;
-  opacity: number;
   keyframes: StageTransformFrame[];
-  motionClips: StageMotionClip[];
-  /** Registered asset identity. Omitted only while a local import is unsaved. */
-  asset?: AssetRef;
-  /** Browser URL used to reconstruct a preview; never sent to the backend. */
-  source?: string;
-  /** Registered PNG asset for the object-card thumbnail. */
-  thumbnailAsset?: AssetRef;
-  /** Unsaved PNG bytes; the backend turns these into thumbnailAsset on apply. */
-  thumbnailCapture?: string;
-  /** Browser URL projected from thumbnailAsset; never sent to the backend. */
-  thumbnailSource?: string;
-  role?: StageAssetRole;
-  format?: StageAssetFormat;
-  animationNames?: string[];
-  hasAnimation?: boolean;
 }
-export interface StageCamera {
-  position: Vector3Value;
-  target: Vector3Value;
-  fov: number;
+export interface StageCamera extends ProjectCamera {
   /** Roll around the view axis in radians; 0 is level. */
   roll?: number;
 }
@@ -138,31 +104,6 @@ export interface StageCameraRig {
   channels?: StageCameraChannels;
   keyframes: { id: string; time: number; value: StageCamera }[];
 }
-export interface StageShot {
-  id: string;
-  cameraId: string;
-  start: number;
-  duration: number;
-}
-export type StageEnvironmentPreset = "studio" | "warm-sunset" | "moonlit";
-export interface StageEnvironment {
-  preset: StageEnvironmentPreset;
-  groundColor: string;
-  groundVisible: boolean;
-  exposure: number;
-  backgroundAsset: AssetRef | null;
-}
-export type StageLightId = "hemisphere" | "key" | "fill";
-export interface StageLight {
-  id: StageLightId;
-  color: string;
-  intensity: number;
-  position: Vector3Value;
-  castShadow: boolean;
-}
-import { STAGE_RATIOS, parseLocalStageValue as readStage, parseImportedStageValue as readImportedStage } from "./stageDocument.ts";
-export { STAGE_RATIOS, probeStageAsset, STAGE_ASSET_MAX_BYTES } from "./stageDocument.ts";
-
 export const STAGE_FPS = [24, 25, 30, 50, 60] as const;
 
 export interface LocalStageDocument {
@@ -191,49 +132,6 @@ export interface StageSample {
   objects: StageSampleObject[];
 }
 
-const record = (v: unknown): v is Record<string, unknown> =>
-  typeof v === "object" && v !== null && !Array.isArray(v);
-const finite = (v: unknown): v is number =>
-  typeof v === "number" && Number.isFinite(v);
-const vector = (v: unknown): v is Vector3Value =>
-  record(v) && finite(v.x) && finite(v.y) && finite(v.z);
-
-const defaultStageEnvironment = (): StageEnvironment => ({
-  preset: "studio",
-  groundColor: "#181818",
-  groundVisible: true,
-  exposure: 1,
-  backgroundAsset: null,
-});
-const defaultStageLights = (): StageLight[] => [
-  { id: "hemisphere", color: "#ffffff", intensity: 2.4, position: { x: 0, y: 1, z: 0 }, castShadow: false },
-  { id: "key", color: "#ffffff", intensity: 3.5, position: { x: 5, y: 10, z: 6 }, castShadow: true },
-  { id: "fill", color: "#ffffff", intensity: 1.6, position: { x: -6, y: 5, z: -5 }, castShadow: false },
-];
-
-const sameVector = (a: Vector3Value, b: Vector3Value) =>
-  a.x === b.x && a.y === b.y && a.z === b.z;
-
-function parseTransform(
-  v: unknown,
-  t: Translate = defaultTranslate,
-): StageTransform {
-  if (
-    !record(v) ||
-    !vector(v.position) ||
-    !vector(v.rotation) ||
-    !vector(v.scale) ||
-    v.scale.x <= 0 ||
-    v.scale.y <= 0 ||
-    v.scale.z <= 0
-  )
-    throw new Error(t("editors.stage.error.invalidTransform"));
-  return {
-    position: { ...v.position },
-    rotation: { ...v.rotation },
-    scale: { ...v.scale },
-  };
-}
 function parseCamera(
   v: unknown,
   t: Translate = defaultTranslate,
@@ -281,14 +179,6 @@ function cameraKeyframesFromChannels(
     },
   }));
 }
-export function defaultStageCamera(): StageCamera {
-  return {
-    position: { x: 5, y: 3.5, z: 7 },
-    target: { x: 0, y: 1, z: 0 },
-    fov: 45,
-  };
-}
-
 const LEGACY_DEFAULT_PERSON_NAMES = new Set([
   "\u4eba\u7269 1",
   "\u4eba\u72691",
@@ -412,14 +302,6 @@ const sameCameraChannels = (a: StageCameraChannels, b: StageCameraChannels) =>
   sameFrames(a.target, b.target, sameVector) &&
   sameFrames(a.roll, b.roll, (x, y) => Math.abs(x - y) < 1e-9) &&
   sameFrames(a.focalLength, b.focalLength, (x, y) => Math.abs(x - y) < 1e-9);
-const sameAsset = (a: AssetRef | undefined, b: AssetRef | undefined) =>
-  a === b ||
-  (!!a &&
-    !!b &&
-    a.assetId === b.assetId &&
-    a.revision === b.revision &&
-    a.fingerprint === b.fingerprint &&
-    a.kind === b.kind);
 const sameFrames = <T>(
   a: ({ id: string; time: number; value: T; keyedChannels?: StageTransformChannel[]; manualBoundary?: boolean; holdIncoming?: boolean; transition?: StageBezierTransition; transitions?: StageTransformTransitions })[],
   b: ({ id: string; time: number; value: T; keyedChannels?: StageTransformChannel[]; manualBoundary?: boolean; holdIncoming?: boolean; transition?: StageBezierTransition; transitions?: StageTransformTransitions })[],

@@ -41,47 +41,6 @@ export type StageCutEdit = StageStoryboardEdit
   | { type: "deleteCamera"; cameraId: string }
   | { type: "setDuration"; duration: number };
 
-export type StageCutReceipt = Pick<LocalStageDocument, "shots" | "activeCameraId" | "cameraSource"> & {
-
-};
-
-/**
- * The Storyboard laid out in a given order: its blocks in the order their ids are
- * listed, the first from zero and each later one where the one before it ends. A
- * block keeps everything it is handed but its start, its camera and its length.
- *
- * A drag to another place reads it for the line that says where the block would
- * start from, the track for the order it shows once the block is let go, and the
- * parent for where the playhead then goes: all three come from here, so none can
- * stand for a start the others do not. The server computes the times it stores
- * its own way when it accepts the command.
- */
-export function packStageStoryboard(
-  shots: readonly StageShot[],
-  blockIds: readonly string[],
-): StageShot[] {
-  const stored = new Map(shots.map((shot) => [shot.id, shot]));
-  let start = 0;
-  return blockIds.flatMap((blockId) => {
-    const shot = stored.get(blockId);
-    if (!shot) return [];
-    const placed = { ...shot, start };
-    start = normalizeStoryboardTime(start + normalizeStoryboardTime(shot.duration));
-    return [placed];
-  });
-}
-
-export function sameStageStoryboard(
-  left: readonly StageShot[],
-  right: readonly StageShot[],
-): boolean {
-  return left.length === right.length && left.every((shot, index) => {
-    const other = right[index];
-    return shot.id === other.id && shot.cameraId === other.cameraId &&
-      shot.start === other.start && shot.duration === other.duration;
-  });
-}
-
 /** Mirrors the backend default. Only the precheck reads it; the server computes the block. */
 const DEFAULT_BLOCK_SECONDS = 2;
 
@@ -152,26 +111,6 @@ export function readStageStoryboard(
     canAppend: cannotAppendReason === null,
     cannotAppendReason,
   };
-}
-
-/**
- * Put a block the server already stored at the end of the latest draft.
- *
- * Nothing about the block is computed here: its identity, camera, start and duration
- * are the server's, read from its immutable command receipt. The draft is judged
- * as it is now, because the user may have kept editing while the command was in
- * flight. When the result would not be a continuous Storyboard, nothing is merged and
- * the error carries the localized reason.
- */
-export function mergeStageStoryboardBlock(
-  stage: LocalStageDocument,
-  block: StageShot,
-  t: Translate = defaultTranslate,
-): LocalStageDocument {
-  const shots = [...stage.shots, { ...block }];
-  // The stable reason first: the stored parser would only say the interval is invalid.
-  assertStageStoryboard({ ...stage, shots }, t);
-  return parseLocalStageValue({ ...stage, shots }, t);
 }
 
 

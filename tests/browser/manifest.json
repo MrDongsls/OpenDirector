@@ -46,6 +46,14 @@
       "note": "Requires creation_server.py --http-generation-fixture --assistant-fixture. Bilingual image-count admission through real HTTP requests and assistant parameter rejection with preserved drafts."
     },
     {
+      "file": "canvas/generated_video_save_limit.mjs",
+      "httpGenerationFixture": true,
+      "lanes": [
+        "extendedHttpFixture"
+      ],
+      "note": "Tests a real Host size-limit rejection with a loopback Omni provider, then changes the setting and resumes the same task without another submit."
+    },
+    {
       "file": "media-tools/video_review_regressions.mjs",
       "httpGenerationFixture": true,
       "lanes": [
@@ -83,6 +91,13 @@
         "extended"
       ],
       "note": "Real HEIC/HEIF import, orientation, reload, bilingual errors and original export; fixture generation. Imports /src through Vite."
+    },
+    {
+      "file": "providers/happywan.mjs",
+      "lanes": [
+        "extendedFixture"
+      ],
+      "note": "Bilingual HappyWan Prime setup, 4K HDR, HTTP doubles, FFmpeg playback and adoption after reload."
     },
     {
       "file": "providers/runninghub.mjs",
@@ -287,6 +302,11 @@
         "gate"
       ],
       "note": "Pointing at a labelled action opens its menu without a click, keeps it open across the pointer gap, and never steals focus."
+    },
+    {
+      "file": "model_connection.mjs",
+      "lanes": ["gate"],
+      "note": "One connection configures several modalities in one pass with per-kind discovery, one providerId and a reported per-modality failure. Mounts /tests/browser/model_connection_fixture.tsx through Vite for the final onSaved receipt check; vite preview cannot serve that module."
     },
     {
       "file": "providers/model_editor_hosts.mjs",

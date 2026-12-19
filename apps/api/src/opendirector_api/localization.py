@@ -13,14 +13,17 @@ from opendirector.domain.timeline_errors import timeline_error_message
 from opendirector.domain.library.url_import import url_import_message
 
 from opendirector.domain.creation.commands import CommandReceipt
+from opendirector.domain.creation.replacement_prompts import PICTURE_MISMATCH
 from opendirector.domain.creation.contract_messages import contract_message
 from opendirector.domain.providers.capabilities import Capability
 from opendirector.domain.providers.capability_messages import english_capability_message, missing_tool_model_message
 
+from opendirector.domain.creation.plan_guides import GUIDE_MISMATCH
 from opendirector.domain.creation.assets import ASSET_DOWNLOAD_ENGLISH
 from opendirector.domain.providers.local_models import ERRORS as LOCAL_MODEL_ERRORS
 
 ENGLISH_BY_CODE = {
+    "context_budget_exceeded": "This turn's context is over the request budget. Shorten the current message or remove some attachments or references; alternatively, start a new conversation or clear archived conversations, then retry.",
     "canvas_position_space_required": "Specify canvas or parent positionSpace when creating an item inside a group.",
     "h3_timeline_guides_single_model": "Configure native timeline guides for one FastH3 model at a time.",
     "h3_timeline_guides_mixed": "Use either generated-video guides or standalone keyframes for this segment.",
@@ -77,7 +80,7 @@ ENGLISH_BY_CODE = {
     'agent_cli_output_invalid': 'The Agent CLI produced no usable output. Check its sign-in and configuration; this turn\'s trace keeps its output.',
     'h3_duration': 'Choose an H3 video duration from 4 to 15 seconds.',
     'fasth3_duration': 'Choose a duration from 4 to 30 seconds that the FastH3 model supports.',
-    'higgsfield_model': 'Choose MAGI-2 with the official Higgsfield Open API address.',
+    'higgsfield_model': 'Choose a supported video model with the official Higgsfield Open API address.',
     'higgsfield_key': 'Enter your Higgsfield Open KEY_ID:KEY_SECRET.',
     'higgsfield_output': 'MAGI-2 supports 1080p and whole-second durations from 4 to 30 seconds.',
     'higgsfield_parameters': 'Choose an aspect ratio and audio option supported by MAGI-2.',
@@ -90,6 +93,10 @@ ENGLISH_BY_CODE = {
     'higgsfield_reference_changed': 'A reference asset changed. Review the inputs before submitting again.',
     'higgsfield_frames': 'Each frame slot accepts one image. A last frame requires a first frame.',
     'higgsfield_references': 'Reference mode requires at least one image, video, or audio clip. Check the reference roles.',
+    'higgsfield_kling_output': 'Kling 4.5 Preview supports 480p drafts, 1080p finals and whole seconds from 3 to 45.',
+    'higgsfield_kling_mode': 'Kling 4.5 Preview supports text or first/last frames only.',
+    'higgsfield_kling_parameters': 'Choose a supported aspect ratio. Kling 4.5 Preview has no audio switch.',
+    'higgsfield_kling_prompt': 'Kling 4.5 Preview allows up to 52,000 characters. Text-to-video requires a prompt.',
     'higgsfield_prompt': 'MAGI-2 prompts allow up to 15,000 characters. Text-to-video requires a prompt.',
     'nextlabs_token': 'The NextLabs upload token is invalid.',
     'opendev_magi_model': 'Choose OpenDev MAGI-2 with the official API address.',
@@ -110,6 +117,7 @@ ENGLISH_BY_CODE = {
     'prompt_optimization_too_large': 'The references are too large for prompt optimization. Reduce their size or number and try again.',
     'prompt_optimization_result': 'The model did not return a usable prompt. Your original text was kept.',
     'prompt_optimization_provider': 'The text model could not optimize the prompt. Check its settings and try again. Your original text was kept.',
+    'prompt_optimization_timeout': 'Prompt optimization timed out. Your original prompt was kept. Try again later.',
     'image_quality_unsupported': 'This model does not support the selected image quality. Choose Auto or select another model.',
     'audio_music_unsupported': 'Seed Audio creates narration and dialogue only. Use a music model for instrumental music.',
     'reference_image_too_small': 'A reference image is smaller than the service minimum. Use a larger image.',
@@ -155,6 +163,14 @@ ENGLISH_BY_CODE = {
     'bigmodel_video_frames': 'Use text, one first-frame image, or an explicit first/last pair. Each frame slot accepts one image; a last frame requires a first frame. Reference and continuation modes are not supported.',
     'bigmodel_video_prompt': 'CogVideoX-3 prompts allow up to 512 characters. Provide a prompt or frame image.',
     'bigmodel_video_cancel': 'Remote BigModel video cancellation is not connected. The task may continue running and incur charges.',
+    'openrouter_model': 'Choose a valid OpenRouter image or video model with API key authentication.',
+    'openrouter_output': 'Choose an output resolution, aspect ratio, or integer duration supported by the OpenRouter model. OpenRouter image models use automatic sizing with aspect ratio only.',
+    'openrouter_parameters': 'Choose a video mode, aspect ratio, and audio option supported by the OpenRouter model.',
+    'openrouter_image': 'OpenRouter reference images must be valid PNG, JPEG, WebP, or GIF files, up to 20 MB each.',
+    'openrouter_frames': 'Check frame slots for this OpenRouter video model. Models without frame slots require reference mode; each frame slot takes one image and a last frame requires a first frame.',
+    'openrouter_media': 'Check the reference file format, size, and count limits for OpenRouter.',
+    'openrouter_prompt': 'Enter an OpenRouter prompt of up to 20,000 characters.',
+    'openrouter_video_cancel': 'OpenRouter does not provide a unified remote video cancellation endpoint. The task may continue running and incur charges.',
     'execution_file_link': 'Execution files must not have hard links.',
     'runninghub_model': 'Choose Kling 4.5 Preview and the official RunningHub API endpoint.',
     'runninghub_prompt': 'Enter a prompt for text-to-video. The limit is 52,000 English or 22,000 other characters, weighted proportionally for mixed text.',
@@ -162,9 +178,16 @@ ENGLISH_BY_CODE = {
     'runninghub_output': 'Choose 480P or 1080P and an integer duration from 3 to 45 seconds.',
     'runninghub_frames': 'Use one first frame, one last frame, or both.',
     'runninghub_cancel': 'RunningHub remote cancellation is unavailable. The task may continue and incur charges.',
-    'runninghub_draft': 'Select a successful 480P RunningHub draft from this node.',
+    'runninghub_draft': 'Select a successful 480p Kling 4.5 Preview draft from this node.',
+    'draft_expired': 'The provider reports this draft has expired. The saved video remains available.',
+    'submission_unknown': 'Finalization acceptance is unknown. Check with the provider and confirm before another paid submission.',
+    'draft_final_exists': 'This draft already has a finalization job. Check generation history or recover the existing job.',
+    'higgsfield_draft_account': 'Restore the original Higgsfield Open connection and API Key ID for this draft.',
     'runninghub_expired': 'Draft conversion is available for 14 days after successful generation.',
     'runninghub_account': 'Restore the original RunningHub connection and API key for this draft.',
+    'kling_preview_mode': 'Kling 4.5 Preview supports text or first/last frames only.',
+    'kling_preview_prompt': 'Enter a Kling 4.5 prompt. English allows 52,000 characters and other text 22,000. Mixed text shares the limits proportionally.',
+    'kling_draft_account': 'Restore the original Kling Open Platform connection and API key for this draft.',
     'kling_model': 'This Kling protocol does not support the selected model.',
     'kling_mode': 'Kling currently supports first/last frames and image-reference generation.',
     'kling_image': 'Kling requires valid PNG or JPEG images up to 30 MB, at least 300 pixels on each edge, with an aspect ratio of 0.4–2.5. Video and audio references are not supported here.',
@@ -172,7 +195,7 @@ ENGLISH_BY_CODE = {
     'kling_prompt': 'Enter a Kling prompt. English allows 26,000 characters and other text 11,000 characters; mixed text shares these limits proportionally.',
     'kling_aspect': 'Kling keyframe generation follows the image framing. Choose Auto for frames, or a supported ratio for text and image references.',
     'kling_output': 'Choose an output resolution and integer duration supported by the selected Kling model.',
-    'happywan_connection': 'Enter a valid Model Studio workspace ID and use an API key from the same region.',
+    'happywan_connection': 'Enter a valid Model Studio Base URL and use an API key from the same workspace.',
     'happywan_model': 'Choose HappyWan Standard or HappyWan Prime.',
     'happywan_options': 'The selected duration, aspect ratio or output options are unavailable for this model and mode.',
     'happywan_source': 'Video editing and extension require a single source video.',
@@ -307,6 +330,7 @@ ENGLISH_BY_CODE = {
     "antigravity_denied": "Antigravity requested a tool outside OpenDirector's allowed scope. It was denied and this turn has no reply.",
     "antigravity_empty": "Antigravity returned no reply for this turn. Check the native trace.",
     "pi_context_limit": "Pi reached the context or output token limit without generating a reply. Start a new conversation or switch to a model with a larger context window.",
+    "pi_compaction_failed": "Pi failed to compact the conversation context repeatedly, so this turn was stopped. Start a new conversation or switch to a model with larger context and output limits, then try again.",
     "agent_dependency_unavailable": "Bundled Agent is unavailable. Reinstall with pip install --force-reinstall opendirector; for a source checkout, use pip install -e .",
     "motion_model_missing": "No chat/agent model is configured. Add an Agent model in Model Settings first.",
     "motion_media_missing": "One or more connected media assets referenced by this composition are missing or unreadable. Reconnect the media node and try again.",
@@ -442,8 +466,18 @@ def model_list_message(chinese: str) -> str | None:
     status = int(upstream_status[1])
     queried = re.search(r'GET (\S+?)[）)]', chinese)
     where = f", GET {queried[1]}" if queried else ""
+    endpoint_path = "/models"
+    if queried:
+        for candidate in ("/images/models", "/videos/models"):
+            if queried[1].endswith(candidate):
+                endpoint_path = candidate
+                break
     if status >= 500:
         hint = "the service is temporarily unavailable"
+    elif status == 404:
+        hint = f"the address has no {endpoint_path} endpoint; check the Base URL, which usually ends with /v1"
+    elif status == 405:
+        hint = f"the address does not accept GET {endpoint_path}; check the Base URL"
     else:
         hint = MODEL_LIST_HINTS.get(status, "the service returned an unexpected status")
     return (
@@ -460,6 +494,11 @@ def localized_error_for_language(
     code: str = "operation_rejected",
     required_capability: Capability | None = None,
 ) -> str:
+    if code == 'reference_invalid' and chinese == PICTURE_MISMATCH and wants_english_language(language):
+        return 'The picture numbers in the prompt do not match this segment’s image references.'
+    if code == 'agent_dependency_unavailable' and 'git' in chinese.lower():
+        return (chinese if not wants_english_language(language) else
+                'Bundled Agent requires Git. Install Git and ensure git is on PATH, then restart the service.')
     specific = (timeline_error_message(code, language) or url_import_message(code, language, chinese)
                 or contract_message(code, language, chinese))
     if specific is not None:
@@ -472,10 +511,15 @@ def localized_error_for_language(
         translated = model_list_message(chinese)
         if translated:
             return translated
+    size_limit = re.fullmatch(r'模型声明超过 (\d+) MB，未修改配置。', chinese)
+    if size_limit:
+        return f'The model declaration exceeds {size_limit[1]} MB. Nothing was changed.'
     if code.startswith(('capability_', 'image_input_', 'tool_source_')):
         translated = english_capability_message(chinese)
         if translated:
             return translated
+    if code == 'reference_invalid' and chinese == GUIDE_MISMATCH:
+        return 'Restore the anchor, guide source and frame order from the published plan.'
     if code == 'reference_invalid':
         segment = re.fullmatch(r'组装片段「(.+)」的生成任务缺少来源画布节点（originItemId）。', chinese, re.DOTALL)
         if segment:
