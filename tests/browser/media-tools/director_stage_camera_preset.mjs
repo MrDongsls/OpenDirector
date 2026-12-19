@@ -6,8 +6,10 @@
  * why. Placing a camera is also the only way the interface adds one.
  * DIRECTOR_STAGE_LOCALE runs the same flow in another UI language.
  */
+import { projectToViewport } from "../support/directorStageProjection.mjs";
 import assert from "node:assert/strict";
 import {
+  buttonNamed,
   base,
   createStageProject,
   launchStageBrowser,
@@ -76,39 +78,6 @@ const director = (snapshot) => {
   );
 };
 
-/** The view every stage opens with: the director's own, never a stage camera. */
-const DEFAULT_CAMERA = {
-  eye: { x: 8, y: 6, z: 10 },
-  target: { x: 0, y: 1, z: 0 },
-  fov: 45,
-};
-const sub3 = (a, b) => ({ x: a.x - b.x, y: a.y - b.y, z: a.z - b.z });
-const cross3 = (a, b) => ({
-  x: a.y * b.z - a.z * b.y,
-  y: a.z * b.x - a.x * b.z,
-  z: a.x * b.y - a.y * b.x,
-});
-const dot3 = (a, b) => a.x * b.x + a.y * b.y + a.z * b.z;
-const normalize3 = (a) => {
-  const length = Math.hypot(a.x, a.y, a.z);
-  return { x: a.x / length, y: a.y / length, z: a.z / length };
-};
-const VIEW_BASIS = (() => {
-  const forward = normalize3(sub3(DEFAULT_CAMERA.target, DEFAULT_CAMERA.eye));
-  const right = normalize3(cross3(forward, { x: 0, y: 1, z: 0 }));
-  return { forward, right, up: normalize3(cross3(right, forward)) };
-})();
-const projectToViewport = (point, box) => {
-  const view = sub3(point, DEFAULT_CAMERA.eye);
-  const depth = dot3(view, VIEW_BASIS.forward);
-  const halfHeight = depth * Math.tan((DEFAULT_CAMERA.fov * Math.PI) / 360);
-  const halfWidth = halfHeight * (box.width / box.height);
-  return {
-    x: box.x + ((dot3(view, VIEW_BASIS.right) / halfWidth + 1) / 2) * box.width,
-    y: box.y + ((1 - dot3(view, VIEW_BASIS.up) / halfHeight) / 2) * box.height,
-  };
-};
-
 const browser = await launchStageBrowser();
 const page = await browser.newPage({
   locale,
@@ -128,13 +97,11 @@ const until = pollStageState(state, { page });
 try {
   await page.goto(`${base}/ai-tool/ai-canvas/${projectId}?creation=unified`);
   await page.getByText(L.saved, { exact: true }).waitFor();
-  await page.getByRole("button", { name: L.addStage, exact: true }).click();
-  await page.getByRole("button", { name: L.apply, exact: true }).click();
-  await page
-    .getByRole("button", { name: L.apply, exact: true })
-    .waitFor({ state: "detached" });
-  await page.getByRole("button", { name: L.openStage, exact: true }).click();
-  await page.getByRole("button", { name: L.apply, exact: true }).waitFor();
+  await buttonNamed(page, L.addStage).click();
+  await buttonNamed(page, L.apply).click();
+  await buttonNamed(page, L.apply).waitFor({ state: "detached" });
+  await buttonNamed(page, L.openStage).click();
+  await buttonNamed(page, L.apply).waitFor();
   const scene = page.locator(".cw-stage-scene");
   await scene.locator("canvas:not(.cw-stage-pipcanvas)").waitFor();
 
@@ -144,7 +111,7 @@ try {
   const camerasTab = page.getByRole("tab", { name: L.cameras, exact: true });
   await camerasTab.click();
   assert.equal(
-    await page.getByRole("button", { name: L.addCamera, exact: true }).count(),
+    await buttonNamed(page, L.addCamera).count(),
     0,
     "the left camera panel does not duplicate the right-side camera controls",
   );
@@ -154,7 +121,7 @@ try {
     "the left camera panel does not render a second camera list",
   );
   assert.equal(
-    await page.getByRole("button", { name: L.copyCamera, exact: true }).count(),
+    await buttonNamed(page, L.copyCamera).count(),
     0,
     "the inspector offers no other way to add a camera",
   );
@@ -194,7 +161,7 @@ try {
   );
   const help = page.getByRole("dialog", { name: L.helpTitle, exact: true });
   if (await help.count()) {
-    await help.getByRole("button", { name: L.closeHelp, exact: true }).click();
+    await buttonNamed(help, L.closeHelp).click();
   }
   await page.waitForFunction(
     (label) => {
@@ -241,10 +208,7 @@ try {
     "the reason goes once the stage has a subject",
   );
 
-  const preset = page.getByRole("button", {
-    name: L.frontMedium,
-    exact: true,
-  });
+  const preset = buttonNamed(page, L.frontMedium);
   await preset.click();
   assert.equal(await preset.getAttribute("aria-pressed"), "true");
   await page.getByText(L.presetHint, { exact: false }).waitFor();
@@ -298,10 +262,8 @@ try {
     "the camera preview shows the camera that was placed",
   );
 
-  await page.getByRole("button", { name: L.apply, exact: true }).click();
-  await page
-    .getByRole("button", { name: L.apply, exact: true })
-    .waitFor({ state: "detached" });
+  await buttonNamed(page, L.apply).click();
+  await buttonNamed(page, L.apply).waitFor({ state: "detached" });
   const snapshot = await until(
     (value) => director(value)?.data.cameras.length === 2,
     "camera preset placement persisted",

@@ -1,3 +1,4 @@
+import { stageWithPerson } from "./stageFixture.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { setActiveLocale } from "../../../apps/web/src/i18n/messages.ts";
@@ -30,29 +31,6 @@ import {
   stageTimeToFrame,
   setStageTimelineIntervalTransition,
 } from "../../../apps/web/src/features/media-tools/stageTimeline.ts";
-
-/** Stages start empty; these timeline behaviors seed one subject. */
-function stageWithPerson(): LocalStageDocument {
-  return {
-    ...createLocalStage(),
-    objects: [
-      {
-        id: "person",
-        kind: "person",
-        name: "默认人物",
-        color: "#a09af9",
-        position: { x: 0, y: 0, z: 0 },
-        rotation: { x: 0, y: 0, z: 0 },
-        scale: { x: 1, y: 1, z: 1 },
-        visible: true,
-        locked: false,
-        opacity: 1,
-        keyframes: [],
-        motionClips: [],
-      },
-    ],
-  };
-}
 
 function stage(): LocalStageDocument {
   let value = stageWithPerson();

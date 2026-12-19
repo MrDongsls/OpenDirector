@@ -186,9 +186,12 @@ def test_native_events_real_cli_and_shared_write(tmp_path, monkeypatch, runtime,
         trace = next(local.root.rglob(f'*.{"opencode" if runtime == "default" else runtime}.jsonl')).read_text()
         assert 'test-native' in trace
         assert 'Native saved.' in trace
-        work = next(local.root.rglob(f'agent-runs/{turn["id"]}/work'))
+        runtime_root = local.state_dir / 'agent-work'
+        project_id = path.rsplit('/', 1)[-1]
+        work = runtime_root / project_id / turn['id'] / 'work'
         assert work.is_dir()
         assert (work / 'environment-check.txt').read_text() == 'native execution works'
+        assert not list(local.root.rglob('agent-runs/*/work'))
         response = client.post(path + '/assistant/turns', json={**turn, 'id': str(uuid4()), 'text': 'Continue plan'})
         events = [json.loads(line[6:]) for line in response.text.splitlines() if line.startswith('data: ')]
         assert events[-1]['error'] is None, events
@@ -196,7 +199,7 @@ def test_native_events_real_cli_and_shared_write(tmp_path, monkeypatch, runtime,
             saved_session = next(local.root.rglob(f'{runtime}-sessions/*/session.json'))
             saved = json.loads(saved_session.read_text())
             assert saved['sessionId'] == 'test-native' and saved['directory'] == str(work)
-        workspaces = list(local.root.rglob('agent-runs/*/work'))
+        workspaces = list((runtime_root / project_id).glob('*/work'))
         assert len(workspaces) == (1 if runtime in {'codex', 'claude', 'workbuddy'} else 2)
         assert all((directory / 'environment-check.txt').read_text() == 'native execution works' for directory in workspaces)
 
@@ -371,6 +374,55 @@ def test_an_event_matches_its_runtime_contract():
     assert not native.event_like('antigravity', {'event': 'heartbeat'})
 
 
+@pytest.mark.parametrize('runtime,mode,events', [
+    ('pi', mode, [
+        dict(type='session', id='new'),
+        dict(type='agent_end', messages=[dict(role='assistant', stopReason='length', content=[])]),
+    ]) for mode in ('ask', 'auto')
+] + [
+    ('codex', 'auto', [
+        dict(type='thread.started', thread_id='new'),
+        dict(type='item.completed', item=dict(type='agent_message', text='partial')),
+        dict(type='turn.failed'),
+    ]),
+    ('claude', 'auto', [
+        dict(type='assistant', session_id='new', message=dict(content=[dict(type='text', text='partial')])),
+        dict(type='result', is_error=True),
+    ]),
+    ('opencode', 'auto', [
+        dict(type='text', sessionID='new', part=dict(text='partial')),
+        dict(type='error', error=dict(message='failed')),
+    ]),
+])
+def test_failed_turn_does_not_save_native_session(tmp_path, monkeypatch, runtime, mode, events):
+    from opendirector.infrastructure.creation_projects import CreationProjects
+    run = RunContext(runtime=runtime, project_id=uuid4(), turn_id=uuid4(),
+        session=str(uuid4()), conversation_id=uuid4(), runtime_model='test-model',
+        directory=tmp_path, config=None, selected_skills=[], mode=mode,
+        task_stage='planning' if mode == 'ask' else 'running',
+        messages=[{'role': 'user', 'content': 'first'}])
+    source = 'print(' + repr('\n'.join(map(json.dumps, events))) + ')'
+    monkeypatch.setattr(native, 'command', lambda *args, **kwargs:
+        ([sys.executable, '-c', source], dict(os.environ)))
+    instance = AgentRuntimes(CreationProjects(LocalProjects(tmp_path)), None, ModelConfigs(tmp_path))
+
+    async def consume():
+        deltas = []
+        with pytest.raises(ProjectError) as error:
+            async for event in instance.stream(run):
+                if event['type'] == 'delta':
+                    deltas.append(event['text'])
+                    await asyncio.sleep(0.2)
+        if runtime == 'pi':
+            assert error.value.code == 'pi_context_limit'
+        else:
+            assert deltas == ['partial']
+            assert '运行失败' in str(error.value)
+
+    asyncio.run(consume())
+    assert not (run.native_session_path() / 'session.json').exists()
+
+
 @pytest.mark.parametrize('identities', [['unexpected'], ['original', 'unexpected']])
 def test_opencode_resume_rejects_unexpected_or_changing_session_ids(tmp_path, monkeypatch, identities):
     from opendirector.infrastructure.creation_projects import CreationProjects
@@ -400,11 +452,10 @@ def test_opencode_resume_rejects_unexpected_or_changing_session_ids(tmp_path, mo
 
 
 def isolated_worker_launch(
-    tmp_path: Path, node_id: str, extra_env: dict[str, str] | None = None
+    state: Path, node_id: str, extra_env: dict[str, str] | None = None
 ) -> tuple[list[str], dict[str, str]]:
     env = {**os.environ, **(extra_env or {}), 'OPENDIRECTOR_REAL_CLI_WORKER': '1'}
     args = [sys.executable, '-m', 'pytest', node_id, '-s', '-q']
-    state = tmp_path / 'worker-state'
     paths = {
         'TMPDIR': 'tmp',
         'TMP': 'tmp',
@@ -428,14 +479,16 @@ def isolated_worker_launch(
 
 
 @pytest.fixture
-def real_opencode_worker(tmp_path, monkeypatch, request):
+def real_opencode_worker(tmp_path, tmp_path_factory, monkeypatch, request):
     """Bound real CLI cases in isolated workers and clean up owned processes."""
     if os.environ.get('OPENDIRECTOR_REAL_CLI') != '1':
         pytest.skip('Set OPENDIRECTOR_REAL_CLI=1 to run the bundled CLI integration')
     assert native.executable('default') is not None, 'Bundled OpenCode is not installed'
     timeout = 105 if 'windows_unicode_pipeline' in request.node.name else 60
     if os.environ.get('OPENDIRECTOR_REAL_CLI_WORKER') != '1':
-        args, env = isolated_worker_launch(tmp_path, request.node.nodeid)
+        # The child creates its own per-test directory. Nesting it under
+        # the same test name twice can exceed the Windows .cmd path limit.
+        args, env = isolated_worker_launch(tmp_path_factory.mktemp('cli'), request.node.nodeid)
         result = subprocess.run(args, env=env,
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding="utf-8", errors="replace", timeout=timeout + 30)
         assert result.returncode == 0, result.stdout
@@ -851,7 +904,7 @@ def test_real_opencode_watchdog_cleans_up_stalled_cli(tmp_path):
         pytest.skip('Bundled OpenCode is not installed')
     marker = tmp_path / 'pid'
     case = f'{__file__}::test_real_opencode_native_skill_and_gateway_write[False-default]'
-    args, env = isolated_worker_launch(tmp_path, case, {'OPENDIRECTOR_TEST_CLI_STALL': str(marker)})
+    args, env = isolated_worker_launch(tmp_path / 'worker-state', case, {'OPENDIRECTOR_TEST_CLI_STALL': str(marker)})
     result = subprocess.run(args, env=env,
         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=25)
     assert result.returncode != 0
@@ -953,6 +1006,37 @@ def test_bundled_launch_reports_incomplete_install(tmp_path, monkeypatch):
                 pass
         assert caught.value.code == 'agent_dependency_unavailable'
         assert caught.value.status == 503
+    asyncio.run(check())
+
+
+def test_bundled_launch_reports_missing_git_dependency(tmp_path, monkeypatch):
+    from opendirector_api.localization import localized_error_for_language
+    from opendirector.infrastructure.creation_projects import CreationProjects
+
+    monkeypatch.setattr(native, 'bundled_engine', lambda: 'opencode')
+    monkeypatch.setattr(native, 'executable', lambda _: sys.executable)
+    spawn = asyncio.create_subprocess_exec
+    async def guarded_spawn(*args, **kwargs):
+        if args[0] == 'git':
+            raise FileNotFoundError('git')
+        return await spawn(*args, **kwargs)
+    monkeypatch.setattr(native.asyncio, 'create_subprocess_exec', guarded_spawn)
+    instance = AgentRuntimes(CreationProjects(LocalProjects(tmp_path)), None, ModelConfigs(tmp_path))
+    async def check():
+        with pytest.raises(ProjectError) as caught:
+            async for _ in instance.stream(RunContext(runtime='default', project_id=uuid4(),
+                    turn_id=uuid4(), session=str(uuid4()), directory=tmp_path,
+                    config={'modelId': 'test', 'apiKey': '', 'url': 'http://localhost/v1', 'protocol': 'openai'},
+                    messages=[{'role': 'user', 'content': 'hello'}], selected_skills=[])):
+                pass
+        assert caught.value.code == 'agent_dependency_unavailable'
+        assert caught.value.status == 503
+        assert 'Git' in str(caught.value) and 'PATH' in str(caught.value)
+        assert localized_error_for_language('zh-CN', chinese=str(caught.value),
+            status=caught.value.status, code=caught.value.code) == str(caught.value)
+        english = localized_error_for_language('en-US', chinese=str(caught.value),
+            status=caught.value.status, code=caught.value.code)
+        assert 'Git' in english and 'PATH' in english and 'pip install' not in english
     asyncio.run(check())
 
 

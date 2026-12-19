@@ -1,3 +1,4 @@
+import { stageWithPerson } from "./stageFixture.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
@@ -86,29 +87,6 @@ function animatedStage(): LocalStageDocument {
     { id: "walk", start: 0, duration: 6, motion: { preset: "walk", speed: 1.5, amount: 0.8 } },
   ];
   return stage;
-}
-
-/** Stages start empty; the object-edit behaviors below seed one subject. */
-function stageWithPerson(): LocalStageDocument {
-  return {
-    ...createLocalStage(),
-    objects: [
-      {
-        id: "person",
-        kind: "person" as const,
-        name: "默认人物",
-        color: "#a09af9",
-        position: { x: 0, y: 0, z: 0 },
-        rotation: { x: 0, y: 0, z: 0 },
-        scale: { x: 1, y: 1, z: 1 },
-        visible: true,
-        locked: false,
-        opacity: 1,
-        keyframes: [],
-        motionClips: [],
-      },
-    ],
-  };
 }
 
 test("grounding uses the rendered object's bottom instead of its origin", () => {

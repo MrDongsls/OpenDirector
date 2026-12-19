@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { makeAnimatedGlb } from "./director_stage_fixture.mjs";
 import {
+  buttonNamed,
   base,
   createStageProject,
   launchStageBrowser,
@@ -32,12 +33,8 @@ const directorDocument = (snapshot) =>
 try {
   await page.goto(`${base}/ai-tool/ai-canvas/${projectId}?creation=unified`);
   await page.getByText("Saved on this device", { exact: true }).waitFor();
-  await page
-    .getByRole("button", { name: "Add Director Stage", exact: true })
-    .click();
-  await page
-    .getByRole("button", { name: "Apply edits", exact: true })
-    .waitFor();
+  await buttonNamed(page, "Add Director Stage").click();
+  await buttonNamed(page, "Apply edits").waitFor();
   await until(
     (snapshot) => directorDocument(snapshot)?.kind === "director",
     "created director document",
@@ -46,7 +43,7 @@ try {
     (item) => item.kind === "external",
   ).id;
 
-  await page.getByRole("button", { name: "Dynamic", exact: true }).click();
+  await buttonNamed(page, "Dynamic").click();
   await page.getByLabel("Stage duration", { exact: true }).fill("2");
   await page.getByLabel("Stage duration", { exact: true }).press("Enter");
   await until((snapshot) => directorDocument(snapshot)?.data.duration === 2, "stage duration saved");
@@ -60,9 +57,8 @@ try {
   await page
     .getByText("Imported walker · 1 animation clips", { exact: true })
     .waitFor();
-  await page
-    .getByRole("tree")
-    .getByRole("button", { name: "walker", exact: true })
+  await buttonNamed(page
+    .getByRole("tree"), "walker")
     .waitFor();
 
   const playhead = page.getByRole("slider", { name: "Stage playhead", exact: true });
@@ -111,9 +107,7 @@ try {
     ]);
 
   await playhead.fill("1");
-  await page
-    .getByRole("button", { name: "Add motion at playhead", exact: true })
-    .click();
+  await buttonNamed(page, "Add motion at playhead").click();
   await page.getByLabel("Motion 1", { exact: true }).waitFor();
   await playhead.fill("0.1");
   await page.waitForTimeout(200);
@@ -136,25 +130,18 @@ try {
     `leaving the motion clip restores the authored rest pose (mean=${restoreDiff.mean}, max=${restoreDiff.max})`,
   );
 
-  await page
-    .getByRole("button", { name: "Render preview MP4", exact: true })
-    .click();
+  await buttonNamed(page, "Render preview MP4").click();
   // The render button opens the export dialog; the defaults (active camera,
   // standard quality, 30 FPS) match what this flow used to render directly.
-  await page
-    .getByRole("dialog", { name: "Export video" })
-    .getByRole("button", { name: "Export", exact: true })
+  await buttonNamed(page
+    .getByRole("dialog", { name: "Export video" }), "Export")
     .click();
   await page
     .getByText("Preview MP4 complete · 1280×720 · 30 fps", { exact: true })
     .waitFor({ timeout: 240000 });
   // Applying saves and closes the stage editor in one step.
-  await page
-    .getByRole("button", { name: "Apply edits", exact: true })
-    .click();
-  await page
-    .getByRole("button", { name: "Apply edits", exact: true })
-    .waitFor({ state: "detached" });
+  await buttonNamed(page, "Apply edits").click();
+  await buttonNamed(page, "Apply edits").waitFor({ state: "detached" });
 
   const committed = await until((snapshot) => {
     const document = directorDocument(snapshot);
@@ -181,9 +168,7 @@ try {
     "the animated model registers as a project asset",
   );
 
-  await page
-    .getByRole("button", { name: "Apply edits", exact: true })
-    .waitFor({ state: "detached" });
+  await buttonNamed(page, "Apply edits").waitFor({ state: "detached" });
   assert.deepEqual(errors, []);
   console.log(
     JSON.stringify({

@@ -2,6 +2,7 @@
  * and the dynamic timeline with pointer and keyboard input. */
 import assert from "node:assert/strict";
 import {
+  buttonNamed,
   base,
   createStageProject,
   launchStageBrowser,
@@ -43,16 +44,14 @@ let itemId;
 try {
   await page.goto(`${base}/ai-tool/ai-canvas/${projectId}?creation=unified`);
   await page.getByText("Saved on this device", { exact: true }).waitFor();
-  const addStage = page.getByRole("button", { name: "Add Director Stage", exact: true });
+  const addStage = buttonNamed(page, "Add Director Stage");
   if (await addStage.count()) {
     await addStage.click();
   } else {
-    await page.getByRole("button", { name: "Add node", exact: true }).click();
+    await buttonNamed(page, "Add node").click();
     await page.getByRole("menuitem", { name: "Director Stage", exact: true }).click();
   }
-  await page
-    .getByRole("button", { name: "Apply edits", exact: true })
-    .waitFor();
+  await buttonNamed(page, "Apply edits").waitFor();
   const created = await until(
     (snapshot) => stageDocument(snapshot)?.kind === "director",
     "created director document",
@@ -85,9 +84,8 @@ try {
     "right panel grows when its separator moves left",
   );
 
-  await page
-    .getByRole("group", { name: "Preview mode", exact: true })
-    .getByRole("button", { name: "Dynamic", exact: true })
+  await buttonNamed(page
+    .getByRole("group", { name: "Preview mode", exact: true }), "Dynamic")
     .click();
   const timeline = page.getByTestId("director-stage-timeline-resizer");
   await timeline.waitFor();
@@ -155,10 +153,8 @@ try {
 
   // Layout is session-only. Applying and reopening the same document starts
   // from the default layout and does not write view dimensions to the project.
-  await page.getByRole("button", { name: "Apply edits", exact: true }).click();
-  await page
-    .getByRole("button", { name: "Apply edits", exact: true })
-    .waitFor({ state: "detached" });
+  await buttonNamed(page, "Apply edits").click();
+  await buttonNamed(page, "Apply edits").waitFor({ state: "detached" });
   const afterLayout = await state();
   assert.equal(stageDocument(afterLayout).id, stageDocument(created).id);
   // The first Apply captures a still for the node. Only that asset binding
@@ -172,13 +168,10 @@ try {
     initialStage,
     "layout resizing does not alter the persisted authored stage",
   );
-  await page
-    .locator(`.react-flow__node[data-id="${itemId}"]`)
-    .getByRole("button", { name: "Open director stage", exact: true })
+  await buttonNamed(page
+    .locator(`.react-flow__node[data-id="${itemId}"]`), "Open director stage")
     .click();
-  await page
-    .getByRole("button", { name: "Apply edits", exact: true })
-    .waitFor();
+  await buttonNamed(page, "Apply edits").waitFor();
   assert.equal(
     await numericValue(page.getByTestId("director-stage-left-resizer")),
     184,

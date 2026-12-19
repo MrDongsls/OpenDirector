@@ -465,42 +465,32 @@ function parseCameraChannels(
 ): StageCameraChannels {
   if (raw === undefined) return cameraChannelsFromKeyframes(legacy);
   if (!record(raw)) throw new Error(t("editors.stage.error.invalidCamera"));
-  const position = frames(raw.position, undefined, (v) => {
+  const metadata = (frame: Record<string, unknown>) => {
+    const value = transition(frame.transition);
+    for (const flag of [frame.manualBoundary, frame.holdIncoming]) {
+      if (flag !== undefined && typeof flag !== "boolean")
+        throw new Error(t("editors.stage.error.invalidCamera"));
+    }
+    return {
+      ...(frame.holdIncoming ? { holdIncoming: true } : {}),
+      ...(frame.manualBoundary ? { manualBoundary: true } : {}),
+      ...(value ? { transition: value } : {}),
+    };
+  };
+  const cameraVector = (v: unknown) => {
     if (!vector(v)) throw new Error(t("editors.stage.error.invalidCamera"));
     return { ...v };
-  }, t, (frame) => {
-    const value = transition(frame.transition);
-    if (frame.manualBoundary !== undefined && typeof frame.manualBoundary !== "boolean") throw new Error(t("editors.stage.error.invalidCamera"));
-    if (frame.holdIncoming !== undefined && typeof frame.holdIncoming !== "boolean") throw new Error(t("editors.stage.error.invalidCamera"));
-    return { ...(frame.holdIncoming ? {holdIncoming:true} : {}), ...(frame.manualBoundary ? {manualBoundary:true} : {}), ...(value ? { transition: value } : {}) };
-  });
-  const target = frames(raw.target, undefined, (v) => {
-    if (!vector(v)) throw new Error(t("editors.stage.error.invalidCamera"));
-    return { ...v };
-  }, t, (frame) => {
-    const value = transition(frame.transition);
-    if (frame.manualBoundary !== undefined && typeof frame.manualBoundary !== "boolean") throw new Error(t("editors.stage.error.invalidCamera"));
-    if (frame.holdIncoming !== undefined && typeof frame.holdIncoming !== "boolean") throw new Error(t("editors.stage.error.invalidCamera"));
-    return { ...(frame.holdIncoming ? {holdIncoming:true} : {}), ...(frame.manualBoundary ? {manualBoundary:true} : {}), ...(value ? { transition: value } : {}) };
-  });
+  };
+  const position = frames(raw.position, undefined, cameraVector, t, metadata);
+  const target = frames(raw.target, undefined, cameraVector, t, metadata);
   const roll = frames(raw.roll, undefined, (v) => {
     if (!finite(v) || Math.abs(v) > Math.PI) throw new Error(t("editors.stage.error.invalidCamera"));
     return v;
-  }, t, (frame) => {
-    const value = transition(frame.transition);
-    if (frame.manualBoundary !== undefined && typeof frame.manualBoundary !== "boolean") throw new Error(t("editors.stage.error.invalidCamera"));
-    if (frame.holdIncoming !== undefined && typeof frame.holdIncoming !== "boolean") throw new Error(t("editors.stage.error.invalidCamera"));
-    return { ...(frame.holdIncoming ? {holdIncoming:true} : {}), ...(frame.manualBoundary ? {manualBoundary:true} : {}), ...(value ? { transition: value } : {}) };
-  });
+  }, t, metadata);
   const focalLength = frames(raw.focalLength, undefined, (v) => {
     if (!finite(v) || v <= 0 || v >= 180) throw new Error(t("editors.stage.error.invalidCamera"));
     return v;
-  }, t, (frame) => {
-    const value = transition(frame.transition);
-    if (frame.manualBoundary !== undefined && typeof frame.manualBoundary !== "boolean") throw new Error(t("editors.stage.error.invalidCamera"));
-    if (frame.holdIncoming !== undefined && typeof frame.holdIncoming !== "boolean") throw new Error(t("editors.stage.error.invalidCamera"));
-    return { ...(frame.holdIncoming ? {holdIncoming:true} : {}), ...(frame.manualBoundary ? {manualBoundary:true} : {}), ...(value ? { transition: value } : {}) };
-  });
+  }, t, metadata);
   return { position, target, roll, focalLength };
 }
 function cameraKeyframesFromChannels(
@@ -1394,6 +1384,12 @@ function authorFrame<T>(
     value,
   );
 }
+/** An untagged transform track initially keys all three channels at each frame. */
+export function explicitTransformFrames(frames: StageTransformFrame[]): StageTransformFrame[] {
+  if (frames.some((frame) => frame.keyedChannels)) return frames;
+  return frames.map((frame) => ({ ...frame, keyedChannels: ["position", "rotation", "scale"] }));
+}
+
 function authorTransformFrame(
   frames: StageTransformFrame[],
   time: number,
@@ -1401,12 +1397,7 @@ function authorTransformFrame(
   base: StageTransform,
   channels: StageTransformChannel[],
 ): StageTransformFrame[] {
-  const normalized = frames.some((frame) => frame.keyedChannels)
-    ? frames
-    : frames.map((frame) => ({
-        ...frame,
-        keyedChannels: ["position", "rotation", "scale"] as StageTransformChannel[],
-      }));
+  const normalized = explicitTransformFrames(frames);
   const missing = channels.filter((channel) =>
     !normalized.some((frame) => frame.keyedChannels?.includes(channel)));
   let opening: StageTransformFrame[] = normalized;

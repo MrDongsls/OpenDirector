@@ -23,7 +23,7 @@ from opendirector.domain.creation.canvas import CanvasReferenceSources, canvas_o
 from opendirector.domain.creation.models import ModelConfigPublic
 from opendirector.domain.creation.project import ProjectSnapshot, asset_references
 from opendirector.domain.creation.index import object_index
-from opendirector.domain.creation.storyboard import (
+from opendirector.domain.creation.director_storyboard import (
     STORYBOARD_DEFAULT_SECONDS, appended_block, delete_storyboard_blocks, normalize_storyboard_time, pack_storyboard,
     storyboard_blocks, storyboard_end, storyboard_issue, storyboard_rejection, storyboard_state)
 from opendirector.domain.creation.validation import ContractError
@@ -643,10 +643,18 @@ class CreationCanvas:
         from ..timeline.creation_timeline import timeline_source_refs
         from opendirector.domain.creation.editors import timeline_duration
         item = self._editable(data, payload.itemId)
-        if item['kind'] != 'timeline' or item['binding']['objectRef']['id'] != str(payload.editorId):
+        workshop = item['kind'] == 'character_workshop'
+        if workshop:
+            from ..character_workshop import download_timeline_id, export_position
+            matches = download_timeline_id(UUID(item['binding']['objectRef']['id'])) == payload.editorId
+        else:
+            matches = item['kind'] == 'timeline' and item['binding']['objectRef']['id'] == str(payload.editorId)
+        if not matches:
             raise ContractError('reference_invalid', 'The composite source is not the current timeline. 合成来源不是当前时间线。', payload.itemId)
         snapshot = ProjectSnapshot.model_validate(data)
-        doc = next(d for d in snapshot.editorDocuments if d.id == payload.editorId)
+        doc = next((d for d in snapshot.editorDocuments if d.id == payload.editorId), None)
+        if doc is None or doc.kind != 'timeline':
+            raise ContractError('reference_invalid', 'The composite source is not the current timeline. 合成来源不是当前时间线。', payload.itemId)
         self._validate_timeline(doc, snapshot, staged=staged)
         output = self.assets._reference(snapshot, payload.asset)
         # Browser sessions upload renders; agents register them through
@@ -679,7 +687,12 @@ class CreationCanvas:
         else:
             result = VideoCanvasItem(id=payload.outputId, projectId=snapshot.project.id, kind='video', title=payload.title,
                 position=payload.position, binding=dict(role='material', objectRef=payload.asset))
-            data['canvasItems'].append(result.model_dump(mode='json'))
+            node = result.model_dump(mode='json')
+            if workshop:
+                owner = next(i for i in snapshot.canvasItems if i.id == payload.itemId)
+                node['parentId'] = item.get('parentId')
+                node['position'] = export_position(snapshot, owner, result.width, result.height, owner.position.y)
+            data['canvasItems'].append(node)
         # The asset changes origin, not history: what the agent run recorded stays with it.
         origin = asset['provenance']
         asset['provenance'] = dict(source='rendered', sourceItemId=str(payload.itemId),
