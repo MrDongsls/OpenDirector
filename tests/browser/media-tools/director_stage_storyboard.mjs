@@ -3118,10 +3118,12 @@ try {
   };
   const tailPipToggle = buttonNamed(page, L.cameraPreview);
   if ((await tailPipToggle.getAttribute("aria-expanded")) === "false") await tailPipToggle.click();
-  await assertHeld(async () => {
+  // The slider value changes before the viewport draws the new camera.
+  const previewPixels = async () => {
     await settle();
     return markerPixels(pipCanvas);
-  }, "picture-in-picture");
+  };
+  await assertHeld(previewPixels, "picture-in-picture");
   const tailViewfinder = buttonNamed(page, L.viewfinder);
   await assertHeld(async () => {
     await tailViewfinder.click();
@@ -3461,15 +3463,9 @@ try {
   // The preview toggle collapses and expands the preview in place.
   assert.equal(await previewToggleButton.getAttribute("aria-expanded"), "true");
   await scrub("1");
-  assert.equal(
-    cameraOf(await markerPixels(page.locator(".cw-stage-pipcanvas")), "the camera preview"),
-    ON_MARKER,
-  );
+  assert.equal(cameraOf(await previewPixels(), "the camera preview"), ON_MARKER);
   await scrub("3");
-  assert.equal(
-    cameraOf(await markerPixels(page.locator(".cw-stage-pipcanvas")), "the camera preview"),
-    AWAY,
-  );
+  assert.equal(cameraOf(await previewPixels(), "the camera preview"), AWAY);
   await previewToggleButton.click();
   // Dragging the viewport turns the director's own view of the stage. It is no
   // camera's pose: every camera keeps its pose, the previewed one included, and
