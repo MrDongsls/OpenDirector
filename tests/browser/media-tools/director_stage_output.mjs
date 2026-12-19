@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { makeSubjectStageFile } from "./director_stage_fixture.mjs";
 import {
+  buttonNamed,
   base,
   createStageProject,
   launchStageBrowser,
@@ -45,21 +46,13 @@ page.on("request", (request) => {
   if (value) browserSessions.add(value);
 });
 const apply = async () => {
-  await page
-    .getByRole("button", { name: "Apply edits", exact: true })
-    .click();
-  await page
-    .getByRole("button", { name: "Apply edits", exact: true })
-    .waitFor({ state: "detached" });
+  await buttonNamed(page, "Apply edits").click();
+  await buttonNamed(page, "Apply edits").waitFor({ state: "detached" });
 };
 const openStage = async (itemId) => {
   await page.locator(`.react-flow__node[data-id="${itemId}"]`).click();
-  await page
-    .getByRole("button", { name: "Open Director Stage", exact: true })
-    .click();
-  await page
-    .getByRole("button", { name: "Apply edits", exact: true })
-    .waitFor();
+  await buttonNamed(page, "Open Director Stage").click();
+  await buttonNamed(page, "Apply edits").waitFor();
 };
 
 const timelineId = crypto.randomUUID();
@@ -68,12 +61,8 @@ let firstStill, secondStill, videoRef, videoAsset, itemId;
 try {
   await page.goto(`${base}/ai-tool/ai-canvas/${projectId}?creation=unified`);
   await page.getByText("Saved on this device", { exact: true }).waitFor();
-  await page
-    .getByRole("button", { name: "Add Director Stage", exact: true })
-    .click();
-  await page
-    .getByRole("button", { name: "Apply edits", exact: true })
-    .waitFor();
+  await buttonNamed(page, "Add Director Stage").click();
+  await buttonNamed(page, "Apply edits").waitFor();
   const created = await until(
     (snapshot) => stageDoc(snapshot)?.kind === "director",
     "created director document",
@@ -90,17 +79,12 @@ try {
   await page.getByLabel("Position X", { exact: true }).waitFor();
   // The console opens in static mode; the timeline transport with the stage
   // duration lives in dynamic mode.
-  await page
-    .getByRole("button", { name: "Dynamic", exact: true })
-    .click();
+  await buttonNamed(page, "Dynamic").click();
   await page.getByLabel("Stage duration", { exact: true }).fill("1");
   await page.getByLabel("Stage duration", { exact: true }).press("Enter");
   await until((snapshot) => stageDoc(snapshot)?.data.duration === 1, "stage duration saved");
 
-  const capture = page.getByRole("button", {
-    name: "Capture camera still",
-    exact: true,
-  });
+  const capture = buttonNamed(page, "Capture camera still");
   const readyDeadline = Date.now() + 20000;
   while (!(await capture.isEnabled())) {
     if (Date.now() > readyDeadline) throw new Error("stage renderer not ready");
@@ -126,10 +110,7 @@ try {
   // add-to-canvas channel all act on the pinned still.
   await openStage(itemId);
   // The viewfinder is a pressed button, not a checkbox.
-  const viewfinder = page.getByRole("button", {
-    name: "Viewfinder",
-    exact: true,
-  });
+  const viewfinder = buttonNamed(page, "Viewfinder");
   await viewfinder.click();
   assert.equal(await viewfinder.getAttribute("aria-pressed"), "true");
   await page.waitForTimeout(150);
@@ -155,19 +136,13 @@ try {
   const drawer = page.getByRole("region", { name: "Shot materials" });
   await drawer.getByText("Capture_01", { exact: true }).waitFor();
   await drawer.getByText("16:9", { exact: true }).waitFor();
-  await drawer
-    .getByRole("button", { name: "Preview Capture_01", exact: true })
-    .click();
+  await buttonNamed(drawer, "Preview Capture_01").click();
   const lightbox = page.getByRole("dialog", { name: "Capture_01" });
   await lightbox.locator("img").waitFor();
-  await lightbox
-    .getByRole("button", { name: "Close preview", exact: true })
-    .click();
+  await buttonNamed(lightbox, "Close preview").click();
   await drawer.getByLabel("Capture_01", { exact: true }).check();
   await drawer.getByText("1 selected", { exact: true }).waitFor();
-  await drawer
-    .getByRole("button", { name: "Add to canvas", exact: true })
-    .click();
+  await buttonNamed(drawer, "Add to canvas").click();
   // Publishing saves the stage first; wait for the completion notice so
   // the apply below never races the publication.
   await page
@@ -235,9 +210,7 @@ try {
   const deleteDrawer = page.getByRole("region", { name: "Shot materials" });
   await deleteDrawer.getByText("Capture_02", { exact: true }).waitFor();
   await deleteDrawer.getByLabel("Capture_01", { exact: true }).check();
-  await deleteDrawer
-    .getByRole("button", { name: "Delete selected", exact: true })
-    .click();
+  await buttonNamed(deleteDrawer, "Delete selected").click();
   await apply();
   const deleted = await until(
     (snapshot) => stageDoc(snapshot)?.data.stills?.length === 1,
@@ -251,9 +224,7 @@ try {
 
   // Export dialog: source, linked duration, quality and frame rate.
   await openStage(itemId);
-  await page
-    .getByRole("button", { name: "Render preview MP4", exact: true })
-    .click();
+  await buttonNamed(page, "Render preview MP4").click();
   const exportDialog = page.getByRole("dialog", { name: "Export video" });
   await exportDialog
     .getByText("Pick one camera to export the full dynamic preview.", {
@@ -267,15 +238,11 @@ try {
   );
   await exportDialog.getByText("00:01.0").waitFor();
   await exportDialog.getByLabel("Frame rate").selectOption("25");
-  await exportDialog
-    .getByRole("button", { name: "Export", exact: true })
-    .click();
+  await buttonNamed(exportDialog, "Export").click();
   await page
     .getByText("Preview MP4 complete · 1280×720 · 25 fps", { exact: true })
     .waitFor({ timeout: 240000 });
-  await page
-    .getByRole("button", { name: "Add preview video to canvas", exact: true })
-    .click();
+  await buttonNamed(page, "Add preview video to canvas").click();
   const published = await until(
     (snapshot) =>
       snapshot.canvasItems.some(
@@ -297,9 +264,7 @@ try {
   // the drawer keeps preparing fresh documents instead of reusing the
   // previous render's frozen state. (Storyboard-shot authoring has no UI in
   // this build, so the source stays per-camera.)
-  await page
-    .getByRole("button", { name: "Render preview MP4", exact: true })
-    .click();
+  await buttonNamed(page, "Render preview MP4").click();
   const secondDialog = page.getByRole("dialog", { name: "Export video" });
   await secondDialog.getByText("00:01.0").waitFor();
   assert.equal(
@@ -307,15 +272,11 @@ try {
     0,
   );
   await secondDialog.getByLabel("Frame rate").selectOption("25");
-  await secondDialog
-    .getByRole("button", { name: "Export", exact: true })
-    .click();
+  await buttonNamed(secondDialog, "Export").click();
   await page
     .getByText("Preview MP4 complete · 1280×720 · 25 fps", { exact: true })
     .waitFor({ timeout: 240000 });
-  await page
-    .getByRole("button", { name: "Add preview video to canvas", exact: true })
-    .click();
+  await buttonNamed(page, "Add preview video to canvas").click();
   await until(
     (snapshot) =>
       snapshot.canvasItems.filter(
@@ -337,7 +298,7 @@ try {
   const lateDrawer = page.getByRole("region", { name: "Shot materials" });
   for (const name of ["Capture_02", "Capture_03"])
     await lateDrawer.getByLabel(name, { exact: true }).check();
-  await lateDrawer.getByRole("button", { name: "Add to canvas", exact: true }).click();
+  await buttonNamed(lateDrawer, "Add to canvas").click();
   await page.getByText(/Added \d+ still\(s\) to canvas\./).waitFor({ timeout: 60000 });
   const afterBatch = await state();
   const images = afterBatch.canvasItems.filter(item => item.kind === "image");

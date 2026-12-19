@@ -3,6 +3,7 @@
  * fullscreen console. */
 import assert from "node:assert/strict";
 import {
+  buttonNamed,
   base,
   createStageProject,
   launchStageBrowser,
@@ -30,51 +31,12 @@ const sceneBox = async () => {
   assert.ok(box);
   return box;
 };
-const DEFAULT_CAMERA = {
-  eye: { x: 8, y: 6, z: 10 },
-  target: { x: 0, y: 1, z: 0 },
-  fov: 45,
-};
-const sub3 = (a, b) => ({ x: a.x - b.x, y: a.y - b.y, z: a.z - b.z });
-const cross3 = (a, b) => ({
-  x: a.y * b.z - a.z * b.y,
-  y: a.z * b.x - a.x * b.z,
-  z: a.x * b.y - a.y * b.x,
-});
-const normalize3 = (a) => {
-  const length = Math.hypot(a.x, a.y, a.z);
-  return { x: a.x / length, y: a.y / length, z: a.z / length };
-};
-const groundPointAt = (box, xFraction, yFraction) => {
-  const forward = normalize3(sub3(DEFAULT_CAMERA.target, DEFAULT_CAMERA.eye));
-  const right = normalize3(cross3(forward, { x: 0, y: 1, z: 0 }));
-  const up = normalize3(cross3(right, forward));
-  const nx = xFraction * 2 - 1;
-  const ny = 1 - yFraction * 2;
-  const halfHeight = Math.tan((DEFAULT_CAMERA.fov * Math.PI) / 360);
-  const halfWidth = halfHeight * (box.width / box.height);
-  const direction = normalize3({
-    x: forward.x + right.x * halfWidth * nx + up.x * halfHeight * ny,
-    y: forward.y + right.y * halfWidth * nx + up.y * halfHeight * ny,
-    z: forward.z + right.z * halfWidth * nx + up.z * halfHeight * ny,
-  });
-  const distance = -DEFAULT_CAMERA.eye.y / direction.y;
-  return {
-    x: DEFAULT_CAMERA.eye.x + direction.x * distance,
-    z: DEFAULT_CAMERA.eye.z + direction.z * distance,
-  };
-};
-
 let itemId;
 try {
   await page.goto(`${base}/ai-tool/ai-canvas/${projectId}?creation=unified`);
   await page.getByText("Saved on this device", { exact: true }).waitFor();
-  await page
-    .getByRole("button", { name: "Add Director Stage", exact: true })
-    .click();
-  await page
-    .getByRole("button", { name: "Apply edits", exact: true })
-    .waitFor();
+  await buttonNamed(page, "Add Director Stage").click();
+  await buttonNamed(page, "Apply edits").waitFor();
   const created = await until(
     (snapshot) => stageDoc(snapshot)?.kind === "director",
     "created director document",
@@ -83,7 +45,7 @@ try {
 
   // Two-step placement arms instead of adding, and Esc disarms.
   assert.equal(
-    await page.getByRole("button", { name: "+ Person", exact: true }).count(),
+    await buttonNamed(page, "+ Person").count(),
     0,
     "characters are placed from preview cards, not direct add buttons",
   );
@@ -105,13 +67,13 @@ try {
   await page.mouse.click(box.x + box.width * 0.62, box.y + box.height * 0.55);
   const help = page.getByRole("dialog", { name: "Director console controls" });
   await help.waitFor();
-  await help.getByRole("button", { name: "Close help", exact: true }).click();
+  await buttonNamed(help, "Close help").click();
 
   // Built-in objects use the same preview-card placement flow; the former
   // direct + Box controls are intentionally gone.
   await page.getByRole("tab", { name: "Objects", exact: true }).click();
   assert.equal(
-    await page.getByRole("button", { name: "+ Box", exact: true }).count(),
+    await buttonNamed(page, "+ Box").count(),
     0,
     "objects are placed from preview cards, not direct add buttons",
   );
@@ -129,10 +91,8 @@ try {
     (snapshot) => stageDoc(snapshot) === undefined || true,
     "placement pending",
   );
-  await page.getByRole("button", { name: "Apply edits", exact: true }).click();
-  await page
-    .getByRole("button", { name: "Apply edits", exact: true })
-    .waitFor({ state: "detached" });
+  await buttonNamed(page, "Apply edits").click();
+  await buttonNamed(page, "Apply edits").waitFor({ state: "detached" });
   const placed = await until(
     (snapshot) => (stageDoc(snapshot)?.data.objects ?? []).length === 2,
     "the placed person and object persist",
@@ -150,12 +110,8 @@ try {
 
   // The scene tree groups subjects with collapsing heads.
   await page.locator(`.react-flow__node[data-id="${itemId}"]`).click();
-  await page
-    .getByRole("button", { name: "Open Director Stage", exact: true })
-    .click();
-  await page
-    .getByRole("button", { name: "Apply edits", exact: true })
-    .waitFor();
+  await buttonNamed(page, "Open Director Stage").click();
+  await buttonNamed(page, "Apply edits").waitFor();
   const tooltipPolicy = await page
     .locator('.cw-domain-overlay[role="dialog"] button')
     .evaluateAll((buttons) => {
@@ -240,7 +196,7 @@ try {
     1,
     "environment scalar controls use the shared draggable value rows",
   );
-  const keyLight = environmentInspector.getByRole("button", { name: "Key light", exact: true });
+  const keyLight = buttonNamed(environmentInspector, "Key light");
   assert.equal(await keyLight.getAttribute("aria-expanded"), "false");
   await keyLight.click();
   assert.equal(
@@ -329,9 +285,8 @@ try {
     0,
     "selecting an object restores object properties",
   );
-  await tree
-    .getByRole("treeitem", { name: "Person 1", exact: false })
-    .getByRole("button", { name: "Focus Person 1", exact: true })
+  await buttonNamed(tree
+    .getByRole("treeitem", { name: "Person 1", exact: false }), "Focus Person 1")
     .click();
   await tree
     .getByRole("group")
@@ -361,19 +316,13 @@ try {
     .click();
   const actionBar = page.locator(".cw-stage-actionbar");
   await actionBar.waitFor();
-  await actionBar
-    .getByRole("button", { name: "Duplicate", exact: true })
-    .click();
+  await buttonNamed(actionBar, "Duplicate").click();
   await tree.getByRole("group").filter({ hasText: "Characters (2)" }).waitFor();
-  await actionBar
-    .getByRole("button", { name: "Delete this subject", exact: true })
-    .click();
+  await buttonNamed(actionBar, "Delete this subject").click();
   await tree.getByRole("group").filter({ hasText: "Characters (1)" }).waitFor();
 
   // View settings toggle the indicator and the name labels.
-  await page
-    .getByRole("button", { name: "View settings overlay", exact: true })
-    .click();
+  await buttonNamed(page, "View settings overlay").click();
   const menu = page.locator(".cw-stage-viewmenu");
   await menu.waitFor();
   assert.equal(await page.locator(".cw-stage-viewinfo").isVisible(), true);
@@ -390,7 +339,7 @@ try {
   // Keyboard camera movement is always available; the old mode toggle is
   // intentionally gone. Holding a movement key changes the rendered view.
   assert.equal(
-    await page.getByRole("button", { name: "Roam view", exact: true }).count(),
+    await buttonNamed(page, "Roam view").count(),
     0,
     "camera movement does not require a roam-mode button",
   );

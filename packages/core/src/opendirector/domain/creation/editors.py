@@ -703,7 +703,7 @@ class DirectorData(Contract):
         """
         if any(shot.cameraId not in camera_ids for shot in self.shots):
             raise ValueError('Stage references an unknown camera')
-        from .storyboard import storyboard_issue
+        from .director_storyboard import storyboard_issue
 
         # A continuous Storyboard uses millisecond boundaries. Legacy tracks
         # that fail continuity can still load under the original interval rules.

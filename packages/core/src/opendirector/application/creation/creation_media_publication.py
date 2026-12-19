@@ -4,7 +4,7 @@ from math import ceil, isclose
 from pydantic import TypeAdapter
 
 from opendirector.domain.creation.director_output import DirectorOutputPlan
-from opendirector.domain.creation.storyboard import storyboard_end, storyboard_issue
+from opendirector.domain.creation.director_storyboard import storyboard_end, storyboard_issue
 from pathlib import Path
 from uuid import UUID, uuid5
 

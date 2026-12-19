@@ -58,3 +58,8 @@ export function pollStageState(state, { page, includeSnapshot = true } = {}) {
     throw new Error(`Timeout: ${label}${detail}`);
   };
 }
+
+/** Match the full accessible name within the supplied page, panel, or dialog. */
+export function buttonNamed(root, name) {
+  return root.getByRole("button", { name, exact: true });
+}

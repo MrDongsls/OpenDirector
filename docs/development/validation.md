@@ -31,6 +31,10 @@ macOS 使用 README 中的 `python3.12` 环境准备命令，避免误用系统�
 
 前端测试、Python 测试、契约生成检查和构建分别验证不同边界，任意一项不能替代其他相关检查。修改契约时同步更新自动生成文件，再执行一致性检查，不手工维护第二份契约。`scripts/generate_contracts.py` 同时写出 `src/contracts/ruleFacts.generated.ts`。共享的比例、时长、字节上限和菜单推导以 `packages/core/src/opendirector/domain/rule_facts.py` 为准。
 
+完整 JSON 由本地生成，Git 保留 creation.schema.lock、生成的 TypeScript 和其他原有契约产物。修改契约后运行 .venv/bin/python scripts/generate_contracts.py 重新生成，并检查涉及的模型。--check 只读验证，若本地 JSON 存在也会检查。两端的契约测试使用 --check --materialize 在校验通过后补齐缺少的 JSON。切换分支后如有过期缓存，请先移走旧 JSON。Node 测试通过 PYTHON 或项目虚拟环境选择解释器。
+
+Generate the full JSON locally. Keep creation.schema.lock, generated TypeScript and the remaining contract outputs in Git. After intentional contract changes, run .venv/bin/python scripts/generate_contracts.py and review the affected models. Read-only --check also validates an existing local JSON file. The contract tests use --check --materialize to create missing JSON after verification. Move a stale JSON aside after switching branches. Node tests use PYTHON or the project virtual environment.
+
 Consult the [development lessons](lessons.md) when selecting relevant scenarios, and verify against the current code and tests. For model capability or parameter changes, trace representative input from the entry point through backend validation to the provider request, and check that rejected input does not create a job. For imports, references, navigation, or asynchronous tasks, inspect persisted identities and actual execution inputs after conversion or recovery.
 
 ## CI 阶段契约 / CI stage contract
@@ -616,9 +620,9 @@ Local visible-Chrome test: upload `IMG_8066.HEIC` through the system file picker
 
 `browser-image` also supplies the pixel dimensions for cropping, masks and image editing, so this patch does not impose a 2048-pixel limit on that shared route. A bounded display rendition must be separate from editing inputs. The first full-resolution PNG transfer remains about 14 MB. Other platforms, HDR accuracy and the full Python suite were not revalidated.
 
-MAGI-2 protocol checks use `python -m pytest tests/test_higgsfield_open.py -q`. For its bilingual browser workflow, start `python tests/browser/higgsfield_server.py --port 8504`, run Vite with `OPENDIRECTOR_API_URL=http://127.0.0.1:8504 npm run dev -- --port 5504`, and run `node tests/browser/higgsfield_open.mjs`. The fixture creates an isolated temporary project directory and uses the actual upload/generation adapter with mocked HTTP. It checks all three routes, mixed media, output adoption, reload and MP3 rejection. Screenshots and a JSON receipt are written to `output/playwright/higgsfield` or `CREATION_SCREENSHOTS`.
+MAGI-2 and Kling 4.5 Preview protocol checks use `python -m pytest tests/python/providers/test_higgsfield_open.py -q`. For its bilingual browser workflow, start `python tests/browser/higgsfield_server.py --port 8504`, run Vite with `OPENDIRECTOR_API_URL=http://127.0.0.1:8504 npm run dev -- --port 5504`, and run `node tests/browser/providers/higgsfield_open.mjs`. The fixture creates an isolated temporary project directory and uses the actual upload/generation adapter with mocked HTTP. It checks Kling text and frame generation, 480p draft finalization into a separate 1080p candidate, all three MAGI-2 routes, mixed media, output adoption, reload and MP3 rejection. Screenshots and a JSON receipt are written to `output/playwright/higgsfield` or `CREATION_SCREENSHOTS`.
 
-MAGI-2 协议测试命令为 `python -m pytest tests/test_higgsfield_open.py -q`。双语浏览器检查使用上述独立服务和命令，验证真实适配器发送的请求与工程保存结果，供应商 HTTP 由模拟服务代替。检查不调用真实模型，不证明账户权限、计费或生成质量。真实验收需另行记录实际提交、查询、下载、采用和远端任务编号，不保存密钥。
+MAGI-2 和 Kling 4.5 Preview 协议测试命令为 `python -m pytest tests/python/providers/test_higgsfield_open.py -q`。双语浏览器检查使用上述独立服务和命令，覆盖 Kling 文生视频、首尾帧、480p 样片转为独立 1080p 候选和 MAGI-2 三种模式，验证真实适配器发送的请求与工程保存结果，供应商 HTTP 由模拟服务代替。检查不调用真实模型，不证明账户权限、计费或生成质量。真实验收需另行记录实际提交、查询、下载、采用和远端任务编号，不保存密钥。
 
 Kling 4.0 protocol and bilingual workflow checks:
 

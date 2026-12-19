@@ -1,5 +1,7 @@
+import { groundPointAt, projectToViewport } from "../support/directorStageProjection.mjs";
 import assert from "node:assert/strict";
 import {
+  buttonNamed,
   base,
   createStageProject,
   launchStageBrowser,
@@ -20,62 +22,6 @@ await page.addInitScript(() =>
   localStorage.setItem("opendirector.modelSetup.v1", "dismissed"),
 );
 const until = pollStageState(state, { page });
-const sub3 = (a, b) => ({ x: a.x - b.x, y: a.y - b.y, z: a.z - b.z });
-const cross3 = (a, b) => ({
-  x: a.y * b.z - a.z * b.y,
-  y: a.z * b.x - a.x * b.z,
-  z: a.x * b.y - a.y * b.x,
-});
-const normalize3 = (a) => {
-  const length = Math.hypot(a.x, a.y, a.z);
-  return { x: a.x / length, y: a.y / length, z: a.z / length };
-};
-const camera = {
-  eye: { x: 8, y: 6, z: 10 },
-  target: { x: 0, y: 1, z: 0 },
-  fov: 45,
-};
-const groundPointAt = (box, xFraction, yFraction) => {
-  const forward = normalize3(sub3(camera.target, camera.eye));
-  const right = normalize3(cross3(forward, { x: 0, y: 1, z: 0 }));
-  const up = normalize3(cross3(right, forward));
-  const nx = xFraction * 2 - 1;
-  const ny = 1 - yFraction * 2;
-  const halfHeight = Math.tan((camera.fov * Math.PI) / 360);
-  const halfWidth = halfHeight * (box.width / box.height);
-  const direction = normalize3({
-    x: forward.x + right.x * halfWidth * nx + up.x * halfHeight * ny,
-    y: forward.y + right.y * halfWidth * nx + up.y * halfHeight * ny,
-    z: forward.z + right.z * halfWidth * nx + up.z * halfHeight * ny,
-  });
-  const distance = -camera.eye.y / direction.y;
-  return {
-    x: camera.eye.x + direction.x * distance,
-    z: camera.eye.z + direction.z * distance,
-  };
-};
-const projectPointAt = (box, point) => {
-  const forward = normalize3(sub3(camera.target, camera.eye));
-  const right = normalize3(cross3(forward, { x: 0, y: 1, z: 0 }));
-  const up = normalize3(cross3(right, forward));
-  const view = sub3(point, camera.eye);
-  const depth = view.x * forward.x + view.y * forward.y + view.z * forward.z;
-  const halfHeight = depth * Math.tan((camera.fov * Math.PI) / 360);
-  const halfWidth = halfHeight * (box.width / box.height);
-  return {
-    x:
-      box.x +
-      (((view.x * right.x + view.y * right.y + view.z * right.z) / halfWidth +
-        1) *
-        box.width) /
-        2,
-    y:
-      box.y +
-      ((1 - (view.x * up.x + view.y * up.y + view.z * up.z) / halfHeight) *
-        box.height) /
-        2,
-  };
-};
 /** Lets the current frame paint before a pointer gesture, so the transform
  * handles are drawn where the gesture expects them. */
 const settle = () =>
@@ -146,10 +92,8 @@ const coloredPixelsNear = async (screenshot, center, radius) =>
 try {
   await page.goto(`${base}/ai-tool/ai-canvas/${projectId}?creation=unified`);
   await page.getByText("Saved on this device", { exact: true }).waitFor();
-  await page
-    .getByRole("button", { name: "Add Director Stage", exact: true })
-    .click();
-  await page.getByRole("button", { name: "Apply edits", exact: true }).waitFor();
+  await buttonNamed(page, "Add Director Stage").click();
+  await buttonNamed(page, "Apply edits").waitFor();
   const box = await page.locator(".cw-stage-scene").boundingBox();
   assert.ok(box);
   const clicks = [
@@ -168,13 +112,12 @@ try {
         .getByRole("dialog", { name: "Director console controls" })
         .count()
     )
-      await page
-        .getByRole("dialog", { name: "Director console controls" })
-        .getByRole("button", { name: "Close help", exact: true })
+      await buttonNamed(page
+        .getByRole("dialog", { name: "Director console controls" }), "Close help")
         .click();
   }
   const first = groundPointAt(box, ...clicks[0]);
-  const firstCenter = projectPointAt(box, { x: first.x, y: 0.9, z: first.z });
+  const firstCenter = projectToViewport({ x: first.x, y: 0.9, z: first.z }, box);
   await page.mouse.click(firstCenter.x, firstCenter.y);
   assert.equal(
     await page
@@ -187,8 +130,8 @@ try {
     "clicking the visible object center selects the object under the cursor",
   );
   await page.waitForTimeout(500);
-  const handleCenter = projectPointAt(box, { x: first.x, y: 0, z: first.z });
-  const handleAhead = projectPointAt(box, { x: first.x + 1, y: 0, z: first.z });
+  const handleCenter = projectToViewport({ x: first.x, y: 0, z: first.z }, box);
+  const handleAhead = projectToViewport({ x: first.x + 1, y: 0, z: first.z }, box);
   const handleDirection = {
     x: handleAhead.x - handleCenter.x,
     y: handleAhead.y - handleCenter.y,
@@ -221,9 +164,8 @@ try {
     afterDrag > beforeDrag + 0.1,
     `the visible X gizmo follows Person 1 after selection (before ${beforeDrag}, after ${afterDrag})`,
   );
-  await page
-    .locator(".cw-stage-console")
-    .getByRole("button", { name: "Undo", exact: true })
+  await buttonNamed(page
+    .locator(".cw-stage-console"), "Undo")
     .click();
   await page.waitForFunction(
     ({ label, value }) => {
@@ -293,7 +235,7 @@ try {
   await waitForElevation(false);
 
   // The Y arrow runs up from where the X arrow starts.
-  const liftAhead = projectPointAt(box, { x: first.x, y: 1, z: first.z });
+  const liftAhead = projectToViewport({ x: first.x, y: 1, z: first.z }, box);
   const liftDirection = { x: liftAhead.x - handleCenter.x, y: liftAhead.y - handleCenter.y };
   const liftLength = Math.hypot(liftDirection.x, liftDirection.y);
   const liftStart = {
@@ -345,8 +287,8 @@ try {
   // Geometry in CSS pixels, where the frame's own projection puts the ground
   // point and the subject's lowest point.
   const height = metres(lifted.text);
-  const ground = projectPointAt(box, { x: first.x, y: 0, z: first.z });
-  const feet = projectPointAt(box, { x: first.x, y: height, z: first.z });
+  const ground = projectToViewport({ x: first.x, y: 0, z: first.z }, box);
+  const feet = projectToViewport({ x: first.x, y: height, z: first.z }, box);
   const origin = { x: lifted.layer.x, y: lifted.layer.y };
   const at = (point) => ({ x: point.x + origin.x, y: point.y + origin.y });
   assert.equal(lifted.lines.length, 2);
@@ -411,10 +353,7 @@ try {
 
   // The viewfinder shows a camera's picture; the readout belongs to the
   // orbit view and comes back with it.
-  const viewfinderButton = page.getByRole("button", {
-    name: "Viewfinder",
-    exact: true,
-  });
+  const viewfinderButton = buttonNamed(page, "Viewfinder");
   await viewfinderButton.click();
   await page.locator(".cw-stage-fovbar").waitFor();
   await waitForElevation(false);
@@ -425,27 +364,20 @@ try {
   // An export shows its progress in place of the gizmo and the readout, and
   // gives the readout back when it ends, here by being cancelled. Sixty frames
   // a second keep it running long enough to be seen and cancelled.
-  await page
-    .getByRole("button", { name: "Render preview MP4", exact: true })
-    .click();
+  await buttonNamed(page, "Render preview MP4").click();
   const exportDialog = page.getByRole("dialog", { name: "Export video" });
   await exportDialog.waitFor();
   await exportDialog.getByLabel("Frame rate").selectOption("60");
-  await exportDialog
-    .getByRole("button", { name: "Export", exact: true })
-    .click();
+  await buttonNamed(exportDialog, "Export").click();
   const rendering = page.locator(".cw-render-status");
   await rendering.waitFor();
   await waitForElevation(false);
-  await rendering
-    .getByRole("button", { name: "Cancel rendering", exact: true })
-    .click();
+  await buttonNamed(rendering, "Cancel rendering").click();
   await rendering.waitFor({ state: "detached" });
   await waitForElevation(true);
 
-  await page
-    .locator(".cw-stage-console")
-    .getByRole("button", { name: "Undo", exact: true })
+  await buttonNamed(page
+    .locator(".cw-stage-console"), "Undo")
     .click();
   await page.waitForFunction(
     ({ label, value }) => {
@@ -462,17 +394,15 @@ try {
   const screenshot = await page.screenshot();
   const gizmoPixels = await coloredPixelsNear(
     screenshot,
-    projectPointAt(box, { x: first.x, y: 0, z: first.z }),
+    projectToViewport({ x: first.x, y: 0, z: first.z }, box),
     box.width * 0.24,
   );
   assert.ok(
     gizmoPixels > 100,
     `the rendered gizmo is in the selected object's viewport region (colored pixels ${gizmoPixels})`,
   );
-  await page.getByRole("button", { name: "Apply edits", exact: true }).click();
-  await page
-    .getByRole("button", { name: "Apply edits", exact: true })
-    .waitFor({ state: "detached" });
+  await buttonNamed(page, "Apply edits").click();
+  await buttonNamed(page, "Apply edits").waitFor({ state: "detached" });
   const snapshot = await until(
     (candidate) => (stageDoc(candidate)?.data.objects ?? []).length === 3,
     "three placed people",

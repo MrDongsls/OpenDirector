@@ -70,6 +70,10 @@ const workflows = [
     script: "tests/browser/media-tools/director_stage_gizmo.mjs",
     env: { DIRECTOR_STAGE_LOCALE: "zh-CN" },
   },
+  {
+    name: "director stage core",
+    script: "tests/browser/media-tools/director_stage_core.mjs",
+  },
   { name: "director stage shell", script: "tests/browser/media-tools/director_stage_shell.mjs" },
   {
     name: "director stage pointer alignment",
@@ -130,6 +134,7 @@ const workflows = [
   { name: "first-run setup", script: "tests/browser/canvas/first_run.mjs" },
   { name: "first-run harness without model", script: "tests/browser/canvas/first_run_harness_without_model.mjs" },
   { name: "welcome draft preview", script: "tests/browser/canvas/welcome_draft_preview.mjs" },
+  { name: "multimodal connection", script: "tests/browser/model_connection.mjs" },
   { name: "selection toolbar hover", script: "tests/browser/canvas/selection_toolbar_hover.mjs" },
   { name: "node media upload", script: "tests/browser/node_media_upload.mjs" },
   { name: "model editor hosts", script: "tests/browser/providers/model_editor_hosts.mjs" },

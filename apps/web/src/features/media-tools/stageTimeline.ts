@@ -1,6 +1,7 @@
 import { cameraChannelsOf } from "./stageCameraSampling.ts";
 import {
   clampTime,
+  explicitTransformFrames,
   parseLocalStageValue,
   putStageFrame,
   sampleStage,
@@ -317,30 +318,15 @@ export function stageTimelineIntervals(
 ): readonly StageTimelineInterval[] {
   if (track.kind === "shots") return track.intervals ?? [];
   const keyframes = track.points.filter((point) => point.kind === "keyframe");
-  if (keyframes.length >= 2) {
-    return keyframes.flatMap((start, index) => {
-      const end = keyframes[index + 1];
-      return end
-        ? [{
-            id: `${track.id}:interval:${start.id}:${end.id}`,
-            start,
-            end,
-          }]
-        : [];
-    });
+  const adjacent = keyframes.length >= 2;
+  const points = adjacent ? keyframes : track.points.filter((point) => point.kind === "boundary");
+  const intervals: StageTimelineInterval[] = [];
+  for (let i = 0; i + 1 < points.length; i += adjacent ? 1 : 2) {
+    const start = points[i]!;
+    const end = points[i + 1]!;
+    intervals.push({ id: `${track.id}:interval:${start.id}:${end.id}`, start, end });
   }
-  const boundaries = track.points.filter((point) => point.kind === "boundary");
-  return boundaries.flatMap((start, index) => {
-    if (index % 2 !== 0) return [];
-    const end = boundaries[index + 1];
-    return end
-      ? [{
-          id: `${track.id}:interval:${start.id}:${end.id}`,
-          start,
-          end,
-        }]
-      : [];
-  });
+  return intervals;
 }
 
 const RULER_MAJOR_STEPS = [0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 30, 60] as const;
@@ -573,12 +559,7 @@ export function addStageTimelineKeyframeAt(
   if (!object || object.locked) return stage;
   const sampled = sampleStage(stage, at).objects.find((item) => item.id === target.sourceId);
   if (!sampled) return stage;
-  const keyedFrames = object.keyframes.some((frame) => frame.keyedChannels)
-    ? object.keyframes
-    : object.keyframes.map((frame) => ({
-        ...frame,
-        keyedChannels: ["position", "rotation", "scale"] as ("position" | "rotation" | "scale")[],
-      }));
+  const keyedFrames = explicitTransformFrames(object.keyframes);
   return parseLocalStageValue({
     ...stage,
     objects: stage.objects.map((item) =>
@@ -694,12 +675,7 @@ export function removeStageTimelineKeyframe(
       // removing a channel keyframe is the same class of mutation.
       if (object.locked) return object;
       const base = object[target.channel];
-      const keyedFrames = object.keyframes.some((frame) => frame.keyedChannels)
-        ? object.keyframes
-        : object.keyframes.map((frame) => ({
-            ...frame,
-            keyedChannels: ["position", "rotation", "scale"] as ("position" | "rotation" | "scale")[],
-          }));
+      const keyedFrames = explicitTransformFrames(object.keyframes);
       return {
         ...object,
         keyframes: keyedFrames.map((frame) =>

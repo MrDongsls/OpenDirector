@@ -4,11 +4,13 @@ No network or third-party code generator is required. Unsupported schema
 constructs fail explicitly instead of silently becoming `any`.
 """
 import argparse
+import hashlib
 import importlib
 import inspect
 import json
 from pathlib import Path
 import sys
+import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'packages/core/src'))
@@ -115,12 +117,36 @@ def typescript(catalogs, definitions):
     return '\n'.join(lines)
 
 
+SCHEMA = ROOT / 'apps/web/src/contracts/creation.schema.json'
+
+
+def render(value):
+    return json.dumps(value, ensure_ascii=False, indent=2) + '\n'
+
+
+def schema_lock(document):
+    # Separate names from hashes so changes to adjacent models can merge.
+    def digest(value):
+        return hashlib.sha256(render(value).encode('utf-8')).hexdigest()
+
+    header = document.copy()
+    by_model = {}
+    for mode in ('input', 'output'):
+        header[mode] = document[mode].copy()
+        for name, value in header[mode].pop('$defs').items():
+            by_model.setdefault(name, {})[mode] = value
+    return f'@root\n  {digest(header)}\n' + ''.join(
+        f'{name}\n  {digest(model)}\n' for name, model in sorted(by_model.items())
+    )
+
+
 def artifacts():
     definitions = models()
     catalogs = {'input': schema_catalog('validation', definitions), 'output': schema_catalog('serialization', definitions)}
     document = {'contractVersion': 1, 'projectFormat': 'opendirector-project', 'projectFormatVersion': 2, **catalogs}
     return {
-        ROOT / 'apps/web/src/contracts/creation.schema.json': json.dumps(document, ensure_ascii=False, indent=2) + '\n',
+        SCHEMA: render(document),
+        SCHEMA.with_suffix('.lock'): schema_lock(document),
         ROOT / 'apps/web/src/contracts/generated.ts': typescript(catalogs, definitions),
         ROOT / 'apps/web/src/contracts/ruleFacts.generated.ts': typescript_module(),
         **{ROOT / 'apps/web/src/contracts' / name: content for name, content in camera_move_artifacts().items()},
@@ -130,10 +156,16 @@ def artifacts():
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--check', action='store_true')
+    parser.add_argument('--materialize', action='store_true', help='Write missing local JSON after --check')
     args = parser.parse_args()
+    if args.materialize and not args.check:
+        parser.error('--materialize requires --check')
     stale = []
-    for path, contents in artifacts().items():
+    files = artifacts()
+    for path, contents in files.items():
         if args.check:
+            if path == SCHEMA and not path.exists():
+                continue
             if not path.is_file() or path.read_text(encoding='utf-8') != contents:
                 stale.append(str(path.relative_to(ROOT)))
         else:
@@ -143,6 +175,13 @@ def main():
             path.write_text(contents, encoding='utf-8', newline='\n')
     if stale:
         parser.error('Out-of-date generated contracts: ' + ', '.join(stale))
+    if args.materialize and not SCHEMA.exists():
+        # Parallel test processes may request the same verified file.
+        with tempfile.TemporaryDirectory(dir=SCHEMA.parent) as tmp:
+            pending = Path(tmp) / SCHEMA.name
+            pending.write_bytes(files[SCHEMA].encode('utf-8'))
+            if not SCHEMA.exists():
+                pending.replace(SCHEMA)
     print('Creation contracts ' + ('verified' if args.check else 'generated'))
 
 

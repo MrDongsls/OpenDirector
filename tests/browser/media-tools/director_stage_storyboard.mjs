@@ -17,9 +17,14 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { makePanelGlb, makePng, probeMp4 } from "./director_stage_fixture.mjs";
-const { chromium } = await import(
-  process.env.PLAYWRIGHT_MODULE ?? "playwright-core"
-);
+import {
+  api,
+  base,
+  buttonNamed,
+  createStageProject,
+  headers,
+  launchStageBrowser,
+} from "../support/directorStage.mjs";
 
 const verifyMp4 = process.argv.includes("--verify-mp4");
 const locale = process.env.DIRECTOR_STAGE_LOCALE ?? "en-US";
@@ -198,65 +203,38 @@ const L = {
 }[locale];
 assert.ok(L, `Unsupported DIRECTOR_STAGE_LOCALE: ${locale}`);
 
-const base = process.env.CREATION_WEB_URL ?? "http://127.0.0.1:5179";
-const api = process.env.CREATION_API_URL ?? "http://127.0.0.1:8019";
-const headers = {
-  "X-OpenDirector-Request": "1",
-  "Content-Type": "application/json",
-};
-
 /** Fill a catalog sentence's `{name}` placeholders. */
 const text = (template, values) =>
   template.replace(/\{(\w+)\}/g, (_, key) => values[key]);
 
-async function call(path, body, extraHeaders) {
+async function call(path, body, extraHeaders, label = path) {
   const response = await fetch(api + path, {
     headers: { ...headers, ...extraHeaders },
     ...(body ? { method: "POST", body: JSON.stringify(body) } : {}),
   });
   assert.ok(
     response.ok,
-    `${path}: ${response.status}: ${await response.clone().text()}`,
+    `${label}: ${response.status}: ${await response.clone().text()}`,
   );
   return response.json();
 }
 
-assert.equal((await call("/api/creation-test-health")).isolated, true);
+const { projectId, state } = await createStageProject("Director Stage storyboard");
 
-const projectId = crypto.randomUUID();
-await call(`/api/creation/projects/${projectId}/commands`, {
-  commandId: crypto.randomUUID(),
-  projectId,
-  type: "project.create",
-  payload: { name: `Director Stage storyboard ${projectId.slice(0, 8)}` },
-});
-
-const state = () => call(`/api/creation/projects/${projectId}`);
-
-/** Send one command the way an external caller does; a rejection is a result, not a failure. */
-async function send(type, payload, expectedVersions) {
-  const response = await fetch(
-    `${api}/api/creation/projects/${projectId}/commands`,
+/** Use the page's session. A command rejection is a result to inspect. */
+function send(type, payload, expectedVersions) {
+  return call(
+    `/api/creation/projects/${projectId}/commands`,
     {
-      method: "POST",
-      headers: {
-        ...headers,
-        ...(browserSession ? { "X-OpenDirector-Session": browserSession } : {}),
-      },
-      body: JSON.stringify({
-        commandId: crypto.randomUUID(),
-        projectId,
-        type,
-        payload,
-        ...(expectedVersions ? { expectedVersions } : {}),
-      }),
+      commandId: crypto.randomUUID(),
+      projectId,
+      type,
+      payload,
+      ...(expectedVersions ? { expectedVersions } : {}),
     },
+    browserSession ? { "X-OpenDirector-Session": browserSession } : {},
+    type,
   );
-  assert.ok(
-    response.ok,
-    `${type}: ${response.status}: ${await response.clone().text()}`,
-  );
-  return response.json();
 }
 
 const agentTool = (tool, input) =>
@@ -268,13 +246,7 @@ const agentTool = (tool, input) =>
 const agentCommand = (type, payload, expectedVersions) =>
   agentTool("execute_command", { type, payload, expectedVersions });
 
-const browser = await chromium.launch({
-  headless: true,
-  ...(process.env.CHROMIUM_PATH
-    ? { executablePath: process.env.CHROMIUM_PATH }
-    : {}),
-  args: ["--no-sandbox", "--enable-unsafe-swiftshader"],
-});
+const browser = await launchStageBrowser();
 const page = await browser.newPage({
   locale,
   viewport: { width: 1440, height: 900 },
@@ -343,6 +315,12 @@ await page.addInitScript(() => {
   };
 });
 page.setDefaultTimeout(20000);
+const holdIdle = () =>
+  page.evaluate(() => {
+    window.__storyboardHoldIdle = true;
+  });
+const releaseIdle = () => page.evaluate(() => window.__storyboardReleaseIdle());
+
 const errors = [];
 page.on("pageerror", (error) => errors.push(error.message));
 /** The session the page holds the project with. A command sent while the page is
@@ -437,6 +415,39 @@ const payloadOf = (document) => {
   const { schemaVersion, ...payload } = structuredClone(document);
   return payload;
 };
+/** Create a fresh editor and bind it to a new canvas item through separate HTTP commands. */
+async function seedStage(source, { documentId, itemId, title, x, data }) {
+  const created = await send("editor.create", {
+    document: {
+      ...payloadOf(source),
+      id: documentId,
+      revision: 1,
+      inputConnections: [],
+      data: { ...source.data, ...data },
+    },
+  });
+  assert.equal(created.status, "applied", JSON.stringify(created));
+  const shown = await send("canvas.show", {
+    item: {
+      id: itemId,
+      projectId,
+      kind: "external",
+      title,
+      position: { x, y: 262 },
+      width: 340,
+      height: 180,
+      zIndex: 0,
+      locked: false,
+      parentId: null,
+      binding: {
+        role: "editor",
+        objectRef: { objectType: "editor_document", id: documentId, kind: "director" },
+      },
+    },
+  });
+  assert.equal(shown.status, "applied", JSON.stringify(shown));
+}
+
 /** Holds back the reply to every command of one type until it is let go, so the page
  * is seen while such a command is in flight. `reached` comes true once one has
  * arrived here and waits, `release()` lets its reply go on, and `released` comes true
@@ -466,12 +477,18 @@ try {
   await page.goto(`${base}/ai-tool/ai-canvas/${projectId}?creation=unified`);
   await page.getByText(L.saved, { exact: true }).waitFor();
 
-  const addStage = page.getByRole("button", {
-    name: locale === "zh-CN" ? "添加导演台" : "Add Director Stage", exact: true,
-  });
+  const addStage = buttonNamed(page, locale === "zh-CN" ? "添加导演台" : "Add Director Stage");
   await addStage.waitFor();
   await addStage.click();
-  const apply = page.getByRole("button", { name: L.apply, exact: true });
+  const apply = buttonNamed(page, L.apply);
+  const openEditor = async () => {
+    await buttonNamed(page, L.openStage).click();
+    await apply.waitFor();
+  };
+  const closeEditor = async () => {
+    await buttonNamed(page, L.closeEditor).click();
+    await apply.waitFor({ state: "detached" });
+  };
   await apply.waitFor();
   const created = director(
     await until(
@@ -508,9 +525,7 @@ try {
   );
   const firstHelp = page.getByRole("dialog", { name: L.helpTitle, exact: true });
   if (await firstHelp.count())
-    await firstHelp
-      .getByRole("button", { name: L.closeHelp, exact: true })
-      .click();
+    await buttonNamed(firstHelp, L.closeHelp).click();
   const subjectAxis = (axis) =>
     page
       .getByLabel(`${L.position} ${axis}`, { exact: true })
@@ -523,10 +538,7 @@ try {
     z: await subjectAxis("Z"),
   };
   await page.getByRole("tab", { name: L.camerasTab, exact: true }).click();
-  const preset = page.getByRole("button", {
-    name: L.presetFrontMedium,
-    exact: true,
-  });
+  const preset = buttonNamed(page, L.presetFrontMedium);
   await preset.click();
   assert.equal(
     await preset.getAttribute("aria-pressed"),
@@ -561,16 +573,13 @@ try {
   assert.equal(cameraSource, "camera");
 
   await page.locator(`.react-flow__node[data-id="${itemId}"]`).click();
-  await page.getByRole("button", { name: L.openStage, exact: true }).click();
+  await buttonNamed(page, L.openStage).click();
   await apply.waitFor();
   const previewMode = page.getByRole("group", {
     name: L.previewMode,
     exact: true,
   });
-  const dynamicPreview = previewMode.getByRole("button", {
-    name: L.dynamicPreview,
-    exact: true,
-  });
+  const dynamicPreview = buttonNamed(previewMode, L.dynamicPreview);
   await dynamicPreview.click();
   const timeline = page.getByTestId("director-stage-timeline");
   /** With DIRECTOR_STAGE_STORYBOARD_SCREENSHOT_DIR set, writes the timeline at twice
@@ -636,7 +645,7 @@ try {
   const shotsRow = timeline.locator(
     '.cw-stage-track-row[data-track-kind="shots"]',
   );
-  const add = shotsRow.getByRole("button", { name: L.storyboardAdd, exact: true });
+  const add = buttonNamed(shotsRow, L.storyboardAdd);
   const chooser = page.getByRole("dialog", {
     name: L.storyboardChooser,
     exact: true,
@@ -649,7 +658,7 @@ try {
   const inspectorCamera = () =>
     page.getByLabel(L.cameraName, { exact: true }).inputValue();
   const durationInput = page.getByLabel(L.stageDuration, { exact: true });
-  const deleteCamera = page.getByRole("button", { name: L.deleteCamera, exact: true });
+  const deleteCamera = buttonNamed(page, L.deleteCamera);
   const deleteBlock = shotsRow.getByTestId("director-stage-storyboard-delete-block");
   /** The line that says where a carried block would be let in. */
   const markers = shotsRow.getByTestId("director-stage-storyboard-insert-marker");
@@ -792,7 +801,7 @@ try {
   assert.equal(await playhead(), "1.5");
   const beforeFirst = director(await state(), itemId).document;
   await openChooser();
-  await chooser.getByRole("button", { name: L.defaultCamera, exact: true }).click();
+  await buttonNamed(chooser, L.defaultCamera).click();
   const first = await stored(1, "first Storyboard block persisted");
   assert.deepEqual(
     storedBlocks(first),
@@ -833,9 +842,7 @@ try {
   // flight: `+` is disabled, names why, and a press opens no chooser.
   const appendReply = await holdReplies("director.storyboard.append");
   await openChooser();
-  await chooser
-    .getByRole("button", { name: L.defaultCamera, exact: true })
-    .click();
+  await buttonNamed(chooser, L.defaultCamera).click();
   await appendReply.reached;
   await page.waitForFunction(
     () =>
@@ -989,8 +996,7 @@ try {
   const reopenEditor = async () => {
     await fitCanvas();
     await page.locator(`.react-flow__node[data-id="${itemId}"]`).click();
-    await page.getByRole("button", { name: L.openStage, exact: true }).click();
-    await apply.waitFor();
+    await openEditor();
     await dynamicPreview.click();
     await timeline.waitFor();
   };
@@ -1011,7 +1017,7 @@ try {
     "applied",
   );
   await openChooser();
-  await chooser.getByRole("button", { name: L.defaultCamera, exact: true }).click();
+  await buttonNamed(chooser, L.defaultCamera).click();
   await page.locator(".cw-stage-error").filter({ hasText: L.revisionConflict }).waitFor();
   assert.equal(await chooser.count(), 0, "the chooser closed on the choice");
   assert.equal(await blocks.count(), 2, "the refused add leaves the draft as it is");
@@ -1025,8 +1031,7 @@ try {
   );
   // The editor still holds the version from before that change, so it is reopened to
   // read the document again.
-  await page.getByRole("button", { name: L.closeEditor, exact: true }).click();
-  await apply.waitFor({ state: "detached" });
+  await closeEditor();
   await reopenEditor();
   assert.equal(await blocks.count(), 2);
 
@@ -1034,9 +1039,8 @@ try {
   // shortens the main timeline to leave one second, so the same add shows the tail
   // fill: the new block takes what is left instead of two seconds.
   // Both blocks reference the first camera, so the second camera is picked in the tree.
-  await page
-    .locator(".cw-stage-right-tree")
-    .getByRole("button", { name: L.secondCamera, exact: true })
+  await buttonNamed(page
+    .locator(".cw-stage-right-tree"), L.secondCamera)
     .click();
   assert.equal(await inspectorCamera(), L.secondCamera);
   const cameraNameInput = page.getByLabel(L.cameraName, { exact: true });
@@ -1058,9 +1062,7 @@ try {
   const acceptedAppend = page.waitForResponse((response) =>
     response.url().endsWith("/commands") && response.request().method() === "POST" &&
     response.request().postDataJSON().type === "director.storyboard.append");
-  await chooser
-    .getByRole("button", { name: L.renamedCamera, exact: true })
-    .click();
+  await buttonNamed(chooser, L.renamedCamera).click();
   const [uiAppend] = (await (await acceptedAppend).json()).directorStoryboard ?? [];
   const third = await stored(3, "third Storyboard block persisted");
   assert.equal(
@@ -1121,8 +1123,8 @@ try {
   // In the editor the add is one local history step on top of the unsaved edits: one
   // undo removes only the block and keeps those edits, one redo brings the same block back.
   const consoleRoot = page.locator(".cw-stage-console");
-  const stageUndo = consoleRoot.getByRole("button", { name: L.undo, exact: true });
-  const stageRedo = consoleRoot.getByRole("button", { name: L.redo, exact: true });
+  const stageUndo = buttonNamed(consoleRoot, L.undo);
+  const stageRedo = buttonNamed(consoleRoot, L.redo);
   await stageUndo.click();
   await blocks.nth(2).waitFor({ state: "detached" });
   assert.deepEqual(
@@ -1155,14 +1157,11 @@ try {
 
   // The same add is one step in the project's history: undo removes exactly that
   // block and keeps the edits saved before it; redo restores identity, order and times.
-  await page.getByRole("button", { name: L.closeEditor, exact: true }).click();
-  await apply.waitFor({ state: "detached" });
-  const toolbarUndo = page
-    .locator(".cw-undo-controls")
-    .getByRole("button", { name: L.undo, exact: true });
-  const toolbarRedo = page
-    .locator(".cw-undo-controls")
-    .getByRole("button", { name: L.redo, exact: true });
+  await closeEditor();
+  const toolbarUndo = buttonNamed(page
+    .locator(".cw-undo-controls"), L.undo);
+  const toolbarRedo = buttonNamed(page
+    .locator(".cw-undo-controls"), L.redo);
   await toolbarUndo.click();
   const undone = await persisted(2, "history undo removes the appended block");
   assert.deepEqual(storedIds(undone), [firstId, secondId]);
@@ -1238,53 +1237,20 @@ try {
     "a refused import writes nothing",
   );
   // The draft is still the saved one, so the editor closes without asking to apply.
-  await page.getByRole("button", { name: L.closeEditor, exact: true }).click();
-  await apply.waitFor({ state: "detached" });
+  await closeEditor();
 
   // The same inputs through the Agent tool store the same blocks as the UI.
   assert.ok(browserSession, "the page holds the project's session");
   const source = director(await state(), itemId).document;
   const agentDocumentId = crypto.randomUUID();
   const agentItemId = crypto.randomUUID();
-  const agentDocument = {
-    ...payloadOf(source),
-    id: agentDocumentId,
-    revision: 1,
-    inputConnections: [],
-    data: { ...source.data, shots: [] },
-  };
-  assert.equal(
-    (await send("editor.create", { document: agentDocument })).status,
-    "applied",
-  );
-  // A second Director Stage on the canvas, bound to that document.
-  assert.equal(
-    (
-      await send("canvas.show", {
-        item: {
-          id: agentItemId,
-          projectId,
-          kind: "external",
-          title: "Agent stage",
-          position: { x: 1040, y: 262 },
-          width: 340,
-          height: 180,
-          zIndex: 0,
-          locked: false,
-          parentId: null,
-          binding: {
-            role: "editor",
-            objectRef: {
-              objectType: "editor_document",
-              id: agentDocumentId,
-              kind: "director",
-            },
-          },
-        },
-      })
-    ).status,
-    "applied",
-  );
+  await seedStage(source, {
+    documentId: agentDocumentId,
+    itemId: agentItemId,
+    title: "Agent stage",
+    x: 1040,
+    data: { shots: [] },
+  });
   // The same cameras, in the order the three choices made through the timeline.
   for (const [blockId, cameraId] of [
     ["ui-first", firstCamera.id],
@@ -1442,7 +1408,7 @@ try {
   await page.getByText(L.saved, { exact: true }).waitFor();
   await fitCanvas();
   await page.locator(`.react-flow__node[data-id="${agentItemId}"]`).click();
-  await page.getByRole("button", { name: L.openStage, exact: true }).click();
+  await buttonNamed(page, L.openStage).click();
   await page.getByRole("status").filter({ hasText: L.reasonLeadingGap }).waitFor();
   assert.equal(await apply.count(), 0, "the editor never mounts");
   assert.equal(
@@ -1455,7 +1421,7 @@ try {
   await reopenEditor();
   const readEditedStage = (snapshot) => director(snapshot, itemId).document;
   await playheadSlider.fill("1.5");
-  await page.getByRole("button", { name: L.recordKeyframe, exact: true }).click();
+  await buttonNamed(page, L.recordKeyframe).click();
   await apply.click();
   await apply.waitFor({ state: "detached" });
   const startingStage = readEditedStage(await until(
@@ -2629,8 +2595,8 @@ try {
   assert.equal(afterRefusal.data.duration, 8, "the change made outside the editor stays");
   assert.deepEqual(shape(afterRefusal), shape(endSaved), "the refused save writes nothing");
 
-  await page.getByRole("button", { name: L.closeEditor, exact: true }).click();
-  await page.getByRole("button", { name: L.discardClose, exact: true }).click();
+  await buttonNamed(page, L.closeEditor).click();
+  await buttonNamed(page, L.discardClose).click();
   await apply.waitFor({ state: "detached" });
   // The change made outside the editor is the project's latest step, so it is the first
   // one undo takes back. The Storyboard edits follow it, one step each. What is waited
@@ -2803,8 +2769,7 @@ try {
   );
   page.off("request", observeMoves);
   await resizeHandle(2, "right").waitFor();
-  await page.getByRole("button", { name: L.closeEditor, exact: true }).click();
-  await apply.waitFor({ state: "detached" });
+  await closeEditor();
   await toolbarUndo.click();
   await until((snapshot) => {
     const document = readEditedStage(snapshot);
@@ -2850,75 +2815,40 @@ try {
     keyframes: [],
     motionClips: [],
   });
-  assert.equal(
-    (
-      await send("editor.create", {
-        document: {
-          ...payloadOf(source),
-          id: previewDocumentId,
-          revision: 1,
-          inputConnections: [],
-          data: {
-            ...source.data,
-            duration: 6,
-            cameraSource: "camera",
-            activeCameraId: ON_MARKER,
-            shots: [],
-            cameras: [
-              rig(ON_MARKER, L.onMarker, { x: 0, y: 1, z: 5 }, { x: 0, y: 1, z: 0 }),
-              rig(AWAY, L.away, { x: 4, y: 1, z: 5 }, { x: 8, y: 1, z: 5 }),
-            ],
-            objects: [
-              markerBox("green", "Green marker", "#00ff00", 0, 0),
-              {
-                ...markerBox("magenta", "Magenta marker", "#ff00ff", 8, 5),
-                keyframes: [4, 6].map((time) => ({
-                  id: `magenta-at-${time}`,
-                  time,
-                  value: {
-                    position: { x: 8, y: 0, z: 5 },
-                    rotation: { x: 0, y: 0, z: 0 },
-                    scale: { x: 2, y: time === 4 ? 2 : 1, z: 2 },
-                  },
-                })),
-              },
-            ],
-            // The first apply of a stage pins a poster still, so the document this one
-            // is built from holds one. This stage starts without any still.
-            stills: [],
-          },
-        },
-      })
-    ).status,
-    "applied",
-  );
-  assert.equal(
-    (
-      await send("canvas.show", {
-        item: {
-          id: previewItemId,
-          projectId,
-          kind: "external",
-          title: "Preview stage",
-          position: { x: 1700, y: 262 },
-          width: 340,
-          height: 180,
-          zIndex: 0,
-          locked: false,
-          parentId: null,
-          binding: {
-            role: "editor",
-            objectRef: {
-              objectType: "editor_document",
-              id: previewDocumentId,
-              kind: "director",
+  await seedStage(source, {
+    documentId: previewDocumentId,
+    itemId: previewItemId,
+    title: "Preview stage",
+    x: 1700,
+    data: {
+      duration: 6,
+      cameraSource: "camera",
+      activeCameraId: ON_MARKER,
+      shots: [],
+      cameras: [
+        rig(ON_MARKER, L.onMarker, { x: 0, y: 1, z: 5 }, { x: 0, y: 1, z: 0 }),
+        rig(AWAY, L.away, { x: 4, y: 1, z: 5 }, { x: 8, y: 1, z: 5 }),
+      ],
+      objects: [
+        markerBox("green", "Green marker", "#00ff00", 0, 0),
+        {
+          ...markerBox("magenta", "Magenta marker", "#ff00ff", 8, 5),
+          keyframes: [4, 6].map((time) => ({
+            id: `magenta-at-${time}`,
+            time,
+            value: {
+              position: { x: 8, y: 0, z: 5 },
+              rotation: { x: 0, y: 0, z: 0 },
+              scale: { x: 2, y: time === 4 ? 2 : 1, z: 2 },
             },
-          },
+          })),
         },
-      })
-    ).status,
-    "applied",
-  );
+      ],
+      // The first apply of a stage pins a poster still, so the document this one
+      // is built from holds one. This stage starts without any still.
+      stills: [],
+    },
+  });
   await page.reload();
   await page.getByText(L.saved, { exact: true }).waitFor();
   const previewNode = page.locator(
@@ -2941,15 +2871,11 @@ try {
     return document;
   };
   const openPreview = async () => {
-    const collapse = page.getByRole("button", {
-      name: L.collapseAssistant,
-      exact: true,
-    });
+    const collapse = buttonNamed(page, L.collapseAssistant);
     if (await collapse.isVisible()) await collapse.click();
     await fitCanvas();
     await previewNode.click();
-    await page.getByRole("button", { name: L.openStage, exact: true }).click();
-    await apply.waitFor();
+    await openEditor();
     await dynamicPreview.click();
     await timeline.waitFor();
   };
@@ -3104,7 +3030,7 @@ try {
   await previewSource.first().selectOption(cameraOption(AWAY));
   assert.equal(await shownSource(), cameraOption(AWAY));
   assert.equal(await viewportShows(), AWAY);
-  await page.getByRole("button", { name: L.renderMp4, exact: true }).click();
+  await buttonNamed(page, L.renderMp4).click();
   const exportDialog = page.locator(".cw-stage-export");
   // The dialog's select is named by its wrapping label, which also holds the option text.
   const exportSource = exportDialog.getByLabel(L.exportSourceLabel);
@@ -3121,7 +3047,7 @@ try {
   // stays on the camera it was on, and so does the picture.
   await previewSource.first().selectOption(cameraOption(ON_MARKER));
   await openChooser();
-  await chooser.getByRole("button", { name: L.onMarker, exact: true }).click();
+  await buttonNamed(chooser, L.onMarker).click();
   const previewFirst = await storedPreview(1, "first preview block persisted");
   assert.deepEqual(storedBlocks(previewFirst), [[ON_MARKER, 0, 2]]);
   assert.equal((await previewOptions())[0].disabled, false);
@@ -3133,7 +3059,7 @@ try {
   assert.equal(await shownSource(), cameraOption(ON_MARKER));
   assert.equal(await viewportShows(), ON_MARKER);
   await openChooser();
-  await chooser.getByRole("button", { name: L.away, exact: true }).click();
+  await buttonNamed(chooser, L.away).click();
   const previewTwo = await storedPreview(2, "second preview block persisted");
   // Two blocks of two seconds: the Storyboard ends at four seconds of a six-second timeline.
   assert.deepEqual(storedBlocks(previewTwo), [
@@ -3190,13 +3116,13 @@ try {
     await scrub("6");
     assert.deepEqual(await read(), endpoint, `${surface} holds the exact endpoint frame`);
   };
-  const tailPipToggle = page.getByRole("button", { name: L.cameraPreview, exact: true });
+  const tailPipToggle = buttonNamed(page, L.cameraPreview);
   if ((await tailPipToggle.getAttribute("aria-expanded")) === "false") await tailPipToggle.click();
   await assertHeld(async () => {
     await settle();
     return markerPixels(pipCanvas);
   }, "picture-in-picture");
-  const tailViewfinder = page.getByRole("button", { name: L.viewfinder, exact: true });
+  const tailViewfinder = buttonNamed(page, L.viewfinder);
   await assertHeld(async () => {
     await tailViewfinder.click();
     await settle();
@@ -3239,9 +3165,7 @@ try {
   await page.mouse.click(markerPoint.x, markerPoint.y);
   await tailViewfinder.click();
   assert.equal(
-    await page.locator(".cw-stage-right-tree").getByRole("button", {
-      name: "Magenta marker", exact: true,
-    }).getAttribute("aria-selected"),
+    await buttonNamed(page.locator(".cw-stage-right-tree"), "Magenta marker").getAttribute("aria-selected"),
     "true",
     "viewfinder selection uses the held scene and camera",
   );
@@ -3252,15 +3176,15 @@ try {
   await tailPipToggle.click();
   await previewSource.first().selectOption("storyboard");
   await assertHeld(async () => {
-    await page.getByRole("button", { name: L.screenshot, exact: true }).click();
-    await page.getByRole("button", { name: L.shotMaterials, exact: true }).click();
+    await buttonNamed(page, L.screenshot).click();
+    await buttonNamed(page, L.shotMaterials).click();
     const image = page.locator(".cw-stage-drawer-list img").first();
     await image.waitFor();
     const result = await markerPixels(image);
     await page.locator(".cw-stage-drawer-toolbar").getByRole("checkbox").check();
-    await page.getByRole("button", { name: L.deleteSelectedStills, exact: true }).click();
+    await buttonNamed(page, L.deleteSelectedStills).click();
     await page.getByText(L.stillEmpty, { exact: true }).waitFor();
-    await page.getByRole("button", { name: L.closeDrawer, exact: true }).click();
+    await buttonNamed(page, L.closeDrawer).click();
     return result;
   }, "captured still");
   // The camera preview was closed for the still. The preview source is read in the
@@ -3290,7 +3214,7 @@ try {
     assert.equal(await viewportShows(), ON_MARKER, `the picture at ${at} s`);
   }
   await openChooser();
-  await chooser.getByRole("button", { name: L.onMarker, exact: true }).click();
+  await buttonNamed(chooser, L.onMarker).click();
   const previewThree = await storedPreview(3, "third preview block persisted");
   assert.deepEqual(storedBlocks(previewThree), [
     [ON_MARKER, 0, 2],
@@ -3339,7 +3263,7 @@ try {
   }
   // By playback: the playhead advances on its own while an inspector input has focus.
   await scrub("0");
-  await page.getByRole("button", { name: L.playAction, exact: true }).click();
+  await buttonNamed(page, L.playAction).click();
   await cameraNameInput.click();
   assert.equal(await focused(), L.cameraName);
   await page.waitForFunction(
@@ -3384,15 +3308,14 @@ try {
     settled,
     "an undo and a redo inside the editor write nothing",
   );
-  await page.getByRole("button", { name: L.shotMaterials, exact: true }).click();
+  await buttonNamed(page, L.shotMaterials).click();
   assert.equal(
     (await page.locator(".cw-stage-drawer-count").textContent()).trim(),
     "0",
     "no still was captured",
   );
-  await page.getByRole("button", { name: L.closeDrawer, exact: true }).click();
-  await page.getByRole("button", { name: L.closeEditor, exact: true }).click();
-  await apply.waitFor({ state: "detached" });
+  await buttonNamed(page, L.closeDrawer).click();
+  await closeEditor();
   assert.equal(
     JSON.stringify(await previewDocument()),
     settled,
@@ -3416,7 +3339,7 @@ try {
   const viewpointRowOf = (cameraName) =>
     page
       .locator('.cw-stage-right-tree div[role="group"]')
-      .filter({ has: page.getByRole("button", { name: cameraName, exact: true }) })
+      .filter({ has: buttonNamed(page, cameraName) })
       .last()
       .locator(".cw-stage-camera-tree-row-child button");
   /** The camera each marked row belongs to, and whether it is the camera's own row
@@ -3523,14 +3446,8 @@ try {
     revisionBefore,
     "the scene tree: the stored active camera is not written",
   );
-  const viewfinderButton = page.getByRole("button", {
-    name: L.viewfinder,
-    exact: true,
-  });
-  const previewToggleButton = page.getByRole("button", {
-    name: L.cameraPreview,
-    exact: true,
-  });
+  const viewfinderButton = buttonNamed(page, L.viewfinder);
+  const previewToggleButton = buttonNamed(page, L.cameraPreview);
   // The viewfinder and the camera preview show the preview source's camera. The
   // viewfinder is a mode of its own without the timeline, so the playhead is set
   // before each look through it.
@@ -3640,8 +3557,8 @@ try {
   // A still is captured through the preview source as well.
   await previewSource.first().selectOption("storyboard");
   await scrub("3");
-  await page.getByRole("button", { name: L.screenshot, exact: true }).click();
-  await page.getByRole("button", { name: L.shotMaterials, exact: true }).click();
+  await buttonNamed(page, L.screenshot).click();
+  await buttonNamed(page, L.shotMaterials).click();
   const stillImage = page.locator(".cw-stage-drawer-list img").first();
   await stillImage.waitFor();
   assert.equal(
@@ -3649,9 +3566,9 @@ try {
     AWAY,
   );
   await page.locator(".cw-stage-drawer-toolbar").getByRole("checkbox").check();
-  await page.getByRole("button", { name: L.deleteSelectedStills, exact: true }).click();
+  await buttonNamed(page, L.deleteSelectedStills).click();
   await page.getByText(L.stillEmpty, { exact: true }).waitFor();
-  await page.getByRole("button", { name: L.closeDrawer, exact: true }).click();
+  await buttonNamed(page, L.closeDrawer).click();
 
   // A project-history undo while the editor is open, which is how an Agent would undo,
   // changes the stored document and does not reach the open draft: the editor still
@@ -3691,8 +3608,7 @@ try {
     "the open editor still holds the draft it opened with, selection included",
   );
   assert.equal(await editCamera.inputValue(), ON_MARKER);
-  await page.getByRole("button", { name: L.closeEditor, exact: true }).click();
-  await apply.waitFor({ state: "detached" });
+  await closeEditor();
 
   // ─── Block presentation ───
   // The same stage, read again from the project: two blocks. The page is reloaded
@@ -4022,7 +3938,7 @@ try {
   const waitingBoxes = await Promise.all(
     [0, 1].map((index) => rect(blocks.nth(index))),
   );
-  await page.evaluate(() => window.__storyboardReleaseIdle());
+  await releaseIdle();
   await page.waitForFunction(
     () =>
       [
@@ -4151,9 +4067,7 @@ try {
   // block waits for a new picture and then shows one without that marker, while the
   // first camera's block keeps the very image it had.
   const awayTarget = page.getByLabel(`${L.target} X`, { exact: true });
-  await page.evaluate(() => {
-    window.__storyboardHoldIdle = true;
-  });
+  await holdIdle();
   await awayTarget.fill("-4");
   await awayTarget.press("Enter");
   await settle();
@@ -4165,7 +4079,7 @@ try {
     ],
     "the block of the camera that changed waits; the other keeps its image",
   );
-  await page.evaluate(() => window.__storyboardReleaseIdle());
+  await releaseIdle();
   await picturesSettled();
   const turned = await pictureSources();
   assert.notEqual(
@@ -4190,9 +4104,7 @@ try {
   // second camera at its block's start, and the same field now edits that keyframe.
   await previewSource.first().selectOption(cameraOption(AWAY));
   await scrub("2");
-  await page
-    .getByRole("button", { name: L.recordKeyframe, exact: true })
-    .click();
+  await buttonNamed(page, L.recordKeyframe).click();
   await picturesSettled();
   assert.deepEqual(
     await pictureSources(),
@@ -4225,9 +4137,8 @@ try {
   // marker is moved out of its view. Made at two seconds, the edit writes a keyframe
   // there and keeps the opening pose, so the block that starts at zero keeps its
   // picture; made at zero, the same edit changes that block's picture and no other.
-  const greenRow = page
-    .locator(".cw-stage-right-tree")
-    .getByRole("button", { name: "Green marker", exact: true });
+  const greenRow = buttonNamed(page
+    .locator(".cw-stage-right-tree"), "Green marker");
   await greenRow.click();
   const positionX = page.getByLabel(`${L.position} X`, { exact: true });
   // The playhead is still at two seconds, from the keyframe above.
@@ -4273,9 +4184,7 @@ try {
   const shotsToggle = timeline
     .locator(".cw-stage-track-group-toggle")
     .first();
-  await page.evaluate(() => {
-    window.__storyboardHoldIdle = true;
-  });
+  await holdIdle();
   await shotsToggle.click();
   await blocks.first().waitFor({ state: "detached" });
   await shotsToggle.click();
@@ -4288,7 +4197,7 @@ try {
     ],
     "a track shown again makes its pictures again",
   );
-  await page.evaluate(() => window.__storyboardReleaseIdle());
+  await releaseIdle();
   await picturesSettled();
   assert.deepEqual(
     await pictureSources(),
@@ -4301,8 +4210,7 @@ try {
   //     timeline is twelve seconds, so a block of less than a second is a few dozen
   //     pixels wide: one block of ordinary width, one narrow, one very narrow. Both
   //     narrow blocks show a camera whose name neither could hold.
-  await page.getByRole("button", { name: L.closeEditor, exact: true }).click();
-  await apply.waitFor({ state: "detached" });
+  await closeEditor();
   const NARROW = "cam-long-name";
   const LONG_NAME = "A camera whose name no narrow block could show";
   const narrowDocumentId = crypto.randomUUID();
@@ -4313,65 +4221,38 @@ try {
     { id: "narrow", cameraId: NARROW, start: 4, duration: 0.7 },
     { id: "short", cameraId: NARROW, start: 4.7, duration: 0.3 },
   ];
-  const createdNarrow = await send("editor.create", {
-    document: {
-      ...payloadOf(markerStage),
-      id: narrowDocumentId,
-      revision: 1,
-      inputConnections: [],
-      data: {
-        ...markerStage.data,
-        duration: 12,
-        // Centred in the first camera's view at one second and at three, and out
-        // of it at two. Every block starts where the marker is centred.
-        objects: markerStage.data.objects.map((object) =>
-          object.id === "green"
-            ? {
-                ...object,
-                keyframes: [1, 1.5, 2.5, 3].map((time) => ({
-                  id: `green-at-${time}`,
-                  time,
-                  value: {
-                    position: { x: time > 1 && time < 3 ? 6 : 0, y: 0, z: 0 },
-                    rotation: object.rotation,
-                    scale: object.scale,
-                  },
-                })),
-              }
-            : object,
-        ),
-        shots: narrowShots,
-        cameras: [
-          ...markerStage.data.cameras,
-          { ...markerStage.data.cameras[0], id: NARROW, name: LONG_NAME },
-        ],
-      },
+  await seedStage(markerStage, {
+    documentId: narrowDocumentId,
+    itemId: narrowItemId,
+    title: "Narrow stage",
+    x: 2040,
+    data: {
+      duration: 12,
+      // Centred in the first camera's view at one second and at three, and out
+      // of it at two. Every block starts where the marker is centred.
+      objects: markerStage.data.objects.map((object) =>
+        object.id === "green"
+          ? {
+              ...object,
+              keyframes: [1, 1.5, 2.5, 3].map((time) => ({
+                id: `green-at-${time}`,
+                time,
+                value: {
+                  position: { x: time > 1 && time < 3 ? 6 : 0, y: 0, z: 0 },
+                  rotation: object.rotation,
+                  scale: object.scale,
+                },
+              })),
+            }
+          : object,
+      ),
+      shots: narrowShots,
+      cameras: [
+        ...markerStage.data.cameras,
+        { ...markerStage.data.cameras[0], id: NARROW, name: LONG_NAME },
+      ],
     },
   });
-  assert.equal(createdNarrow.status, "applied", JSON.stringify(createdNarrow));
-  const shownNarrow = await send("canvas.show", {
-    item: {
-      id: narrowItemId,
-      projectId,
-      kind: "external",
-      title: "Narrow stage",
-      position: { x: 2040, y: 262 },
-      width: 340,
-      height: 180,
-      zIndex: 0,
-      locked: false,
-      parentId: null,
-      binding: {
-        role: "editor",
-        objectRef: {
-          objectType: "editor_document",
-          id: narrowDocumentId,
-          kind: "director",
-        },
-      },
-    },
-  });
-  assert.equal(shownNarrow.status, "applied", JSON.stringify(shownNarrow));
   const narrowNode = page.locator(
     `.react-flow__node[data-id="${narrowItemId}"]`,
   );
@@ -4380,7 +4261,7 @@ try {
   await narrowNode.waitFor();
   await fitCanvas();
   await narrowNode.click();
-  await page.getByRole("button", { name: L.openStage, exact: true }).click();
+  await buttonNamed(page, L.openStage).click();
   await apply.waitFor();
   await dynamicPreview.click();
   await timeline.waitFor();
@@ -4527,15 +4408,12 @@ try {
   //     added, and the scene is changed so that every picture waits. The preview must
   //     show the marker where the playhead has it, never where a picture does, and a
   //     click on a block must still be answered at once.
-  await page.evaluate(() => {
-    window.__storyboardHoldIdle = true;
-  });
+  await holdIdle();
   await openChooser();
-  await chooser.getByRole("button", { name: L.away, exact: true }).click();
+  await buttonNamed(chooser, L.away).click();
   await blocks.nth(3).waitFor();
-  await page
-    .locator(".cw-stage-right-tree")
-    .getByRole("button", { name: "Magenta marker", exact: true })
+  await buttonNamed(page
+    .locator(".cw-stage-right-tree"), "Magenta marker")
     .click();
   const magentaX = page.getByLabel(`${L.position} X`, { exact: true });
   await magentaX.fill("7");
@@ -4553,7 +4431,7 @@ try {
     true,
     "the camera preview is open while the playhead runs",
   );
-  await page.getByRole("button", { name: L.playAction, exact: true }).click();
+  await buttonNamed(page, L.playAction).click();
   // The camera preview is watched from this side for as long as the playhead needs
   // to cross the gap: the share of the middle of its picture that is each marker's
   // colour, on every frame and between frames. The viewport itself is the director's
@@ -4646,7 +4524,7 @@ try {
       readyPerTask: readyPerTask.slice(),
     };
   }, 3600);
-  await page.evaluate(() => window.__storyboardReleaseIdle());
+  await releaseIdle();
   // Eight clicks on the timeline, each timed from here: from sending the click to the
   // page having handled it, which includes any wait for the main thread.
   const clickBoxes = await Promise.all(
@@ -4660,7 +4538,7 @@ try {
     answeredIn.push(Math.round(performance.now() - started));
   }
   const { samples, statesSeen, readyPerTask } = await watching;
-  await page.getByRole("button", { name: L.pause, exact: true }).click();
+  await buttonNamed(page, L.pause).click();
   await picturesSettled();
   await pointerAway();
   // The canvas can trail the transport by a frame, so the samples are judged against
@@ -4759,8 +4637,7 @@ try {
   //     picture made before either lands would stand until the document changed. The
   //     viewport counts each landing, and every picture is made again.
   await stageUndo.click();
-  await page.getByRole("button", { name: L.closeEditor, exact: true }).click();
-  await apply.waitFor({ state: "detached" });
+  await closeEditor();
 
   // Run the load captures at 2× so the pixel check also covers the source crop
   // on a high-density display.
@@ -4807,96 +4684,60 @@ try {
     (asset) => asset.name === "panel.glb",
   );
   assert.ok(modelAsset, "the model is registered as a project asset");
-  assert.equal(
-    (
-      await send("editor.create", {
-        document: {
-          ...payloadOf(markerStage),
-          id: modelDocumentId,
-          revision: 1,
-          inputConnections: [],
-          data: {
-            ...markerStage.data,
-            duration: 6,
-            // The stage's own stored camera must be one of its cameras.
-            activeCameraId: MODEL_VIEW,
-            cameras: [
-              rig(MODEL_VIEW, L.onModel, { x: 0, y: 1, z: 5 }, { x: 0, y: 1, z: 0 }),
-              rig(AWAY, L.away, { x: 4, y: 1, z: 5 }, { x: 8, y: 1, z: 5 }),
-            ],
-            shots: [
-              { id: "model", cameraId: MODEL_VIEW, start: 0, duration: 2 },
-              { id: "away", cameraId: AWAY, start: 2, duration: 2 },
-            ],
-            objects: [
-              {
-                id: MODEL,
-                kind: "gltf",
-                name: MODEL_NAME,
-                // The placeholder's own colour: a plain grey, neither of the two below.
-                color: "#808080",
-                visible: true,
-                locked: false,
-                opacity: 1,
-                position: { x: 0, y: 1, z: 0 },
-                rotation: { x: 0, y: 0, z: 0 },
-                scale: { x: 1, y: 1, z: 1 },
-                keyframes: [],
-                motionClips: [],
-                asset: {
-                  assetId: modelAsset.id,
-                  revision: modelAsset.revision,
-                  fingerprint: modelAsset.fingerprint,
-                  kind: modelAsset.kind,
-                },
-                role: "scene",
-                format: "glb",
-                animationNames: [],
-                hasAnimation: false,
-              },
-            ],
-            stills: [],
-          },
-        },
-      })
-    ).status,
-    "applied",
-  );
-  assert.equal(
-    (
-      await send("canvas.show", {
-        item: {
-          id: modelItemId,
-          projectId,
-          kind: "external",
-          title: "Model stage",
-          position: { x: 2380, y: 262 },
-          width: 340,
-          height: 180,
-          zIndex: 0,
+  await seedStage(markerStage, {
+    documentId: modelDocumentId,
+    itemId: modelItemId,
+    title: "Model stage",
+    x: 2380,
+    data: {
+      duration: 6,
+      // The stage's own stored camera must be one of its cameras.
+      activeCameraId: MODEL_VIEW,
+      cameras: [
+        rig(MODEL_VIEW, L.onModel, { x: 0, y: 1, z: 5 }, { x: 0, y: 1, z: 0 }),
+        rig(AWAY, L.away, { x: 4, y: 1, z: 5 }, { x: 8, y: 1, z: 5 }),
+      ],
+      shots: [
+        { id: "model", cameraId: MODEL_VIEW, start: 0, duration: 2 },
+        { id: "away", cameraId: AWAY, start: 2, duration: 2 },
+      ],
+      objects: [
+        {
+          id: MODEL,
+          kind: "gltf",
+          name: MODEL_NAME,
+          // The placeholder's own colour: a plain grey, neither of the two below.
+          color: "#808080",
+          visible: true,
           locked: false,
-          parentId: null,
-          binding: {
-            role: "editor",
-            objectRef: {
-              objectType: "editor_document",
-              id: modelDocumentId,
-              kind: "director",
-            },
+          opacity: 1,
+          position: { x: 0, y: 1, z: 0 },
+          rotation: { x: 0, y: 0, z: 0 },
+          scale: { x: 1, y: 1, z: 1 },
+          keyframes: [],
+          motionClips: [],
+          asset: {
+            assetId: modelAsset.id,
+            revision: modelAsset.revision,
+            fingerprint: modelAsset.fingerprint,
+            kind: modelAsset.kind,
           },
+          role: "scene",
+          format: "glb",
+          animationNames: [],
+          hasAnimation: false,
         },
-      })
-    ).status,
-    "applied",
-  );
+      ],
+      stills: [],
+    },
+  });
   const modelNode = page.locator(
     `.react-flow__node[data-id="${modelItemId}"]`,
   );
   const openModel = async () => {
     await fitCanvas();
     await modelNode.click();
-    await page.getByRole("button", { name: L.openStage, exact: true }).click();
-    await apply.waitFor();
+    await openEditor();
     await dynamicPreview.click();
     await timeline.waitFor();
     await blocks.nth(1).waitFor();
@@ -5111,9 +4952,7 @@ try {
     .waitFor();
   await picturesSettled();
   const beforeRefusal = await pictureSources();
-  await page.evaluate(() => {
-    window.__storyboardHoldIdle = true;
-  });
+  await holdIdle();
   await contentAnswerContent("fail");
   await page.waitForFunction(
     () =>
@@ -5128,7 +4967,7 @@ try {
   // The refusal is reported where the stage reports a load that could not be made.
   await page.getByRole("tab", { name: L.objectsTab, exact: true }).click();
   await page.getByText(L.backgroundUnavailable, { exact: true }).waitFor();
-  await page.evaluate(() => window.__storyboardReleaseIdle());
+  await releaseIdle();
   await picturesSettled();
   const refusedShares = await bothShares();
   assert.deepEqual(
@@ -5162,8 +5001,7 @@ try {
     "",
     "two undos take the stage back to no background image",
   );
-  await page.getByRole("button", { name: L.closeEditor, exact: true }).click();
-  await apply.waitFor({ state: "detached" });
+  await closeEditor();
 
   // The model's load can fail too. Opened again with the read made to fail, the
   // placeholder's picture is made as before; once the failure is known every picture
@@ -5183,9 +5021,7 @@ try {
     placeholderPictures,
     "the placeholder gives the same pictures it did before",
   );
-  await page.evaluate(() => {
-    window.__storyboardHoldIdle = true;
-  });
+  await holdIdle();
   await page.evaluate(() => window.__storyboardReleaseModel());
   await page
     .getByRole("alert")
@@ -5201,7 +5037,7 @@ try {
     null,
     { polling: 50 },
   );
-  await page.evaluate(() => window.__storyboardReleaseIdle());
+  await releaseIdle();
   await picturesSettled();
   assert.deepEqual(
     await thumbnailStatesList(),
@@ -5218,8 +5054,7 @@ try {
     modelDocument,
     "a failed load writes nothing either",
   );
-  await page.getByRole("button", { name: L.closeEditor, exact: true }).click();
-  await apply.waitFor({ state: "detached" });
+  await closeEditor();
 
   await highDensity.detach();
   assert.equal(await page.evaluate(() => window.devicePixelRatio), originalDensity);
@@ -5227,7 +5062,7 @@ try {
   // Deleting a block uses its own pointer target and ripples the rest of the track.
   await openPreview();
   await openChooser();
-  await chooser.getByRole("button", { name: L.away, exact: true }).click();
+  await buttonNamed(chooser, L.away).click();
   const repeating = await storedPreview(3, "repeated camera block persisted");
   const [head, middle, tail] = repeating.data.shots;
   const blockById = (id) => blocks.and(shotsRow.locator(`[data-block-id="${id}"]`));
@@ -5316,13 +5151,13 @@ try {
     await scrub("3");
     await previewSource.first().selectOption(cameraOption(ON_MARKER));
     assert.deepEqual(await previewDocument(), beforeExport);
-    await page.getByRole("button", { name: L.renderMp4, exact: true }).click();
+    await buttonNamed(page, L.renderMp4).click();
     const dialog = page.getByRole("dialog", { name: L.exportVideo });
     await dialog.getByLabel(L.exportSourceLabel).selectOption({ label: L.exportSourceStoryboard });
     await dialog.getByLabel(L.exportFps).selectOption("24");
     assert.ok((await dialog.innerText()).includes(L.exportNote));
-    await dialog.getByRole("button", { name: L.exportConfirm, exact: true }).click();
-    const downloadButton = page.getByRole("button", { name: L.downloadMp4, exact: true });
+    await buttonNamed(dialog, L.exportConfirm).click();
+    const downloadButton = buttonNamed(page, L.downloadMp4);
     await downloadButton.waitFor({ timeout: 180000 });
     const downloaded = page.waitForEvent("download");
     await downloadButton.click();
@@ -5345,7 +5180,7 @@ try {
     } finally {
       await rm(evidenceDir, { recursive: true, force: true });
     }
-    await page.getByRole("button", { name: L.publishMp4, exact: true }).click();
+    await buttonNamed(page, L.publishMp4).click();
     const publishedVideo = (snapshot) => snapshot.assets.find(
       (asset) => !existingAssets.has(asset.id) &&
         asset.kind === "video" && asset.provenance.source === "rendered",
@@ -5387,13 +5222,12 @@ try {
   await stageRedo.click();
   await blocks.first().waitFor({ state: "detached" });
   await openChooser();
-  await chooser.getByRole("button", { name: L.onMarker, exact: true }).click();
+  await buttonNamed(chooser, L.onMarker).click();
   const appendedAfterFallback = await storedPreview(1, "append after preview fallback");
   assert.equal(await shownSource(), cameraOption(ON_MARKER));
   await removeBlock(0, appendedAfterFallback.data.shots[0]);
   await blocks.first().waitFor({ state: "detached" });
-  await page.getByRole("button", { name: L.closeEditor, exact: true }).click();
-  await apply.waitFor({ state: "detached" });
+  await closeEditor();
   await page.reload();
   await page.getByText(L.saved, { exact: true }).waitFor();
   await openPreview();

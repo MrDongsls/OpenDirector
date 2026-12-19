@@ -1,3 +1,4 @@
+import { stageWithPerson } from "./stageFixture.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
@@ -32,29 +33,6 @@ const thumbnailAsset = {
   fingerprint: `sha256:${"b".repeat(64)}`,
   kind: "image" as const,
 };
-
-/** Stages start empty; the object tests below seed one subject. */
-function stageWithPerson() {
-  return {
-    ...createLocalStage(),
-    objects: [
-      {
-        id: "person",
-        kind: "person" as const,
-        name: "默认人物",
-        color: "#a09af9",
-        position: { x: 0, y: 0, z: 0 },
-        rotation: { x: 0, y: 0, z: 0 },
-        scale: { x: 1, y: 1, z: 1 },
-        visible: true,
-        locked: false,
-        opacity: 1,
-        keyframes: [],
-        motionClips: [],
-      },
-    ],
-  };
-}
 
 test("legacy generated default person names follow the current display label", () => {
   const stage = stageWithPerson();
@@ -351,7 +329,7 @@ test("stage asset probing distinguishes models, external resources and corruptio
   assert.equal(probeStageAsset(gltf({ asset: { version: "2.0" } }).slice(0, 4)), undefined);
 });
 
-test("director stage reads keep pinned identity when media bytes are unavailable", async () => {
+function projectClient() {
   const source = JSON.parse(
     readFileSync(
       new URL("../../fixtures/creation-project.json", import.meta.url),
@@ -359,6 +337,11 @@ test("director stage reads keep pinned identity when media bytes are unavailable
     ),
   ) as ProjectSnapshot;
   const client = new CreationClient(source.project.id);
+  return { source, client };
+}
+
+test("director stage reads keep pinned identity when media bytes are unavailable", async () => {
+  const { source, client } = projectClient();
   client.install(source);
   const unavailable = "00000000-0000-0000-0000-00000000000e";
   client.mediaUrl = async (id) => {
@@ -399,13 +382,7 @@ function directorWrite(node: {
   localStage?: unknown;
   stills?: { asset?: AssetRef; src?: string; capture?: string }[];
 }) {
-  const source = JSON.parse(
-    readFileSync(
-      new URL("../../fixtures/creation-project.json", import.meta.url),
-      "utf8",
-    ),
-  ) as ProjectSnapshot;
-  const client = new CreationClient(source.project.id);
+  const { source, client } = projectClient();
   client.install(source);
   const imported: { name: string; kind: string }[] = [];
   client.importBlob = async (blob, name, kind) => {
@@ -476,20 +453,15 @@ test("director saves materialize object thumbnail captures as image assets", asy
     { name: "Stage board-默认人物-thumbnail.png", kind: "image" },
   ]);
 });
-test("director projection emits director.apply for an existing Director Stage save", async () => {
-  const source = JSON.parse(
-    readFileSync(
-      new URL("../../fixtures/creation-project.json", import.meta.url),
-      "utf8",
-    ),
-  ) as ProjectSnapshot;
-  const client = new CreationClient(source.project.id);
+
+async function stageProjection(makeStage: typeof createLocalStage) {
+  const { source, client } = projectClient();
   const projection = new CreationProjection(client);
   const item = source.canvasItems.find((candidate) => candidate.kind === "external")!;
   const node = createNode("external");
   node.id = String(item.id);
   node.data.title = item.title;
-  node.data.localStage = createLocalStage();
+  node.data.localStage = makeStage();
   const document = await (projection as unknown as {
     editorInput: (node: unknown, kind: "director") => Promise<unknown>;
   }).editorInput(node, "director");
@@ -504,6 +476,11 @@ test("director projection emits director.apply for an existing Director Stage sa
   const baseline = createDocument("Director Stage");
   baseline.id = source.project.id;
   baseline.nodes = [node];
+  return { projection, basis, baseline };
+}
+
+test("director projection emits director.apply for an existing Director Stage save", async () => {
+  const { projection, basis, baseline } = await stageProjection(createLocalStage);
   const next = structuredClone(baseline);
   const nextNode = next.nodes[0]!;
   const stage = nextNode.data.localStage as { cameras: { name: string }[] };
@@ -529,40 +506,16 @@ test("the projection refuses a Director Stage write with a discontinuous Storybo
   // a Director Stage: a discontinuous Storyboard is refused before a command exists, and
   // the backend validates the same rule again. A stage that is merely on the canvas is not
   // written, so it never blocks a save of something else.
-  const source = JSON.parse(
-    readFileSync(
-      new URL("../../fixtures/creation-project.json", import.meta.url),
-      "utf8",
-    ),
-  ) as ProjectSnapshot;
-  const client = new CreationClient(source.project.id);
-  const projection = new CreationProjection(client);
-  const item = source.canvasItems.find((candidate) => candidate.kind === "external")!;
-  const node = createNode("external");
-  node.id = String(item.id);
-  node.data.title = item.title;
-  node.data.localStage = parseLocalStageValue({
-    ...createLocalStage(),
-    duration: 6,
-    shots: [
-      { id: "a", cameraId: "camera-1", start: 1, duration: 1 },
-      { id: "b", cameraId: "camera-1", start: 4, duration: 1 },
-    ],
-  });
-  const document = await (projection as unknown as {
-    editorInput: (node: unknown, kind: "director") => Promise<unknown>;
-  }).editorInput(node, "director");
-  const basis = {
-    ...source,
-    canvasItems: [{ ...item, binding: { role: "editor", objectRef: {
-      objectType: "editor_document", id: (document as { id: string }).id, kind: "director",
-    } } }],
-    editorDocuments: [document],
-  } as ProjectSnapshot;
-  client.install(basis);
-  const baseline = createDocument("Director Stage");
-  baseline.id = source.project.id;
-  baseline.nodes = [node];
+  const { projection, basis, baseline } = await stageProjection(() =>
+    parseLocalStageValue({
+      ...createLocalStage(),
+      duration: 6,
+      shots: [
+        { id: "a", cameraId: "camera-1", start: 1, duration: 1 },
+        { id: "b", cameraId: "camera-1", start: 4, duration: 1 },
+      ],
+    }),
+  );
   projection.baseline = baseline;
   projection.basis = basis;
 
