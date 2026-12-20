@@ -164,7 +164,6 @@ import {
   sameStageStoryboard,
   type StageCutEdit,
   type StageCutReceipt,
-  stageStoryboardIssueMessageKey,
 } from "./stageStoryboard.ts";
 import type { StageStoryboardThumbnailShot } from "./StageStoryboardTrack.tsx";
 import { StagePreviewSourceSelect } from "./StagePreviewSourceSelect.tsx";
@@ -244,10 +243,6 @@ export interface DirectorStageProps {
 const STAGE_TIMELINE_RULER_HEIGHT = 27;
 const STAGE_TIMELINE_GROUP_ROW_HEIGHT = 22;
 const STAGE_TIMELINE_TRACK_ROW_HEIGHT = 20;
-/** The Storyboard row is taller than an ordinary one, so a block can hold a thumbnail.
- * The track surface receives it as a custom property: the rows the CSS lays out and
- * the height this file computes for the surface are the same number. */
-const STAGE_TIMELINE_STORYBOARD_ROW_HEIGHT = 40;
 const STAGE_TIMELINE_SURFACE_PADDING = 0;
 
 const DEFAULT_BEZIER_CONTROL_POINTS: [number, number, number, number] = [
@@ -1099,8 +1094,6 @@ export function DirectorStage({
   const [expandedTimelineGroups, setExpandedTimelineGroups] = useState<
     Record<string, boolean>
   >({});
-  /** The camera chooser above the Storyboard track's `+`. View state only: it is
-   * never saved, and it closes with the timeline that owns the `+`. */
   /** One add at a time: the `+` cannot start a second command while one is in flight. */
   const [storyboardAppending, setStoryboardAppending] = useState(false);
   const storyboardAppendingRef = useRef(false);
@@ -1129,9 +1122,6 @@ export function DirectorStage({
   const storyboardBusyNow = () =>
     storyboardEditPendingRef.current || storyboardPreviewRef.current ||
     storyboardDraggingRef.current;
-  const storyboardAddRef = useRef<HTMLButtonElement | null>(null);
-  const storyboardChooserId = useId();
-  const storyboardReasonId = useId();
   const [confirmingClose, setConfirmingClose] = useState(false);
   const consoleRef = useRef<HTMLDivElement>(null);
   const pipFrameRef = useRef<HTMLDivElement>(null);
@@ -1404,14 +1394,7 @@ export function DirectorStage({
           height +
           STAGE_TIMELINE_GROUP_ROW_HEIGHT +
           ((expandedTimelineGroups[group.id] ?? true)
-            ? (group.kind === "camera" ? STAGE_TIMELINE_TRACK_ROW_HEIGHT : 0) + group.tracks.reduce(
-                (height, track) =>
-                  height +
-                  (track.kind === "shots"
-                    ? STAGE_TIMELINE_STORYBOARD_ROW_HEIGHT
-                    : STAGE_TIMELINE_TRACK_ROW_HEIGHT),
-                0,
-              )
+            ? (group.kind === "camera" ? STAGE_TIMELINE_TRACK_ROW_HEIGHT : 0) + group.tracks.length * STAGE_TIMELINE_TRACK_ROW_HEIGHT
             : 0),
         STAGE_TIMELINE_RULER_HEIGHT + STAGE_TIMELINE_SURFACE_PADDING,
       ),
@@ -3207,15 +3190,6 @@ export function DirectorStage({
   // counting as unsaved.
   const dirty = committedBaseline.isDirty(stage, stills);
 
-  /**
-   * Add one existing camera at the end of the Storyboard.
-   *
-   * The block is never built here: the shared command computes and stores it, and the
-   * block that comes back is merged into the draft as it is now, as one history step.
-   * A draft with unsaved changes is committed first, exactly like a publication,
-   * because the command extends what the project holds. A failure at any point leaves
-   * the draft as it is and names the reason.
-   */
   const commitStoryboardEdit = async (
     operation: StageCutEdit,
     block: StageShot | undefined,
@@ -4754,13 +4728,10 @@ export function DirectorStage({
             className="cw-stage-track-surface"
             aria-label={t("editors.stage.ui.timelineAria")}
             data-testid="director-stage-timeline"
-            style={
-              {
-                flexBasis: timelineTrackSurfaceHeight,
-                height: timelineTrackSurfaceHeight,
-                "--stage-storyboard-row-height": `${STAGE_TIMELINE_STORYBOARD_ROW_HEIGHT}px`,
-              } as React.CSSProperties
-            }
+            style={{
+              flexBasis: timelineTrackSurfaceHeight,
+              height: timelineTrackSurfaceHeight,
+            }}
             onClick={(event) => {
               if (event.target !== event.currentTarget) return;
               setPlayheadFromTimelineX(event.clientX, event.currentTarget);
