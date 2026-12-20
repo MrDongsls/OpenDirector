@@ -14,6 +14,8 @@ import type {
 } from "../../../apps/web/src/contracts/generated.ts";
 import {
   CreationClient,
+  CreationEditSupersededError,
+  assertEditorReadback,
   CreationCommandError,
   CreationDeliveryUnknownError,
   MEDIA_PRIORITY,
@@ -2925,4 +2927,18 @@ test("same batch candidate slots keep independent replay identities without chan
   assert.equal(new Set(ids).size, 4);
   await assert.rejects(submit(2));
   assert.equal(ids[4], ids[2]);
+});
+
+test("stage readback rejects a concurrent edit before advancing the save basis", () => {
+  const stage = { id: "stage", revision: 2 };
+  const changed: ObjectVersion[] = [
+    { ...stage, objectType: "canvas_item", revision: 3 },
+    { ...stage, objectType: "editor_document", id: "other", revision: 3 },
+    { ...stage, objectType: "editor_document" },
+  ];
+  assertEditorReadback(stage, { changed }, 1);
+  assertEditorReadback(stage, { changed: [] }, 2);
+  const newer = { ...stage, revision: 3 };
+  for (const receipt of [{ changed }, { changed: [] }])
+    assert.throws(() => assertEditorReadback(newer, receipt, 1), CreationEditSupersededError);
 });
