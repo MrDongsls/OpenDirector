@@ -10,6 +10,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import {
+  stageLabels,
   base,
   createStageProject,
   launchStageBrowser,
@@ -19,59 +20,20 @@ import {
 } from "../support/directorStage.mjs";
 
 const locale = process.env.DIRECTOR_STAGE_LOCALE ?? "en-US";
-const L = {
-  "en-US": {
-    saved: "Saved on this device",
-    addStage: "Add Director Stage",
-    apply: "Apply edits",
-    openStage: "Open Director Stage",
-    helpTitle: "Director console controls",
-    closeHelp: "Close help",
-    viewSettings: "View settings",
-    viewSettingsRail: "View settings overlay",
-    person: "Person 1",
-    staticMode: "Static",
-    dynamicMode: "Dynamic",
-    assetSearch: "Search assets",
-    brand: "3D Director Stage",
-    charactersTab: "Characters",
-    camerasTab: "Cameras",
-    addCamera: "Add camera",
-    position: "Position",
-    frontMedium: "Front medium",
-    editCamera: "Edit camera",
-    previewSource: "Director preview source",
-    cameraPreview: "Camera preview",
-    moveCameraPreview: "Move camera preview",
-    viewfinder: "Viewfinder",
-  },
-  "zh-CN": {
-    saved: "已保存到本机",
-    addStage: "添加导演台",
-    apply: "应用编辑",
-    openStage: "打开导演台",
-    helpTitle: "导演台操作",
-    closeHelp: "关闭帮助",
-    viewSettings: "视图设置",
-    viewSettingsRail: "视图设置浮层",
-    person: "人物 1",
-    staticMode: "静态",
-    dynamicMode: "动态",
-    assetSearch: "搜索素材",
-    brand: "3D导演台",
-    charactersTab: "角色",
-    camerasTab: "机位",
-    addCamera: "添加机位",
-    position: "位置",
-    frontMedium: "正面中景",
-    editCamera: "编辑机位",
-    previewSource: "导演预览来源",
-    cameraPreview: "机位预览",
-    moveCameraPreview: "移动机位预览",
-    viewfinder: "取景器",
-  },
-}[locale];
-assert.ok(L, `Unsupported DIRECTOR_STAGE_LOCALE: ${locale}`);
+assert.ok(["en-US", "zh-CN"].includes(locale), `Unsupported DIRECTOR_STAGE_LOCALE: ${locale}`);
+const L = stageLabels(locale, {
+  viewSettings: ["View settings", "视图设置"],
+  viewSettingsRail: ["View settings overlay", "视图设置浮层"],
+  person: ["Person 1", "人物 1"],
+  staticMode: ["Static", "静态"],
+  dynamicMode: ["Dynamic", "动态"],
+  assetSearch: ["Search assets", "搜索素材"],
+  brand: ["3D Director Stage", "3D导演台"],
+  camerasTab: ["Cameras", "机位"],
+  cameraPreview: ["Camera preview", "机位预览"],
+  moveCameraPreview: ["Move camera preview", "移动机位预览"],
+  viewfinder: ["Viewfinder", "取景器"],
+});
 
 /** The view every stage opens with. The viewport camera is the director's own and
  * never a stage camera, so a point of the stage is put on screen from here. */

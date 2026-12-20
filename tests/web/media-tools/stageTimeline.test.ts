@@ -51,6 +51,14 @@ function stage(): LocalStageDocument {
   };
 }
 
+function clipMotion(preset: "walk" | "run") {
+  return { preset, speed: 1, amount: 1 };
+}
+
+function timelineTrack(value: LocalStageDocument, id: string) {
+  return projectStageTimeline(value).tracks.find((track) => track.id === id)!;
+}
+
 function stageWithClips(fps: LocalStageDocument["fps"] = 30): LocalStageDocument {
   const value = { ...stage(), fps };
   const objectId = value.objects[0]!.id;
@@ -59,8 +67,8 @@ function stageWithClips(fps: LocalStageDocument["fps"] = 30): LocalStageDocument
     objects: value.objects.map((object) => object.id !== objectId ? object : {
       ...object,
       motionClips: [
-        { id: "first", start: 0, duration: 1, motion: { preset: "walk" as const, speed: 1, amount: 1 } },
-        { id: "second", start: 3, duration: 1, motion: { preset: "run" as const, speed: 1, amount: 1 } },
+        { id: "first", start: 0, duration: 1, motion: clipMotion("walk") },
+        { id: "second", start: 3, duration: 1, motion: clipMotion("run") },
       ],
     }),
   };
@@ -148,35 +156,21 @@ test("projects intervals between adjacent keyframes and motion boundaries", () =
     y: 3.5,
     z: 7,
   } });
-  const cameraPosition = projectStageTimeline(camera).tracks.find(
-    (track) => track.id === `camera:${value.activeCameraId}:position`,
-  )!;
+  const cameraPosition = timelineTrack(camera, `camera:${value.activeCameraId}:position`);
   assert.deepEqual(
     stageTimelineIntervals(cameraPosition).map((interval) => [interval.start.time, interval.end.time]),
     [[0, 2], [2, 4]],
   );
-  const objectPosition = projectStageTimeline(value).tracks.find(
-    (track) => track.id === `object:${value.objects[0]!.id}:position`,
-  )!;
+  const objectPosition = timelineTrack(value, `object:${value.objects[0]!.id}:position`);
   assert.deepEqual(
     stageTimelineIntervals(objectPosition).map((interval) => [interval.start.time, interval.end.time]),
     [[0, 4]],
   );
 
   const objectId = value.objects[0]!.id;
-  const withMotion = editStageObjectMotionAt(value, objectId, 1, {
-    preset: "walk",
-    speed: 1,
-    amount: 1,
-  });
-  const withSecondMotion = editStageObjectMotionAt(withMotion, objectId, 4, {
-    preset: "run",
-    speed: 1,
-    amount: 1,
-  });
-  const motion = projectStageTimeline(withSecondMotion).tracks.find(
-    (track) => track.id === `object:${objectId}:motion`,
-  )!;
+  const withMotion = editStageObjectMotionAt(value, objectId, 1, clipMotion("walk"));
+  const withSecondMotion = editStageObjectMotionAt(withMotion, objectId, 4, clipMotion("run"));
+  const motion = timelineTrack(withSecondMotion, `object:${objectId}:motion`);
   assert.deepEqual(
     stageTimelineIntervals(motion).map((interval) => [interval.start.time, interval.end.time]),
     [[1, 3], [4, 6]],
@@ -185,9 +179,7 @@ test("projects intervals between adjacent keyframes and motion boundaries", () =
 
 test("persists and samples outgoing camera and object interpolation per property", () => {
   const value = stage();
-  const cameraTrack = projectStageTimeline(value).tracks.find(
-    (track) => track.id === `camera:${value.activeCameraId}:position`,
-  )!;
+  const cameraTrack = timelineTrack(value, `camera:${value.activeCameraId}:position`);
   const cameraInterval = stageTimelineIntervals(cameraTrack)[0]!;
   const cameraTarget = {
     kind: "camera" as const,
@@ -208,9 +200,7 @@ test("persists and samples outgoing camera and object interpolation per property
     easing,
   );
 
-  const objectTrack = projectStageTimeline(value).tracks.find(
-    (track) => track.id === `object:${value.objects[0]!.id}:position`,
-  )!;
+  const objectTrack = timelineTrack(value, `object:${value.objects[0]!.id}:position`);
   const objectInterval = stageTimelineIntervals(objectTrack)[0]!;
   const objectTarget = {
     kind: "object" as const,
@@ -364,11 +354,7 @@ test("editing a channel within half a frame of a key updates that key", () => {
 test("starting a motion clip at an off-frame time begins it on the frame grid", () => {
   const value = { ...stage(), fps: 24 as const };
   const objectId = value.objects[0]!.id;
-  const edited = editStageObjectMotionAt(value, objectId, 1.317, {
-    preset: "walk",
-    speed: 1,
-    amount: 1,
-  });
+  const edited = editStageObjectMotionAt(value, objectId, 1.317, clipMotion("walk"));
   const clip = edited.objects[0]!.motionClips[0]!;
   assert.ok(Math.abs(clip.start - 32 / 24) < 1e-9);
   assert.equal(clip.duration, 2);
@@ -417,7 +403,7 @@ test("deleting one projected channel point preserves sibling channels", () => {
   assert.deepEqual(remaining.value.rotation, objectPoint.value.rotation);
   assert.deepEqual(remaining.value.scale, objectPoint.value.scale);
   assert.deepEqual(
-    projectStageTimeline(afterObject).tracks.find((track) => track.id === `object:${object.id}:position`)!.points.map((point) => point.time),
+    timelineTrack(afterObject, `object:${object.id}:position`).points.map((point) => point.time),
     [0],
   );
 });
@@ -425,11 +411,7 @@ test("deleting one projected channel point preserves sibling channels", () => {
 test("motion insertion with room after the playhead lasts two seconds", () => {
   const value = stage();
   const objectId = value.objects[0]!.id;
-  const inserted = editStageObjectMotionAt(value, objectId, 1, {
-    preset: "walk",
-    speed: 1,
-    amount: 1,
-  });
+  const inserted = editStageObjectMotionAt(value, objectId, 1, clipMotion("walk"));
   const clip = inserted.objects[0]!.motionClips[0]!;
   assert.equal(clip.start, 1);
   assert.equal(clip.duration, 2);
@@ -447,15 +429,11 @@ test("motion insertion with less than one frame of room refuses with a specific 
         id: "next",
         start: 1.02,
         duration: 1,
-        motion: { preset: "run" as const, speed: 1, amount: 1 },
+        motion: clipMotion("run"),
       }],
     }),
   };
-  const insert = () => editStageObjectMotionAt(withNextClip, objectId, 1, {
-    preset: "walk",
-    speed: 1,
-    amount: 1,
-  });
+  const insert = () => editStageObjectMotionAt(withNextClip, objectId, 1, clipMotion("walk"));
   try {
     setActiveLocale("zh-CN");
     assert.throws(insert, /不足一帧/);
@@ -527,36 +505,24 @@ test("motion insertion stops before the next clip and extends the document end",
         id: "later",
         start: 3,
         duration: 1,
-        motion: { preset: "run" as const, speed: 1, amount: 1 },
+        motion: clipMotion("run"),
       }],
     }),
   };
-  const inserted = editStageObjectMotionAt(withLaterClip, objectId, 2.5, {
-    preset: "walk",
-    speed: 1,
-    amount: 1,
-  });
+  const inserted = editStageObjectMotionAt(withLaterClip, objectId, 2.5, clipMotion("walk"));
   const clipped = inserted.objects[0]!.motionClips.find((clip) => clip.id !== "later")!;
   assert.equal(clipped.start, 2.5);
   assert.equal(clipped.duration, 0.5);
   assert.equal(clipped.start + clipped.duration, 3);
   assert.equal(inserted.duration, value.duration);
 
-  const expanded = editStageObjectMotionAt(withLaterClip, objectId, 5, {
-    preset: "walk",
-    speed: 1,
-    amount: 1,
-  });
+  const expanded = editStageObjectMotionAt(withLaterClip, objectId, 5, clipMotion("walk"));
   const extended = expanded.objects[0]!.motionClips.find((clip) => clip.id !== "later")!;
   assert.equal(extended.start, 5);
   assert.equal(extended.duration, 2);
   assert.equal(expanded.duration, 7);
 
-  const atEnd = editStageObjectMotionAt(value, objectId, value.duration, {
-    preset: "walk",
-    speed: 1,
-    amount: 1,
-  });
+  const atEnd = editStageObjectMotionAt(value, objectId, value.duration, clipMotion("walk"));
   const endClip = atEnd.objects[0]!.motionClips[0]!;
   assert.equal(endClip.start, 6);
   assert.equal(endClip.duration, 2);

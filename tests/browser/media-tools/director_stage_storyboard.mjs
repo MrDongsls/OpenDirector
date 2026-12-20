@@ -18,9 +18,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { makePanelGlb, makePng, probeMp4 } from "./director_stage_fixture.mjs";
 import {
+  stageLabels,
   api,
   base,
   buttonNamed,
+  call as request,
   createStageProject,
   headers,
   launchStageBrowser,
@@ -31,193 +33,89 @@ const locale = process.env.DIRECTOR_STAGE_LOCALE ?? "en-US";
 /** Where the Director Stage window is written as PNGs for a visual check, when a
  * directory is named for it. Nothing is written without it. */
 const screenshotDir = process.env.DIRECTOR_STAGE_STORYBOARD_SCREENSHOT_DIR;
-const L = {
-  "en-US": {
-    saved: "Saved on this device",
-    addStage: "Add Director Stage",
-    apply: "Apply edits",
-    closeEditor: "Close editor",
-    collapseAssistant: "Collapse AI chat",
-    discardClose: "Discard and close",
-    timeline: "Director Stage timeline tracks",
-    previewMode: "Preview mode",
-    dynamicPreview: "Dynamic",
-    playhead: "Stage playhead",
-    stageDuration: "Stage duration",
-    durationClamped: "Requested 3 s. Applied 5 s to keep all Storyboard blocks.",
-    cameraName: "Camera name",
-    defaultCamera: "Camera 1",
-    secondCamera: "Camera 2",
-    renamedCamera: "Wide",
-    camerasTab: "Cameras",
-    presetFrontMedium: "Front medium",
-    charactersTab: "Characters",
-    helpTitle: "Director console controls",
-    closeHelp: "Close help",
-    openStage: "Open Director Stage",
-    undo: "Undo",
-    redo: "Redo",
-    storyboardAdd: "Add camera to Storyboard",
-    storyboardChooser: "Choose a camera for the Storyboard",
-    storyboardSearch: "Search cameras",
-    storyboardSearchEmpty: "No camera matches this search.",
-    storyboardAdding: "Adding a Storyboard block…",
-    storyboardEditing: "Editing the Storyboard…",
-    storyboardBlock: "Storyboard block {name} from {start} to {end} seconds",
-    reasonExhausted:
-      "No main-timeline time remains for another Storyboard block.",
-    reasonLeadingGap:
-      "The Storyboard must start at 0; the first block cannot begin later.",
-    reasonInternalGap:
-      "Storyboard blocks cannot leave gaps; start each block where the previous one ends.",
-    revisionConflict: "This item changed since it was loaded",
-    // The preview source.
-    previewSource: "Director preview source",
-    previewStoryboard: "Storyboard",
-    storyboardEmpty: "Add a Storyboard block first.",
-    editCamera: "Edit camera",
-    renamedAway: "Reverse",
-    onMarker: "On marker",
-    away: "Away",
-    position: "Position",
-    recordKeyframe: "Record a keyframe here",
-    pause: "Pause",
-    renderMp4: "Render preview MP4",
-    exportSourceLabel: "Camera source",
-    exportSourceStoryboard: "Storyboard",
-    exportVideo: "Export video",
-    exportFps: "Frame rate",
-    exportConfirm: "Export",
-    exportNote: "Uses hard cuts and ends at the last Storyboard block.",
-    downloadMp4: "Download preview MP4",
-    publishMp4: "Add preview video to canvas",
-    exportCancel: "Cancel",
-    viewfinder: "Viewfinder",
-    viewfinderFov: "Viewfinder FOV",
-    cameraPreview: "Camera preview",
-    deleteCamera: "Delete current camera",
-    deleteBlock: "Delete Storyboard block",
-    playAction: "Play motion and keyframes",
-    shotMaterials: "Shot materials",
-    closeDrawer: "Collapse shot materials",
-    cameraShort: "Camera",
-    target: "Target",
-    focal: "Focal length",
-    screenshot: "Capture camera still",
-    deleteSelectedStills: "Delete selected",
-    stillEmpty: "No shot materials yet; captures land here automatically.",
-    // What a load puts into the scene.
-    objectsTab: "Objects",
-    backgroundTab: "Background",
-    onModel: "On the model",
-    backgroundAdd: "Add background",
-    backgroundAsset: "Background image",
-    backgroundImported: "Added background “{name}”",
-    backgroundUnavailable:
-      "Background image unavailable; using the background color fallback.",
-    modelLoadFailed:
-      "Could not load “{name}”. The file may be corrupt or reference external resources.",
-  },
-  "zh-CN": {
-    saved: "已保存到本机",
-    addStage: "添加导演台",
-    apply: "应用编辑",
-    closeEditor: "关闭编辑器",
-    collapseAssistant: "收起 AI 对话",
-    discardClose: "直接关闭",
-    timeline: "导演舞台时间线轨道",
-    previewMode: "预演模式",
-    dynamicPreview: "动态",
-    playhead: "舞台播放位置",
-    stageDuration: "舞台总时长",
-    durationClamped: "请求时长 3 秒。为保留全部分镜块，实际应用 5 秒。",
-    cameraName: "机位名称",
-    defaultCamera: "摄像机 1",
-    secondCamera: "摄像机 2",
-    renamedCamera: "广角",
-    camerasTab: "机位",
-    presetFrontMedium: "正面中景",
-    charactersTab: "角色",
-    helpTitle: "导演台操作",
-    closeHelp: "关闭帮助",
-    openStage: "打开导演台",
-    undo: "撤销",
-    redo: "重做",
-    storyboardAdd: "向分镜添加机位",
-    storyboardChooser: "选择要添加到分镜的机位",
-    storyboardSearch: "搜索机位",
-    storyboardSearchEmpty: "没有匹配的机位。",
-    storyboardAdding: "正在添加分镜块…",
-    storyboardEditing: "正在编辑分镜…",
-    storyboardBlock: "分镜块 {name}，{start} 秒到 {end} 秒",
-    reasonExhausted: "主时间轴已没有可用时长，无法再添加分镜块。",
-    reasonLeadingGap: "分镜必须从 0 秒开始，第一个分镜块之前不能留空。",
-    reasonInternalGap: "分镜块之间不能留有空隙，请让每个分镜块从前一个分镜块结束的位置开始。",
-    // Match the shared localized revision-conflict presentation.
-    revisionConflict: "内容在读取后已被修改",
-    // The preview source.
-    previewSource: "导演预览来源",
-    previewStoryboard: "分镜",
-    storyboardEmpty: "请先添加分镜块。",
-    editCamera: "编辑机位",
-    renamedAway: "反打",
-    onMarker: "看向标记",
-    away: "看向别处",
-    position: "位置",
-    recordKeyframe: "在此记录关键帧",
-    pause: "暂停",
-    renderMp4: "合成预演 MP4",
-    exportSourceLabel: "机位来源",
-    exportSourceStoryboard: "分镜编排",
-    exportVideo: "导出视频",
-    exportFps: "帧率",
-    exportConfirm: "导出",
-    exportNote: "按分镜块硬切，导出到最后一个分镜块结束。",
-    downloadMp4: "下载预演 MP4",
-    publishMp4: "将预演视频加入画布",
-    exportCancel: "取消",
-    viewfinder: "取景器",
-    viewfinderFov: "取景器 FOV",
-    cameraPreview: "机位预览",
-    deleteCamera: "删除当前机位",
-    deleteBlock: "删除分镜块",
-    playAction: "播放动作与关键帧",
-    shotMaterials: "镜头素材",
-    closeDrawer: "收起镜头素材",
-    cameraShort: "机位",
-    target: "目标",
-    focal: "焦距",
-    screenshot: "捕获镜头定格",
-    deleteSelectedStills: "删除选中照片",
-    stillEmpty: "暂无镜头素材，拍摄后自动入库。",
-    // 加载给场景带来的内容。
-    objectsTab: "物体",
-    backgroundTab: "背景",
-    onModel: "看向模型",
-    backgroundAdd: "添加背景",
-    backgroundAsset: "背景图片",
-    backgroundImported: "已添加背景「{name}」",
-    backgroundUnavailable: "背景图片不可用，已回退到背景颜色。",
-    modelLoadFailed: "无法加载「{name}」。文件可能损坏，或引用了外部资源。",
-  },
-}[locale];
-assert.ok(L, `Unsupported DIRECTOR_STAGE_LOCALE: ${locale}`);
+assert.ok(["en-US", "zh-CN"].includes(locale), `Unsupported DIRECTOR_STAGE_LOCALE: ${locale}`);
+const L = stageLabels(locale, {
+  closeEditor: ["Close editor", "关闭编辑器"],
+  collapseAssistant: ["Collapse AI chat", "收起 AI 对话"],
+  discardClose: ["Discard and close", "直接关闭"],
+  timeline: ["Director Stage timeline tracks", "导演舞台时间线轨道"],
+  stageDuration: ["Stage duration", "舞台总时长"],
+  durationClamped: ["Requested 3 s. Applied 5 s to keep all Storyboard blocks.", "请求时长 3 秒。为保留全部分镜块，实际应用 5 秒。"],
+  cameraName: ["Camera name", "机位名称"],
+  defaultCamera: ["Camera 1", "摄像机 1"],
+  secondCamera: ["Camera 2", "摄像机 2"],
+  renamedCamera: ["Wide", "广角"],
+  camerasTab: ["Cameras", "机位"],
+  presetFrontMedium: ["Front medium", "正面中景"],
+  storyboardAdd: ["Add camera to Storyboard", "向分镜添加机位"],
+  storyboardChooser: ["Choose a camera for the Storyboard", "选择要添加到分镜的机位"],
+  storyboardSearch: ["Search cameras", "搜索机位"],
+  storyboardSearchEmpty: ["No camera matches this search.", "没有匹配的机位。"],
+  storyboardAdding: ["Adding a Storyboard block…", "正在添加分镜块…"],
+  storyboardEditing: ["Editing the Storyboard…", "正在编辑分镜…"],
+  storyboardBlock: ["Storyboard block {name} from {start} to {end} seconds", "分镜块 {name}，{start} 秒到 {end} 秒"],
+  reasonExhausted: ["No main-timeline time remains for another Storyboard block.", "主时间轴已没有可用时长，无法再添加分镜块。"],
+  reasonLeadingGap: [
+    "The Storyboard must start at 0; the first block cannot begin later.",
+    "分镜必须从 0 秒开始，第一个分镜块之前不能留空。",
+  ],
+  reasonInternalGap: [
+    "Storyboard blocks cannot leave gaps; start each block where the previous one ends.",
+    "分镜块之间不能留有空隙，请让每个分镜块从前一个分镜块结束的位置开始。",
+  ],
+  revisionConflict: ["This item changed since it was loaded", "内容在读取后已被修改"],
+  previewStoryboard: ["Storyboard", "分镜"],
+  storyboardEmpty: ["Add a Storyboard block first.", "请先添加分镜块。"],
+  renamedAway: ["Reverse", "反打"],
+  onMarker: ["On marker", "看向标记"],
+  away: ["Away", "看向别处"],
+  pause: ["Pause", "暂停"],
+  renderMp4: ["Render preview MP4", "合成预演 MP4"],
+  exportSourceLabel: ["Camera source", "机位来源"],
+  exportSourceStoryboard: ["Storyboard", "分镜编排"],
+  exportVideo: ["Export video", "导出视频"],
+  exportFps: ["Frame rate", "帧率"],
+  exportConfirm: ["Export", "导出"],
+  exportNote: ["Uses hard cuts and ends at the last Storyboard block.", "按分镜块硬切，导出到最后一个分镜块结束。"],
+  downloadMp4: ["Download preview MP4", "下载预演 MP4"],
+  publishMp4: ["Add preview video to canvas", "将预演视频加入画布"],
+  exportCancel: ["Cancel", "取消"],
+  viewfinder: ["Viewfinder", "取景器"],
+  viewfinderFov: ["Viewfinder FOV", "取景器 FOV"],
+  cameraPreview: ["Camera preview", "机位预览"],
+  deleteCamera: ["Delete current camera", "删除当前机位"],
+  deleteBlock: ["Delete Storyboard block", "删除分镜块"],
+  playAction: ["Play motion and keyframes", "播放动作与关键帧"],
+  shotMaterials: ["Shot materials", "镜头素材"],
+  closeDrawer: ["Collapse shot materials", "收起镜头素材"],
+  cameraShort: ["Camera", "机位"],
+  target: ["Target", "目标"],
+  focal: ["Focal length", "焦距"],
+  screenshot: ["Capture camera still", "捕获镜头定格"],
+  deleteSelectedStills: ["Delete selected", "删除选中照片"],
+  stillEmpty: ["No shot materials yet; captures land here automatically.", "暂无镜头素材，拍摄后自动入库。"],
+  objectsTab: ["Objects", "物体"],
+  backgroundTab: ["Background", "背景"],
+  onModel: ["On the model", "看向模型"],
+  backgroundAdd: ["Add background", "添加背景"],
+  backgroundAsset: ["Background image", "背景图片"],
+  backgroundImported: ["Added background “{name}”", "已添加背景「{name}」"],
+  backgroundUnavailable: [
+    "Background image unavailable; using the background color fallback.",
+    "背景图片不可用，已回退到背景颜色。",
+  ],
+  modelLoadFailed: [
+    "Could not load “{name}”. The file may be corrupt or reference external resources.",
+    "无法加载「{name}」。文件可能损坏，或引用了外部资源。",
+  ],
+});
 
 /** Fill a catalog sentence's `{name}` placeholders. */
 const text = (template, values) =>
   template.replace(/\{(\w+)\}/g, (_, key) => values[key]);
 
-async function call(path, body, extraHeaders, label = path) {
-  const response = await fetch(api + path, {
-    headers: { ...headers, ...extraHeaders },
-    ...(body ? { method: "POST", body: JSON.stringify(body) } : {}),
-  });
-  assert.ok(
-    response.ok,
-    `${label}: ${response.status}: ${await response.clone().text()}`,
-  );
-  return response.json();
-}
+const call = (path, body, extraHeaders, label = path) =>
+  request(path, body, extraHeaders, label);
 
 const { projectId, state } = await createStageProject("Director Stage storyboard");
 
@@ -477,7 +375,7 @@ try {
   await page.goto(`${base}/ai-tool/ai-canvas/${projectId}?creation=unified`);
   await page.getByText(L.saved, { exact: true }).waitFor();
 
-  const addStage = buttonNamed(page, locale === "zh-CN" ? "添加导演台" : "Add Director Stage");
+  const addStage = buttonNamed(page, L.addStage);
   await addStage.waitFor();
   await addStage.click();
   const apply = buttonNamed(page, L.apply);
@@ -672,6 +570,14 @@ try {
         label: element.getAttribute("aria-label"),
       })),
     );
+  const expectPlayhead = async (expected, message) =>
+    assert.equal(await playhead(), expected, message);
+  const expectInsertLines = async (expected, message) =>
+    assert.equal(await markers.count(), expected, message);
+  const expectBlockOrder = async (expected, message) =>
+    assert.deepEqual((await blockStates()).map((block) => block.id), expected, message);
+  const expectBlockSelection = async (expected, message) =>
+    assert.deepEqual((await blockStates()).map((block) => block.selected), expected, message);
   const resizeHandle = (index, edge) =>
     blocks.nth(index)
       .getByTestId("director-stage-storyboard-resize-handle")
@@ -798,7 +704,7 @@ try {
   // the playhead jumps to its start, its camera is the selected camera, and neither
   // the persisted active camera nor the preview source is written.
   await playheadSlider.fill("1.5");
-  assert.equal(await playhead(), "1.5");
+  await expectPlayhead("1.5");
   const beforeFirst = director(await state(), itemId).document;
   await openChooser();
   await buttonNamed(chooser, L.defaultCamera).click();
@@ -824,11 +730,7 @@ try {
       }),
     },
   ]);
-  assert.equal(
-    await playhead(),
-    "0",
-    "the playhead moves to the new block's start",
-  );
+  await expectPlayhead("0", "the playhead moves to the new block's start");
   assert.equal(await inspectorCamera(), L.defaultCamera);
   assert.equal(first.data.activeCameraId, activeCameraId);
   assert.equal(
@@ -886,7 +788,7 @@ try {
     ],
     "the new block is the selected one",
   );
-  assert.equal(await playhead(), "2");
+  await expectPlayhead("2");
   assert.equal(await inspectorCamera(), L.defaultCamera);
   assert.equal(second.data.activeCameraId, activeCameraId);
   assert.equal(second.data.cameraSource, cameraSource);
@@ -895,16 +797,9 @@ try {
   // time, nothing is written, and the persisted active camera stays the second one.
   await playheadSlider.fill("1");
   await blocks.nth(0).click();
-  assert.deepEqual(
-    (await blockStates()).map((block) => block.selected),
-    ["true", "false"],
-  );
+  await expectBlockSelection(["true", "false"]);
   assert.equal(await inspectorCamera(), L.defaultCamera);
-  assert.equal(
-    await playhead(),
-    "1",
-    "an ordinary click does not move the playhead",
-  );
+  await expectPlayhead("1", "an ordinary click does not move the playhead");
   const afterClick = director(await state(), itemId).document;
   assert.equal(
     afterClick.revision,
@@ -1100,7 +995,7 @@ try {
       [thirdId, L.renamedCamera, "true"],
     ],
   );
-  assert.equal(await playhead(), "4");
+  await expectPlayhead("4");
   assert.equal(await inspectorCamera(), L.renamedCamera);
 
   // No positive time remains: `+` is disabled and names the reason where a pointer
@@ -1127,28 +1022,16 @@ try {
   const stageRedo = buttonNamed(consoleRoot, L.redo);
   await stageUndo.click();
   await blocks.nth(2).waitFor({ state: "detached" });
-  assert.deepEqual(
-    (await blockStates()).map((block) => block.id),
-    [firstId, secondId],
-    "one undo removes the added block and nothing else",
-  );
+  await expectBlockOrder([firstId, secondId], "one undo removes the added block and nothing else");
   assert.equal(await durationInput.inputValue(), "5", "the undo keeps the duration edit");
   assert.equal(await inspectorCamera(), L.renamedCamera, "the undo keeps the rename");
   await stageRedo.click();
   await blocks.nth(2).waitFor();
-  assert.deepEqual(
-    (await blockStates()).map((block) => block.id),
-    [firstId, secondId, thirdId],
-    "redo restores the same block",
-  );
+  await expectBlockOrder([firstId, secondId, thirdId], "redo restores the same block");
   // The undone step removed the selected block, so its selection went with it. The
   // block that redo brings back is not selected again without the user's action, and
   // nothing else is selected in its place.
-  assert.deepEqual(
-    (await blockStates()).map((block) => block.selected),
-    ["false", "false", "false"],
-    "a block restored by redo is not selected again",
-  );
+  await expectBlockSelection(["false", "false", "false"], "a block restored by redo is not selected again");
   assert.equal(
     director(await state(), itemId).document.revision,
     third.revision,
@@ -1224,11 +1107,7 @@ try {
       buffer: Buffer.from(JSON.stringify(gapped)),
     });
     await page.locator(".cw-stage-error").filter({ hasText: reason }).waitFor();
-    assert.deepEqual(
-      (await blockStates()).map((block) => block.id),
-      [firstId, secondId, thirdId],
-      "a refused import leaves the draft as it is",
-    );
+    await expectBlockOrder([firstId, secondId, thirdId], "a refused import leaves the draft as it is");
     assert.equal(await durationInput.inputValue(), "5");
   }
   assert.equal(
@@ -1463,7 +1342,9 @@ try {
 
   await playheadSlider.fill("1");
   const activeBlock = () => shotsRow.locator('[data-block-id][aria-current="time"]');
-  assert.equal(await activeBlock().getAttribute("data-block-id"), firstId);
+  const expectActiveBlock = async (expected, message) =>
+    assert.equal(await activeBlock().getAttribute("data-block-id"), expected, message);
+  await expectActiveBlock(firstId);
   /** Where every block's box is, in the order the track shows them. */
   const blockBoxes = () =>
     blocks.evaluateAll((elements) =>
@@ -1553,11 +1434,7 @@ try {
     "the other blocks do not move",
   );
   // A release would keep the order here, so the track says nothing about a place.
-  assert.equal(
-    await markers.count(),
-    0,
-    "no line while the carried block is still within its own place",
-  );
+  await expectInsertLines(0, "no line while the carried block is still within its own place");
   await moveInFrames(from.x + unit * 1.4, from.y);
   dragBoxes = await settledBoxes(
     (shown) => Math.abs(shown[0].x - (restingBoxes[0].x + unit * 1.4)) <= 1,
@@ -1574,11 +1451,7 @@ try {
   );
   // The carried block's centre is still short of the next block's centre: a release
   // would keep the order, and there is still no line.
-  assert.equal(
-    await markers.count(),
-    0,
-    "no line while the carried block's centre is short of the next block's centre",
-  );
+  await expectInsertLines(0, "no line while the carried block's centre is short of the next block's centre");
   assert.equal(
     await page.evaluate(() => String(window.getSelection())),
     "",
@@ -1590,11 +1463,7 @@ try {
   const between = to.x - unit * 1.25;
   await moveInFrames(between, to.y);
   await markers.first().waitFor({ state: "attached" });
-  assert.equal(
-    await markers.count(),
-    1,
-    "one line once a release would change the order",
-  );
+  await expectInsertLines(1, "one line once a release would change the order");
   // Where the blocks lay four seconds out themselves, one second being the width of a
   // block at rest over its stored length.
   const pixelsPerSecond = restingBoxes[1].width / secondShot.duration;
@@ -1625,7 +1494,7 @@ try {
       if (Math.abs(centre - expected) <= 1) break;
       await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(resolve)));
     }
-    assert.equal(await markers.count(), 1, `exactly one line: ${label}`);
+    await expectInsertLines(1, `exactly one line: ${label}`);
     within(centre, expected, label);
     return centre;
   };
@@ -1826,12 +1695,8 @@ try {
     restingBoxes.slice(1),
     "the other blocks do not give way",
   );
-  assert.equal(
-    await activeBlock().getAttribute("data-block-id"),
-    firstId,
-    "the outline stays on the block under the playhead",
-  );
-  assert.equal(await playhead(), "1", "the playhead does not move while a block is dragged");
+  await expectActiveBlock(firstId, "the outline stays on the block under the playhead");
+  await expectPlayhead("1", "the playhead does not move while a block is dragged");
   assert.deepEqual(readEditedStage(await state()), startingStage);
   // Last of the three, the block is let in where the line already stood when it came to
   // the edge of the track.
@@ -1873,14 +1738,10 @@ try {
   await lineAt(5, "the line stays at the last place while the pointer is past the track");
   await moveInFrames(trackBox.x - 200, to.y);
   await stoppedAt(trackBox.x, "the dragged block stops at the left edge of the track");
-  assert.equal(await activeBlock().getAttribute("data-block-id"), firstId);
-  assert.equal(await playhead(), "1");
+  await expectActiveBlock(firstId);
+  await expectPlayhead("1");
   // Carried back to where it starts, a release would keep the order: no line.
-  assert.equal(
-    await markers.count(),
-    0,
-    "no line once the block is carried back into its own place",
-  );
+  await expectInsertLines(0, "no line once the block is carried back into its own place");
   await moveInFrames(to.x + 8, to.y);
   await stoppedAt(
     trackRight - restingBoxes[0].width,
@@ -1961,10 +1822,10 @@ try {
     restingBoxes,
     "Escape puts the dragged block back at once",
   );
-  assert.equal(await markers.count(), 0, "Escape takes the line away");
+  await expectInsertLines(0, "Escape takes the line away");
   await page.mouse.up();
-  assert.deepEqual((await blockStates()).map(({ id }) => id), startingIds);
-  assert.equal(await activeBlock().getAttribute("data-block-id"), firstId);
+  await expectBlockOrder(startingIds);
+  await expectActiveBlock(firstId);
   assert.deepEqual(gestureCommands, [], "Escape writes nothing");
 
   // That Escape was a key press, and from it the block that had the press is in
@@ -2007,7 +1868,7 @@ try {
   await page.mouse.down();
   await moveInFrames(internal.x - 20, internal.y);
   assert.ok((await resizeHandle(0, "right").boundingBox()).x < beforeCancel.x);
-  assert.equal(await markers.count(), 0, "a resize shows no line");
+  await expectInsertLines(0, "a resize shows no line");
   assert.equal(
     await cursorOf(surface),
     "ew-resize",
@@ -2091,11 +1952,7 @@ try {
   );
   await page.mouse.move(to.x + 8, to.y);
   const firstDragFeedbackMs = await followLag;
-  assert.equal(
-    await activeBlock().getAttribute("data-block-id"),
-    firstId,
-    "the outline does not follow the drag",
-  );
+  await expectActiveBlock(firstId, "the outline does not follow the drag");
   assert.deepEqual(readEditedStage(await state()), startingStage);
   assert.deepEqual(gestureCommands, [], "drag feedback writes nothing");
   // Flat against the right edge of the track, its centre still short of the last block's
@@ -2137,7 +1994,7 @@ try {
   await passFrames(4);
   await page.mouse.up();
   await reorderReply.reached;
-  assert.equal(await markers.count(), 0, "the release takes the line away");
+  await expectInsertLines(0, "the release takes the line away");
   await passFrames(4);
   reorderReply.release();
   await reorderReply.released;
@@ -2217,21 +2074,15 @@ try {
   assert.deepEqual(gestureCommands, ["director.storyboard.reorder"]);
   await blocks.last().and(page.locator('[aria-pressed="true"]')).waitFor();
   assert.equal(await blocks.last().getAttribute("data-block-id"), firstId);
-  assert.deepEqual(
-    (await blockStates()).map(({ selected }) => selected),
-    ["false", "false", "true"],
-    "only the block that was dragged is selected",
-  );
+  await expectBlockSelection(["false", "false", "true"], "only the block that was dragged is selected");
   assert.equal((await blockStates())[1].name, draftCameraName, "the unsaved camera name stays in the editor");
   // The dragged block is last now, and starts three seconds in: the playhead went to
   // it, so the outline is on it there, where the block that is first now used to be.
-  assert.equal(
-    await playhead(),
+  await expectPlayhead(
     "3",
     "a release that changes the order takes the playhead to where the dragged block starts",
   );
-  assert.equal(
-    await activeBlock().getAttribute("data-block-id"),
+  await expectActiveBlock(
     firstId,
     "the block under the playhead is the one that was dragged, at its new start",
   );
@@ -2258,11 +2109,7 @@ try {
       0,
       "no delete button is in the track while a block is carried",
     );
-    assert.equal(
-      await markers.count(),
-      0,
-      "no line while a release would keep the order",
-    );
+    await expectInsertLines(0, "no line while a release would keep the order");
   };
   await carryLast();
   await moveInFrames(lastHome.x, lastHome.y);
@@ -2276,9 +2123,8 @@ try {
   assert.equal(await deleteBlock.count(), 3);
   // From here on the playhead stands where the reorder took it, three seconds in. No
   // way of ending a drag below, and no resize, is to move it.
-  assert.equal(await playhead(), "3", "a release that keeps the order moves no playhead");
-  assert.deepEqual(
-    (await blockStates()).map(({ selected }) => selected),
+  await expectPlayhead("3", "a release that keeps the order moves no playhead");
+  await expectBlockSelection(
     ["false", "false", "true"],
     "a release that keeps the order changes no selection",
   );
@@ -2307,7 +2153,7 @@ try {
     assert.deepEqual(await boxLooks(), restLook, `${how} lets the block down`);
     await page.mouse.up();
   }
-  assert.equal(await playhead(), "3", "a cancelled pointer and a lost focus move no playhead");
+  await expectPlayhead("3", "a cancelled pointer and a lost focus move no playhead");
   assert.deepEqual(
     gestureCommands,
     ["director.storyboard.reorder"],
@@ -2344,7 +2190,7 @@ try {
   await page.keyboard.press("Escape");
   await page.mouse.up();
   assert.deepEqual(await blockBoxes(), docked, "Escape puts the last block back at once");
-  assert.equal(await markers.count(), 0, "Escape takes the line away");
+  await expectInsertLines(0, "Escape takes the line away");
   // Carried right. The one-second block, past the centre of the two-second block after
   // it, would be let in after that block: last of all. The line stands at the right edge
   // of that block (3–5 s) as it lies now, the end of the Storyboard and of the track,
@@ -2369,13 +2215,9 @@ try {
   await page.mouse.up();
   assert.deepEqual(await blockBoxes(), docked, "Escape puts the one-second block back at once");
   assert.deepEqual(await boxLooks(), restLook, "neither cancelled drag leaves a block carried");
-  assert.equal(await markers.count(), 0, "neither cancelled drag leaves a line");
-  assert.equal(await playhead(), "3", "a cancelled drag moves no playhead");
-  assert.deepEqual(
-    (await blockStates()).map(({ selected }) => selected),
-    ["false", "false", "true"],
-    "a cancelled drag changes no selection",
-  );
+  await expectInsertLines(0, "neither cancelled drag leaves a line");
+  await expectPlayhead("3", "a cancelled drag moves no playhead");
+  await expectBlockSelection(["false", "false", "true"], "a cancelled drag changes no selection");
   assert.deepEqual(
     gestureCommands,
     ["director.storyboard.reorder"],
@@ -2430,7 +2272,7 @@ try {
     "director.storyboard.reorder", "director.storyboard.resize", "director.storyboard.resize",
   ]);
   await resizeHandle(2, "right").waitFor();
-  assert.equal(await playhead(), "3", "a resize moves no playhead");
+  await expectPlayhead("3", "a resize moves no playhead");
   const afterTerminal = await blockStates();
   await stageUndo.click();
   assert.deepEqual(await blockStates(), beforeTerminal);
@@ -2511,11 +2353,7 @@ try {
   );
   const orderBefore = [secondId, thirdId, firstId];
   await playheadSlider.fill("1");
-  assert.equal(
-    await activeBlock().getAttribute("data-block-id"),
-    secondId,
-    "the playhead is on the first block before the drag",
-  );
+  await expectActiveBlock(secondId, "the playhead is on the first block before the drag");
   gestureCommands.length = 0;
   page.on("request", observeMoves);
   // The refused reply is held back, so the track is seen as the release left it: the
@@ -2539,11 +2377,10 @@ try {
     endOfStoryboard,
     "carried to the end, the line stands at the end of the last block, not at the end of the track",
   );
-  assert.equal(await playhead(), "1", "the playhead keeps its time while the block is carried");
+  await expectPlayhead("1", "the playhead keeps its time while the block is carried");
   await page.mouse.up();
   await refusalReply.reached;
-  assert.deepEqual(
-    (await blockStates()).map(({ id }) => id),
+  await expectBlockOrder(
     [secondId, firstId, thirdId],
     "the release shows the new order while the save is in flight",
   );
@@ -2560,31 +2397,15 @@ try {
     (await blockBoxes())[2].x,
     "while the save is in flight, the playhead line stands where the dragged block now starts",
   );
-  assert.equal(
-    await activeBlock().getAttribute("data-block-id"),
-    thirdId,
-    "the outline is on the dragged block at its new start",
-  );
+  await expectActiveBlock(thirdId, "the outline is on the dragged block at its new start");
   refusalReply.release();
   await refusalReply.released;
   await page.unroute("**/commands");
   await page.locator(".cw-stage-error").filter({ hasText: L.revisionConflict }).waitFor();
   page.off("request", observeMoves);
-  assert.deepEqual(
-    (await blockStates()).map(({ id }) => id),
-    orderBefore,
-    "the refused save puts the blocks back in the order they had",
-  );
-  assert.equal(
-    await playhead(),
-    "1",
-    "the refused save puts the playhead back where it stood",
-  );
-  assert.equal(
-    await activeBlock().getAttribute("data-block-id"),
-    secondId,
-    "the refused save puts the outline back on the block under that time",
-  );
+  await expectBlockOrder(orderBefore, "the refused save puts the blocks back in the order they had");
+  await expectPlayhead("1", "the refused save puts the playhead back where it stood");
+  await expectActiveBlock(secondId, "the refused save puts the outline back on the block under that time");
   assert.deepEqual(
     gestureCommands,
     ["director.storyboard.reorder"],
@@ -2621,7 +2442,7 @@ try {
   await toolbarRedo.click();
   await expectSavedShape(shape(endSaved), "a single redo reapplies the terminal resize");
   await reopenEditor();
-  assert.deepEqual((await blockStates()).map(({ id }) => id), storedIds(endSaved));
+  await expectBlockOrder(storedIds(endSaved));
 
   // The shared duration command changes the scale before the next resize.
   gestureCommands.length = 0;
@@ -2728,7 +2549,7 @@ try {
       await cancel();
       assert.deepEqual(await blockBoxes(), laneResting, `${how} puts the carried block back at once`);
       assert.deepEqual(await boxLooks(), restLook, `${how} lets the block down`);
-      assert.equal(await markers.count(), 0, `${how} takes the line away`);
+      await expectInsertLines(0, `${how} takes the line away`);
       await moveInFrames(point.x, point.y);
       await page.mouse.up();
       afterCancelled.push([how, where, await afterLettingGo()]);
@@ -2854,6 +2675,8 @@ try {
   const previewNode = page.locator(
     `.react-flow__node[data-id="${previewItemId}"]`,
   );
+  const expectPreviewRevision = async (expected, message) =>
+    assert.equal((await previewDocument()).revision, expected, message);
   const previewDocument = async () =>
     director(await state(), previewItemId).document;
   /** The persisted preview stage, once the timeline also shows `count` blocks. */
@@ -2909,15 +2732,7 @@ try {
       })),
     );
   /** Let the viewport draw what the latest state asks for before it is read. */
-  const settle = () =>
-    page.evaluate(
-      () =>
-        new Promise((resolve) =>
-          requestAnimationFrame(() =>
-            requestAnimationFrame(() => requestAnimationFrame(resolve)),
-          ),
-        ),
-    );
+  const settle = () => passFrames(3);
   /** Of a canvas or an image, the pixels between two shares of its width that are each
    * marker's colour. The stage itself is grey and dark, so it has none of either. */
   const markerPixels = (locator, fromX = 0, toX = 1) =>
@@ -2978,7 +2793,7 @@ try {
   };
   const scrub = async (value) => {
     await playheadSlider.fill(value);
-    assert.equal(await playhead(), value);
+    await expectPlayhead(value);
   };
   const scrubLane = timeline
     .locator('.cw-stage-track-row:not([data-track-kind="shots"]) .cw-stage-track-lane')
@@ -3079,25 +2894,20 @@ try {
   assert.equal(await shownSource(), cameraOption(ON_MARKER), "a rename chooses no source");
   await stageUndo.click();
   assert.equal((await previewOptions())[2].label, L.away);
-  assert.equal(
-    (await previewDocument()).revision,
+  await expectPreviewRevision(
     previewTwo.revision,
     "a block click, a rename and its undo leave the stored document alone",
   );
   // Choosing a camera to edit is not a document edit: neither selector moves.
   await editCamera.selectOption(ON_MARKER);
   assert.equal(await shownSource(), cameraOption(ON_MARKER));
-  assert.equal((await previewDocument()).revision, previewTwo.revision);
+  await expectPreviewRevision(previewTwo.revision);
 
   // 3. With the Storyboard as the preview, scrubbing shows each block's camera.
   const sliderMax = await playheadSlider.getAttribute("max");
   await previewSource.first().selectOption("storyboard");
   assert.equal(await shownSource(), "storyboard");
-  assert.equal(
-    (await previewDocument()).revision,
-    previewTwo.revision,
-    "switching the preview source is not an edit",
-  );
+  await expectPreviewRevision(previewTwo.revision, "switching the preview source is not an edit");
   await scrub("1");
   assert.equal(await viewportShows(), ON_MARKER);
   await scrub("3");
@@ -3287,7 +3097,7 @@ try {
     { polling: 50 },
   );
   await settle();
-  assert.equal(await playhead(), "6");
+  await expectPlayhead("6");
   assert.deepEqual(await selection(), kept, "when playback ends");
   assert.equal(await focused(), L.cameraName);
 
@@ -3298,11 +3108,7 @@ try {
   assert.equal(settled, JSON.stringify(previewThree));
   await stageUndo.click();
   await blocks.nth(2).waitFor({ state: "detached" });
-  assert.deepEqual(
-    (await blockStates()).map((block) => block.id),
-    storedIds(previewTwo),
-    "one undo removes exactly the last added block",
-  );
+  await expectBlockOrder(storedIds(previewTwo), "one undo removes exactly the last added block");
   await stageRedo.click();
   await blocks.nth(2).waitFor();
   assert.equal(
@@ -3409,11 +3215,7 @@ try {
     false,
     "the scene tree: a selection writes no history",
   );
-  assert.equal(
-    (await previewDocument()).revision,
-    revisionBefore,
-    "the scene tree: a selection leaves the stored document alone",
-  );
+  await expectPreviewRevision(revisionBefore, "the scene tree: a selection leaves the stored document alone");
 
   // (b) The preview is the Storyboard. The same click selects, and leaves picture
   // and selector alone.
@@ -3443,11 +3245,7 @@ try {
     false,
     "the scene tree: no camera was written and there is nothing to undo",
   );
-  assert.equal(
-    (await previewDocument()).revision,
-    revisionBefore,
-    "the scene tree: the stored active camera is not written",
-  );
+  await expectPreviewRevision(revisionBefore, "the scene tree: the stored active camera is not written");
   const viewfinderButton = buttonNamed(page, L.viewfinder);
   const previewToggleButton = buttonNamed(page, L.cameraPreview);
   // The viewfinder and the camera preview show the preview source's camera. The
@@ -3522,11 +3320,7 @@ try {
     false,
     "turning the director's view writes no history",
   );
-  assert.equal(
-    (await previewDocument()).revision,
-    revisionBefore,
-    "turning the director's view leaves the stored document alone",
-  );
+  await expectPreviewRevision(revisionBefore, "turning the director's view leaves the stored document alone");
 
   // A field of view committed from the viewfinder lands on the camera the preview
   // shows and on no other.
@@ -3617,10 +3411,7 @@ try {
   await page.reload();
   await page.getByText(L.saved, { exact: true }).waitFor();
   await openPreview();
-  assert.deepEqual(
-    (await blockStates()).map((block) => block.id),
-    storedIds(previewTwo),
-  );
+  await expectBlockOrder(storedIds(previewTwo));
 
   // The Storyboard row is taller than an ordinary track row, so a thumbnail is
   //    recognizable in it. One constant sizes the row and the surface together: the
@@ -3740,10 +3531,7 @@ try {
   const boxes = await Promise.all([0, 1].map((index) => rect(blocks.nth(index))));
   await blocks.nth(0).click();
   await pointerAway();
-  assert.deepEqual(
-    (await blockStates()).map((block) => block.selected),
-    ["true", "false"],
-  );
+  await expectBlockSelection(["true", "false"]);
   const filled = await background(blocks.nth(0));
   assert.ok(
     apart(filled, ordinary) >= 60,
@@ -3865,16 +3653,11 @@ try {
   );
   for (const [index, at] of [[0, edges[0]], [1, edges[1]]]) {
     await page.mouse.click(at, laneHeight);
-    assert.deepEqual(
-      (await blockStates()).map((block) => block.selected),
+    await expectBlockSelection(
       index === 0 ? ["true", "false"] : ["false", "true"],
       `a click inside the edge selects block ${index + 1}`,
     );
-    assert.equal(
-      await playhead(),
-      "1",
-      `the click inside block ${index + 1} moves no playhead`,
-    );
+    await expectPlayhead("1", `the click inside block ${index + 1} moves no playhead`);
   }
   await pointerAway();
 
@@ -3900,11 +3683,7 @@ try {
       under,
       `the blocks under the playhead at ${at} s`,
     );
-    assert.deepEqual(
-      (await blockStates()).map((block) => block.selected),
-      ["false", "true"],
-      `the playhead at ${at} s changes no selection`,
-    );
+    await expectBlockSelection(["false", "true"], `the playhead at ${at} s changes no selection`);
   }
 
   // Keyboard focus keeps a ring of its own, outside the one the playhead draws.
@@ -4001,6 +3780,8 @@ try {
   );
 
   // ─── What a picture follows and what it keeps ───
+  const expectPictures = async (expected, message) =>
+    assert.deepEqual(await pictureSources(), expected, message);
   const pictureSources = () =>
     blocks.evaluateAll((elements) =>
       elements.map(
@@ -4037,8 +3818,7 @@ try {
   await blocks.nth(0).click();
   for (const source of ["storyboard", cameraOption(AWAY), cameraOption(ON_MARKER)])
     await previewSource.first().selectOption(source);
-  assert.deepEqual(
-    await pictureSources(),
+  await expectPictures(
     originals,
     "the playhead, the selection and the preview source leave every picture as it was",
   );
@@ -4051,11 +3831,7 @@ try {
     [L.onMarker, L.renamedAway],
     "the block shows the camera's new name",
   );
-  assert.deepEqual(
-    await pictureSources(),
-    originals,
-    "a rename changes no picture",
-  );
+  await expectPictures(originals, "a rename changes no picture");
   await stageUndo.click();
   assert.equal((await blockStates())[1].name, L.away);
 
@@ -4090,11 +3866,7 @@ try {
   );
   await stageUndo.click();
   await picturesSettled();
-  assert.deepEqual(
-    await pictureSources(),
-    originals,
-    "one undo puts the picture back, as the same image",
-  );
+  await expectPictures(originals, "one undo puts the picture back, as the same image");
 
   // An animation change reaches it the same way. A keyframe is recorded on the
   // second camera at its block's start, and the same field now edits that keyframe.
@@ -4102,11 +3874,7 @@ try {
   await scrub("2");
   await buttonNamed(page, L.recordKeyframe).click();
   await picturesSettled();
-  assert.deepEqual(
-    await pictureSources(),
-    originals,
-    "a keyframe that moves nothing changes no picture",
-  );
+  await expectPictures(originals, "a keyframe that moves nothing changes no picture");
   await awayTarget.fill("-4");
   await awayTarget.press("Enter");
   await picturesSettled();
@@ -4123,11 +3891,7 @@ try {
   await stageUndo.click();
   await stageUndo.click();
   await picturesSettled();
-  assert.deepEqual(
-    await pictureSources(),
-    originals,
-    "undoing the keyframe and the record puts every picture back",
-  );
+  await expectPictures(originals, "undoing the keyframe and the record puts every picture back");
 
   // Scene content at the block's start is part of its picture. The first camera's
   // marker is moved out of its view. Made at two seconds, the edit writes a keyframe
@@ -4141,11 +3905,7 @@ try {
   await positionX.fill("6");
   await positionX.press("Enter");
   await picturesSettled();
-  assert.deepEqual(
-    await pictureSources(),
-    originals,
-    "a change made after a block's start leaves its picture as it was",
-  );
+  await expectPictures(originals, "a change made after a block's start leaves its picture as it was");
   await stageUndo.click();
   await picturesSettled();
   await scrub("0");
@@ -4168,11 +3928,7 @@ try {
   );
   await stageUndo.click();
   await picturesSettled();
-  assert.deepEqual(
-    await pictureSources(),
-    originals,
-    "one undo puts the picture back, as the same image",
-  );
+  await expectPictures(originals, "one undo puts the picture back, as the same image");
 
   // A picture is of the scene, not of what the viewport marks in it. The marker is
   // still selected: it glows and the gizmo stands on it. The track is closed and
@@ -4195,11 +3951,7 @@ try {
   );
   await releaseIdle();
   await picturesSettled();
-  assert.deepEqual(
-    await pictureSources(),
-    originals,
-    "a selected object leaves no mark on the pictures",
-  );
+  await expectPictures(originals, "a selected object leaves no mark on the pictures");
 
   // ─── Narrow blocks ───
   // 10. A fourth Director Stage, stored through the HTTP command endpoint. Its main
@@ -4304,7 +4056,7 @@ try {
   );
   assert.equal(await blocks.nth(1).getAttribute("title"), L.renamedCamera);
   assert.equal(await blocks.nth(2).getAttribute("title"), L.renamedCamera);
-  assert.deepEqual(await pictureSources(), narrowImagesBeforeRename);
+  await expectPictures(narrowImagesBeforeRename);
   await stageUndo.click();
 
   // Real widths, and what each block gives up at its own width: the name first,
@@ -4383,17 +4135,12 @@ try {
     [2, widths[2] / 2],
   ]) {
     await page.mouse.click(narrowBoxes[index].x + fromLeft, narrowLaneHeight);
-    assert.deepEqual(
-      (await blockStates()).map((block) => block.selected),
+    await expectBlockSelection(
       index === 1 ? ["false", "true", "false"] : ["false", "false", "true"],
       `a click on block ${index + 1} selects it`,
     );
     assert.equal(await editCamera.inputValue(), NARROW, "and its camera");
-    assert.equal(
-      await playhead(),
-      "0",
-      `the click on block ${index + 1} moves no playhead`,
-    );
+    await expectPlayhead("0", `the click on block ${index + 1} moves no playhead`);
   }
   await pointerAway();
 
@@ -4833,11 +4580,7 @@ try {
   );
   // The editor is open and contentAnswers while the model is outstanding.
   await blocks.nth(1).click();
-  assert.deepEqual(
-    (await blockStates()).map((block) => block.selected),
-    ["false", "true"],
-    "a block is selected while the model's read is held",
-  );
+  await expectBlockSelection(["false", "true"], "a block is selected while the model's read is held");
   await pointerAway();
 
   // The read is let in: the model loads, and the picture is made again and now shows
@@ -4976,11 +4719,7 @@ try {
     ["ready", "ready"],
     "no block is left pending",
   );
-  assert.deepEqual(
-    await pictureSources(),
-    beforeRefusal,
-    "and each is the same picture that was made while the request was held",
-  );
+  await expectPictures(beforeRefusal, "and each is the same picture that was made while the request was held");
   contentAnswer = "pass";
   await page.unroute(contentRoute);
   assert.equal(
@@ -5012,11 +4751,7 @@ try {
     (await page.evaluate(() => window.__storyboardModelReads)) >= 2,
     "the model's read is held again",
   );
-  assert.deepEqual(
-    await pictureSources(),
-    placeholderPictures,
-    "the placeholder gives the same pictures it did before",
-  );
+  await expectPictures(placeholderPictures, "the placeholder gives the same pictures it did before");
   await holdIdle();
   await page.evaluate(() => window.__storyboardReleaseModel());
   await page
@@ -5040,11 +4775,7 @@ try {
     ["ready", "ready"],
     "after the failed load no block is left pending",
   );
-  assert.deepEqual(
-    await pictureSources(),
-    placeholderPictures,
-    "and each shows the placeholder, as the scene still does",
-  );
+  await expectPictures(placeholderPictures, "and each shows the placeholder, as the scene still does");
   assert.equal(
     JSON.stringify(director(await state(), modelItemId).document),
     modelDocument,
@@ -5087,12 +4818,12 @@ try {
   await removeBlock(1, middle);
   const rippled = await storedPreview(2, "middle deletion persisted");
   assert.deepEqual(rippled.data.shots, [head, { ...tail, start: 2 }]);
-  assert.deepEqual((await blockStates()).map((block) => block.selected), ["false", "false"]);
-  assert.equal(await playhead(), beforeDeleteTime);
+  await expectBlockSelection(["false", "false"]);
+  await expectPlayhead(beforeDeleteTime);
   assert.equal(await blocks.nth(1).getAttribute("aria-current"), "time");
   assert.equal(await shownSource(), "storyboard");
   await stageUndo.click();
-  assert.deepEqual((await blockStates()).map((block) => block.id), storedIds(repeating));
+  await expectBlockOrder(storedIds(repeating));
 
   await blocks.nth(2).click();
   await previewSource.first().selectOption("storyboard");
@@ -5124,7 +4855,7 @@ try {
   assert.equal(await shownSource(), "storyboard");
   assert.equal(await deleteCamera.isEnabled(), false, "the last camera is protected");
   await stageUndo.click();
-  assert.deepEqual((await blockStates()).map((block) => block.id), storedIds(repeating));
+  await expectBlockOrder(storedIds(repeating));
   assert.deepEqual((await previewOptions()).map((option) => option.value), [
     "storyboard", cameraOption(ON_MARKER), cameraOption(AWAY),
   ]);
@@ -5139,7 +4870,7 @@ try {
     await page.reload();
     await page.getByText(L.saved, { exact: true }).waitFor();
     await openPreview();
-    assert.deepEqual((await blockStates()).map(({ id }) => id), storedIds(repeating));
+    await expectBlockOrder(storedIds(repeating));
     const beforeExport = await previewDocument();
     const existingAssets = new Set((await state()).assets.map(({ id }) => id));
     await blocks.first().click();
@@ -5213,7 +4944,7 @@ try {
   assert.equal((await previewOptions())[0].disabled, true);
   assert.deepEqual(emptyStage.data.cameras.map((camera) => camera.id), [ON_MARKER]);
   await stageUndo.click();
-  assert.deepEqual((await blockStates()).map((block) => block.id), [head.id]);
+  await expectBlockOrder([head.id]);
   assert.equal(await shownSource(), "storyboard");
   await stageRedo.click();
   await blocks.first().waitFor({ state: "detached" });

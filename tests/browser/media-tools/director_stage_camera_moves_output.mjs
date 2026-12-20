@@ -1,5 +1,6 @@
 /** Production-only camera movement journey, decoded MP4 landmarks and raw latency.
  * No in-page source imports, paid providers or background renderer. */
+import { stageLabels } from "../support/directorStage.mjs";
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
@@ -16,57 +17,28 @@ const { chromium } = await import(
 );
 const locale = process.env.DIRECTOR_STAGE_LOCALE ?? "en-US";
 const zh = locale === "zh-CN";
-const L = zh
-  ? {
-      open: "进入导演台",
-      cameras: "机位",
-      dynamic: "动态",
-      orbitCamera: "环绕",
-      dialog: "相机运镜",
-      next: "下一步",
-      cancel: "取消",
-      apply: "应用运镜",
-      edits: "应用编辑",
-      path: "运动路径",
-      composition: "起始构图",
-      timing: "时间与预览",
-      duration: "时长（秒）",
-      start: "开始（秒）",
-      convert: "将已保存运镜转换为关键帧",
-      render: "合成预演 MP4",
-      exportDialog: "导出视频",
-      source: "机位来源",
-      fps: "帧率",
-      export: "导出",
-      download: "下载预演 MP4",
-      publish: "将预演视频加入画布",
-      saved: "已保存到本机",
-    }
-  : {
-      open: "Open director stage",
-      cameras: "Cameras",
-      dynamic: "Dynamic",
-      orbitCamera: "Orbit",
-      dialog: "Camera movement",
-      next: "Next",
-      cancel: "Cancel",
-      apply: "Apply movement",
-      edits: "Apply edits",
-      path: "Movement path",
-      composition: "Starting composition",
-      timing: "Timing and preview",
-      duration: "Duration (s)",
-      start: "Start (s)",
-      convert: "Convert saved movement to keyframes",
-      render: "Render preview MP4",
-      exportDialog: "Export video",
-      source: "Camera source",
-      fps: "Frame rate",
-      export: "Export",
-      download: "Download preview MP4",
-      publish: "Add preview video to canvas",
-      saved: "Saved on this device",
-    };
+const L = stageLabels(locale, {
+  open: ["Open director stage", "进入导演台"],
+  orbitCamera: ["Orbit", "环绕"],
+  dialog: ["Camera movement", "相机运镜"],
+  next: ["Next", "下一步"],
+  cancel: ["Cancel", "取消"],
+  apply: ["Apply movement", "应用运镜"],
+  edits: ["Apply edits", "应用编辑"],
+  path: ["Movement path", "运动路径"],
+  composition: ["Starting composition", "起始构图"],
+  timing: ["Timing and preview", "时间与预览"],
+  duration: ["Duration (s)", "时长（秒）"],
+  start: ["Start (s)", "开始（秒）"],
+  convert: ["Convert saved movement to keyframes", "将已保存运镜转换为关键帧"],
+  render: ["Render preview MP4", "合成预演 MP4"],
+  exportDialog: ["Export video", "导出视频"],
+  source: ["Camera source", "机位来源"],
+  fps: ["Frame rate", "帧率"],
+  export: ["Export", "导出"],
+  download: ["Download preview MP4", "下载预演 MP4"],
+  publish: ["Add preview video to canvas", "将预演视频加入画布"],
+});
 const api = process.env.CREATION_API_URL ?? "http://127.0.0.1:8065";
 const base = process.env.CREATION_WEB_URL ?? "http://127.0.0.1:5265";
 // Each run gets its own unique directory under the system temp directory.
