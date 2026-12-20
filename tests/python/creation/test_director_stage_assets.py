@@ -175,6 +175,34 @@ def stage_project(tmp_path):
     return projects, pid, send, upload
 
 
+def test_editor_save_respects_stage_object_locks(tmp_path):
+    projects, pid, send, _ = stage_project(tmp_path)
+    doc_id = uuid4()
+    actor = dict(id='actor', kind='person', name='Actor', color='#b8c5ff', locked=True, **TRANSFORM)
+    assert send('editor.create', document=stage_document(pid, doc_id, [actor])).status == 'applied'
+    saved = projects.snapshot(pid).editorDocuments[0]
+
+    version = dict(objectType='editor_document', id=doc_id, revision=saved.revision)
+
+    def save(objects):
+        return send('editor.save', versions=[version], document=stage_document(pid, doc_id, objects))
+
+    unlocked = dict(actor, locked=False)
+    for objects in ([], [dict(actor, name='Changed')], [dict(unlocked, name='Changed')]):
+        result = save(objects)
+        assert result.status == 'rejected' and result.issues[0].code == 'role_restricted'
+        assert projects.snapshot(pid).editorDocuments[0] == saved
+    for final in ([], [dict(actor, name='Changed')]):
+        steps = [dict(type='editor.save', payload=dict(document=stage_document(pid, doc_id, objects)))
+                 for objects in ([unlocked], final)]
+        batch = send('creation.batch', versions=[version], operations=steps)
+        assert batch.status == 'rejected' and batch.issues[0].code == 'role_restricted'
+        assert projects.snapshot(pid).editorDocuments[0] == saved
+    assert save([actor]).status == 'noop'
+    assert save([unlocked]).status == 'applied'
+    assert projects.snapshot(pid).editorDocuments[0].data.objects[0].locked is False
+
+
 def test_editor_commands_reject_stage_objects_pinning_non_model_files(tmp_path):
     projects, pid, send, asset = stage_with_asset(tmp_path, 'prop.fbx', b'Kaydara FBX Binary\x20\x20\x00\x1a\x00')
     assert asset.metadata.mimeType == 'application/octet-stream' and asset.metadata.selfContained is None
