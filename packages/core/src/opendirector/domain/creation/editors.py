@@ -678,13 +678,10 @@ class DirectorData(Contract):
         light_ids = [light.id for light in self.lights]
         if set(light_ids) != {'hemisphere', 'key', 'fill'}:
             raise ValueError('Stage lights must contain exactly one hemisphere, key and fill light. 舞台灯光必须各包含一盏半球光、主光和辅光。')
-        # One asset can back at most one drawer entry; the read path keys
-        # drawer items by assetId.
         unique([still.assetId for still in self.stills], 'stage still asset IDs')
         if self.activeCameraId not in camera_ids:
             raise ValueError('Stage references an unknown camera')
         self.check_storyboard(camera_ids)
-        # A duration edit changes the playback window. Animation outside it remains authored.
         for camera in self.cameras:
             check_frames(camera.keyframes)
             for channel in (camera.channels.position, camera.channels.target, camera.channels.roll, camera.channels.focalLength):
@@ -695,18 +692,10 @@ class DirectorData(Contract):
         return self
 
     def check_storyboard(self, camera_ids):
-        """Shot relations of a stored Director Stage document.
-
-        A document entering through a command defers them (see ``DirectorDataWrite``):
-        the write boundary checks the Storyboard once, on millisecond-normalized times
-        and with a stable issue code, before the stored model validates the result.
-        """
         if any(shot.cameraId not in camera_ids for shot in self.shots):
             raise ValueError('Stage references an unknown camera')
         from .director_storyboard import storyboard_issue
 
-        # A continuous Storyboard uses millisecond boundaries. Legacy tracks
-        # that fail continuity can still load under the original interval rules.
         shots = [shot.model_dump() for shot in self.shots]
         if storyboard_issue(shots, self.duration, camera_ids) is not None:
             check_intervals(self.shots, self.duration)
@@ -1055,6 +1044,5 @@ class CharacterWorkshopDocument(EditorDocumentBase):
 
 EditorDocument = Annotated[CharacterWorkshopDocument | TimelineDocument | SubjectDocument | LayerDocument | ImageCropDocument | StackDocument |
     ToolDocument | DirectorDocument | MediaEditDocument | MotionDocument, Field(discriminator='kind')]
-# Documents entering the project through editor.create, editor.save and director.apply.
 EditorDocumentWrite = Annotated[CharacterWorkshopDocument | TimelineDocument | SubjectDocument | LayerDocument | ImageCropDocument | StackDocument |
     ToolDocument | DirectorDocumentWrite | MediaEditDocument | MotionDocument, Field(discriminator='kind')]

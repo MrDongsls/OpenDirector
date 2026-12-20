@@ -59,12 +59,10 @@ export function pollStageState(state, { page, includeSnapshot = true } = {}) {
   };
 }
 
-/** Match the full accessible name within the supplied page, panel, or dialog. */
 export function buttonNamed(root, name) {
   return root.getByRole("button", { name, exact: true });
 }
 
-// These expectations stay independent of the application's message catalogs.
 const commonLabels = {
   saved: ["Saved on this device", "已保存到本机"],
   addStage: ["Add Director Stage", "添加导演台"],

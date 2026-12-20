@@ -26,7 +26,6 @@ pytestmark = [pytest.mark.cpu, pytest.mark.nightly]
 
 @pytest.fixture
 def outside_canary(tmp_path):
-    # dsh can write to its own private /tmp without touching the host file.
     if sys.platform == 'linux':
         with TemporaryDirectory(dir=Path.home()) as directory:
             yield Path(directory) / 'outside-canary.txt'
@@ -42,8 +41,6 @@ def assert_denied_write(tools, denied_id, control_id):
     assert content[0]['content']['type'] == 'text'
     lines = content[0]['content']['text'].splitlines()
     expected = ['NATIVE_OUTSIDE_DENIED']
-    # dsh combines stdout and stderr. On Windows, only accept the drive
-    # startup diagnostic if the successful in-workspace write had it too.
     if os.name == 'nt' and len(lines) > 1:
         control = next(tool for tool in tools if tool['id'] == f'deepseek:{control_id}')
         assert control['status'] == 'complete' and not control['resultTruncated']

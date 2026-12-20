@@ -61,11 +61,6 @@ import {
 import { copyMotionWebDoc, type MotionWebDoc } from "../features/motion/motionWebDoc.ts";
 import { sanitizeMotionChatHistory } from "../features/motion/motionPresets.ts";
 
-/**
- * Stage object names are free display text; the backend upload name must
- * stay path-free, control-free and within its 255-character limit. The cut
- * counts code points, never splitting a surrogate pair.
- */
 export function stageUploadTitle(name: string, format: string): string {
   const safe =
     Array.from(name.replace(/[/\\\u0000-\u001f]+/g, "_").trim())
@@ -78,16 +73,8 @@ export function stageUploadTitle(name: string, format: string): string {
  * it reads the values instead of serializing both sides to compare strings. */
 const same = sameJsonValue;
 
-/**
- * A Director Stage enters or changes the project only with a continuous Storyboard.
- *
- * This is the frontend write boundary for editor.create and director.apply: a
- * discontinuous Storyboard is refused with the localized reason before a command exists,
- * and the backend validates the same rule again when the command is applied.
- */
 function checkDirectorStoryboard(document: EditorDocumentInput): void {
   if (document.kind !== "director") return;
-  // The command payload may omit the block list, which then means none.
   assertStageStoryboard(
     { ...document.data, shots: document.data.shots ?? [] },
     translateNow,
@@ -213,8 +200,6 @@ export class CreationProjection {
     fileBytes?: boolean;
     identity?: string;
     fresh?: boolean;
-    /** A publication persists this handle before uploading so a reload can
-     * retry the same staged bytes instead of creating a new asset identity. */
     uploadHandle?: string;
     previous?: AssetRef;
     /** Archive provenance: the backend records an imported source instead of
@@ -531,7 +516,6 @@ export class CreationProjection {
       case "director":
         {
           const stills = doc.data.stills.map((asset) => ({
-            // Drawer-local identity; the contract stores the order itself.
             id: asset.assetId,
             asset,
             src: assetSource(this.client.id, asset.assetId),
@@ -548,7 +532,6 @@ export class CreationProjection {
               this.client.id,
             ),
             stills,
-            // The newest still is the canvas poster when its preview reference is usable.
             ...(stills.at(-1)?.src ? { src: stills.at(-1)!.src } : {}),
           };
         }
@@ -815,8 +798,6 @@ export class CreationProjection {
           // Export records this so an imported generation node can be rebuilt
           // with real provenance instead of a fabricated one.
           const evidence = asset.provenance;
-          // Only director publications mark a stage preview; timeline renders
-          // share the 'rendered' source but are ordinary composition outputs.
           const stagePreviewDoc =
             evidence.source === "rendered" && evidence.editorDocumentId
               ? snapshot.editorDocuments.find(
@@ -1707,10 +1688,6 @@ export class CreationProjection {
             };
           }),
         );
-        // Captures import in list order so the drawer keeps its sequence;
-        // items without new bytes keep their pinned asset identity.
-        // Byte-identical captures collapse to their first pin so one asset
-        // never backs two drawer entries.
         const seenFingerprints = new Set<string>();
         const stills = (
           await Promise.all(
@@ -2063,8 +2040,6 @@ export class CreationProjection {
           [...document.nodes, ...(document.hiddenNodes ?? [])],
           materializedAssets,
         );
-        // Checked here, where the write is produced: a stored stage that is merely on the
-        // canvas is not written and must not block a save of something else.
         if (!current) {
           checkDirectorStoryboard(doc);
           operations.push({

@@ -23,8 +23,6 @@ await page.addInitScript(() =>
   localStorage.setItem("opendirector.modelSetup.v1", "dismissed"),
 );
 const until = pollStageState(state, { page });
-/** Lets the current frame paint before a pointer gesture, so the transform
- * handles are drawn where the gesture expects them. */
 const settle = () =>
   page.evaluate(
     () =>
@@ -124,9 +122,6 @@ try {
     },
     { label: "Position X", value: beforeDrag },
   );
-  // How far the selected subject stands above the ground is drawn in DOM over
-  // the WebGL frame. At 2x it has to land where the frame lands, follow the
-  // drag while the pointer is still down, and take no pointer itself.
   const positionY = page.getByLabel("Position Y", { exact: true });
   const readElevation = () =>
     page.evaluate(() => {
@@ -181,7 +176,6 @@ try {
     );
   await waitForElevation(false);
 
-  // The Y arrow runs up from where the X arrow starts.
   const liftAhead = projectToViewport({ x: first.x, y: 1, z: first.z }, box);
   const liftDirection = { x: liftAhead.x - handleCenter.x, y: liftAhead.y - handleCenter.y };
   const liftLength = Math.hypot(liftDirection.x, liftDirection.y);
@@ -201,8 +195,6 @@ try {
     await page.mouse.move(liftStart.x + liftBy.x, liftStart.y + liftBy.y, {
       steps: 12,
     });
-    // Read before the pointer is let go: nothing is saved yet, and the readout
-    // has to be on the drag's live transform all the same.
     const live = await readElevation();
     await page.mouse.up();
     await page.waitForTimeout(150);
@@ -223,16 +215,12 @@ try {
     { height: metres(during.text).toFixed(2) },
   );
   const lifted = await readElevation();
-  // The feet of a person placed on the ground sit a few centimetres above its
-  // origin, which is what the position field shows.
   assert.ok(
     Math.abs(metres(lifted.text) - (afterLift - beforeLift)) < 0.02,
     `the readout is the height above the ground (${lifted.text}; the field moved from ${beforeLift} to ${afterLift})`,
   );
   assert.equal(lifted.aria, `Height above ground ${metres(lifted.text).toFixed(2)} m`);
 
-  // Geometry in CSS pixels, where the frame's own projection puts the ground
-  // point and the subject's lowest point.
   const height = metres(lifted.text);
   const ground = projectToViewport({ x: first.x, y: 0, z: first.z }, box);
   const feet = projectToViewport({ x: first.x, y: height, z: first.z }, box);
@@ -286,7 +274,6 @@ try {
     { tag: "CANVAS", over: true },
     "the readout takes no pointer: the frame is what lies under the value",
   );
-  // ELEVATION_SHOT names a file for a picture of the readout at 2x.
   if (process.env.ELEVATION_SHOT)
     await page.screenshot({
       path: process.env.ELEVATION_SHOT,
@@ -298,8 +285,6 @@ try {
       },
     });
 
-  // The viewfinder shows a camera's picture; the readout belongs to the
-  // orbit view and comes back with it.
   const viewfinderButton = buttonNamed(page, "Viewfinder");
   await viewfinderButton.click();
   await page.locator(".cw-stage-fovbar").waitFor();
@@ -308,9 +293,6 @@ try {
   await page.locator(".cw-stage-fovbar").waitFor({ state: "detached" });
   await waitForElevation(true);
 
-  // An export shows its progress in place of the gizmo and the readout, and
-  // gives the readout back when it ends, here by being cancelled. Sixty frames
-  // a second keep it running long enough to be seen and cancelled.
   await buttonNamed(page, "Render preview MP4").click();
   const exportDialog = page.getByRole("dialog", { name: "Export video" });
   await exportDialog.waitFor();

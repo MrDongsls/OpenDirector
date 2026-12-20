@@ -381,8 +381,6 @@ export function StageCameraMoveEditor({
   const previewTimer = useRef<ReturnType<typeof setTimeout> | undefined>(
     undefined,
   );
-  // Give timing controls their paint before borrowing the renderer again.
-  // Repeated drag/input events coalesce into the latest draft capture.
   const deferPreview = (released = false) => {
     if (step !== 2) return;
     timingEdit.current = true;

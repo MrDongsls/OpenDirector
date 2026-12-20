@@ -46,8 +46,6 @@ def _has_external_gltf_resources(document):
 
 
 def _gltf_animation_names(document):
-    """Names must match what a browser loader derives: declared names
-    trimmed, unnamed clips falling back to animation_{index}."""
     animations = document.get('animations')
     if not isinstance(animations, list):
         return ()
@@ -105,8 +103,6 @@ def inspect_file(path: Path, name: str, *, expected_kind=None, verify_packets=Fa
         mime = {'md': 'text/markdown', 'srt': 'application/x-subrip'}.get(suffix.lstrip('.'), 'text/plain')
         return 'text', MediaMetadata(size=size, mimeType=mime)
     with path.open('rb') as stream:
-        # Wide enough to skip leading whitespace before a glTF JSON document;
-        # image and container magic detection needs only the first 12 bytes.
         prefix = stream.read(4096)
     image_bytes = (prefix.startswith((b'\x89PNG\r\n\x1a\n', b'\xff\xd8\xff', b'GIF87a', b'GIF89a'))
                    or prefix.startswith(b'RIFF') and prefix[8:12] == b'WEBP' or heif_type(prefix))
@@ -171,9 +167,6 @@ def inspect_file(path: Path, name: str, *, expected_kind=None, verify_packets=Fa
                               and 'version' in parsed['asset'] and not _has_external_gltf_resources(parsed))
             return 'file', MediaMetadata(size=size, mimeType='model/gltf-binary', selfContained=self_contained,
                                          animationNames=_gltf_animation_names(parsed) if isinstance(parsed, dict) else None)
-    # Stage models are probed as whole JSON documents, so oversized files are
-    # rejected up front instead of being fully loaded into memory; oversized
-    # JSON without a .gltf suffix stays a generic file.
     if size <= MAX_STAGE_MODEL_BYTES and (prefix.lstrip()[:1] == b'{' or suffix == '.gltf'):
         try:
             parsed = json.loads(path.read_text(encoding='utf-8-sig'))

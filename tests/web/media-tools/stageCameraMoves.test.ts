@@ -304,7 +304,6 @@ test("orbit rejects a finite center that collapses camera and target together at
   const stage=createLocalStage(),camera=stage.cameras[0]!;
   camera.pose={position:{x:0,y:0,z:10},target:{x:0,y:0,z:0},fov:45};
   camera.moveClips=[{id:"collapse",name:"",presetId:"orbit",algorithmVersion:1,start:1,duration:2,startingPose:camera.pose,parameters:{distance:1,center:{x:1e18,y:0,z:0},orbitDirection:"clockwise",sweep:180}}];
-  // At90°, both coordinates round to(1e18,0,1e18), losing the10m viewing vector.
   const midpoint=sampleStageCamera(stage,camera.id,2);
   assert.deepEqual(midpoint.position,midpoint.target);
   assert.throws(()=>parseLocalStageValue(stage));
@@ -449,7 +448,6 @@ test('dolly zoom preserves anchor scale with nonlinear FOV throughout its path a
   assert.deepEqual(sampleStageCamera(reopened,camera.id,3),sampleStageCamera(reopened,camera.id,6));
   for(const at of [1,1.2,1.7,2,2.9,3]) {
     const pose=sampleStageCamera(reopened,camera.id,at);
-    // Unit half-height at the anchor projects to 0.1 at every depth (90° opening at 10 m).
     assert.ok(Math.abs(1/(pose.position.z*Math.tan(pose.fov*Math.PI/360))-.1)<1e-12);
   }
 });

@@ -208,9 +208,6 @@ export const editors = {
   "editors.stage.error.shotCamera": "分镜引用了不存在的摄像机。",
   "editors.stage.error.cameraMissing": "摄像机不存在。",
   "editors.stage.error.exportStoryboardEmpty": "按分镜编排导出时至少需要一个分镜。",
-  // Why the Storyboard is not continuous or cannot take another block. The stable codes
-  // never change and are not translated; this is display copy only, worded like the
-  // backend storyboard_errors catalog so a precheck and a server rejection read the same.
   "editors.stage.storyboard.reason.leadingGap": "分镜必须从 0 秒开始，第一个分镜块之前不能留空。",
   "editors.stage.storyboard.reason.internalGap":
     "分镜块之间不能留有空隙，请让每个分镜块从前一个分镜块结束的位置开始。",
@@ -415,7 +412,6 @@ export const editors = {
   "editors.stage.ui.exportClarityHigh": "高清 · 长边 1920 px",
   "editors.stage.ui.exportFpsLabel": "帧率",
   "editors.stage.ui.exportFpsOption": "{fps} FPS",
-  "editors.stage.ui.exportNoteStoryboard": "按分镜块硬切，导出到最后一个分镜块结束。",
   "editors.stage.ui.exportNoteCamera":
     "全程使用{name}，保留该机位的运镜和角色动作。",
   "editors.stage.ui.exportNoteClean":
@@ -550,7 +546,6 @@ export const editors = {
   "editors.stage.ui.transitionBezier": "贝塞尔",
   "editors.stage.ui.transitionControlPoints": "贝塞尔控制点（x1, y1, x2, y2）",
   "editors.stage.ui.transitionControlPoint": "控制点 {point}",
-  "editors.stage.ui.trackShots": "分镜",
   "editors.stage.ui.timelineCollapseGroup": "收起{label}",
   "editors.stage.ui.timelineExpandGroup": "展开{label}",
   "editors.stage.ui.trackPosition": "位置",
@@ -590,7 +585,6 @@ export const editors = {
   "editors.stage.ui.source": "预览来源",
   "editors.stage.ui.sourceAria": "导演预览来源",
   "editors.stage.ui.storyboardCut": "分镜",
-  // The Storyboard track: its `+`, the camera chooser above it, the blocks and the preview.
   "editors.stage.ui.storyboardEmpty": "请先添加分镜块。",
   "editors.stage.ui.cameraShort": "机位",
   "editors.stage.ui.target": "目标",

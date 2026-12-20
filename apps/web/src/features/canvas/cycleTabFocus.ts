@@ -7,8 +7,6 @@ interface TabFocusEvent {
   preventDefault: () => void;
 }
 
-/** Keep Tab at the existing root/first/last boundaries. Other keys and focus
- * lifecycle belong to each host; callers may retain a different selector. */
 export function cycleTabFocus(
   event: TabFocusEvent,
   root: HTMLElement | null,

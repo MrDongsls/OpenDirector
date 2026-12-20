@@ -61,8 +61,6 @@ export type DirectorStageFocusedSurface =
   | "drawer"
   | "dialog";
 
-/** Mutually exclusive interaction modes. Display options live separately so
- * camera preview can retain its current independent behavior. */
 export type DirectorStageInteractionMode =
   | { kind: "edit" }
   | { kind: "viewfinder" }
@@ -99,19 +97,12 @@ export type DirectorStageExportDialog =
 
 export interface DirectorStageViewState {
   selection: DirectorStageSelection;
-  /** The explicitly selected Storyboard block. View state only: it is never saved with the
-   * stage, and it is neither the block under the playhead nor the camera preview source. */
   selectedStoryboardBlockId: string | null;
-  /** What the camera surfaces show. View state only: switching it is not an edit, and it
-   * names a camera by identity without holding anything of the camera or the stage. */
   previewSource: StagePreviewSource;
-  /** Which end of the selected camera is being edited: its body or its viewpoint. It
-   * qualifies a camera selection and is read only while the selection is a camera. */
   cameraEndpoint: StageCameraEndpointKind;
   focusedSurface: DirectorStageFocusedSurface;
   interactionMode: DirectorStageInteractionMode;
   cameraPreview: boolean;
-  /** Ephemeral sampling preference; never part of LocalStageDocument. */
   previewMode: DirectorStagePreviewMode;
   viewFlags: DirectorStageViewFlags;
   viewMenuOpen: boolean;
@@ -133,7 +124,6 @@ export type DirectorStageViewAction =
   | { type: "selectCamera"; cameraId: string | null }
   | { type: "selectStoryboardBlock"; blockId: string | null }
   | { type: "setPreviewSource"; source: StagePreviewSource }
-  /** Selects a camera and the end of it being edited, body or viewpoint. */
   | {
       type: "selectCameraEndpoint";
       cameraId: string;
@@ -209,9 +199,6 @@ const DEFAULT_TREE_GROUPS: Record<DirectorStageTreeGroup, boolean> = {
   cameras: true,
 };
 
-/** The second parameter is the preview source the stage opens with, which the caller
- * reads from the stored document once. It is required on purpose: view state has no
- * sensible default for what a preview shows. */
 export function createDirectorStageViewState(
   selectedObjectId: string | null,
   previewSource: StagePreviewSource,
@@ -260,7 +247,6 @@ export function directorStageViewReducer(
           : null,
       };
     case "selectCamera":
-      // A camera offers translation only, and is first edited through its body.
       return {
         ...state,
         selection: action.cameraId
@@ -270,8 +256,6 @@ export function directorStageViewReducer(
         activeGizmo: "translate",
       };
     case "selectCameraEndpoint":
-      // Selecting writes neither the document nor the preview source: the camera
-      // stays as it is, and only the edited end and the gizmo follow.
       return {
         ...state,
         selection: { kind: "camera", cameraId: action.cameraId },
@@ -390,7 +374,6 @@ export function directorStageViewReducer(
     case "setPreviewStill":
       return { ...state, previewStillId: action.stillId };
     case "openExport": {
-      // The dialog reopens at the frame rate the director last exported with.
       const fps = state.lastExportFps ?? action.fps;
       return {
         ...state,
@@ -429,8 +412,6 @@ export function directorStageViewReducer(
         exportDialog: { ...state.exportDialog, fps: action.fps },
       };
     case "setGizmo":
-      // A selected camera is edited through its body or viewpoint by translation
-      // only; the other modes stay available for subjects.
       if (state.selection?.kind === "camera" && action.gizmo !== "translate")
         return { ...state, activeGizmo: "translate" };
       return { ...state, activeGizmo: action.gizmo };

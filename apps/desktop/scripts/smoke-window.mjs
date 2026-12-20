@@ -105,7 +105,6 @@ export async function smokeWindow({ window, host, getLocale }) {
   }
   const searchButton = await waitFor(() => window.webContents.executeJavaScript(`(() => {
     const button = document.querySelector('.od-sidebar-search-toggle');
-    // A hit test can succeed mid-slide, before the pointer events arrive.
     const sidebar = button?.closest('.od-project-sidebar');
     if (!sidebar || sidebar.getAnimations().some(animation => animation.playState === 'running')) return null;
     const { x, y, width, height } = button.getBoundingClientRect();
@@ -642,7 +641,6 @@ async function smokeTraceWindows(window, projectId) {
       await evaluate(`window.open('/?${query}', '_blank', 'noopener,noreferrer'); undefined`);
       const child = await waitFor(() => BrowserWindow.getAllWindows().find(item =>
         item.getParentWindow() === window && item.webContents.getURL().includes(turn)), 'Desktop trace did not open in its own window');
-      // A live trace deliberately suspends polling while its page is hidden.
       if (live) {
         child.show();
         await waitFor(() => child.webContents.executeJavaScript('!document.hidden'), 'Live trace stayed hidden');

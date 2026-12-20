@@ -1,5 +1,3 @@
-/** A stored editor delivery that the backend definitively refuses (422) must
- * not replay forever: the Director Stage recovers on the next attempt. */
 import assert from "node:assert/strict";
 import {
   base,
@@ -28,7 +26,6 @@ try {
   await page.getByText("Saved on this device", { exact: true }).waitFor();
   await page.getByRole("button", { name: "Add Director Stage", exact: true }).click();
   await page.getByRole("button", { name: "Apply edits", exact: true }).waitFor();
-  // Baseline save registers the editor document; the delivery key needs the item.
   await page.getByRole("button", { name: "Dynamic", exact: true }).click();
   const duration = page.getByLabel("Stage duration", { exact: true });
   await duration.fill("1");
@@ -44,9 +41,6 @@ try {
   const documentId = applied.editorDocuments.find((d) => d.kind === "director").id;
   await page.getByRole("button", { name: "Add Director Stage", exact: true }).waitFor();
 
-  // Poison the stored delivery the way a mid-transition failure leaves it: a
-  // prepared plan whose operations the backend now refuses at the HTTP
-  // boundary. A reload keeps the entry, exactly like a long-lived tab.
   await page.evaluate(
     ([projectId, itemId]) => {
       sessionStorage.setItem(
@@ -83,8 +77,6 @@ try {
   await page.getByRole("button", { name: "Open Director Stage", exact: true }).click();
   await page.getByRole("button", { name: "Apply edits", exact: true }).waitFor();
 
-  // The refused delivery may cost one attempt — the reported error dialog —
-  // but never more: rendering must recover without discarding the edits.
   const render = page.getByRole("button", { name: "Render preview MP4", exact: true });
   const exportVideo = async () => {
     await render.click();
@@ -108,7 +100,6 @@ try {
     .getByText("Preview MP4 complete · 1280×720 · 30 fps", { exact: true })
     .waitFor({ timeout: 240000 });
 
-  // Applying also recovers: the same stored delivery cannot block the commit.
   await page.getByRole("button", { name: "Apply edits", exact: true }).click();
   await page.getByRole("button", { name: "Apply edits", exact: true }).waitFor({ state: "detached" });
   await page

@@ -35,7 +35,6 @@ export type StageTimelineChannel =
   | "motion";
 export type StageTimelinePointKind = "boundary" | "keyframe";
 
-/** Structural label data; the Director Stage UI resolves it through i18n. */
 export type StageTimelineTrackLabel =
   | { readonly kind: "shots" }
   | {
@@ -70,7 +69,6 @@ export interface StageTimelineInterval {
 }
 
 export interface StageTimelineStoryboardInterval extends StageTimelineInterval {
-  /** The interval id is the persisted Storyboard block id. */
   readonly cameraId: string;
   readonly duration: number;
 }
@@ -182,12 +180,10 @@ export type StageTimelineKeyframeAddTarget =
       readonly channel: "position" | "rotation" | "scale";
     };
 
-/** A lane's coordinate remains unclamped here; the caller chooses snapping. */
 export function stageTimelineTimeAtX(clientX: number, bounds: { left: number; width: number }, duration: number): number {
   return ((clientX - bounds.left) / Math.max(bounds.width, 1)) * duration;
 }
 
-/** Shared editable-channel policy for adding/deleting keys and interval edits. */
 export function stageTimelineKeyframeTarget(track: StageTimelineTrack): StageTimelineKeyframeAddTarget | undefined {
   if (!track.sourceId || !track.channel) return undefined;
   if (track.kind === "camera-channel") {
@@ -308,11 +304,6 @@ export function groupStageTimelineTracks(
   return groups;
 }
 
-/**
- * Projects the directly interpolated spans in a track. Keyframe tracks use
- * adjacent keyframes, motion tracks use boundary pairs, and Storyboard tracks
- * expose the identity-bearing intervals projected from their persisted blocks.
- */
 export function stageTimelineIntervals(
   track: StageTimelineTrack,
 ): readonly StageTimelineInterval[] {
@@ -532,7 +523,6 @@ export function recordStageCameraPathPoint(
   return withCameraChannels(stage, cameraId, next);
 }
 
-/** Add one explicit channel keyframe without changing sibling channels. */
 export function addStageTimelineKeyframeAt(
   stage: LocalStageDocument,
   target: StageTimelineKeyframeAddTarget,
@@ -644,7 +634,6 @@ export function editStageObjectClipAt(
   });
 }
 
-/** Remove one projected channel point while retaining sibling channels. */
 export function removeStageTimelineKeyframe(
   stage: LocalStageDocument,
   target: StageTimelineKeyframeTarget,
@@ -671,8 +660,6 @@ export function removeStageTimelineKeyframe(
     ...stage,
     objects: stage.objects.map((object) => {
       if (object.id !== target.sourceId) return object;
-      // Locked subjects refuse keyframe edits on every other authoring path;
-      // removing a channel keyframe is the same class of mutation.
       if (object.locked) return object;
       const base = object[target.channel];
       const keyedFrames = explicitTransformFrames(object.keyframes);

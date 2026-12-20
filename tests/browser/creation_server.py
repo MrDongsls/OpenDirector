@@ -452,7 +452,6 @@ async def legacy_fixture(request: Request):
 
 @app.post('/api/creation-test-agent-storyboard')
 async def agent_storyboard(request: Request):
-    """Call the in-process Agent tool without starting a model conversation."""
     from uuid import uuid4
     from opendirector.agent.tools import AgentTools
     from opendirector.domain.projects import identifier
@@ -470,10 +469,6 @@ async def agent_storyboard(request: Request):
 
 @app.post('/api/creation-test-legacy-storyboard')
 async def legacy_storyboard(request: Request):
-    """Store gaps in a Director Stage's Storyboard the way a build without the
-    continuity rule saved it. Every write boundary refuses such a document today, so
-    this fixture is the only way a browser journey can hold a project with one and
-    check that the project still opens while that stage stays refused."""
     from uuid import uuid4
     from opendirector.domain.creation.commands import parse_command
     from opendirector.domain.creation.project import ProjectSnapshot
@@ -486,17 +481,12 @@ async def legacy_storyboard(request: Request):
              for shot in value['shots']]
 
     def written_by_an_older_service(before):
-        # No Storyboard rule runs when a snapshot is validated, so the store still
-        # accepts what a service without the continuity rule wrote.
         data = before.model_dump(mode='json')
         document = next(d for d in data['editorDocuments'] if d['id'] == document_id)
         document['data']['shots'] = shots
-        # The store requires every changed object to advance its revision exactly once.
         document['revision'] += 1
         return ProjectSnapshot.model_validate(data)
 
-    # The command only names the canvas item; the mutator above is what the commit
-    # stores. Like any other write, it names the current version of each object it changes.
     projects = CreationProjects(store)
     snapshot = await asyncio.to_thread(projects.snapshot, project_id)
     command = parse_command(dict(
@@ -508,7 +498,6 @@ async def legacy_storyboard(request: Request):
                  revision=next(document.revision for document in snapshot.editorDocuments
                                if str(document.id) == document_id))],
         payload=dict(itemId=item_id)))
-    # A fixture is an external writer, so it needs no open browser session.
     receipt = await asyncio.to_thread(projects.commit, command, written_by_an_older_service, source='external')
     if receipt.status != 'applied':
         raise ProjectError('The fixture could not store the legacy Storyboard.', 409)

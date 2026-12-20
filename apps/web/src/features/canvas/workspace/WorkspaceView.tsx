@@ -3544,7 +3544,6 @@ export function WorkspaceView({ rt, editingState, editSession }: {
               creationClient(doc.id).importBlob(file, file.name, "image")
             }
             isRegisteredAsset={(ref) => {
-              // Same consistency the backend snapshot check demands.
               const assets = creationClient(doc.id).snapshot.assets;
               return assets.some(
                 (asset) =>
@@ -3557,8 +3556,6 @@ export function WorkspaceView({ rt, editingState, editSession }: {
             onPrepareRender={async (localStage, stills, directorPlan) => {
               await commitEditorData({
                 localStage,
-                // The stills draft commits with the stage so publications
-                // pin the very stills the drawer sends.
                 ...(stills ? { stills } : {}),
               });
               const origin = editorOrigin.current!;
@@ -3575,8 +3572,6 @@ export function WorkspaceView({ rt, editingState, editSession }: {
             onApply={(localStage, stills) =>
               commitEditorData({
                 localStage,
-                // The save projection imports capture bytes and pins the
-                // resulting project assets on the director document.
                 ...(stills ? { stills } : {}),
               })
             }

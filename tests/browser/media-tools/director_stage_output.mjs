@@ -1,5 +1,3 @@
-/** Fourth-phase Director Stage acceptance: captured stills and preview MP4s
- * become tracked project assets that the timeline can reference. */
 import assert from "node:assert/strict";
 import { makeSubjectStageFile } from "./director_stage_fixture.mjs";
 import {
@@ -18,8 +16,6 @@ const browser = await launchStageBrowser();
 const page = await browser.newPage({
   locale: "en-US",
   viewport: { width: 1700, height: 1100 },
-  // Still capture must stay at encoder resolution on high-DPI displays;
-  // run once with CREATION_DEVICE_SCALE_FACTOR=2 to verify.
   ...(process.env.CREATION_DEVICE_SCALE_FACTOR
     ? {
         deviceScaleFactor: Number(process.env.CREATION_DEVICE_SCALE_FACTOR),
@@ -68,17 +64,10 @@ try {
     "created director document",
   );
   itemId = created.canvasItems.find((item) => item.kind === "external").id;
-  // Stages start empty; import the same minimal single-subject stage the
-  // gizmo journey does, so the reopened stage below has a selected subject
-  // whose Position X can be edited. The seed lands before the first apply,
-  // so the subject is part of the persisted document. It keeps the default
-  // duration, which the step below then changes to 1.
   await page
     .locator('input[type="file"][accept^="application/json"]')
     .setInputFiles(makeSubjectStageFile());
   await page.getByLabel("Position X", { exact: true }).waitFor();
-  // The console opens in static mode; the timeline transport with the stage
-  // duration lives in dynamic mode.
   await buttonNamed(page, "Dynamic").click();
   await page.getByLabel("Stage duration", { exact: true }).fill("1");
   await page.getByLabel("Stage duration", { exact: true }).press("Enter");
@@ -106,10 +95,7 @@ try {
   assert.equal(firstImage.metadata.width, 1280);
   assert.equal(firstImage.metadata.height, 720);
 
-  // The drawer reopens the collection: preview, selection and the
-  // add-to-canvas channel all act on the pinned still.
   await openStage(itemId);
-  // The viewfinder is a pressed button, not a checkbox.
   const viewfinder = buttonNamed(page, "Viewfinder");
   await viewfinder.click();
   assert.equal(await viewfinder.getAttribute("aria-pressed"), "true");
@@ -119,8 +105,6 @@ try {
     false,
     "viewfinder hides director gizmos",
   );
-  // Every name layer the viewport holds is hidden; the development server mounts
-  // the viewport twice and leaves one empty layer behind.
   assert.equal(
     await page.locator(".cw-stage-names").evaluateAll((elements) =>
       elements.every((element) => getComputedStyle(element).display === "none"),
@@ -143,8 +127,6 @@ try {
   await drawer.getByLabel("Capture_01", { exact: true }).check();
   await drawer.getByText("1 selected", { exact: true }).waitFor();
   await buttonNamed(drawer, "Add to canvas").click();
-  // Publishing saves the stage first; wait for the completion notice so
-  // the apply below never races the publication.
   await page
     .getByText("Added 1 still(s) to canvas.", { exact: true })
     .waitFor({ timeout: 60000 });
@@ -158,14 +140,10 @@ try {
   const stillItem = stillPublished.canvasItems.find(
     (item) => item.kind === "image" && item.binding.role === "material",
   );
-  // The publication imports the still bytes fresh: a distinct asset with
-  // the pinned still's content fingerprint.
   assert.equal(
     stillItem.binding.objectRef.fingerprint,
     firstStill.fingerprint,
   );
-  // The publication imported its own copy; applying without a new capture
-  // must not import anything beyond that.
   const assetsBeforeApply = imageAssets(await state()).length;
   await apply();
   const unchanged = await until(
@@ -202,7 +180,6 @@ try {
     "the earlier still stays registered instead of being overwritten",
   );
 
-  // Deleting from the drawer drops the pin but keeps the asset registered.
   await openStage(itemId);
   await page
     .getByRole("button", { name: /^Shot materials/, exact: false })
@@ -222,7 +199,6 @@ try {
     "the deleted still's asset stays registered",
   );
 
-  // Export dialog: source, linked duration, quality and frame rate.
   await openStage(itemId);
   await buttonNamed(page, "Render preview MP4").click();
   const exportDialog = page.getByRole("dialog", { name: "Export video" });
@@ -231,7 +207,6 @@ try {
       exact: true,
     })
     .waitFor();
-  // No shots yet: per-camera options only, duration follows the document.
   assert.equal(
     await exportDialog.getByRole("option", { name: "Storyboard" }).count(),
     0,
@@ -260,10 +235,6 @@ try {
   assert.equal(videoAsset.metadata.mimeType, "video/mp4");
   assert.ok(videoAsset.metadata.durationSeconds >= 0.9);
 
-  // A second export from the same session must render and publish again:
-  // the drawer keeps preparing fresh documents instead of reusing the
-  // previous render's frozen state. (Storyboard-shot authoring has no UI in
-  // this build, so the source stays per-camera.)
   await buttonNamed(page, "Render preview MP4").click();
   const secondDialog = page.getByRole("dialog", { name: "Export video" });
   await secondDialog.getByText("00:01.0").waitFor();
@@ -285,8 +256,6 @@ try {
     "the second export publishes another output node",
   );
 
-  // Captures made after a render must still publish: the drawer always
-  // prepares fresh instead of reusing the render's frozen document.
   const previousImages = (await state()).canvasItems.filter(item => item.kind === "image");
   for (const [count, x] of [[2, "-1"], [3, "1"]]) {
     await page.getByLabel("Position X", { exact: true }).fill(x);
@@ -323,8 +292,6 @@ try {
   await browser.close();
 }
 
-// The browser lease outlives page close; release it before opening a
-// session of our own to reference the published output from a timeline.
 for (const id of browserSessions) {
   const response = await fetch(`${api}/api/creation/sessions/${id}`, {
     method: "DELETE",

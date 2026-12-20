@@ -1,6 +1,3 @@
-/** Batch-5 acceptance: view settings, scene tree, two-step placement,
- * default keyboard camera movement and the anchored action bar over the
- * fullscreen console. */
 import assert from "node:assert/strict";
 import {
   buttonNamed,
@@ -43,7 +40,6 @@ try {
   );
   itemId = created.canvasItems.find((item) => item.kind === "external").id;
 
-  // Two-step placement arms instead of adding, and Esc disarms.
   assert.equal(
     await buttonNamed(page, "+ Person").count(),
     0,
@@ -57,8 +53,6 @@ try {
   await page.keyboard.press("Escape");
   assert.equal(await page.locator(".cw-stage-placehint").count(), 0);
 
-  // Arming again and clicking the scene lands the object there; the
-  // first completed placement opens the console controls once.
   await page
     .locator('.cw-stage-object-grid button[data-stage-placement-kind="person"]')
     .first()
@@ -69,8 +63,6 @@ try {
   await help.waitFor();
   await buttonNamed(help, "Close help").click();
 
-  // Built-in objects use the same preview-card placement flow; the former
-  // direct + Box controls are intentionally gone.
   await page.getByRole("tab", { name: "Objects", exact: true }).click();
   assert.equal(
     await buttonNamed(page, "+ Box").count(),
@@ -108,7 +100,6 @@ try {
   );
   assert.equal(stageDoc(placed).data.objects[1].kind, "box");
 
-  // The scene tree groups subjects with collapsing heads.
   await page.locator(`.react-flow__node[data-id="${itemId}"]`).click();
   await buttonNamed(page, "Open Director Stage").click();
   await buttonNamed(page, "Apply edits").waitFor();
@@ -303,7 +294,6 @@ try {
     "the group head collapses its rows",
   );
 
-  // The anchored action bar duplicates and deletes the selection.
   await tree
     .getByRole("group")
     .filter({ hasText: "Characters (1)" })
@@ -321,7 +311,6 @@ try {
   await buttonNamed(actionBar, "Delete this subject").click();
   await tree.getByRole("group").filter({ hasText: "Characters (1)" }).waitFor();
 
-  // View settings toggle the indicator and the name labels.
   await buttonNamed(page, "View settings overlay").click();
   const menu = page.locator(".cw-stage-viewmenu");
   await menu.waitFor();
@@ -336,8 +325,6 @@ try {
   await menu.getByLabel("Object names", { exact: true }).check();
   await page.keyboard.press("Escape");
 
-  // Keyboard camera movement is always available; the old mode toggle is
-  // intentionally gone. Holding a movement key changes the rendered view.
   assert.equal(
     await buttonNamed(page, "Roam view").count(),
     0,

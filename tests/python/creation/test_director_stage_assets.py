@@ -1,4 +1,3 @@
-"""The Director Stage contract keeps imported model identity in project assets."""
 import subprocess
 from io import BytesIO
 import json
@@ -214,7 +213,6 @@ def test_editor_commands_reject_stage_objects_mixing_gltf_format_with_glb_bytes(
     scene = json.dumps(dict(asset=dict(version='2.0'), animations=[dict(name='Idle')])).encode('utf-8')
     projects, pid, send, asset = stage_with_asset(tmp_path, 'scene.gltf', scene)
     assert asset.metadata.mimeType == 'model/gltf+json'
-    # The declared container format must match the pinned bytes' media type.
     objects = [dict(imported_stage_object(asset_ref(asset).model_dump(mode='json')), format='glb')]
     assert send('editor.create', document=stage_document(pid, uuid4(), objects)).status == 'rejected'
     assert projects.snapshot(pid).editorDocuments == ()
@@ -229,7 +227,6 @@ def test_editor_commands_reject_stage_objects_pinning_malformed_glb(tmp_path):
 
 
 def test_truncated_glb_with_valid_header_stays_a_generic_file(tmp_path):
-    # Version 2 and a plausible magic, but the declared total exceeds the file.
     projects, pid, send, asset = stage_with_asset(tmp_path, 'prop.glb', b'glTF' + struct.pack('<II', 2, 4096))
     assert asset.metadata.mimeType == 'application/octet-stream' and asset.metadata.selfContained is None
     document = stage_document(pid, uuid4(), [imported_stage_object(asset_ref(asset).model_dump(mode='json'))])
@@ -283,7 +280,6 @@ def test_oversized_stage_models_are_rejected_before_parsing(tmp_path):
         fields = dict(status=error.status, code=error.code, chinese=str(error))
         assert localized_error_for_language("en-US", **fields) == "Stage model files must not exceed 100 MiB."
         assert localized_error_for_language("zh-CN", **fields) == "舞台模型文件不能超过 104,857,600 字节。"
-    # Oversized JSON without a model suffix stays a generic file, not a stage error.
     info = upload('data.json', b'{"payload":' + b' ' * oversized)
     assert info.kind == 'file' and info.metadata.mimeType == 'application/octet-stream'
 
@@ -306,7 +302,6 @@ def test_director_stills_pin_registered_image_assets_and_survive_reload(tmp_path
     document['data']['stills'] = [asset_ref(image).model_dump(mode='json'), asset_ref(second).model_dump(mode='json')]
     assert send('editor.create', document=document).status == 'applied'
     reopened = CreationProjects(LocalProjects(projects.local.repository)).snapshot(pid)
-    # The drawer order survives the round trip: oldest capture first.
     assert tuple(reopened.editorDocuments[0].data.stills) == (asset_ref(image), asset_ref(second))
 
 
@@ -358,7 +353,6 @@ def director_publish_payload(pid, item_id, document, outputs):
 
 
 def test_director_publish_accepts_storyboard_shortened_videos(tmp_path):
-    # The Storyboard ends before the six-second stage document.
     projects, send, pid, item_id, document, video = director_publish_project(tmp_path, seconds=2, storyboard=True)
     accepted = projects.snapshot(pid)
     payload = director_publish_payload(pid, item_id, document, [video])
@@ -434,8 +428,6 @@ def test_accepted_render_rejects_forged_basis_and_current_target_changes(tmp_pat
     else:
         replacement = dict(document, id=uuid4())
         assert send('editor.create', document=replacement).status == 'applied'
-        # Forge a different existing source identity: the unchanged current
-        # target binding must reject the mismatch.
         payload['sourceEditorId'] = replacement['id']
     before = projects.snapshot(pid)
     owner = next(i for i in before.canvasItems if i.id == item_id)
@@ -475,8 +467,6 @@ def test_director_stills_reject_duplicate_asset_pins(tmp_path):
     image = asset_ref(projects.snapshot(pid).assets[-1])
     document = stage_document(pid, uuid4(), [])
     document['data']['stills'] = [image.model_dump(mode='json'), image.model_dump(mode='json')]
-    # One asset backs at most one drawer entry; the contract rejects the
-    # document at parse time like other stage relation violations.
     with pytest.raises(ValueError):
         parse_command(dict(projectId=pid, commandId=uuid4(), type='editor.create',
                            payload=dict(document=document)))

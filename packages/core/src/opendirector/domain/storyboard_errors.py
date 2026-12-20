@@ -1,10 +1,3 @@
-"""Stable Director Stage Storyboard diagnostics shared by business and presentation boundaries.
-
-Every Storyboard rejection carries one code from this catalog. The write boundary
-raises the Chinese copy for CLI and Agent traces; the HTTP boundary selects the
-caller's language from the same code, so wording never becomes business identity
-and one message never carries two languages.
-"""
 from typing import Literal
 
 from opendirector.domain.language import wants_english_language
@@ -25,7 +18,6 @@ StoryboardIssueCode = Literal[
     'director_camera_required',
 ]
 
-# Display copy is selected by code; business identity never depends on wording.
 STORYBOARD_MESSAGES = {
     'director_camera_unknown': (
         '要删除的机位不存在。',
@@ -86,5 +78,4 @@ def storyboard_error_message(code: str, language: str | None) -> str | None:
     messages = STORYBOARD_MESSAGES.get(code)
     if messages is None:
         return None
-    # One decision for the whole HTTP boundary: `zh*` is Chinese, anything else English.
     return messages[1 if wants_english_language(language) else 0]

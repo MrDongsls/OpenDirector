@@ -1,5 +1,3 @@
-/** First-phase Director Stage acceptance: resize the left and right panels
- * and the dynamic timeline with pointer and keyboard input. */
 import assert from "node:assert/strict";
 import {
   buttonNamed,
@@ -151,14 +149,10 @@ try {
     "resizing panels and switching preview mode do not persist document edits",
   );
 
-  // Layout is session-only. Applying and reopening the same document starts
-  // from the default layout and does not write view dimensions to the project.
   await buttonNamed(page, "Apply edits").click();
   await buttonNamed(page, "Apply edits").waitFor({ state: "detached" });
   const afterLayout = await state();
   assert.equal(stageDocument(afterLayout).id, stageDocument(created).id);
-  // The first Apply captures a still for the node. Only that asset binding
-  // may differ; view dimensions must not enter the authored stage data.
   const { stills: _appliedStills, ...appliedStage } =
     stageDocument(afterLayout).data;
   const { stills: _initialStills, ...initialStage } =

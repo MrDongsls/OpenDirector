@@ -99,7 +99,6 @@ try {
       .click();
     await page.getByRole("button", { name: "Apply edits", exact: true }).waitFor();
   }
-  /** The camera section only renders for a selected camera row. */
   async function selectStageCamera() {
     await page
       .locator(".cw-stage-right-tree [role=group]")
@@ -129,8 +128,6 @@ try {
     const route = async (r) => {
       const body = r.request().postDataJSON();
       commands.push(body);
-      // Text-like editors save through editor.save; the stage board reaches
-      // its saved form through a single director.apply operation.
       if (
         blocked &&
         body.payload?.operations?.some((op) =>
@@ -306,8 +303,6 @@ try {
       client.install(injected);
     }, { id: f.id, stageId: f.stage });
     await page.waitForFunction(() => window.__stageProjection.held() === 1);
-    // The console opens in static mode; the timeline transport with the stage
-    // duration lives in dynamic mode.
     await page.getByRole("button", { name: "Dynamic", exact: true }).click();
     await page.getByLabel("Stage duration", { exact: true }).fill("0.5");
     await page.getByLabel("Stage duration", { exact: true }).press("Enter");
@@ -320,7 +315,6 @@ try {
     await page
       .getByRole("button", { name: "Render preview MP4", exact: true })
       .click();
-    // The render button opens the export dialog; the render starts on Export.
     await page
       .getByRole("dialog", { name: "Export video" })
       .getByRole("button", { name: "Export", exact: true })

@@ -1,5 +1,3 @@
-/** Second-phase Director Stage acceptance: create, import GLB, edit, reopen, undo, and redo.
- * DIRECTOR_STAGE_LOCALE runs the same flow in another UI language (default en-US). */
 import assert from "node:assert/strict";
 import { makeCorruptGlb, makeGlb } from "./director_stage_fixture.mjs";
 import {
@@ -107,8 +105,6 @@ const keyframeCount = (document) =>
     0,
   );
 
-// A well-formed stage document pinning a model asset this project never
-// registered; import must refuse it by naming the object.
 const foreignStage = {
   format: "opendirector-local-stage",
   version: 2,
@@ -187,13 +183,9 @@ try {
   assert.equal(createdRefs.document.kind, "director");
   const itemId = createdRefs.item.id;
   const documentId = createdRefs.document.id;
-  // Stages start empty; the subject identity below comes from the imported
-  // model object later in this flow.
   assert.equal(createdRefs.document.data.objects.length, 0);
   assert.equal(keyframeCount(createdRefs.document), 0);
 
-  // Environment controls edit the persisted document through the same local
-  // history/apply path as camera and object edits.
   await page.getByRole("tab", { name: L.background, exact: true }).click();
   await buttonNamed(page, L.backgroundAll).waitFor();
   assert.equal(
@@ -272,9 +264,6 @@ try {
   await buttonNamed(page, L.keyLight).click();
   assert.equal(await page.getByLabel(L.keyIntensity, { exact: true }).inputValue(), "4.2");
 
-  // Corrupt GLB JSON, plain non-GLB bytes, external GLTF, and GLB with
-  // external references are rejected with localized notices before anything
-  // reaches the project.
   await page
     .locator('input[type="file"][accept*=".glb"]')
     .setInputFiles({
@@ -324,14 +313,10 @@ try {
     .waitFor();
   await page.getByText(L.noAnimationNote, { exact: true }).waitFor();
 
-  // The export carries no model bytes, so it must name imports that exist
-  // only as browser URLs instead of writing unopenable objects.
   await buttonNamed(page, L.exportJson).click();
   await page
     .getByText(L.exportUnsavedImportsNotice, { exact: true })
     .waitFor();
-  // Stage JSON imports reject objects pinning assets this project never
-  // registered, keeping the in-progress stage untouched.
   await page
     .locator('input[type="file"][accept^="application/json"]')
     .setInputFiles({
@@ -357,8 +342,6 @@ try {
   await buttonNamed(previewMode, L.dynamicPreview).click();
   await timeline.waitFor();
   assert.equal(await timeline.getAttribute("aria-label"), L.timeline);
-  // The imported model is the stage's only subject; its identity drives the
-  // object-track and undo checks below.
   const importedGroupRow = timeline.locator(
     '.cw-stage-track-group-row[data-track-group-kind="object"]',
   );
@@ -544,7 +527,6 @@ try {
     ),
     "2px",
   );
-  // Focusing a lower channel can scroll the track surface; drag the visible ruler.
   await rulerPlayhead.scrollIntoViewIfNeeded();
   const rulerPlayheadBox = await rulerPlayhead.boundingBox();
   const rulerScaleBox = await timeline.locator(".cw-stage-track-ruler-scale").boundingBox();
@@ -720,8 +702,6 @@ try {
     ),
   );
 
-  // Applying saves and closes the stage editor in one step.
-  // The toolbar undo carries an aria-label; the stage modal's undo is plain text.
   const undo = buttonNamed(page
     .locator(".cw-undo-controls"), L.undo);
   await undo.waitFor();

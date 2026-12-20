@@ -68,8 +68,6 @@ export async function encodeMp4(options: Mp4Options): Promise<Blob> {
         quality: new Quality({ bitrate: 128000 }),
       })
     : null;
-  // Explicit frame-rate metadata makes the MP4 muxer round packet lengths to
-  // whole frames. Use its finer timebase when the final frame can be partial.
   output.addVideoTrack(video, millisecondEndpoint ? undefined : { frameRate: fps });
   if (sound) output.addAudioTrack(sound);
   let cancellation: Promise<void> | undefined;

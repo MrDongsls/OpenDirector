@@ -1,4 +1,3 @@
-"""Stable camera-move diagnostics and localized presentation."""
 from typing import Literal
 from opendirector.domain.language import wants_english_language
 CameraMoveIssueCode = Literal['camera_move_conversion_precision', 'camera_move_review_stale', 'camera_move_review_required', 'camera_move_unsupported', 'camera_move_timing', 'camera_move_overlap', 'camera_move_geometry', 'camera_move_animation', 'camera_move_lens_animation', 'camera_move_seam']
@@ -20,7 +19,6 @@ def camera_move_error_message(code, language):
 
 
 def camera_move_conflict_message(message, identities):
-    """Keep the presentation bounded; the receipt retains every identity."""
     tokens = list(identities)
     shown = []
     for token in tokens:

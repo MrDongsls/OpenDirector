@@ -228,9 +228,6 @@ export const editors = {
   "editors.stage.error.cameraMissing": "The camera does not exist.",
   "editors.stage.error.exportStoryboardEmpty":
     "Exporting from the storyboard needs at least one shot.",
-  // Why the Storyboard is not continuous or cannot take another block. The stable codes
-  // never change; this is display copy only, worded like the backend storyboard_errors
-  // catalog so a precheck and a server rejection read the same.
   "editors.stage.storyboard.reason.leadingGap":
     "The Storyboard must start at 0; the first block cannot begin later.",
   "editors.stage.storyboard.reason.internalGap":
@@ -463,7 +460,6 @@ export const editors = {
   "editors.stage.ui.exportClarityHigh": "High · 1920 px long edge",
   "editors.stage.ui.exportFpsLabel": "Frame rate",
   "editors.stage.ui.exportFpsOption": "{fps} FPS",
-  "editors.stage.ui.exportNoteStoryboard": "Uses hard cuts and ends at the last Storyboard block.",
   "editors.stage.ui.exportNoteCamera":
     "Uses {name} throughout, keeping that camera's moves and the subjects' motion.",
   "editors.stage.ui.exportNoteClean":
@@ -598,7 +594,6 @@ export const editors = {
   "editors.stage.ui.transitionBezier": "Bezier",
   "editors.stage.ui.transitionControlPoints": "Bezier control points (x1, y1, x2, y2)",
   "editors.stage.ui.transitionControlPoint": "Control point {point}",
-  "editors.stage.ui.trackShots": "Shots",
   "editors.stage.ui.timelineCollapseGroup": "Collapse {label}",
   "editors.stage.ui.timelineExpandGroup": "Expand {label}",
   "editors.stage.ui.trackPosition": "Position",
@@ -638,7 +633,6 @@ export const editors = {
   "editors.stage.ui.source": "Preview source",
   "editors.stage.ui.sourceAria": "Director preview source",
   "editors.stage.ui.storyboardCut": "Storyboard",
-  // The Storyboard track: its `+`, the camera chooser above it, the blocks and the preview.
   "editors.stage.ui.storyboardEmpty": "Add a Storyboard block first.",
   "editors.stage.ui.cameraShort": "Camera",
   "editors.stage.ui.target": "Target",

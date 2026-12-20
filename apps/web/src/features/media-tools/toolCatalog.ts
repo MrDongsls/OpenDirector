@@ -647,9 +647,6 @@ export const CANVAS_TOOLS: readonly CanvasToolDefinition[] = [
     },
   ),
 ];
-/** Stage preview outputs are projections of an editable director stage;
- * generative and audio transforms target the stage, not the render, and the
- * render has no audio track. */
 export const STAGE_PREVIEW_EXCLUDED_VIDEO_TOOLS: ReadonlySet<CanvasToolId> =
   new Set([
     "video-partial-reshoot",

@@ -14,11 +14,6 @@ interface StageGroundFadeState {
 
 const fadeStates = new WeakMap<THREE.MeshStandardMaterial, StageGroundFadeState>();
 
-/**
- * Blends only the distant ground into the solid scene background. The color
- * mix happens before tone mapping so the ground and background follow the
- * same output transform and the horizon does not leave a visible seam.
- */
 export function patchStageGroundFragmentShader(source: string): string {
   if (!source.includes(TONEMAPPING_CHUNK))
     throw new Error(
@@ -78,7 +73,6 @@ function installStageGroundFade(material: THREE.MeshStandardMaterial) {
   return state;
 }
 
-/** Updates the shared preview/export ground material without recompiling it. */
 export function updateStageGroundFade(
   material: THREE.MeshStandardMaterial,
   backgroundColor: string,

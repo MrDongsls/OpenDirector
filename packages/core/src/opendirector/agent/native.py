@@ -92,8 +92,6 @@ def _socket_parent(runtime: str) -> Path | None:
     if os.name == 'nt':
         return None
     if runtime == 'deepseek' and sys.platform == 'linux':
-        # dsh mounts a private /tmp. Keep the per-turn socket visible to
-        # its CLI but outside the writable workspace.
         runtime_dir = Path('/run/user') / str(os.getuid())
         return runtime_dir if runtime_dir.is_dir() and os.access(runtime_dir, os.W_OK | os.X_OK) else Path.home()
     return Path('/tmp')
