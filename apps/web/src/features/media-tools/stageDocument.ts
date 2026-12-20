@@ -1,6 +1,6 @@
 import {
-  LINEAR_TRANSITION, cameraChannelsFromKeyframes, cameraChannelsOf,
-  channelAt, mixFov, mixRoll, transitionProgress, mixVector, sampleStageCameraRigPose,
+  cameraChannelsFromKeyframes, cameraChannelsOf,
+  channelAt, mixFov, mixRoll, mixVector, sampleStageCameraRigPose,
   sampleStageSpatialChannel,
 } from "./stageCameraSampling.ts";
 import { cameraMoveControlledChannels } from "./stageCameraMoveSampling.ts";
@@ -1091,23 +1091,6 @@ const sameTransition = (a: StageBezierTransition | undefined, b: StageBezierTran
   a === b || (!!a && !!b && a.controlPoints.every((value, index) => value === b.controlPoints[index]));
 const sameTransformTransitions = (a: StageTransformTransitions | undefined, b: StageTransformTransitions | undefined) =>
   (["position", "rotation", "scale"] as const).every((channel) => sameTransition(a?.[channel], b?.[channel]));
-function sample<T>(
-  base: T,
-  frames: { time: number; value: T; transition?: StageBezierTransition; manualBoundary?: boolean; holdIncoming?: boolean }[],
-  time: number,
-  mix: (a: T, b: T, t: number) => T,
-): T {
-  if (!frames.length) return base;
-  const left = [...frames].reverse().find((f) => f.time <= time) ?? frames[0]!,
-    right = frames.find((f) => f.time >= time) ?? frames.at(-1)!;
-  return mix(
-    left.value,
-    right.value,
-    left.time === right.time
-      ? 0
-      : transitionProgress(left.transition ?? LINEAR_TRANSITION, (time - left.time) / (right.time - left.time)),
-  );
-}
 export function sampleStageCamera(
   stage: LocalStageDocument,
   id: string,
@@ -1247,6 +1230,22 @@ export function storedStagePreviewSource(
     ? { kind: "storyboard" }
     : { kind: "camera", cameraId: stage.activeCameraId };
 }
+function objectChannelFrames(frames: StageTransformFrame[], name: StageTransformChannel) {
+  const keyed = frames.some((frame) => frame.keyedChannels);
+  return frames
+    .filter((frame) => !keyed || frame.keyedChannels?.includes(name))
+    .map(({ time, value, transitions }) => ({ time, value: value[name], transition: transitions?.[name] }));
+}
+
+export function stageMotionPath({ position, keyframes }: StageObject, duration: number) {
+  const first = keyframes[0]?.value.position;
+  if (!first || keyframes.every((frame) => sameVector(first, frame.value.position))) return [];
+  const frames = objectChannelFrames(keyframes, "position");
+  return Array.from({ length: 41 }, (_, step) =>
+    channelAt(position, frames, Math.min(duration, (duration * step) / 40), mixVector),
+  );
+}
+
 /** The scene at a time: every object as its keyframes and motion clips have it there. */
 const sampleStageObjects = (
   stage: LocalStageDocument,
@@ -1254,25 +1253,7 @@ const sampleStageObjects = (
 ): StageSampleObject[] =>
   stage.objects.map((o) => {
     const channel = (name: StageTransformChannel) =>
-      sample(
-        o[name],
-        o.keyframes
-          .filter((frame) =>
-            !o.keyframes.some((candidate) => candidate.keyedChannels) || frame.keyedChannels?.includes(name),
-          )
-          .map((frame) => ({
-            time: frame.time,
-            value: frame.value[name],
-            transition: frame.transitions?.[name],
-          })),
-        at,
-        mixVector,
-      );
-    const transform: StageTransform = {
-      position: channel("position"),
-      rotation: channel("rotation"),
-      scale: channel("scale"),
-    };
+      channelAt(o[name], objectChannelFrames(o.keyframes, name), at, mixVector);
     const clip = o.motionClips.find(
       (c) =>
         at >= c.start &&
@@ -1281,7 +1262,9 @@ const sampleStageObjects = (
     );
     return {
       ...o,
-      ...transform,
+      position: channel("position"),
+      rotation: channel("rotation"),
+      scale: channel("scale"),
       motion: clip?.motion,
       motionTime: clip ? at - clip.start : 0,
     };

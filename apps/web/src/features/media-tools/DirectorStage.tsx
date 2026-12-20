@@ -47,8 +47,6 @@ import {
   probeStageAsset,
   sampleStage,
   sampleStageCamera,
-  sampleStageCameraEndpoint,
-  stageCameraEndpointId,
   editStageObjectAt,
   editStageObjectPlacement,
   editStageCameraAt,
@@ -189,9 +187,10 @@ import {
   previewAspectOf,
   setStageGroundReveal,
   STAGE_UNDERGROUND_GROUND_OPACITY,
+  syncStageCameraRigs,
+  syncStageMotionGuides,
   tintStageSelection,
   vector,
-  type CameraHelperRuntime,
   type ImportedRuntime,
   type LoadedStageAsset,
   type StageRuntime,
@@ -290,11 +289,6 @@ function StageTransitionGraph({ transition }: { transition: StageTransition }) {
     </svg>
   );
 }
-
-const CAMERA_HELPER_DISPLAY_SCALE = 0.25;
-const VIEWPOINT_HELPER_DISPLAY_SCALE = 0.4;
-const CAMERA_ENDPOINT_HIT_RADIUS = 0.24;
-const VIEWPOINT_ENDPOINT_HIT_RADIUS = 0.2;
 
 const THUMBNAIL_RENDER_SIZE = { width: 256, height: 192 } as const;
 const THUMBNAIL_CROP_SIZE = { width: 192, height: 112 } as const;
@@ -574,86 +568,6 @@ async function loadStageAsset(source: string): Promise<LoadedStageAsset> {
   if (!resolved) throw new Error("Stage asset source is missing.");
   const loaded = await new GLTFLoader().loadAsync(resolved);
   return { scene: loaded.scene, animations: loaded.animations };
-}
-function updateLineSegments(
-  line: THREE.LineSegments,
-  points: THREE.Vector3[],
-) {
-  line.geometry.dispose();
-  line.geometry = new THREE.BufferGeometry().setFromPoints(points);
-}
-function buildCameraRigHelper(cameraId: string): CameraHelperRuntime {
-  const root = new THREE.Group();
-  root.userData.cameraRigId = cameraId;
-
-  const camera = new THREE.Group();
-  camera.userData.cameraEndpoint = {
-    id: stageCameraEndpointId(cameraId, "camera"),
-    cameraId,
-    kind: "camera" as const,
-  };
-  const body = new THREE.Mesh(
-    new THREE.BoxGeometry(0.36, 0.24, 0.44),
-    new THREE.MeshBasicMaterial({ color: 0x8ea6ff }),
-  );
-  body.position.z = -0.08;
-  camera.add(body);
-  camera.scale.setScalar(CAMERA_HELPER_DISPLAY_SCALE);
-
-  // Keep the visual marker small without making it frustratingly precise to
-  // select. These transparent meshes are director-only hit targets; their
-  // endpoint metadata is the same stable identity used by the visible group.
-  const cameraHitTarget = new THREE.Mesh(
-    new THREE.SphereGeometry(CAMERA_ENDPOINT_HIT_RADIUS, 8, 6),
-    new THREE.MeshBasicMaterial({
-      transparent: true,
-      opacity: 0,
-      depthWrite: false,
-    }),
-  );
-  cameraHitTarget.userData.cameraEndpoint = camera.userData.cameraEndpoint;
-
-  const viewpoint = new THREE.Group();
-  viewpoint.userData.cameraEndpoint = {
-    id: stageCameraEndpointId(cameraId, "viewpoint"),
-    cameraId,
-    kind: "viewpoint" as const,
-  };
-  viewpoint.add(
-    new THREE.Mesh(
-      new THREE.SphereGeometry(0.12, 16, 12),
-      new THREE.MeshBasicMaterial({ color: 0xffc861 }),
-    ),
-  );
-  viewpoint.scale.setScalar(VIEWPOINT_HELPER_DISPLAY_SCALE);
-  const viewpointHitTarget = new THREE.Mesh(
-    new THREE.SphereGeometry(VIEWPOINT_ENDPOINT_HIT_RADIUS, 8, 6),
-    new THREE.MeshBasicMaterial({
-      transparent: true,
-      opacity: 0,
-      depthWrite: false,
-    }),
-  );
-  viewpointHitTarget.userData.cameraEndpoint = viewpoint.userData.cameraEndpoint;
-
-  const sightLine = new THREE.LineSegments(
-    new THREE.BufferGeometry(),
-    new THREE.LineBasicMaterial({ color: 0xffc861 }),
-  );
-  const frustum = new THREE.LineSegments(
-    new THREE.BufferGeometry(),
-    new THREE.LineBasicMaterial({ color: 0x8ea6ff }),
-  );
-  root.add(camera, viewpoint, cameraHitTarget, viewpointHitTarget, sightLine, frustum);
-  return {
-    root,
-    camera,
-    viewpoint,
-    cameraHitTarget,
-    viewpointHitTarget,
-    sightLine,
-    frustum,
-  };
 }
 
 /**
@@ -2019,101 +1933,8 @@ export function DirectorStage({
     }
   }, [stage.objects, ready]);
   useEffect(() => {
-    const current = runtime.current;
-    if (!current || !ready) return;
-    const cameraIds = new Set(stage.cameras.map((rig) => rig.id));
-    for (const [cameraId, helper] of current.cameraRigs) {
-      if (cameraIds.has(cameraId)) continue;
-      helper.root.removeFromParent();
-      disposeObject(helper.root);
-      current.cameraRigs.delete(cameraId);
-    }
-    for (const rig of stage.cameras) {
-      let helper = current.cameraRigs.get(rig.id);
-      if (!helper) {
-        helper = buildCameraRigHelper(rig.id);
-        current.cameraRigs.set(rig.id, helper);
-        current.cameraHelpers.add(helper.root);
-      }
-      const pose = sampleStageCamera(stage, rig.id, time, t);
-      const cameraEndpoint = sampleStageCameraEndpoint(
-        stage,
-        rig.id,
-        "camera",
-        time,
-        t,
-      );
-      const viewpointEndpoint = sampleStageCameraEndpoint(
-        stage,
-        rig.id,
-        "viewpoint",
-        time,
-        t,
-      );
-      const cameraPosition = new THREE.Vector3(
-        cameraEndpoint.position.x,
-        cameraEndpoint.position.y,
-        cameraEndpoint.position.z,
-      );
-      const viewpointPosition = new THREE.Vector3(
-        viewpointEndpoint.position.x,
-        viewpointEndpoint.position.y,
-        viewpointEndpoint.position.z,
-      );
-      helper.camera.position.copy(cameraPosition);
-      helper.camera.up.set(0,1,0);
-      helper.camera.lookAt(viewpointPosition);
-      // Group.lookAt points local +Z forward; its local roll sign is reversed.
-      helper.camera.rotateZ(-(pose.roll??0));
-      helper.cameraHitTarget.position.copy(cameraPosition);
-      helper.viewpoint.position.copy(viewpointPosition);
-      helper.viewpointHitTarget.position.copy(viewpointPosition);
-      updateLineSegments(helper.sightLine, [cameraPosition, viewpointPosition]);
-
-      const direction = viewpointPosition
-        .clone()
-        .sub(cameraPosition)
-        .normalize();
-      const right=new THREE.Vector3(-1,0,0).applyQuaternion(helper.camera.quaternion);
-      const up=new THREE.Vector3(0,1,0).applyQuaternion(helper.camera.quaternion);
-      // The frustum is part of the camera marker, so keep its wireframe at
-      // the same 1/4 display scale as the camera body.
-      const distance =
-        Math.max(1.2, cameraPosition.distanceTo(viewpointPosition) * 0.35) *
-        CAMERA_HELPER_DISPLAY_SCALE;
-      const [ratioWidth, ratioHeight] = (rig.aspectRatio ?? stage.aspectRatio)
-        .split(":")
-        .map(Number);
-      const aspect = (ratioWidth ?? 16) / (ratioHeight ?? 9);
-      const halfHeight = distance * Math.tan(THREE.MathUtils.degToRad(pose.fov) / 2);
-      const halfWidth = halfHeight * aspect;
-      const center = cameraPosition.clone().addScaledVector(direction, distance);
-      const corners = [
-        center.clone().addScaledVector(right, halfWidth).addScaledVector(up, halfHeight),
-        center.clone().addScaledVector(right, -halfWidth).addScaledVector(up, halfHeight),
-        center.clone().addScaledVector(right, -halfWidth).addScaledVector(up, -halfHeight),
-        center.clone().addScaledVector(right, halfWidth).addScaledVector(up, -halfHeight),
-      ];
-      updateLineSegments(helper.frustum, [
-        cameraPosition,
-        corners[0]!,
-        cameraPosition,
-        corners[1]!,
-        cameraPosition,
-        corners[2]!,
-        cameraPosition,
-        corners[3]!,
-        corners[0]!,
-        corners[1]!,
-        corners[1]!,
-        corners[2]!,
-        corners[2]!,
-        corners[3]!,
-        corners[3]!,
-        corners[0]!,
-      ]);
-    }
-  }, [stage, time, ready, t]);
+    if (runtime.current && ready) syncStageCameraRigs(runtime.current, stage, time);
+  }, [stage, time, ready]);
   useEffect(() => {
     const current = runtime.current;
     if (!current || !ready) return;
@@ -2252,58 +2073,8 @@ export function DirectorStage({
     });
     return () => { cancelled = true; };
   }, [stageEnvironment, ready, resolveAssetUrl, t, assetRetry]);
-  // Rebuild the motion paths and height guides whenever the trajectories
-  // or the objects change; visibility itself is a per-frame view flag.
   useEffect(() => {
-    const current = runtime.current;
-    if (!current) return;
-    disposeObject(current.helpers);
-    current.helpers.clear();
-    const box = new THREE.Box3();
-    for (const object of stage.objects) {
-      if (!object.visible) continue;
-      const child = current.root.children.find(
-        (candidate) => candidate.userData.objectId === object.id,
-      );
-      const moving = object.keyframes.some(
-        (frame, index) =>
-          index > 0 &&
-          (frame.value.position.x !== object.keyframes[0]!.value.position.x ||
-            frame.value.position.y !== object.keyframes[0]!.value.position.y ||
-            frame.value.position.z !== object.keyframes[0]!.value.position.z),
-      );
-      if (moving) {
-        const points: THREE.Vector3[] = [];
-        for (let step = 0; step <= 40; step++) {
-          const at = (stage.duration * step) / 40;
-          const pose = sampleStage(stage, at).objects.find(
-            (item) => item.id === object.id,
-          );
-          if (pose) points.push(new THREE.Vector3(pose.position.x, 0.02, pose.position.z));
-        }
-        current.helpers.add(
-          new THREE.Line(
-            new THREE.BufferGeometry().setFromPoints(points),
-            new THREE.LineBasicMaterial({ color: 0x8e76d1 }),
-          ),
-        );
-      }
-      if (child) {
-        box.setFromObject(child);
-        if (!box.isEmpty() && box.max.y > 0.05) {
-          const base = object.position;
-          current.helpers.add(
-            new THREE.Line(
-              new THREE.BufferGeometry().setFromPoints([
-                new THREE.Vector3(base.x, 0, base.z),
-                new THREE.Vector3(base.x, box.max.y, base.z),
-              ]),
-              new THREE.LineBasicMaterial({ color: 0x535b76 }),
-            ),
-          );
-        }
-      }
-    }
+    if (runtime.current) syncStageMotionGuides(runtime.current, stage);
   }, [stage, ready]);
   useEffect(() => {
     const current = runtime.current;
@@ -2313,33 +2084,9 @@ export function DirectorStage({
   useEffect(() => {
     const current = runtime.current;
     if (!current) return;
-    for (const [cameraId, helper] of current.cameraRigs) {
-      const cameraSelected =
-        selectedCameraId === cameraId && cameraEndpoint === "camera";
-      const viewpointSelected =
-        selectedCameraId === cameraId && cameraEndpoint === "viewpoint";
-      helper.camera.traverse((child) => {
-        if (
-          child instanceof THREE.Mesh &&
-          child.material instanceof THREE.MeshBasicMaterial
-        )
-          child.material.color.set(cameraSelected ? 0xffffff : 0x8ea6ff);
-      });
-      helper.viewpoint.traverse((child) => {
-        if (
-          child instanceof THREE.Mesh &&
-          child.material instanceof THREE.MeshBasicMaterial
-        )
-          child.material.color.set(viewpointSelected ? 0xffffff : 0xffc861);
-      });
-      if (helper.sightLine.material instanceof THREE.LineBasicMaterial)
-        helper.sightLine.material.color.set(
-          viewpointSelected ? 0xffffff : 0xffc861,
-        );
-      if (helper.frustum.material instanceof THREE.LineBasicMaterial)
-        helper.frustum.material.color.set(
-          cameraSelected ? 0xffffff : 0x8ea6ff,
-        );
+    for (const [id, { camera, viewpoint }] of current.cameraRigs) {
+      camera.select(id === selectedCameraId && cameraEndpoint === "camera");
+      viewpoint.select(id === selectedCameraId && cameraEndpoint === "viewpoint");
     }
   }, [selectedCameraId, cameraEndpoint, stage.cameras, ready]);
   useEffect(() => {
@@ -2357,7 +2104,7 @@ export function DirectorStage({
     // The gizmo edits the selected camera's body or viewpoint, whichever end is
     // selected; a subject is edited as a whole.
     const endpointGroup = selectedCameraId
-      ? current.cameraRigs.get(selectedCameraId)?.[cameraEndpoint]
+      ? current.cameraRigs.get(selectedCameraId)?.[cameraEndpoint].group
       : undefined;
     const attach = (
       gizmo: TransformControls,
