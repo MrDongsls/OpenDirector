@@ -280,21 +280,15 @@ export function useWorkspaceEditor(rt: WorkspaceRuntime, readOnly: boolean) {
       publishPresent,
       notify, t,
     }, data);
-  /** Run one shared stage command within the open editor's transaction.
-   * A just-saved draft already flushed the canvas. Flushing again before React
-   * installs that save would compare the previous draft against the new basis. */
   const applyStageEdit = async (
-    input: (
-      | { type: "append"; cameraId: string; blockId: string }
+    input:
       | (CameraMoveRequest & { type: "cameraMove" })
       | (StageCutEdit & {
           before: readonly StageShot[];
           draft?: Pick<CanvasNodeData, "localStage" | "stills">;
-        })
-    ) & { savedDraft?: boolean },
+        }),
   ): Promise<
     StageCutReceipt & {
-      appendedBlock?: StageShot;
       stage?: LocalStageDocument;
       stageBefore?: LocalStageDocument;
       movementCommandId?: string;
@@ -323,7 +317,7 @@ export function useWorkspaceEditor(rt: WorkspaceRuntime, readOnly: boolean) {
     invalidateScheduledAutosave();
     editorSaving.current = true;
     try {
-      if (!input.savedDraft && input.type !== "cameraMove") {
+      if (input.type !== "cameraMove") {
         await saveQueue.current!.wait();
         if (historyRef.current.present.id !== projectId)
           throw new Error(t("canvas.workspace.error.editNotCommitted"));
@@ -334,8 +328,7 @@ export function useWorkspaceEditor(rt: WorkspaceRuntime, readOnly: boolean) {
       if (
         document?.kind !== "director" ||
         document.revision !== initial.revision ||
-        (input.type !== "append" &&
-          input.type !== "cameraMove" &&
+        (input.type !== "cameraMove" &&
           !input.draft &&
           !sameStageStoryboard(document.data.shots ?? [], input.before))
       )
@@ -343,7 +336,6 @@ export function useWorkspaceEditor(rt: WorkspaceRuntime, readOnly: boolean) {
       const documentId = document.id;
       const versions = [objectVersion("editor_document", document)];
       let durationChange: StageCutReceipt["durationChange"];
-      let appendedBlock: StageShot | undefined;
       let stageBefore: LocalStageDocument | undefined;
       let movementCommandId: string | undefined;
       let movementReceipt: CommandReceipt | undefined;
@@ -392,25 +384,6 @@ export function useWorkspaceEditor(rt: WorkspaceRuntime, readOnly: boolean) {
           movementCommandId=receipt.commandId;
           movementReceipt=receipt;
         }
-      } else if (input.type === "append") {
-        const receipt = await client.command(
-          "director.storyboard.append",
-          { documentId, cameraId: input.cameraId, blockId: input.blockId },
-          versions,
-        );
-        const operation = receipt.directorStoryboard?.find(
-          (result) =>
-            result.operation === "director.storyboard.append" &&
-            result.documentId === documentId &&
-            result.blockId === input.blockId,
-        );
-        const accepted = operation?.blocks.find(
-          (block) => block.id === input.blockId,
-        );
-        if (!accepted)
-          throw new Error(t("canvas.workspace.error.editorRefreshFailed"));
-        const { id, cameraId, start, duration } = accepted;
-        appendedBlock = { id, cameraId, start, duration };
       } else {
         const operation =
           input.type === "reorder"
@@ -490,7 +463,6 @@ export function useWorkspaceEditor(rt: WorkspaceRuntime, readOnly: boolean) {
         activeCameraId: stored.data.activeCameraId,
         cameraSource: stored.data.cameraSource ?? "camera",
         durationChange,
-        appendedBlock,
         stageBefore,
         movementCommandId,
         stage: input.type === "cameraMove" ? (next.nodes.find(node=>node.id===session.itemId) ?? next.hiddenNodes?.find(node=>node.id===session.itemId))?.data.localStage : undefined,
@@ -499,19 +471,6 @@ export function useWorkspaceEditor(rt: WorkspaceRuntime, readOnly: boolean) {
       editorSaving.current = false;
       client.install(client.snapshot);
     }
-  };
-  const appendStageStoryboard = async (input: {
-    cameraId: string;
-    blockId: string;
-    savedDraft?: boolean;
-  }): Promise<StageShot> => {
-    const { appendedBlock } = await applyStageEdit({
-      ...input,
-      type: "append",
-    });
-    if (!appendedBlock)
-      throw new Error(t("canvas.workspace.error.editorRefreshFailed"));
-    return appendedBlock;
   };
   const editStageStoryboard = (
     input: StageCutEdit & {
@@ -862,7 +821,6 @@ export function useWorkspaceEditor(rt: WorkspaceRuntime, readOnly: boolean) {
   rt.openProjectEditor = openProjectEditor;
   rt.closeEditor = closeEditor;
   rt.commitEditorData = commitEditorData;
-  rt.appendStageStoryboard = appendStageStoryboard;
   rt.editStageStoryboard = editStageStoryboard;
   rt.commitNodeMotion = commitNodeMotion;
   rt.publishNodeMotionResult = publishNodeMotionResult;

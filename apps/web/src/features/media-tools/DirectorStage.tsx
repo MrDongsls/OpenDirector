@@ -62,7 +62,6 @@ import {
   sampleStageEditingViewport,
   stagePreviewFrameTime,
   stagePreviewCameraId,
-  stageStoryboardBlockAt,
   STAGE_RATIOS,
   STAGE_ASSET_MAX_BYTES,
 } from "./stageDocument";
@@ -155,11 +154,9 @@ import {
   type StageTimelineTrack,
   setStageTimelineIntervalTransition,
   type StageTimelineIntervalTarget,
-  type StageTimelineStoryboardInterval,
 } from "./stageTimeline.ts";
 import {
   stageExportPlan,
-  packStageStoryboard,
   readStageStoryboard,
   sameStageStoryboard,
   type StageCutEdit,
@@ -220,14 +217,6 @@ export interface DirectorStageProps {
     stills?: StageStillItem[],
     directorPlan?: DirectorOutputPlanInput,
   ) => Promise<(result: LinkedMediaResult) => Promise<boolean>>;
-  /** Appends an existing camera to the open stage's Storyboard through the shared
-   * `director.storyboard.append` command and returns the block as the server stored it. */
-  onAppendStoryboard: (input: {
-    cameraId: string;
-    blockId: string;
-    /** An unsaved draft was just committed through `onApply` before this call. */
-    savedDraft?: boolean;
-  }) => Promise<StageShot>;
   onEditStoryboard: (input: StageCutEdit & {
     before: readonly StageShot[];
     draft?: Pick<CanvasNodeData, "localStage" | "stills">;
@@ -928,7 +917,6 @@ export function DirectorStage({
   onClose,
   onRender,
   onPrepareRender: deliverPrepareRender,
-  onAppendStoryboard: deliverAppendStoryboard,
   onEditStoryboard: deliverEditStoryboard,
   onPreviewCameraMove,
   onApplyCameraMove: deliverApplyCameraMove,
@@ -946,7 +934,6 @@ export function DirectorStage({
     });
   const onApply: DirectorStageProps["onApply"] = (...args) => observeMovementDelivery(() => deliverApply(...args));
   const onPrepareRender = (...args: Parameters<DirectorStageProps["onPrepareRender"]>) => observeMovementDelivery(() => deliverPrepareRender(...args));
-  const onAppendStoryboard = (...args: Parameters<DirectorStageProps["onAppendStoryboard"]>) => observeMovementDelivery(() => deliverAppendStoryboard(...args));
   const onEditStoryboard = (...args: Parameters<DirectorStageProps["onEditStoryboard"]>) => observeMovementDelivery(() => deliverEditStoryboard(...args));
   const onApplyCameraMove = (...args: Parameters<DirectorStageProps["onApplyCameraMove"]>) => observeMovementDelivery(() => deliverApplyCameraMove(...args));
   const [historyState, setHistoryState] = useState(() =>
@@ -1094,34 +1081,8 @@ export function DirectorStage({
   const [expandedTimelineGroups, setExpandedTimelineGroups] = useState<
     Record<string, boolean>
   >({});
-  /** One add at a time: the `+` cannot start a second command while one is in flight. */
-  const [storyboardAppending, setStoryboardAppending] = useState(false);
-  const storyboardAppendingRef = useRef(false);
   const [storyboardEditPending, setStoryboardEditPending] = useState(false);
   const storyboardEditPendingRef = useRef(false);
-  const [storyboardPreview, setStoryboardPreview] = useState<StageShot[] | null>(null);
-  const storyboardPreviewRef = useRef(storyboardPreview);
-  const previewStoryboard = (shots: StageShot[] | null) => {
-    storyboardPreviewRef.current = shots;
-    setStoryboardPreview(shots);
-  };
-  /** A block is being dragged to another place in the Storyboard. Like a command in
-   * flight or a preview, it keeps what would change the Storyboard unusable until it is
-   * over. It is view state, and nothing is written. */
-  const [storyboardDragging, setStoryboardDragging] = useState(false);
-  const storyboardDraggingRef = useRef(false);
-  const dragStoryboard = (dragging: boolean) => {
-    storyboardDraggingRef.current = dragging;
-    setStoryboardDragging(dragging);
-  };
-  /** Whether the Storyboard is being changed, and whatever would change it must
-   * wait: one of its commands is in flight, an edit of it is previewed, or a block is
-   * being dragged to another place. The first is read in a render, the second by the
-   * code that runs between renders. */
-  const storyboardBusy = storyboardEditPending || storyboardPreview !== null || storyboardDragging;
-  const storyboardBusyNow = () =>
-    storyboardEditPendingRef.current || storyboardPreviewRef.current ||
-    storyboardDraggingRef.current;
   const [confirmingClose, setConfirmingClose] = useState(false);
   const consoleRef = useRef<HTMLDivElement>(null);
   const pipFrameRef = useRef<HTMLDivElement>(null);
@@ -1327,10 +1288,7 @@ export function DirectorStage({
     />
   );
   draft.renderStage(stage);
-  const previewStage = useMemo(
-    () => storyboardPreview ? { ...stage, shots: storyboardPreview } : stage,
-    [stage, storyboardPreview],
-  );
+  const previewStage = stage;
 
   const previewSource = viewState.previewSource;
   draft.renderPreviewSource(previewSource);
@@ -1373,13 +1331,6 @@ export function DirectorStage({
     />
   );
   const selectedStoryboardBlockId = viewState.selectedStoryboardBlockId;
-
-  /** Selecting a block also selects its camera, ephemerally. It moves no playhead and
-   * writes neither the persisted active camera nor the preview source. */
-  const selectStoryboardBlock = (blockId: string, cameraId: string) => {
-    setStoryboardSelection(blockId);
-    setSelectedCamera(cameraId);
-  };
   const timelineDuration = Math.max(timeline.duration, Number.EPSILON);
   const timelineRuler = useMemo(
     () => stageTimelineRuler(timelineDuration),
@@ -1534,9 +1485,9 @@ export function DirectorStage({
     }
   };
   const edit = guardEdit((operation) => draft.edit(operation, conversionHistoryBusy, draftEffects));
-  const beginValueDrag = () => draft.beginValueDrag(storyboardAppendingRef.current);
+  const beginValueDrag = () => draft.beginValueDrag(false);
   const previewValueEdit = guardEdit((operation) =>
-    draft.previewValueEdit(operation, storyboardAppendingRef.current, conversionHistoryBusy, draftEffects),
+    draft.previewValueEdit(operation, false, conversionHistoryBusy, draftEffects),
   );
   const commitValueEdit = guardEdit((operation) =>
     draft.commitValueEdit(operation, conversionHistoryBusy, draftEffects),
@@ -1566,8 +1517,7 @@ export function DirectorStage({
   const [conversionHistoryBusy,setConversionHistoryBusy]=useState(false);
   const navigate = (direction: "undo" | "redo") => {
     if(conversionHistoryBusy || movementConflict)return;
-    if (renderProgress !== null || storyboardAppendingRef.current ||
-        storyboardBusyNow()) return;
+    if (renderProgress !== null || storyboardEditPendingRef.current) return;
     if (
       runtime.current?.translate.dragging ||
       runtime.current?.rotate.dragging ||
@@ -1688,10 +1638,9 @@ export function DirectorStage({
   };
   const removeCamera = () => {
     const current = draft.stage;
-    if (current.cameras.length <= 1 || storyboardPreviewRef.current ||
-        storyboardDraggingRef.current) return;
+    if (current.cameras.length <= 1) return;
     const cameraId = selectedCameraId ?? current.activeCameraId;
-    void commitStoryboardEdit({ type: "deleteCamera", cameraId }, undefined, current.shots);
+    void commitStoryboardEdit({ type: "deleteCamera", cameraId }, current.shots);
   };
 
   const selectedPose = () => {
@@ -2831,11 +2780,11 @@ export function DirectorStage({
     );
   };
   const importStage = async (file: File) => {
-    if (storyboardAppendingRef.current || storyboardEditPendingRef.current) return;
+    if (storyboardEditPendingRef.current) return;
     const starting = draft.stage;
     try {
       const contents = await file.text();
-      if (storyboardAppendingRef.current || storyboardEditPendingRef.current || draft.stage !== starting) return;
+      if (storyboardEditPendingRef.current || draft.stage !== starting) return;
       const next = parseImportedStageValue(JSON.parse(contents), t, projectId);
       const foreign = unregisteredStageAssets(next, isRegisteredAsset);
       if (foreign.length)
@@ -3192,32 +3141,12 @@ export function DirectorStage({
 
   const commitStoryboardEdit = async (
     operation: StageCutEdit,
-    block: StageShot | undefined,
     before: readonly StageShot[],
   ) => {
-    if (storyboardEditPendingRef.current ||
-        storyboardAppendingRef.current || !sameStageStoryboard(draft.stage.shots, before)) {
-      previewStoryboard(null);
-      return;
-    }
+    if (storyboardEditPendingRef.current || !sameStageStoryboard(draft.stage.shots, before)) return;
     storyboardEditPendingRef.current = true;
     setStoryboardEditPending(true);
     setError("");
-    // A drag to another place ends here. The blocks now lie in their new order, and
-    // the playhead goes with the block that was dragged, to where it starts now: once,
-    // in the same frame as that order. It is view state and reaches no command. The
-    // time is not snapped: what it would be snapped to is the stored boundaries, the
-    // very ones this order moves.
-    const landing = operation.type === "reorder" && block
-      ? packStageStoryboard(before, operation.blockIds)
-        .find((shot) => shot.id === block.id)?.start
-      : undefined;
-    /** Where the playhead stood before it followed the drag, for a save that fails. */
-    const playheadBefore = landing === undefined ? undefined : readLive().time;
-    if (landing !== undefined) {
-      setPlaying(false);
-      setTime(landing);
-    }
     try {
       const editBasis = draft.prepareStoryboardEdit(operation, readLive().dirty);
       const { starting, needsDraft } = editBasis;
@@ -3228,42 +3157,20 @@ export function DirectorStage({
       if (!active.current) return;
       const matched = draft.acceptStoryboardEdit(editBasis, operation, before, receipt, stills, draftEffects);
       if (matched) {
-        if (operation.type === "reorder" && block) {
-          selectStoryboardBlock(block.id, block.cameraId);
-          // The playhead went to where the drag would start the block from, read from
-          // the Storyboard as it was. The server says where it stored the block: where
-          // that is another time, and the user has not moved the playhead since, the
-          // playhead follows the block there. The user's own move always wins.
-          const stored = receipt.shots.find((shot) => shot.id === block.id);
-          if (stored && landing !== undefined && stored.start !== landing &&
-              readLive().time === landing)
-            setTime(stored.start);
-        }
         if (receipt.durationChange) {
           const { requestedDuration, appliedDuration, clampReason } = receipt.durationChange;
           setDurationNotice(clampReason === "storyboard_end"
             ? t("editors.stage.ui.stageDurationClamped", { requested: requestedDuration, applied: appliedDuration })
             : "");
         }
-      } else if (playheadBefore !== undefined) {
-        // The draft's Storyboard was changed elsewhere while the command was in flight,
-        // so this order is not the one the draft holds now. As when nothing was saved,
-        // the playhead goes back to where it stood before the drag ended.
-        setTime(playheadBefore);
       }
     } catch (reason) {
       if (active.current) {
         setError(stageErrorMessage(reason, () => t("editors.stage.ui.editFailed")));
-        // Nothing was saved. The blocks are back in their stored order, and the
-        // playhead goes back with them, to where it stood before the drag ended.
-        if (playheadBefore !== undefined) setTime(playheadBefore);
       }
     } finally {
       storyboardEditPendingRef.current = false;
-      if (active.current) {
-        previewStoryboard(null);
-        setStoryboardEditPending(false);
-      }
+      if (active.current) setStoryboardEditPending(false);
     }
   };
   const downloadDraft = () => {
@@ -3296,7 +3203,7 @@ export function DirectorStage({
                 );
   };
   const requestClose = () => {
-    if (storyboardAppendingRef.current || storyboardEditPendingRef.current) return;
+    if (storyboardEditPendingRef.current) return;
     if (dirty && !commit.saving) setConfirmingClose(true);
     else commit.close();
   };
@@ -3868,7 +3775,7 @@ export function DirectorStage({
               return (
                 <button key={action} data-icon={undo ? "↶" : "↷"} title={label} aria-label={label}
                   disabled={movementConflict || conversionHistoryBusy || !entries.length ||
-                    renderProgress !== null || storyboardAppending || storyboardBusy}
+                    renderProgress !== null || storyboardEditPending}
                   onClick={() => navigate(action)}
                 >
                   <CanvasIcon name={action} />
@@ -3880,7 +3787,7 @@ export function DirectorStage({
               data-icon="⇩"
               title={t("editors.stage.ui.importJson")}
               aria-label={t("editors.stage.ui.importJson")}
-              disabled={renderProgress !== null || storyboardAppending || storyboardEditPending}
+              disabled={renderProgress !== null || storyboardEditPending}
               onClick={() => importInput.current?.click()}
             >
               <CanvasIcon name="download" />
@@ -3927,7 +3834,7 @@ export function DirectorStage({
             className="cw-stage-render-action"
             title={t("editors.stage.ui.renderMp4")}
             aria-label={t("editors.stage.ui.renderMp4")}
-            disabled={!ready || renderProgress !== null || storyboardAppending || storyboardEditPending}
+            disabled={!ready || renderProgress !== null || storyboardEditPending}
             onClick={openExport}
           >
             {t("editors.stage.ui.renderMp4")}
@@ -3985,7 +3892,7 @@ export function DirectorStage({
             </button>
             <button
               className="cw-domain-primary"
-              disabled={movementConflict || conversionHistoryBusy || node.locked || renderProgress !== null || commit.saving || storyboardAppending || storyboardEditPending}
+              disabled={movementConflict || conversionHistoryBusy || node.locked || renderProgress !== null || commit.saving || storyboardEditPending}
               onClick={() => commit.apply(applyEdits)}
             >
               {t("editors.modal.apply")}
@@ -4307,7 +4214,7 @@ export function DirectorStage({
                       {t(object.visible ? "editors.stage.ui.hideObject" : "editors.stage.ui.showObject")}
                     </button>
                     <button type="button" disabled={commit.saving || !!node.locked || renderProgress !== null ||
-                        conversionHistoryBusy || movementConflict || storyboardAppending || storyboardEditPending}
+                        conversionHistoryBusy || movementConflict || storyboardEditPending}
                       onClick={() => {
                         const persisted = committedBaseline.stage.objects.find((item) => item.id === object.id);
                         const toggle = (current: LocalStageDocument) => ({
@@ -4533,7 +4440,7 @@ export function DirectorStage({
                 <button
                   disabled={
                     stage.cameras.length <= 1 ||
-                    storyboardBusy || storyboardAppending || commit.saving ||
+                    storyboardEditPending || commit.saving ||
                     renderProgress !== null
                   }
                   title={stage.cameras.length === 1 ? t("editors.stage.ui.keepCamera") : undefined}
@@ -4685,15 +4592,14 @@ export function DirectorStage({
                 type="number"
                 min={0.001}
                 step="any"
-                disabled={storyboardBusy ||
-                  storyboardAppending || commit.saving}
+                disabled={storyboardEditPending || commit.saving}
                 value={durationInput ?? stage.duration}
                 onChange={(event) => setDurationInput(event.target.value)}
                 onBlur={(event) => {
                   const duration = event.currentTarget.valueAsNumber;
                   setDurationInput(null);
                   if (Number.isFinite(duration) && duration > 0 && duration !== draft.stage.duration) {
-                    void commitStoryboardEdit({ type: "setDuration", duration }, undefined, draft.stage.shots);
+                    void commitStoryboardEdit({ type: "setDuration", duration }, draft.stage.shots);
                   }
                 }}
                 onKeyDown={(event) => {
@@ -4873,7 +4779,7 @@ export function DirectorStage({
                       shots={stage.shots}
                       duration={timelineDuration}
                       fps={stage.fps}
-                      editable={renderProgress === null && !storyboardAppending && !storyboardEditPending}
+                      editable={renderProgress === null && !storyboardEditPending}
                       onEdit={(clip) => openMovement(group.sourceId, clip.presetId, clip)}
                       onError={setError}
                       onCommit={async (clip) => {

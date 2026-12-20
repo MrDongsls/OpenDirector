@@ -196,7 +196,6 @@ export function WorkspaceView({ rt, editingState, editSession }: {
     command,
     commitCanvasCommand,
     commitEditorData,
-    appendStageStoryboard,
     editStageStoryboard,
     commitNodeMotion,
     publishNodeMotionResult,
@@ -3581,7 +3580,6 @@ export function WorkspaceView({ rt, editingState, editSession }: {
                 ...(stills ? { stills } : {}),
               })
             }
-            onAppendStoryboard={appendStageStoryboard}
             onEditStoryboard={editStageStoryboard}
             onPreviewCameraMove={previewStageCameraMove}
             onApplyCameraMove={applyStageCameraMove}
