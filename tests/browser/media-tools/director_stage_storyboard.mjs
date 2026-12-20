@@ -605,6 +605,18 @@ try {
     await page.mouse.move(x, y, { steps: 4 });
     await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(resolve)));
   };
+  const pressAt = async ({ x, y }) => {
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+  };
+  const startDrag = async (from, x, y = from.y) => {
+    await pressAt(from);
+    await moveInFrames(x, y);
+  };
+  const cancelDrag = async () => {
+    await page.keyboard.press("Escape");
+    await page.mouse.up();
+  };
   const openChooser = async () => {
     await add.click();
     await chooser.waitFor();
@@ -833,8 +845,7 @@ try {
 
   // From the press on, the pointer is a closed hand: over the block, and over the
   // surface, which owns the pointer once it moves, wherever the pointer goes.
-  await page.mouse.move(bodyPoint.x, bodyPoint.y);
-  await page.mouse.down();
+  await pressAt(bodyPoint);
   assert.equal(
     await cursorShownAt(bodyPoint.x, bodyPoint.y),
     "grabbing",
@@ -872,8 +883,7 @@ try {
     true,
     "the main duration waits while a block is carried",
   );
-  await page.keyboard.press("Escape");
-  await page.mouse.up();
+  await cancelDrag();
   assert.equal(await add.isEnabled(), true, "`+` is back once the drag is over");
   assert.equal(await add.getAttribute("title"), L.storyboardAdd);
   assert.equal(await deleteCamera.isEnabled(), true);
@@ -1402,9 +1412,7 @@ try {
   const unit = (await blocks.first().boundingBox()).width / 2;
   const from = await center(blocks.first());
   const to = await center(blocks.last());
-  await page.mouse.move(from.x, from.y);
-  await page.mouse.down();
-  await moveInFrames(from.x + 2, from.y);
+  await startDrag(from, from.x + 2);
   await page.mouse.up();
   assert.deepEqual(gestureCommands, [], "a move below the threshold only selects");
   assert.equal(await blocks.first().getAttribute("aria-pressed"), "true");
@@ -1420,9 +1428,7 @@ try {
       return { opacity: Number(style.opacity), shadow: style.boxShadow };
     });
   const restingLift = await liftOf();
-  await page.mouse.move(from.x, from.y);
-  await page.mouse.down();
-  await moveInFrames(from.x + 40, from.y + 12);
+  await startDrag(from, from.x + 40, from.y + 12);
   let dragBoxes = await settledBoxes(
     (shown) => Math.abs(shown[0].x - (restingBoxes[0].x + 40)) <= 1,
   );
@@ -1833,9 +1839,7 @@ try {
   // selected and under the playhead, and it is painted as it was then: lifted over the
   // others, with no ring and no fill of keyboard focus. A keyboard user is never in a
   // drag, so no focus is hidden from anyone. Once the drag is over the ring is back.
-  await page.mouse.move(from.x, from.y);
-  await page.mouse.down();
-  await moveInFrames(from.x + 40, from.y);
+  await startDrag(from, from.x + 40);
   await settledBoxes(
     (shown) => Math.abs(shown[0].x - (restingBoxes[0].x + 40)) <= 1,
   );
@@ -1855,8 +1859,7 @@ try {
     "carried with keyboard focus, the block is painted as it was without it",
   );
   await shootTimeline("carried-with-keyboard-focus");
-  await page.keyboard.press("Escape");
-  await page.mouse.up();
+  await cancelDrag();
   assert.deepEqual(await blockBoxes(), restingBoxes, "the second Escape puts the block back at once");
   assert.equal((await keyboardRing()).shown, true, "once the drag is over, the ring of keyboard focus is back");
   assert.deepEqual(gestureCommands, [], "a drag cancelled twice writes nothing");
@@ -1864,9 +1867,7 @@ try {
   assert.equal(await resizeHandle(0, "left").count(), 0, "time zero has no resize handle");
   const beforeCancel = await resizeHandle(0, "right").boundingBox();
   const internal = await center(resizeHandle(0, "right"));
-  await page.mouse.move(internal.x, internal.y);
-  await page.mouse.down();
-  await moveInFrames(internal.x - 20, internal.y);
+  await startDrag(internal, internal.x - 20);
   assert.ok((await resizeHandle(0, "right").boundingBox()).x < beforeCancel.x);
   await expectInsertLines(0, "a resize shows no line");
   assert.equal(
@@ -1891,9 +1892,7 @@ try {
     [internal, trackStart - internal.x - 20],
     [fullEnd, 32],
   ]) {
-    await page.mouse.move(handle.x, handle.y);
-    await page.mouse.down();
-    await moveInFrames(handle.x + offset, handle.y);
+    await startDrag(handle, handle.x + offset);
     await page.mouse.up();
   }
   assert.deepEqual(gestureCommands, [], "zero length and timeline overflow write nothing");
@@ -1919,8 +1918,7 @@ try {
     "IMG",
     "the press lands on the picture",
   );
-  await page.mouse.move(picturePoint.x, picturePoint.y);
-  await page.mouse.down();
+  await pressAt(picturePoint);
   /** How long the block waits before it follows: from the first pointer move after the
    * press, read in the page, to the first frame at whose start the block's box has left
    * its place. */
@@ -2097,9 +2095,7 @@ try {
   const shortCarry = lastHome.x - 60;
   const restLook = Array.from({ length: 3 }, () => ["1", "none", "none"]);
   const carryLast = async () => {
-    await page.mouse.move(lastHome.x, lastHome.y);
-    await page.mouse.down();
-    await moveInFrames(shortCarry, lastHome.y);
+    await startDrag(lastHome, shortCarry);
     dragBoxes = await settledBoxes(
       (shown) => Math.abs(shown[2].x - (docked[2].x - 60)) <= 1,
     );
@@ -2170,9 +2166,7 @@ try {
   // before it, on the boundary the second and third blocks make already. Past the centre
   // of the second block too, it would come first of all: the line jumps to the start of
   // the track, in the same drag.
-  await page.mouse.move(lastHome.x, lastHome.y);
-  await page.mouse.down();
-  await moveInFrames(lastHome.x - unit * 2.25, lastHome.y);
+  await startDrag(lastHome, lastHome.x - unit * 2.25);
   const onTheBoundary = await lineAt(
     2,
     "carried left, the line stands where the block would be let in",
@@ -2187,8 +2181,7 @@ try {
     0,
     "carried left past a second block, the line jumps to the start of the track",
   );
-  await page.keyboard.press("Escape");
-  await page.mouse.up();
+  await cancelDrag();
   assert.deepEqual(await blockBoxes(), docked, "Escape puts the last block back at once");
   await expectInsertLines(0, "Escape takes the line away");
   // Carried right. The one-second block, past the centre of the two-second block after
@@ -2196,9 +2189,7 @@ try {
   // of that block (3–5 s) as it lies now, the end of the Storyboard and of the track,
   // and not in the middle of it, where four seconds is.
   const middleHome = await center(blocks.nth(1));
-  await page.mouse.move(middleHome.x, middleHome.y);
-  await page.mouse.down();
-  await moveInFrames(middleHome.x + unit * 1.75, middleHome.y);
+  await startDrag(middleHome, middleHome.x + unit * 1.75);
   const atTheEnd = await lineAt(
     5,
     "carried right past a block, the line stands at the end of the Storyboard, where the block would be let in after the last one",
@@ -2211,8 +2202,7 @@ try {
     atTheEnd > docked[2].x + docked[2].width / 2 + 1,
     `carried right, the line is not in the middle of the block it passed: ${atTheEnd} against ${docked[2].x + docked[2].width / 2}`,
   );
-  await page.keyboard.press("Escape");
-  await page.mouse.up();
+  await cancelDrag();
   assert.deepEqual(await blockBoxes(), docked, "Escape puts the one-second block back at once");
   assert.deepEqual(await boxLooks(), restLook, "neither cancelled drag leaves a block carried");
   await expectInsertLines(0, "neither cancelled drag leaves a line");
@@ -2227,9 +2217,7 @@ try {
 
   await resizeHandle(1, "left").waitFor();
   const leftEdge = await center(resizeHandle(1, "left"));
-  await page.mouse.move(leftEdge.x, leftEdge.y);
-  await page.mouse.down();
-  await moveInFrames(leftEdge.x - unit / 2, leftEdge.y);
+  await startDrag(leftEdge, leftEdge.x - unit / 2);
   assert.deepEqual(gestureCommands, ["director.storyboard.reorder"]);
   await page.mouse.up();
   const closeToShape = (document, expected) => {
@@ -2262,9 +2250,7 @@ try {
   await resizeHandle(2, "right").waitFor();
   const beforeTerminal = await blockStates();
   const endEdge = await center(resizeHandle(2, "right"));
-  await page.mouse.move(endEdge.x, endEdge.y);
-  await page.mouse.down();
-  await moveInFrames(endEdge.x + unit / 4, endEdge.y);
+  await startDrag(endEdge, endEdge.x + unit / 4);
   await page.mouse.up();
   const extended = [...resized.slice(0, 2), [firstId, firstShot.cameraId, 2.5, 2.25]];
   const endSaved = await expectNearSavedShape(extended, "last edge extends the Storyboard");
@@ -2283,9 +2269,7 @@ try {
   assert.equal(await stageUndo.isEnabled(), true);
   assert.equal(await stageRedo.isEnabled(), true);
   const carried = await center(blocks.last());
-  await page.mouse.move(carried.x, carried.y);
-  await page.mouse.down();
-  await moveInFrames(carried.x - 60, carried.y);
+  await startDrag(carried, carried.x - 60);
   assert.equal(await stageUndo.isDisabled(), true, "undo waits while a block is carried");
   assert.equal(await stageRedo.isDisabled(), true, "redo waits while a block is carried");
   assert.equal(
@@ -2300,8 +2284,7 @@ try {
     beforeTerminal,
     "the undo and redo keys do nothing while a block is carried",
   );
-  await page.keyboard.press("Escape");
-  await page.mouse.up();
+  await cancelDrag();
   assert.equal(await stageUndo.isEnabled(), true, "undo is back once the drag is over");
   assert.equal(await stageRedo.isEnabled(), true, "redo is back once the drag is over");
   assert.equal(await deleteBlock.count(), 3);
@@ -2309,9 +2292,7 @@ try {
   // first block's centre (0.9 s against 0.75 s), the two-second block is let in first
   // all the same, and the line stands at the start of the track.
   const wideHome = await center(blocks.last());
-  await page.mouse.move(wideHome.x, wideHome.y);
-  await page.mouse.down();
-  await moveInFrames(wideHome.x - unit * 2.6, wideHome.y);
+  await startDrag(wideHome, wideHome.x - unit * 2.6);
   await settledBoxes((shown) => Math.abs(shown[2].x - markerTrack.x) <= 1);
   within(
     (await blockBoxes())[2].x,
@@ -2322,8 +2303,7 @@ try {
     0,
     "flat against the left edge, the block is let in first although its centre is to the right of the first block's centre",
   );
-  await page.keyboard.press("Escape");
-  await page.mouse.up();
+  await cancelDrag();
   assert.deepEqual(await blockStates(), beforeTerminal, "that Escape puts the block back");
   await stageRedo.click();
   assert.deepEqual(await blockStates(), afterTerminal);
@@ -2362,9 +2342,7 @@ try {
   const refusalReply = await holdReplies("director.storyboard.reorder");
   const oneSecondHome = await center(blocks.nth(1));
   const endHome = await center(blocks.last());
-  await page.mouse.move(oneSecondHome.x, oneSecondHome.y);
-  await page.mouse.down();
-  await moveInFrames(endHome.x + 8, endHome.y);
+  await startDrag(oneSecondHome, endHome.x + 8, endHome.y);
   // Let go here and the one-second block is last: the line stands where the last block
   // ends, at the lengths the server stored for them, and not at the end of the track,
   // which lies a quarter of a second further right. The lengths came from drags of the
@@ -2429,18 +2407,16 @@ try {
   ));
   assert.deepEqual(shape(takenBack), shape(endSaved), "that undo leaves the Storyboard as it was");
   assertOnlyShotsChanged(takenBack);
-  await toolbarUndo.click();
-  await expectSavedShape(shape(insideSaved), "a single undo restores the terminal resize");
-  await toolbarUndo.click();
-  await expectSavedShape(reordered, "a single undo restores all rippled positions");
-  await toolbarUndo.click();
-  await expectSavedShape(shape(startingStage), "a single undo restores the original order");
-  await toolbarRedo.click();
-  await expectSavedShape(reordered, "a single redo reapplies the reorder");
-  await toolbarRedo.click();
-  await expectSavedShape(shape(insideSaved), "a single redo reapplies the ripple");
-  await toolbarRedo.click();
-  await expectSavedShape(shape(endSaved), "a single redo reapplies the terminal resize");
+  const checkHistory = async (button, expected, message) => {
+    await button.click();
+    await expectSavedShape(expected, message);
+  };
+  await checkHistory(toolbarUndo, shape(insideSaved), "a single undo restores the terminal resize");
+  await checkHistory(toolbarUndo, reordered, "a single undo restores all rippled positions");
+  await checkHistory(toolbarUndo, shape(startingStage), "a single undo restores the original order");
+  await checkHistory(toolbarRedo, reordered, "a single redo reapplies the reorder");
+  await checkHistory(toolbarRedo, shape(insideSaved), "a single redo reapplies the ripple");
+  await checkHistory(toolbarRedo, shape(endSaved), "a single redo reapplies the terminal resize");
   await reopenEditor();
   await expectBlockOrder(storedIds(endSaved));
 
@@ -2532,9 +2508,7 @@ try {
       ["the empty lane", emptyLane],
       ["the ruler", onRuler],
     ]) {
-      await page.mouse.move(carriedHome.x, carriedHome.y);
-      await page.mouse.down();
-      await moveInFrames(carriedHome.x + carriedBy, carriedHome.y);
+      await startDrag(carriedHome, carriedHome.x + carriedBy);
       const carried = await settledBoxes(
         (shown) => Math.abs(shown[0].x - (laneResting[0].x + carriedBy)) <= 1,
       );
@@ -2572,9 +2546,7 @@ try {
   const longerUnit = (await blocks.nth(1).boundingBox()).width;
   const expectedTerminalDuration = endSaved.data.shots[2].duration + 0.5;
   const longerEnd = await center(resizeHandle(2, "right"));
-  await page.mouse.move(longerEnd.x, longerEnd.y);
-  await page.mouse.down();
-  await moveInFrames(longerEnd.x + longerUnit / 2, longerEnd.y);
+  await startDrag(longerEnd, longerEnd.x + longerUnit / 2);
   await page.mouse.up();
   const longerSaved = await until(
     (snapshot) => {
@@ -2791,6 +2763,10 @@ try {
     );
     return cameraOf(await markerPixels(pipCanvas), "the camera preview");
   };
+  const expectCameraPreview = async (id) => {
+    assert.equal(await shownSource(), cameraOption(id));
+    assert.equal(await viewportShows(), id);
+  };
   const scrub = async (value) => {
     await playheadSlider.fill(value);
     await expectPlayhead(value);
@@ -2819,8 +2795,7 @@ try {
       [cameraOption(AWAY), L.away],
     ],
   );
-  assert.equal(await shownSource(), cameraOption(ON_MARKER));
-  assert.equal(await viewportShows(), ON_MARKER);
+  await expectCameraPreview(ON_MARKER);
 
   // 2. With no block the Storyboard cannot be previewed. Its option is disabled, the
   //    selector names the reason where a pointer and assistive technology read it, and
@@ -2843,8 +2818,7 @@ try {
   // The export dialog owns its own source, but with no block it opens on the camera the
   // preview shows, which here is not the one the document stores as active.
   await previewSource.first().selectOption(cameraOption(AWAY));
-  assert.equal(await shownSource(), cameraOption(AWAY));
-  assert.equal(await viewportShows(), AWAY);
+  await expectCameraPreview(AWAY);
   await buttonNamed(page, L.renderMp4).click();
   const exportDialog = page.locator(".cw-stage-export");
   // The dialog's select is named by its wrapping label, which also holds the option text.
@@ -2871,8 +2845,7 @@ try {
     null,
     "nothing is refused once a block exists",
   );
-  assert.equal(await shownSource(), cameraOption(ON_MARKER));
-  assert.equal(await viewportShows(), ON_MARKER);
+  await expectCameraPreview(ON_MARKER);
   await openChooser();
   await buttonNamed(chooser, L.away).click();
   const previewTwo = await storedPreview(2, "second preview block persisted");
@@ -2881,8 +2854,7 @@ try {
     [ON_MARKER, 0, 2],
     [AWAY, 2, 2],
   ]);
-  assert.equal(await shownSource(), cameraOption(ON_MARKER));
-  assert.equal(await viewportShows(), ON_MARKER);
+  await expectCameraPreview(ON_MARKER);
 
   // Renaming a camera renames its option: the name is read from the camera, not copied
   // into the option. The camera is picked through its block, which selects it without
@@ -3018,8 +2990,7 @@ try {
   );
   await blocks.nth(1).click();
   assert.equal(await editCamera.inputValue(), AWAY);
-  assert.equal(await shownSource(), cameraOption(ON_MARKER));
-  assert.equal(await viewportShows(), ON_MARKER);
+  await expectCameraPreview(ON_MARKER);
   for (const at of ["0.5", "1", "2", "3", "4", "5.5"]) {
     await scrub(at);
     assert.equal(await shownSource(), cameraOption(ON_MARKER), `the selector at ${at} s`);
@@ -3181,8 +3152,7 @@ try {
   // (a) The preview shows one camera. Clicking the other camera selects it and
   // leaves the preview where it is.
   await previewSource.first().selectOption(cameraOption(ON_MARKER));
-  assert.equal(await shownSource(), cameraOption(ON_MARKER));
-  assert.equal(await viewportShows(), ON_MARKER);
+  await expectCameraPreview(ON_MARKER);
   await treeCameraRow(L.away).click();
   assert.deepEqual(
     await markedCameraRows(),
@@ -3208,8 +3178,7 @@ try {
     "the scene tree: a viewpoint click marks the viewpoint row alone",
   );
   assert.equal(await editCamera.inputValue(), AWAY, "the scene tree: the viewpoint's camera stays the one edited");
-  assert.equal(await shownSource(), cameraOption(ON_MARKER));
-  assert.equal(await viewportShows(), ON_MARKER);
+  await expectCameraPreview(ON_MARKER);
   assert.equal(
     await stageUndo.isEnabled(),
     false,
@@ -3529,6 +3498,10 @@ try {
   await pointerAway();
   const ordinary = await background(blocks.nth(0));
   const boxes = await Promise.all([0, 1].map((index) => rect(blocks.nth(index))));
+  const expectBoxUnchanged = async (index, message) =>
+    assert.deepEqual(await rect(blocks.nth(index)), boxes[index], message);
+  const expectOrdinaryFill = async (index, message) =>
+    assert.deepEqual(await background(blocks.nth(index)), ordinary, message);
   await blocks.nth(0).click();
   await pointerAway();
   await expectBlockSelection(["true", "false"]);
@@ -3537,16 +3510,8 @@ try {
     apart(filled, ordinary) >= 60,
     `the selected fill stands out from the ordinary one: ${filled} against ${ordinary}`,
   );
-  assert.deepEqual(
-    await rect(blocks.nth(0)),
-    boxes[0],
-    "the selected fill changes no geometry",
-  );
-  assert.deepEqual(
-    await background(blocks.nth(1)),
-    ordinary,
-    "a block that is not selected keeps the ordinary fill",
-  );
+  await expectBoxUnchanged(0, "the selected fill changes no geometry");
+  await expectOrdinaryFill(1, "a block that is not selected keeps the ordinary fill");
 
   /** The outline the browser reports for a block, or null when it has none. */
   const outline = (locator) =>
@@ -3560,6 +3525,8 @@ try {
         colour: style.outlineColor.match(/[\d.]+/g).slice(0, 3).map(Number),
       };
     });
+  const expectNoOutline = async (index, message) =>
+    assert.deepEqual(await outline(blocks.nth(index)), null, message);
   const assertWhiteRing = (ring, what) => {
     assert.equal(ring?.style, "solid", `${what}: it is a solid outline`);
     assert.ok(ring.width >= 2, `${what}: the ring is ${ring.width}px wide`);
@@ -3574,22 +3541,10 @@ try {
   // outside the box, so it adds no fill and moves no edge.
   assertWhiteRing(await outline(blocks.nth(1)), "the block under the playhead");
   assert.equal(await blocks.nth(1).getAttribute("aria-current"), "time");
-  assert.deepEqual(
-    await outline(blocks.nth(0)),
-    null,
-    "a block away from the playhead has no outline",
-  );
+  await expectNoOutline(0, "a block away from the playhead has no outline");
   assert.equal(await blocks.nth(0).getAttribute("aria-current"), null);
-  assert.deepEqual(
-    await rect(blocks.nth(1)),
-    boxes[1],
-    "the outline moves no edge",
-  );
-  assert.deepEqual(
-    await background(blocks.nth(1)),
-    ordinary,
-    "an outline alone adds no fill",
-  );
+  await expectBoxUnchanged(1, "the outline moves no edge");
+  await expectOrdinaryFill(1, "an outline alone adds no fill");
 
   // Both on one block, each still its own. Selecting this block unselects the
   // other, as one selection does, so that one is ordinary again.
@@ -3603,16 +3558,8 @@ try {
     apart(await background(blocks.nth(1)), ordinary) >= 60,
     "the fill shows under the outline",
   );
-  assert.deepEqual(
-    await outline(blocks.nth(0)),
-    null,
-    "the other block carries no outline",
-  );
-  assert.deepEqual(
-    await background(blocks.nth(0)),
-    ordinary,
-    "the block that lost the selection is ordinary again",
-  );
+  await expectNoOutline(0, "the other block carries no outline");
+  await expectOrdinaryFill(0, "the block that lost the selection is ordinary again");
 
   // The ring is painted over the block beside it, so a neighbour cannot cover it.
   // At the height of the lane, the column just right of the first block's edge
@@ -3811,6 +3758,15 @@ try {
     return { green: green / pixels, magenta: magenta / pixels };
   };
   const originals = await pictureSources();
+  const expectOriginalPictures = async (message) => {
+    await picturesSettled();
+    await expectPictures(originals, message);
+  };
+  const expectPictureChange = async (changed, changeMessage, kept, keepMessage) => {
+    await picturesSettled();
+    assert.notEqual((await pictureSources())[changed], originals[changed], changeMessage);
+    assert.equal((await pictureSources())[kept], originals[kept], keepMessage);
+  };
 
   // A picture is of the camera and the scene at the block's start, and of nothing
   // else. The playhead, the selection and the preview source are not part of it.
@@ -3865,33 +3821,23 @@ try {
     "the marker it looked at has left the second camera's picture",
   );
   await stageUndo.click();
-  await picturesSettled();
-  await expectPictures(originals, "one undo puts the picture back, as the same image");
+  await expectOriginalPictures("one undo puts the picture back, as the same image");
 
   // An animation change reaches it the same way. A keyframe is recorded on the
   // second camera at its block's start, and the same field now edits that keyframe.
   await previewSource.first().selectOption(cameraOption(AWAY));
   await scrub("2");
   await buttonNamed(page, L.recordKeyframe).click();
-  await picturesSettled();
-  await expectPictures(originals, "a keyframe that moves nothing changes no picture");
+  await expectOriginalPictures("a keyframe that moves nothing changes no picture");
   await awayTarget.fill("-4");
   await awayTarget.press("Enter");
-  await picturesSettled();
-  assert.notEqual(
-    (await pictureSources())[1],
-    originals[1],
-    "an edited keyframe gives the block a new picture",
-  );
-  assert.equal(
-    (await pictureSources())[0],
-    originals[0],
-    "a keyframe of another camera changes no picture of it",
+  await expectPictureChange(
+    1, "an edited keyframe gives the block a new picture",
+    0, "a keyframe of another camera changes no picture of it",
   );
   await stageUndo.click();
   await stageUndo.click();
-  await picturesSettled();
-  await expectPictures(originals, "undoing the keyframe and the record puts every picture back");
+  await expectOriginalPictures("undoing the keyframe and the record puts every picture back");
 
   // Scene content at the block's start is part of its picture. The first camera's
   // marker is moved out of its view. Made at two seconds, the edit writes a keyframe
@@ -3904,31 +3850,22 @@ try {
   // The playhead is still at two seconds, from the keyframe above.
   await positionX.fill("6");
   await positionX.press("Enter");
-  await picturesSettled();
-  await expectPictures(originals, "a change made after a block's start leaves its picture as it was");
+  await expectOriginalPictures("a change made after a block's start leaves its picture as it was");
   await stageUndo.click();
   await picturesSettled();
   await scrub("0");
   await positionX.fill("6");
   await positionX.press("Enter");
-  await picturesSettled();
-  assert.notEqual(
-    (await pictureSources())[0],
-    originals[0],
-    "the block whose camera saw the marker gets a new picture",
-  );
-  assert.equal(
-    (await pictureSources())[1],
-    originals[1],
-    "the block of a camera that does not see it keeps its image",
+  await expectPictureChange(
+    0, "the block whose camera saw the marker gets a new picture",
+    1, "the block of a camera that does not see it keeps its image",
   );
   assert.ok(
     (await markerShares(blocks.nth(0).locator("img"))).green < 0.05,
     "the marker has left the first camera's picture",
   );
   await stageUndo.click();
-  await picturesSettled();
-  await expectPictures(originals, "one undo puts the picture back, as the same image");
+  await expectOriginalPictures("one undo puts the picture back, as the same image");
 
   // A picture is of the scene, not of what the viewport marks in it. The marker is
   // still selected: it glows and the gizmo stands on it. The track is closed and
@@ -3950,8 +3887,7 @@ try {
     "a track shown again makes its pictures again",
   );
   await releaseIdle();
-  await picturesSettled();
-  await expectPictures(originals, "a selected object leaves no mark on the pictures");
+  await expectOriginalPictures("a selected object leaves no mark on the pictures");
 
   // ─── Narrow blocks ───
   // 10. A fourth Director Stage, stored through the HTTP command endpoint. Its main
