@@ -175,6 +175,7 @@ import {
 import { stageStoryboardThumbnailSize } from "./stageStoryboardThumbnail.ts";
 import {
   applyStageEnvironment,
+  applyTransform,
   aspectOf,
   displayObjects,
   disposeObject,
@@ -186,7 +187,8 @@ import {
   syncStageCameraRigs,
   syncStageMotionGuides,
   tintStageSelection,
-  vector,
+  readTransform,
+  stageObjectGroup,
   type ImportedRuntime,
   type LoadedStageAsset,
   type StageRuntime,
@@ -1710,16 +1712,8 @@ export function DirectorStage({
   };
 
   const selectedPose = () => {
-    const selectedObjectId = readLive().selectedId;
-    const group = runtime.current?.root.children.find(
-      (child) => child.userData.objectId === selectedObjectId,
-    );
-    if (!group) return undefined;
-    return {
-      position: vector(group.position),
-      rotation: vector(group.rotation),
-      scale: vector(group.scale),
-    };
+    const group = stageObjectGroup(runtime.current?.root, readLive().selectedId);
+    return group && readTransform(group);
   };
   const poseSelected = (pose: StageTransform) => {
     const current = runtime.current;
@@ -1727,13 +1721,9 @@ export function DirectorStage({
     const item = draft.stage.objects.find(
       (entry) => entry.id === selectedObjectId,
     );
-    const group = current?.root.children.find(
-      (child) => child.userData.objectId === selectedObjectId,
-    );
+    const group = stageObjectGroup(current?.root, selectedObjectId);
     if (!current || !item || item.locked || !group) return;
-    group.position.set(pose.position.x, pose.position.y, pose.position.z);
-    group.rotation.set(pose.rotation.x, pose.rotation.y, pose.rotation.z);
-    group.scale.set(pose.scale.x, pose.scale.y, pose.scale.z);
+    applyTransform(group, pose);
     readLive().commands.edit((doc) =>
       item.keyframes.length
         ? editStageObjectAt(doc, item.id, readLive().time, pose)
@@ -1741,11 +1731,7 @@ export function DirectorStage({
     );
   };
   const dropSelectedToGround = () => {
-    const current = runtime.current;
-    const selectedObjectId = readLive().selectedId;
-    const group = current?.root.children.find(
-      (child) => child.userData.objectId === selectedObjectId,
-    );
+    const group = stageObjectGroup(runtime.current?.root, readLive().selectedId);
     if (!group) return;
     groundObject(group, STAGE_GROUND_LEVEL);
     const pose = selectedPose();
@@ -1883,9 +1869,7 @@ export function DirectorStage({
       }
     }
     for (const item of stage.objects) {
-      const existing = current.root.children.find(
-        (child) => child.userData.objectId === item.id,
-      );
+      const existing = stageObjectGroup(current.root, item.id);
       if (!existing) current.root.add(buildObject(item));
       else if (item.kind !== "gltf")
         existing.traverse((child) => {
@@ -1915,9 +1899,7 @@ export function DirectorStage({
           if (item.asset) setError(t("editors.stage.ui.assetUnavailable"));
           continue;
         }
-        const existing = current.root.children.find(
-          (child) => child.userData.objectId === item.id,
-        );
+        const existing = stageObjectGroup(current.root, item.id);
         if (
           existing?.userData.assetSource === item.source &&
           current.imported.has(item.id)
@@ -1938,9 +1920,7 @@ export function DirectorStage({
           }
           const loaded = await pending;
           if (cancelled || !active.current) return;
-          const previous = current.root.children.find(
-            (child) => child.userData.objectId === item.id,
-          );
+          const previous = stageObjectGroup(current.root, item.id);
           if (previous) {
             current.root.remove(previous);
             // A mid-drag model swap kills the drag rather than continuing it
@@ -2067,9 +2047,7 @@ export function DirectorStage({
     const current = runtime.current;
     if (!current || !ready) return;
     const item = stage.objects.find((entry) => entry.id === selected);
-    const group = current.root.children.find(
-      (child) => child.userData.objectId === selected,
-    );
+    const group = stageObjectGroup(current.root, selected);
     // The gizmo edits the selected camera's body or viewpoint, whichever end is
     // selected; a subject is edited as a whole.
     const endpointGroup = selectedCameraId
@@ -2259,9 +2237,7 @@ export function DirectorStage({
         : renderStageObjectThumbnailNow(thumbnailObject));
     const sourceGroup =
       source?.kind === "gltf"
-        ? runtime.current?.root.children.find(
-            (child) => child.userData.objectId === source.id,
-          )
+        ? stageObjectGroup(runtime.current?.root, source.id)
         : undefined;
     const placementY = groundedPlacementY(thumbnailObject, 0, sourceGroup);
     let placedName = thumbnailObject.name;
@@ -2327,9 +2303,7 @@ export function DirectorStage({
       readLive().time,
     ) ?? doc.activeCameraId;
   const subjectHeight = (objectId: string) => {
-    const group = runtime.current?.root.children.find(
-      (child) => child.userData.objectId === objectId,
-    );
+    const group = stageObjectGroup(runtime.current?.root, objectId);
     if (!group) return undefined;
     const bounds = new THREE.Box3().setFromObject(group);
     return bounds.isEmpty() ? undefined : bounds.max.y - bounds.min.y;
@@ -3115,9 +3089,7 @@ export function DirectorStage({
       const renderImported = new Map<string, ImportedRuntime>();
       for (const [id, binding] of previewRuntime.imported) {
         const item = exportStage.objects.find((object) => object.id === id);
-        const cloned = root.children.find(
-          (child) => child.userData.objectId === id,
-        );
+        const cloned = stageObjectGroup(root, id);
         // Clone from the pristine cached scene, not the posed runtime clone,
         // so frames outside motion clips render the authored rest pose.
         const cached = previewRuntime.assetCache.get(
