@@ -9,6 +9,7 @@
 import { projectToViewport } from "../support/directorStageProjection.mjs";
 import assert from "node:assert/strict";
 import {
+  stageLabels,
   buttonNamed,
   base,
   createStageProject,
@@ -17,55 +18,20 @@ import {
 } from "../support/directorStage.mjs";
 
 const locale = process.env.DIRECTOR_STAGE_LOCALE ?? "en-US";
-const L = {
-  "en-US": {
-    saved: "Saved on this device",
-    addStage: "Add Director Stage",
-    apply: "Apply edits",
-    openStage: "Open Director Stage",
-    charactersTab: "Characters",
-    cameras: "Cameras",
-    addCamera: "Add camera",
-    copyCamera: "Duplicate as new camera",
-    editCamera: "Edit camera",
-    previewSource: "Director preview source",
-    frontMedium: "Front medium",
-    camera2: "Camera 2",
-    positionX: "Position X",
-    positionY: "Position Y",
-    positionZ: "Position Z",
-    rotationY: "Rotation Y",
-    presetNeedsSubject:
-      "The stage has no character or object yet. Add one before placing a camera preset.",
-    presetHint:
-      "Click a character or object in the viewport to place a new camera with this preset · Esc cancels.",
-    helpTitle: "Director console controls",
-    closeHelp: "Close help",
-  },
-  "zh-CN": {
-    saved: "已保存到本机",
-    addStage: "添加导演台",
-    apply: "应用编辑",
-    openStage: "打开导演台",
-    charactersTab: "角色",
-    cameras: "机位",
-    addCamera: "添加机位",
-    copyCamera: "复制为新机位",
-    editCamera: "编辑机位",
-    previewSource: "导演预览来源",
-    frontMedium: "正面中景",
-    camera2: "摄像机 2",
-    positionX: "位置 X",
-    positionY: "位置 Y",
-    positionZ: "位置 Z",
-    rotationY: "旋转 Y",
-    presetNeedsSubject: "舞台上还没有角色或物体，添加后才能按预设置放机位。",
-    presetHint: "点击画面中的角色或物体，按此预设放置新的机位 · Esc 取消。",
-    helpTitle: "导演台操作",
-    closeHelp: "关闭帮助",
-  },
-}[locale];
-assert.ok(L, `Unsupported DIRECTOR_STAGE_LOCALE: ${locale}`);
+assert.ok(["en-US", "zh-CN"].includes(locale), `Unsupported DIRECTOR_STAGE_LOCALE: ${locale}`);
+const L = stageLabels(locale, {
+  copyCamera: ["Duplicate as new camera", "复制为新机位"],
+  camera2: ["Camera 2", "摄像机 2"],
+  rotationY: ["Rotation Y", "旋转 Y"],
+  presetNeedsSubject: [
+    "The stage has no character or object yet. Add one before placing a camera preset.",
+    "舞台上还没有角色或物体，添加后才能按预设置放机位。",
+  ],
+  presetHint: [
+    "Click a character or object in the viewport to place a new camera with this preset · Esc cancels.",
+    "点击画面中的角色或物体，按此预设放置新的机位 · Esc 取消。",
+  ],
+});
 
 const { projectId, state } = await createStageProject("Director Stage camera preset");
 

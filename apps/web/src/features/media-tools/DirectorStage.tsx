@@ -101,7 +101,6 @@ import type {
   DirectorStageLeftTab,
   DirectorStageCameraPreset,
   DirectorStageResizeTarget,
-  DirectorStageViewAction,
   DirectorStageViewFlag,
   DirectorStageTreeGroup,
   DirectorStageGizmo,
@@ -1082,7 +1081,7 @@ export function DirectorStage({
   const [movementSeek, setMovementSeek] = useState<{ time: number } | null>(null);
   const movementStage = useMemo(() => movementDraft?.camera ? {...stage,cameras:[...stage.cameras,movementDraft.camera]} : stage,[stage,movementDraft?.camera]);
 
-  const [viewState, dispatchView] = useReducer(
+  const [viewState, setView] = useReducer(
     directorStageViewReducer,
     // What the preview opens on is read from the stored document this one time.
     createDirectorStageViewState(
@@ -1090,46 +1089,22 @@ export function DirectorStage({
       storedStagePreviewSource(stage),
     ),
   );
-  const selection = viewState.selection;
+  const {
+    selection, cameraEndpoint, cameraPreview, previewMode, viewFlags,
+    viewMenuOpen: viewMenu, interactionMode, activeGizmo, layout: stageLayout,
+    assetRole, leftTab, treeGroups, helpOpen, previewStillId, exportDialog,
+    drawerOpen, selectedStillIds: selectedStills,
+  } = viewState;
+  const { source: exportSource, clarity: exportClarity, fps: exportFps } = exportDialog;
+  const exportOpen = exportDialog.kind === "open";
   const selected = selection?.kind === "object" ? selection.objectId : null;
-  const selectedCameraId =
-    selection?.kind === "camera" ? selection.cameraId : null;
-
-  /** Which end of the selected camera the gizmo edits. Read while a camera is selected. */
-  const cameraEndpoint = viewState.cameraEndpoint;
-  const cameraPreview = viewState.cameraPreview;
-  const previewMode = viewState.previewMode;
-  const viewFlags = viewState.viewFlags;
-  const viewMenu = viewState.viewMenuOpen;
-  const viewfinder = viewState.interactionMode.kind === "viewfinder";
-  const pendingPlacement =
-    viewState.interactionMode.kind === "placement"
-      ? viewState.interactionMode
-      : null;
+  const selectedCameraId = selection?.kind === "camera" ? selection.cameraId : null;
+  const viewfinder = interactionMode.kind === "viewfinder";
+  const pendingPlacement = interactionMode.kind === "placement" ? interactionMode : null;
   const pendingKind = pendingPlacement?.objectKind ?? null;
   const pendingPlacementSourceId = pendingPlacement?.sourceObjectId ?? null;
-  const pendingCameraPreset =
-    viewState.interactionMode.kind === "cameraPreset"
-      ? viewState.interactionMode.preset
-      : null;
-  /** A preset is placed on a subject, so a stage without one has nothing to place a
-   * camera on. A new stage opens without subjects. */
+  const pendingCameraPreset = interactionMode.kind === "cameraPreset" ? interactionMode.preset : null;
   const hasSubjects = stage.objects.length > 0;
-  const assetRole = viewState.assetRole;
-  const leftTab = viewState.leftTab;
-  const treeGroups = viewState.treeGroups;
-  const helpOpen = viewState.helpOpen;
-  const drawerOpen = viewState.drawerOpen;
-  const selectedStills = viewState.selectedStillIds;
-  const previewStillId = viewState.previewStillId;
-  const exportOpen = viewState.exportDialog.kind === "open";
-  const exportSource = viewState.exportDialog.source;
-  const exportClarity = viewState.exportDialog.clarity;
-  const exportFps = viewState.exportDialog.fps;
-  const activeGizmo = viewState.activeGizmo;
-  const stageLayout = viewState.layout;
-  // View action payloads live here; callers choose intent without rebuilding them.
-  const setView = (action: DirectorStageViewAction) => dispatchView(action);
   const setSelected = (objectId: string | null) =>
     setView({ type: "selectObject", objectId });
   const setSelectedCamera = (cameraId: string | null) =>
@@ -1283,19 +1258,21 @@ export function DirectorStage({
       if (previous?.isConnected) previous.focus();
     };
   }, [nestedDialog]);
-  const trapNestedDialog = (
-    event: React.KeyboardEvent<HTMLDivElement>,
-    onEscape: () => void,
-  ) => {
-    event.stopPropagation();
-    if (event.key === "Escape") {
-      event.preventDefault();
-      onEscape();
-      return;
-    }
-    if (event.key !== "Tab") return;
-    cycleTabFocus(event, nestedDialogRef.current);
-  };
+  const dialogProps = (dismiss: () => void) => ({
+    ref: nestedDialogRef,
+    role: "dialog",
+    "aria-modal": true,
+    tabIndex: -1,
+    onKeyDown(event: React.KeyboardEvent<HTMLDivElement>) {
+      event.stopPropagation();
+      if (event.key === "Escape") {
+        event.preventDefault();
+        dismiss();
+      } else if (event.key === "Tab") {
+        cycleTabFocus(event, nestedDialogRef.current);
+      }
+    },
+  });
   useEffect(() => {
     const previous =
       document.activeElement instanceof HTMLElement
@@ -3703,6 +3680,19 @@ export function DirectorStage({
     if (dirty && !commit.saving) setConfirmingClose(true);
     else commit.close();
   };
+  const valueDrag = { onDragStart: beginValueDrag, onDragCancel: cancelValueDrag };
+  const cameraNumber = (
+    label: string, value: number, min: number, max: number, unit: string,
+    patch: (input: number) => Partial<StageCamera>,
+  ) => (
+    <StageDragNumber
+      label={label} ariaLabel={label} value={value} min={min} max={max}
+      step={stageNumberStep} formatValue={formatStageNumber} unit={unit}
+      {...valueDrag}
+      onPreview={(input) => previewCamera(patch(input))}
+      onCommit={(input) => commitCamera(patch(input))}
+    />
+  );
   const treeNeedle = treeQuery.trim().toLocaleLowerCase();
   const filePicker = (
     ref: typeof importInput, accept: string, label: MessageKey, load: (file: File) => Promise<void>,
@@ -3722,6 +3712,16 @@ export function DirectorStage({
   );
   const matchesTreeQuery = (name: string) =>
     !treeNeedle || name.toLocaleLowerCase().includes(treeNeedle);
+  const treeHeading = (group: DirectorStageTreeGroup, count: number) => (
+    <button className="cw-stage-tree-head" aria-expanded={treeGroups[group]}
+      onClick={() => toggleTreeGroup(group)}>
+      <span className="cw-stage-tree-chevron" data-expanded={treeGroups[group]} aria-hidden="true" />
+      <CanvasIcon name={group === "cameras" ? "camera" : group === "characters" ? "subject" : "rail-stage"} size={16} />
+      {t(group === "cameras" ? "editors.stage.ui.tabCameras"
+        : group === "characters" ? "editors.stage.ui.tabCharacters" : "editors.stage.ui.tabObjects")}
+      {` (${count})`}
+    </button>
+  );
   const sceneTree = (
     <section className="cw-stage-right-tree-panel cw-stage-right-tree">
       <StagePanelHeading icon={<CanvasIcon name="layers" />}>
@@ -3736,29 +3736,12 @@ export function DirectorStage({
       />
       <div className="cw-stage-tree-scroll">
         <div className="cw-stage-tree" role="tree">
-          {(
-            [
-              ["characters", isCharacter, stage.objects.filter(isCharacter)],
-              ["objects", isProp, stage.objects.filter(isProp)],
-            ] as const
-          ).map(([group, _match, items]) => (
+          {([
+            ["characters", stage.objects.filter(isCharacter)],
+            ["objects", stage.objects.filter(isProp)],
+          ] as const).map(([group, items]) => (
             <div key={group} role="group">
-              <button
-                className="cw-stage-tree-head"
-                aria-expanded={treeGroups[group]}
-                onClick={() => toggleTreeGroup(group)}
-              >
-                <span
-                  className="cw-stage-tree-chevron"
-                  data-expanded={treeGroups[group]}
-                  aria-hidden="true"
-                />
-                <CanvasIcon name={group === "characters" ? "subject" : "rail-stage"} size={16} />
-                {t(
-                  `editors.stage.ui.tab${group[0]!.toUpperCase()}${group.slice(1)}` as never,
-                )}
-                {` (${items.length})`}
-              </button>
+              {treeHeading(group, items.length)}
               {treeGroups[group] &&
                 items
                   .filter((item) => matchesTreeQuery(item.name))
@@ -3788,20 +3771,7 @@ export function DirectorStage({
             </div>
           ))}
           <div role="group">
-            <button
-              className="cw-stage-tree-head"
-              aria-expanded={treeGroups.cameras}
-              onClick={() => toggleTreeGroup("cameras")}
-            >
-              <span
-                className="cw-stage-tree-chevron"
-                data-expanded={treeGroups.cameras}
-                aria-hidden="true"
-              />
-              <CanvasIcon name="camera" size={16} />
-              {t("editors.stage.ui.tabCameras")}
-              {` (${stage.cameras.length})`}
-            </button>
+            {treeHeading("cameras", stage.cameras.length)}
             {treeGroups.cameras &&
               stage.cameras
                 .filter((rig) => matchesTreeQuery(rig.name))
@@ -3809,38 +3779,24 @@ export function DirectorStage({
                   // Clicking a camera or its viewpoint only selects it: neither writes
                   // the stored active camera nor moves the preview source.
                   <div key={rig.id} role="group">
-                    <div
-                      className="cw-stage-tree-row cw-stage-camera-tree-row"
-                      role="treeitem"
-                    >
-                      <button
-                        aria-selected={
-                          selectedCameraId === rig.id && cameraEndpoint === "camera"
-                        }
-                        onClick={() => selectCameraEndpoint(rig.id, "camera")}
-                      >
-                        <span className="cw-stage-tree-icon" aria-hidden="true">
-                          <CanvasIcon name="camera" size={15} />
-                        </span>
-                        {rig.name}
-                      </button>
-                    </div>
-                    <div
-                      className="cw-stage-tree-row cw-stage-tree-row-child cw-stage-camera-tree-row-child"
-                      role="treeitem"
-                    >
-                      <button
-                        aria-selected={
-                          selectedCameraId === rig.id && cameraEndpoint === "viewpoint"
-                        }
-                        onClick={() => selectCameraEndpoint(rig.id, "viewpoint")}
-                      >
-                        <span className="cw-stage-tree-icon" aria-hidden="true">
-                          <CanvasIcon name="cursor" size={15} />
-                        </span>
-                        {t("editors.stage.ui.viewpoint")}
-                      </button>
-                    </div>
+                    {(["camera", "viewpoint"] as const).map((endpoint) => {
+                      const body = endpoint === "camera";
+                      return (
+                        <div key={endpoint} role="treeitem" className={body
+                          ? "cw-stage-tree-row cw-stage-camera-tree-row"
+                          : "cw-stage-tree-row cw-stage-tree-row-child cw-stage-camera-tree-row-child"}>
+                          <button
+                            aria-selected={selectedCameraId === rig.id && cameraEndpoint === endpoint}
+                            onClick={() => selectCameraEndpoint(rig.id, endpoint)}
+                          >
+                            <span className="cw-stage-tree-icon" aria-hidden="true">
+                              <CanvasIcon name={body ? "camera" : "cursor"} size={15} />
+                            </span>
+                            {body ? rig.name : t("editors.stage.ui.viewpoint")}
+                          </button>
+                        </div>
+                      );
+                    })}
                   </div>
                 ))}
           </div>
@@ -4333,27 +4289,20 @@ export function DirectorStage({
             role="group"
             aria-label={t("editors.stage.ui.previewMode")}
           >
-            <button
-              type="button"
-              aria-pressed={previewMode === "static"}
-              disabled={movementDraft !== null}
-              onClick={() => {
-                setPreviewMode("static");
-                setPlaying(false);
-              }}
-            >
-              {t("editors.stage.ui.previewModeStatic")}
-            </button>
-            <button
-              type="button"
-              aria-pressed={previewMode === "dynamic"}
-              onClick={() => {
-                setPreviewMode("dynamic");
-                setPlaying(false);
-              }}
-            >
-              {t("editors.stage.ui.previewModeDynamic")}
-            </button>
+            {(["static", "dynamic"] as const).map((mode) => (
+              <button
+                key={mode}
+                type="button"
+                aria-pressed={previewMode === mode}
+                disabled={mode === "static" && movementDraft !== null}
+                onClick={() => {
+                  setPreviewMode(mode);
+                  setPlaying(false);
+                }}
+              >
+                {t(mode === "static" ? "editors.stage.ui.previewModeStatic" : "editors.stage.ui.previewModeDynamic")}
+              </button>
+            ))}
           </div>
           <button
             className="cw-stage-render-action"
@@ -4890,34 +4839,20 @@ export function DirectorStage({
                       </div>
                     </InspectorSection>
                   )}
-                  <VectorFields
-                    label={t("editors.stage.ui.position")}
-                    value={object.position}
-                    unit={t("editors.stage.ui.unit.metres")}
-                    onChange={(position) => editObject({ position })}
-                    onPreviewChange={(position) => previewObject({ position })}
-                    onDragStart={beginValueDrag}
-                    onDragCancel={cancelValueDrag}
-                  />
-                  <VectorFields
-                    label={t("editors.stage.ui.rotation")}
-                    value={object.rotation}
-                    rotation
-                    unit={t("editors.stage.ui.unit.degrees")}
-                    onChange={(rotation) => editObject({ rotation })}
-                    onPreviewChange={(rotation) => previewObject({ rotation })}
-                    onDragStart={beginValueDrag}
-                    onDragCancel={cancelValueDrag}
-                  />
-                  <VectorFields
-                    label={t("editors.stage.ui.scale")}
-                    value={object.scale}
-                    min={stageScaleMin}
-                    onChange={(scale) => editObject({ scale })}
-                    onPreviewChange={(scale) => previewObject({ scale })}
-                    onDragStart={beginValueDrag}
-                    onDragCancel={cancelValueDrag}
-                  />
+                  {(["position", "rotation", "scale"] as const).map((field) => (
+                    <VectorFields
+                      key={field}
+                      label={t(`editors.stage.ui.${field}`)}
+                      value={object[field]}
+                      rotation={field === "rotation"}
+                      min={field === "scale" ? stageScaleMin : undefined}
+                      unit={field === "scale" ? undefined : t(field === "rotation"
+                        ? "editors.stage.ui.unit.degrees" : "editors.stage.ui.unit.metres")}
+                      onChange={(value) => editObject({ [field]: value })}
+                      onPreviewChange={(value) => previewObject({ [field]: value })}
+                      {...valueDrag}
+                    />
+                  ))}
                   <button
                     onClick={removeObject}
                   >
@@ -5021,45 +4956,25 @@ export function DirectorStage({
                     }} />
                 </details>
               )}
-              <VectorFields
-                label={t("editors.stage.ui.cameraShort")}
-                value={cameraValue.position}
-                unit={t("editors.stage.ui.unit.metres")}
-                onChange={(position) => editCamera({ position })}
-                onPreviewChange={(position) => previewCamera({ position })}
-                onDragStart={beginValueDrag}
-                onDragCancel={cancelValueDrag}
-              />
-              <VectorFields
-                label={t("editors.stage.ui.target")}
-                value={cameraValue.target}
-                unit={t("editors.stage.ui.unit.metres")}
-                onChange={(target) => editCamera({ target })}
-                onPreviewChange={(target) => previewCamera({ target })}
-                onDragStart={beginValueDrag}
-                onDragCancel={cancelValueDrag}
-              />
+              {(["position", "target"] as const).map((field) => (
+                <VectorFields
+                  key={field}
+                  label={t(field === "position" ? "editors.stage.ui.cameraShort" : "editors.stage.ui.target")}
+                  value={cameraValue[field]}
+                  unit={t("editors.stage.ui.unit.metres")}
+                  onChange={(value) => editCamera({ [field]: value })}
+                  onPreviewChange={(value) => previewCamera({ [field]: value })}
+                  {...valueDrag}
+                />
+              ))}
               {/* The title keeps the note on the convention; the row names the
                   value, which a unit of its own follows. */}
               <InspectorSection title={t("editors.stage.ui.focal")}>
-                <StageDragNumber
-                  label={t("editors.stage.ui.focalLabel")}
-                  ariaLabel={t("editors.stage.ui.focalLabel")}
-                  value={Number(focalLength(cameraValue.fov).toFixed(2))}
-                  step={stageNumberStep}
-                  min={stageFocalMin}
-                  max={stageFocalMax}
-                  formatValue={formatStageNumber}
-                  unit={t("editors.stage.ui.unit.millimetres")}
-                  onDragStart={beginValueDrag}
-                  onDragCancel={cancelValueDrag}
-                  onPreview={(focal) =>
-                    previewCamera({ fov: fovFromFocal(focal) })
-                  }
-                  onCommit={(focal) =>
-                    commitCamera({ fov: fovFromFocal(focal) })
-                  }
-                />
+                {cameraNumber(
+                  t("editors.stage.ui.focalLabel"), Number(focalLength(cameraValue.fov).toFixed(2)),
+                  stageFocalMin, stageFocalMax, t("editors.stage.ui.unit.millimetres"),
+                  (focal) => ({ fov: fovFromFocal(focal) }),
+                )}
               </InspectorSection>
               {/* The title carries the live angle for while the section is
                   folded; the field carries it once, beside its unit. */}
@@ -5068,40 +4983,18 @@ export function DirectorStage({
                   value: formatStageNumber(cameraValue.fov),
                 })}
               >
-                <StageDragNumber
-                  label={t("editors.stage.ui.verticalFovLabel")}
-                  ariaLabel={t("editors.stage.ui.verticalFovLabel")}
-                  value={cameraValue.fov}
-                  min={stageFovMin}
-                  max={stageFovMax}
-                  step={stageNumberStep}
-                  formatValue={formatStageNumber}
-                  unit={t("editors.stage.ui.unit.degrees")}
-                  onDragStart={beginValueDrag}
-                  onDragCancel={cancelValueDrag}
-                  onPreview={(fov) => previewCamera({ fov })}
-                  onCommit={(fov) => commitCamera({ fov })}
-                />
+                {cameraNumber(
+                  t("editors.stage.ui.verticalFovLabel"), cameraValue.fov,
+                  stageFovMin, stageFovMax, t("editors.stage.ui.unit.degrees"),
+                  (fov) => ({ fov }),
+                )}
               </InspectorSection>
               <InspectorSection title={t("editors.stage.ui.rollLabel")}>
-                <StageDragNumber
-                  label={t("editors.stage.ui.rollLabel")}
-                  ariaLabel={t("editors.stage.ui.rollLabel")}
-                  value={THREE.MathUtils.radToDeg(cameraValue.roll ?? 0)}
-                  min={-180}
-                  max={180}
-                  step={stageNumberStep}
-                  formatValue={formatStageNumber}
-                  unit={t("editors.stage.ui.unit.degrees")}
-                  onDragStart={beginValueDrag}
-                  onDragCancel={cancelValueDrag}
-                  onPreview={(roll) =>
-                    previewCamera({ roll: THREE.MathUtils.degToRad(roll) })
-                  }
-                  onCommit={(roll) =>
-                    commitCamera({ roll: THREE.MathUtils.degToRad(roll) })
-                  }
-                />
+                {cameraNumber(
+                  t("editors.stage.ui.rollLabel"), THREE.MathUtils.radToDeg(cameraValue.roll ?? 0),
+                  -180, 180, t("editors.stage.ui.unit.degrees"),
+                  (roll) => ({ roll: THREE.MathUtils.degToRad(roll) }),
+                )}
               </InspectorSection>
               <button onClick={() => {
                   editCamera(defaultStageCamera());
@@ -5688,15 +5581,9 @@ export function DirectorStage({
         </fieldset>
         {helpOpen && (
           <div
-            ref={nestedDialogRef}
+            {...dialogProps(() => setHelpOpen(false))}
             className="cw-stage-lightbox"
-            role="dialog"
-            aria-modal="true"
-            tabIndex={-1}
             aria-label={t("editors.stage.ui.helpTitle")}
-            onKeyDown={(event) =>
-              trapNestedDialog(event, () => setHelpOpen(false))
-            }
           >
             <section className="cw-stage-help">
               <header className="cw-stage-export-head">
@@ -5727,15 +5614,9 @@ export function DirectorStage({
         )}
         {exportOpen && (
           <div
-            ref={nestedDialogRef}
+            {...dialogProps(closeExport)}
             className="cw-stage-lightbox"
-            role="dialog"
-            aria-modal="true"
-            tabIndex={-1}
             aria-label={t("editors.stage.ui.exportVideo")}
-            onKeyDown={(event) =>
-              trapNestedDialog(event, () => closeExport())
-            }
           >
             <form
               className="cw-stage-export"
@@ -5865,15 +5746,9 @@ export function DirectorStage({
         )}
         {previewStill && (
           <div
-            ref={nestedDialogRef}
+            {...dialogProps(() => setPreviewStillId(null))}
             className="cw-stage-lightbox"
-            role="dialog"
-            aria-modal="true"
-            tabIndex={-1}
             aria-label={stillName(stills.indexOf(previewStill))}
-            onKeyDown={(event) =>
-              trapNestedDialog(event, () => setPreviewStillId(null))
-            }
           >
             <figure>
               <AssetMedia
@@ -5974,14 +5849,8 @@ export function DirectorStage({
         )}
         {confirmingClose && (
           <div
-            ref={nestedDialogRef}
+            {...dialogProps(() => setConfirmingClose(false))}
             className="cw-stage-confirm"
-            role="dialog"
-            aria-modal="true"
-            tabIndex={-1}
-            onKeyDown={(event) =>
-              trapNestedDialog(event, () => setConfirmingClose(false))
-            }
           >
             <div>
               <h3>{t("editors.stage.ui.unsavedTitle")}</h3>

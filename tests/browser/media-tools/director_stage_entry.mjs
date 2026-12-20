@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { makeCorruptGlb, makeGlb } from "./director_stage_fixture.mjs";
 import {
+  stageLabels,
   buttonNamed,
   base,
   createStageProject,
@@ -11,110 +12,58 @@ import {
 } from "../support/directorStage.mjs";
 
 const locale = process.env.DIRECTOR_STAGE_LOCALE ?? "en-US";
-const L = {
-  "en-US": {
-    saved: "Saved on this device",
-    addStage: "Add Director Stage",
-    apply: "Apply edits",
-    cameraName: "Camera name",
-    playhead: "Stage playhead",
-    timeline: "Director Stage timeline tracks",
-    previewMode: "Preview mode",
-    staticPreview: "Static",
-    dynamicPreview: "Dynamic",
-    positionX: "Position X",
-    recordKeyframe: "Record a keyframe here",
-    closeEditor: "Close editor",
-    transitionEditor: "Acceptance camera · Target interval transition editor",
-    transition: "Transition",
-    bezier: "Bezier",
-    controlX1: "Control point x1",
-    undo: "Undo",
-    redo: "Redo",
-    openStage: "Open Director Stage",
-    importAsset: "Import GLB / GLTF / OBJ / FBX",
-    importJson: "Import stage JSON",
-    exportJson: "Export stage JSON",
-    background: "Background",
-    backgroundAsset: "Background image",
-    backgroundAll: "All",
-    backgroundPanoramic: "Panoramic background",
-    backgroundFlat: "Flat background",
-    backgroundAdd: "Add background",
-    backgroundCanvasImages: "Canvas images",
-    backgroundEmpty:
-      "No backgrounds yet. Upload an image or choose one from the canvas images.",
-    backgroundImported: "Added background “acceptance-background.png”",
-    environmentPreset: "Environment preset",
-    groundColor: "Ground color",
-    groundVisible: "Show ground",
-    exposure: "Exposure",
-    keyLight: "Key light",
-    keyIntensity: "Key light intensity",
-    noAnimationNote: "Character · Imported acceptance · no animation data",
-    corruptAssetNotice:
-      "Could not read “broken.glb”: the GLB header is valid but the embedded JSON is missing or corrupt.",
-    loadFailedNotice:
-      "Could not load “broken.glb”. The file may be corrupt or reference external resources.",
-    unsupportedAssetNotice:
-      "Use GLB, self-contained GLTF or a static OBJ or FBX model without external resources.",
-    exportUnsavedImportsNotice:
-      "The stage file cannot carry imported models that exist only in this browser: acceptance. Apply edits to save them to the project first.",
-    importForeignAssetsNotice:
-      "The stage file pins imported models that are not registered in this project: Foreign actor. Open the stage in its original project, or import the model files here first.",
-  },
-  "zh-CN": {
-    saved: "已保存到本机",
-    addStage: "添加导演台",
-    apply: "应用编辑",
-    cameraName: "机位名称",
-    playhead: "舞台播放位置",
-    timeline: "导演舞台时间线轨道",
-    previewMode: "预演模式",
-    staticPreview: "静态",
-    dynamicPreview: "动态",
-    positionX: "位置 X",
-    recordKeyframe: "在此记录关键帧",
-    closeEditor: "关闭编辑器",
-    transitionEditor: "Acceptance camera · 目标区间变化编辑器",
-    transition: "过渡",
-    bezier: "贝塞尔",
-    controlX1: "控制点 x1",
-    undo: "撤销",
-    redo: "重做",
-    openStage: "打开导演台",
-    importAsset: "导入 GLB / GLTF / OBJ / FBX",
-    importJson: "导入舞台 JSON",
-    exportJson: "导出舞台 JSON",
-    background: "背景",
-    backgroundAsset: "背景图片",
-    backgroundAll: "全部",
-    backgroundPanoramic: "全景背景",
-    backgroundFlat: "平面背景",
-    backgroundAdd: "添加背景",
-    backgroundCanvasImages: "画布图片",
-    backgroundEmpty: "暂无背景。上传图片或从画布图片中选择。",
-    backgroundImported: "已添加背景「acceptance-background.png」",
-    environmentPreset: "环境预设",
-    groundColor: "地面颜色",
-    groundVisible: "显示地面",
-    exposure: "曝光",
-    keyLight: "主光",
-    keyIntensity: "主光强度",
-    noAnimationNote: "人物 · 已导入 acceptance · 无动画数据",
-    corruptAssetNotice:
-      "无法读取「broken.glb」：GLB 头有效，但内嵌 JSON 缺失或已损坏。",
-    loadFailedNotice:
-      "无法加载「broken.glb」。文件可能损坏，或引用了外部资源。",
-    unsupportedAssetNotice:
-      "支持 GLB、自包含 GLTF 和不依赖外部资源的静态 OBJ、FBX 模型。",
-    exportUnsavedImportsNotice:
-      "舞台文件无法携带仅存在于当前浏览器的导入模型：acceptance。请先应用编辑，将其保存为工程素材。",
-    importForeignAssetsNotice:
-      "舞台文件引用了未在本工程登记的导入模型：Foreign actor。请在原工程中打开，或先在此工程导入对应模型文件。",
-  },
-}[locale];
-assert.ok(L, `Unsupported DIRECTOR_STAGE_LOCALE: ${locale}`);
+assert.ok(["en-US", "zh-CN"].includes(locale), `Unsupported DIRECTOR_STAGE_LOCALE: ${locale}`);
+const L = stageLabels(locale, {
+  cameraName: ["Camera name", "机位名称"],
+  timeline: ["Director Stage timeline tracks", "导演舞台时间线轨道"],
+  staticPreview: ["Static", "静态"],
+  closeEditor: ["Close editor", "关闭编辑器"],
+  transitionEditor: ["Acceptance camera · Target interval transition editor", "Acceptance camera · 目标区间变化编辑器"],
+  transition: ["Transition", "过渡"],
+  bezier: ["Bezier", "贝塞尔"],
+  controlX1: ["Control point x1", "控制点 x1"],
+  importAsset: ["Import GLB / GLTF / OBJ / FBX", "导入 GLB / GLTF / OBJ / FBX"],
+  importJson: ["Import stage JSON", "导入舞台 JSON"],
+  exportJson: ["Export stage JSON", "导出舞台 JSON"],
+  background: ["Background", "背景"],
+  backgroundAsset: ["Background image", "背景图片"],
+  backgroundAll: ["All", "全部"],
+  backgroundPanoramic: ["Panoramic background", "全景背景"],
+  backgroundFlat: ["Flat background", "平面背景"],
+  backgroundAdd: ["Add background", "添加背景"],
+  backgroundCanvasImages: ["Canvas images", "画布图片"],
+  backgroundEmpty: [
+    "No backgrounds yet. Upload an image or choose one from the canvas images.",
+    "暂无背景。上传图片或从画布图片中选择。",
+  ],
+  backgroundImported: ["Added background “acceptance-background.png”", "已添加背景「acceptance-background.png」"],
+  environmentPreset: ["Environment preset", "环境预设"],
+  groundColor: ["Ground color", "地面颜色"],
+  groundVisible: ["Show ground", "显示地面"],
+  exposure: ["Exposure", "曝光"],
+  keyIntensity: ["Key light intensity", "主光强度"],
+  noAnimationNote: ["Character · Imported acceptance · no animation data", "人物 · 已导入 acceptance · 无动画数据"],
+  corruptAssetNotice: [
+    "Could not read “broken.glb”: the GLB header is valid but the embedded JSON is missing or corrupt.",
+    "无法读取「broken.glb」：GLB 头有效，但内嵌 JSON 缺失或已损坏。",
+  ],
+  loadFailedNotice: [
+    "Could not load “broken.glb”. The file may be corrupt or reference external resources.",
+    "无法加载「broken.glb」。文件可能损坏，或引用了外部资源。",
+  ],
+  unsupportedAssetNotice: [
+    "Use GLB, self-contained GLTF or a static OBJ or FBX model without external resources.",
+    "支持 GLB、自包含 GLTF 和不依赖外部资源的静态 OBJ、FBX 模型。",
+  ],
+  exportUnsavedImportsNotice: [
+    "The stage file cannot carry imported models that exist only in this browser: acceptance. Apply edits to save them to the project first.",
+    "舞台文件无法携带仅存在于当前浏览器的导入模型：acceptance。请先应用编辑，将其保存为工程素材。",
+  ],
+  importForeignAssetsNotice: [
+    "The stage file pins imported models that are not registered in this project: Foreign actor. Open the stage in its original project, or import the model files here first.",
+    "舞台文件引用了未在本工程登记的导入模型：Foreign actor。请在原工程中打开，或先在此工程导入对应模型文件。",
+  ],
+});
 
 const { projectId, state } = await createStageProject("Director Stage entry");
 const browser = await launchStageBrowser();

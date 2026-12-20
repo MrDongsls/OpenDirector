@@ -3,40 +3,17 @@
 Layout writes never publish media, so these tests run without ffmpeg or ffprobe.
 They cover the stage document contract itself and its write boundary.
 """
-import asyncio
 from uuid import uuid4
 
 import pytest
 
-from opendirector.agent.context import RunContext
-from opendirector.agent.gateway import ToolGateway
-from opendirector.agent.tools import AgentTools
-from opendirector.domain.creation.commands import parse_command
+from director_agent import agent_project, call, versions
 from opendirector.infrastructure.creation_projects import CreationProjects
 from opendirector.infrastructure.local_projects import LocalProjects
-from opendirector.infrastructure.model_configs import ModelConfigs
 
 CAMERA = dict(position=dict(x=5, y=3.5, z=7), target=dict(x=0, y=1, z=0), fov=45)
 CLOSE_CAMERA = dict(position=dict(x=1, y=1.6, z=3), target=dict(x=0, y=1.2, z=0), fov=60)
 TRANSFORM = dict(position=dict(x=0, y=0, z=0), rotation=dict(x=0, y=0, z=0), scale=dict(x=1, y=1, z=1))
-
-
-def call(business, run, call_id, kind, payload, versions=()):
-    gateway = ToolGateway(business, run)
-
-    async def run_call():
-        response = await gateway.call(call_id, 'execute_command', {
-            'type': kind, 'payload': payload,
-            **({'expectedVersions': [dict(objectType=entry[0], id=str(entry[1]), revision=entry[2])
-                                     for entry in versions]} if versions else {})})
-        await gateway.close()
-        return response
-
-    return asyncio.run(run_call())
-
-
-def versions(*pairs):
-    return [(kind, value.id, value.revision) for kind, value in pairs]
 
 
 def rejected(response):
@@ -96,17 +73,8 @@ LAYOUT_OBJECTS = [
 
 @pytest.fixture
 def stage(tmp_path):
-    projects = CreationProjects(LocalProjects(tmp_path))
-    pid, turn, session = uuid4(), uuid4(), str(uuid4())
-    assert projects.execute(parse_command(dict(projectId=pid, commandId=uuid4(), type='project.create',
-                                               payload=dict(name='Agent layout')))).status == 'applied'
-    projects.open(pid, session)
-    with projects.local.transaction() as db:
-        directory, _, _ = projects._load(db, pid)
-    business = AgentTools(projects, None, ModelConfigs(tmp_path))
-    run = RunContext(runtime='codex', project_id=pid, turn_id=turn, session=session,
-                     directory=directory, config=None, messages=[], selected_skills=[])
-    return business, run, projects, pid, tmp_path
+    business, run, projects = agent_project(tmp_path, 'Agent layout')
+    return business, run, projects, run.project_id, tmp_path
 
 
 def test_agent_lays_out_a_whole_stage_and_it_survives_reopen(stage):

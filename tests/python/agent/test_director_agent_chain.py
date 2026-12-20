@@ -1,5 +1,4 @@
 """The agent tool path walks the whole Director Stage chain with the user's rules."""
-import asyncio
 import os
 import shutil
 import subprocess
@@ -8,14 +7,12 @@ from uuid import UUID, uuid4
 
 import pytest
 
-from opendirector.agent.context import RunContext
-from opendirector.agent.gateway import ToolGateway
-from opendirector.agent.tools import AgentTools, COMMANDS, tools
+from director_agent import agent_project, call, versions
+from opendirector.agent.tools import COMMANDS, tools
 from opendirector.domain.creation.commands import parse_command
 from opendirector.domain.creation.models import ModelSnapshot
 from opendirector.infrastructure.creation_projects import CreationProjects
 from opendirector.infrastructure.local_projects import LocalProjects
-from opendirector.infrastructure.model_configs import ModelConfigs
 
 CAMERA = dict(position=dict(x=5, y=3.5, z=7), target=dict(x=0, y=1, z=0), fov=45)
 TRANSFORM = dict(position=dict(x=0, y=0, z=0), rotation=dict(x=0, y=0, z=0), scale=dict(x=1, y=1, z=1))
@@ -25,18 +22,9 @@ TRANSFORM = dict(position=dict(x=0, y=0, z=0), rotation=dict(x=0, y=0, z=0), sca
 def chain(tmp_path):
     if not shutil.which('ffmpeg') or not shutil.which('ffprobe'):
         pytest.skip('requires ffmpeg and ffprobe')
-    projects = CreationProjects(LocalProjects(tmp_path))
-    pid, turn, session = uuid4(), uuid4(), str(uuid4())
-    assert projects.execute(parse_command(dict(projectId=pid, commandId=uuid4(), type='project.create',
-                                               payload=dict(name='Agent chain')))).status == 'applied'
-    projects.open(pid, session)
-    with projects.local.transaction() as db:
-        directory, _, _ = projects._load(db, pid)
-    work = directory / 'agent-runs' / str(turn) / 'work'
+    business, run, projects = agent_project(tmp_path, 'Agent chain')
+    work = run.directory / 'agent-runs' / str(run.turn_id) / 'work'
     work.mkdir(parents=True)
-    business = AgentTools(projects, None, ModelConfigs(tmp_path))
-    run = RunContext(runtime='codex', project_id=pid, turn_id=turn, session=session,
-                     directory=directory, config=None, messages=[], selected_skills=[])
     return business, run, work, projects
 
 
@@ -56,23 +44,6 @@ def director_document(pid, document_id, *, camera_keyframes=()):
                                  for index, time in enumerate(camera_keyframes)])],
         objects=[dict(id='actor', kind='person', name='Actor', color='#a09af9',
                       keyframes=[], motionClips=[], **TRANSFORM)]))
-
-
-def call(business, run, call_id, kind, payload, versions=()):
-    gateway = ToolGateway(business, run)
-
-    async def run_call():
-        response = await gateway.call(call_id, 'execute_command', {
-            'type': kind, 'payload': payload,
-            **({'expectedVersions': [dict(objectType=entry[0], id=str(entry[1]), revision=entry[2])
-                                     for entry in versions]} if versions else {})})
-        await gateway.close()
-        return response
-    return asyncio.run(run_call())
-
-
-def versions(*pairs):
-    return [(kind, value.id, value.revision) for kind, value in pairs]
 
 
 def agent_evidence(asset):
