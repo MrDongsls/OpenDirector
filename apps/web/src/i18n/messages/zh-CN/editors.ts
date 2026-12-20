@@ -211,9 +211,6 @@ export const editors = {
   "editors.stage.error.shotCamera": "分镜引用了不存在的摄像机。",
   "editors.stage.error.cameraMissing": "摄像机不存在。",
   "editors.stage.error.exportStoryboardEmpty": "按分镜编排导出时至少需要一个分镜。",
-  // Why the Storyboard is not continuous or cannot take another block. The stable codes
-  // never change and are not translated; this is display copy only, worded like the
-  // backend storyboard_errors catalog so a precheck and a server rejection read the same.
   "editors.stage.storyboard.reason.leadingGap": "分镜必须从 0 秒开始，第一个分镜块之前不能留空。",
   "editors.stage.storyboard.reason.internalGap":
     "分镜块之间不能留有空隙，请让每个分镜块从前一个分镜块结束的位置开始。",
@@ -284,15 +281,6 @@ export const editors = {
   "editors.stage.ui.objectPerson": "人物",
   "editors.stage.ui.objectBox": "方块",
   "editors.stage.ui.objectSphere": "球体",
-  "editors.stage.ui.objectCylinder": "圆柱",
-  "editors.stage.ui.objectCone": "圆锥",
-  "editors.stage.ui.objectPyramid": "四棱锥",
-  "editors.stage.ui.objectTorus": "圆环",
-  "editors.stage.ui.objectPlane": "平面",
-  "editors.stage.ui.objectCapsule": "胶囊",
-  "editors.stage.ui.objectDisk": "圆盘",
-  "editors.stage.ui.objectArc": "半圆弧",
-  "editors.stage.ui.objectHalfCylinder": "半圆柱",
   "editors.stage.ui.objectGltf": "导入模型",
   "editors.stage.ui.importAsset": "导入 GLB / GLTF / OBJ / FBX",
   "editors.stage.ui.assetRole": "导入素材角色",
@@ -337,7 +325,7 @@ export const editors = {
   "editors.stage.ui.redo": "重做",
   "editors.stage.ui.importJson": "导入舞台 JSON",
   "editors.stage.ui.exportJson": "导出舞台 JSON",
-  "editors.stage.ui.screenshot": "捕获镜头定格",
+  "editors.stage.ui.screenshot": "下载镜头截图",
   "editors.stage.ui.shortcuts": "快捷键",
   "editors.stage.ui.leftPanelWidthAria": "导演台左侧面板宽度",
   "editors.stage.ui.rightPanelWidthAria": "导演台右侧面板宽度",
@@ -392,7 +380,6 @@ export const editors = {
   "editors.stage.ui.exportClarityHigh": "高清 · 长边 1920 px",
   "editors.stage.ui.exportFpsLabel": "帧率",
   "editors.stage.ui.exportFpsOption": "{fps} FPS",
-  "editors.stage.ui.exportNoteStoryboard": "按分镜块硬切，导出到最后一个分镜块结束。",
   "editors.stage.ui.exportNoteCamera":
     "全程使用{name}，保留该机位的运镜和角色动作。",
   "editors.stage.ui.exportNoteClean":
@@ -516,7 +503,6 @@ export const editors = {
   "editors.stage.ui.timelinePointAria": "{label}，{time} 秒",
   "editors.stage.ui.timelineIntervalAria":
     "{label} 从 {start} 秒到 {end} 秒的区间",
-  "editors.stage.ui.trackShots": "分镜",
   "editors.stage.ui.timelineCollapseGroup": "收起{label}",
   "editors.stage.ui.timelineExpandGroup": "展开{label}",
   "editors.stage.ui.trackPosition": "位置",
@@ -555,8 +541,7 @@ export const editors = {
   "editors.stage.ui.outputAspectAria": "导演输出画幅",
   "editors.stage.ui.source": "预览来源",
   "editors.stage.ui.sourceAria": "导演预览来源",
-  "editors.stage.ui.storyboardCut": "分镜",
-  // The Storyboard track: its `+`, the camera chooser above it, the blocks and the preview.
+  "editors.stage.ui.storyboardCut": "分镜硬切",
   "editors.stage.ui.cameraShort": "机位",
   "editors.stage.ui.target": "目标",
   "editors.stage.ui.focal": "焦距（35mm 胶片，16:9 等效）",

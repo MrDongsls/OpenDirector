@@ -24,7 +24,6 @@ export interface StageDraftController {
   readonly stage: LocalStageDocument;
   readonly gestureActive: boolean;
   readonly previewSource: StagePreviewSource;
-  /** Acknowledge the rendered presentation at its existing render-time boundary. */
   renderStage: (stage: LocalStageDocument) => void;
   renderPreviewSource: (source: StagePreviewSource) => void;
   installHistory: (next: StageHistory, transition: HistoryTransition | undefined, effects: StageDraftEffects) => void;

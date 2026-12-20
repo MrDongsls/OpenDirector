@@ -1,4 +1,3 @@
-/** Manual channels and effective camera sampling; no parser or admission dependency. */
 import {
   sampleCameraMove, cameraMoveControlledChannels, cameraMoveResumeTime, sampleCameraMoveRoll,
 } from "./stageCameraMoveSampling.ts";
@@ -269,8 +268,6 @@ export function sampleStageSpatialChannel(
 
 export function sampleStageCameraRigPose(c: StageCameraRig,time: number): StageCamera {
   const channels = cameraChannelsOf(c);
-  // Resolve each channel's latest owner independently; target-only moves do not
-  // erase a preceding position hold. Rotation targets follow this effective position.
   const clips = [...(c.moveClips ?? [])]
     .sort((a, b) => b.start - a.start)
     .filter((clip) => clip.start <= time);

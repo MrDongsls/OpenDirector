@@ -1,11 +1,8 @@
 import * as THREE from "three";
 import type { StageCamera } from "./stageConsoleDocument.ts";
-/** As far as the viewport's cameras see. */
 const NEAR = 0.05;
 const FAR = 1000;
 
-/** Pose a camera as a sample has it: level first, then the look at its target,
- * with the sampled roll applied around the view axis. */
 export function poseStagePreviewCamera(
   camera: THREE.PerspectiveCamera,
   pose: StageCamera,
@@ -22,7 +19,6 @@ export function poseStagePreviewCamera(
   camera.updateMatrixWorld(true);
 }
 
-/** Copy a WebGL viewport rectangle in device pixels into a 2D canvas. */
 export function copyStageViewportPixels(
   source: HTMLCanvasElement,
   context: CanvasRenderingContext2D,

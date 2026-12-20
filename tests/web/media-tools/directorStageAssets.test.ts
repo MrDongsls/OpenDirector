@@ -31,7 +31,6 @@ const thumbnailAsset = {
   kind: "image" as const,
 };
 
-/** Stages start empty; the object tests below seed one subject. */
 function stageWithPerson() {
   return {
     ...createLocalStage(),
@@ -218,8 +217,6 @@ test("stage upload titles stay path-free whatever the object is named", () => {
     true,
   );
   assert.equal(stageUploadTitle("长".repeat(300), "gltf").endsWith(".gltf"), true);
-  // The limit cuts code points, never splitting a surrogate pair: a cut
-  // title must round-trip through UTF-8 without replacement characters.
   const emoji = stageUploadTitle("a".repeat(249) + "😀", "glb");
   assert.ok(emoji.includes("😀"));
   assert.equal(Buffer.from(emoji, "utf8").toString("utf8"), emoji);
@@ -273,7 +270,6 @@ test("stage JSON imports flag imported objects the project has not registered", 
     flagged.map((object) => object.id),
     ["foreign-actor", "foreign-thumbnail"],
   );
-  // A pinned asset at an older revision than the registered one still resolves.
   assert.deepEqual(
     unregisteredStageAssets(foreign, () => true),
     [],
@@ -315,12 +311,10 @@ test("stage asset probing distinguishes models, external resources and corruptio
     probeStageAsset(gltf({ asset: { version: "2.0" } })),
     { format: "gltf", external: false },
   );
-  // Valid magic but truncated: the declared length exceeds the bytes present.
   const truncated = new Uint8Array(12);
   truncated.set([0x67, 0x6c, 0x54, 0x46], 0);
   new DataView(truncated.buffer).setUint32(8, 4096, true);
   assert.equal(probeStageAsset(truncated.buffer), undefined);
-  // Valid container, unusable embedded JSON.
   assert.equal(probeStageAsset(glbBuffer("{not json")), "corrupt");
   assert.equal(probeStageAsset(glbBuffer("[1, 2, 3]")), "corrupt");
   assert.equal(probeStageAsset(gltf({ no: "document" })), undefined);
@@ -358,8 +352,6 @@ test("director stage reads keep pinned identity when media bytes are unavailable
   const imported = stage.objects.find((object) => object.kind === "gltf")!;
   assert.equal(imported.asset?.assetId, unavailable);
   assert.equal(imported.source, assetSource(source.project.id, unavailable));
-  // The document stays valid without the preview URL; the editor shows the
-  // unavailable-asset notice instead of failing to reopen.
   assert.deepEqual(
     parseLocalStageValue(JSON.parse(JSON.stringify(stage))).objects.find(
       (object) => object.kind === "gltf",
@@ -368,7 +360,6 @@ test("director stage reads keep pinned identity when media bytes are unavailable
   );
 });
 
-/** The projection's save path for a director node, isolated from canvas state. */
 function directorWrite(node: {
   id: string;
   title?: string;
@@ -390,7 +381,6 @@ function directorWrite(node: {
     return {
       assetId: `imported-${imported.length}`,
       revision: 1,
-      // Distinct per import so fingerprint-based dedupe stays honest.
       fingerprint: `sha256:${String(imported.length).padStart(64, "0")}`,
       kind,
     };
@@ -513,7 +503,6 @@ test("director saves register unsaved model bytes as project assets", async () =
   });
   const { walker } = await savedWalker(write);
   assert.equal(walker.asset?.assetId, "imported-1");
-  // Browser-only preview URLs never reach the contract.
   assert.equal(walker.source, undefined);
   assert.deepEqual(write.imported, [
     { name: stageUploadTitle("Walker", "glb"), kind: "file" },
@@ -532,7 +521,6 @@ test("director saves fail loudly when imported model bytes cannot be read", asyn
         name: "Walker",
         role: "character",
         format: "glb",
-        // A blob URL that died with the page that created it.
         source: "blob:revoked-session",
         animationNames: [],
         hasAnimation: false,

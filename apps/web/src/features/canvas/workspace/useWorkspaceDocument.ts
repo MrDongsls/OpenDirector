@@ -642,9 +642,6 @@ export function useWorkspaceDocument(rt: WorkspaceRuntime, readOnly: boolean) {
           const known = new Set(
             (projection.basis?.canvasItems ?? []).map((item) => item.id),
           );
-          // A due pre-refresh save still closes over the old canvas. Cancel it
-          // before advancing CAS, and publish the matching history before a
-          // foreground caller can flush the previous rendered document.
           invalidateScheduledAutosave();
           projection.baseline = merged;
           projection.basis = snapshot;

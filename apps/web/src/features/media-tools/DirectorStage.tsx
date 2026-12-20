@@ -151,7 +151,6 @@ import {
 import {
   stageExportPlan,
 
-  readStageStoryboard,
 
   type StageCutEdit,
 
@@ -200,8 +199,6 @@ export interface DirectorStageProps {
 
   ) => Promise<(result: LinkedMediaResult) => Promise<boolean>>;
 
-  /** Whether a pinned asset is registered in the currently open project;
-   * stage JSON imports reject objects pinning assets it reports as absent. */
   isRegisteredAsset: (asset: AssetRef) => boolean;
   backgroundAssets: readonly Asset[];
   resolveAssetUrl: (asset: AssetRef) => Promise<string>;
@@ -294,7 +291,6 @@ function renderStageObjectModelThumbnail(
 
     const bounds = new THREE.Box3().setFromObject(model);
     if (frontPortrait) {
-      // Keep the person centered over the origin with its lowest point on y=0.
       model.position.y -= bounds.min.y;
       bounds.translate(new THREE.Vector3(0, -bounds.min.y, 0));
     }
@@ -309,7 +305,6 @@ function renderStageObjectModelThumbnail(
     );
     const verticalHalfAngle = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
     if (frontPortrait) {
-      // Fit the full bounds on the final image, with room around head and feet.
       const fit = Math.max(size.y, size.x / camera.aspect);
       const distance = size.z / 2 + (fit * 1.2) / (2 * verticalHalfAngle);
       camera.position.set(center.x, center.y, center.z + distance);
@@ -418,15 +413,6 @@ const titles: Record<StageObject["kind"], MessageKey> = {
   person: "editors.stage.ui.objectPerson",
   box: "editors.stage.ui.objectBox",
   sphere: "editors.stage.ui.objectSphere",
-  cylinder: "editors.stage.ui.objectCylinder",
-  cone: "editors.stage.ui.objectCone",
-  pyramid: "editors.stage.ui.objectPyramid",
-  torus: "editors.stage.ui.objectTorus",
-  plane: "editors.stage.ui.objectPlane",
-  capsule: "editors.stage.ui.objectCapsule",
-  disk: "editors.stage.ui.objectDisk",
-  arc: "editors.stage.ui.objectArc",
-  halfCylinder: "editors.stage.ui.objectHalfCylinder",
   gltf: "editors.stage.ui.objectGltf",
 };
 const BUILTIN_CHARACTER_KINDS = ["person"] as const;
@@ -447,9 +433,6 @@ function createStageObjectTemplate(
   };
 }
 
-/** Measure a placement preview and return the root Y that puts its lowest
- * rendered point on the business ground plane. Built-ins use the same geometry
- * as the viewport; imported scenes use their authored bounds. */
 function groundedPlacementY(
   value: StageObject,
   desiredY: number,
@@ -481,13 +464,6 @@ async function loadStageAsset(source: string): Promise<LoadedStageAsset> {
   return { scene: loaded.scene, animations: loaded.animations };
 }
 
-/**
- * A still is a clean frame. What only the director works with goes out of it for
- * that one render and comes back afterwards: the camera rigs, the motion paths and
- * guides, the grid and the gizmos. The preview surfaces and the Storyboard pictures
- * leave the rigs and the gizmos out where they draw, and the export drops the rigs'
- * group.
- */
 function hideDirectorOnlyLayers(runtime: StageRuntime): () => void {
   const layers = [
     runtime.cameraHelpers,
@@ -787,7 +763,6 @@ function VectorFields({
   onDragCancel?: () => void;
   rotation?: boolean;
   min?: number;
-  /** The unit of each axis, already translated; none for a ratio such as scale. */
   unit?: string;
 }) {
   const rangeMin = rotation ? stageRotationMin : min ?? stagePositionMin;
@@ -816,9 +791,6 @@ function VectorFields({
             <StageDragNumber
               key={axis}
               label={axis.toUpperCase()}
-              // Show the persisted value even when it sits outside the
-              // input range: pre-clamping here displays a value the object
-              // does not hold and the first drag would commit the clamp.
               value={display(axis)}
               ariaLabel={label + " " + axis.toUpperCase()}
               step={stageNumberStep}
@@ -874,8 +846,6 @@ export function DirectorStage({
   const stage = historyState.present;
   interface DirectorStageLiveInputs extends StageViewportLiveInputs {
     selectedCameraId: string | null;
-    /** Read by history paths that install a document outside a render. */
-    selectedStoryboardBlockId: string | null;
     dirty: boolean;
     navigate: (direction: "undo" | "redo") => void;
   }
@@ -888,7 +858,6 @@ export function DirectorStage({
 
   const [viewState, setView] = useReducer(
     directorStageViewReducer,
-    // What the preview opens on is read from the stored document this one time.
     createDirectorStageViewState(
       stage.objects[0]?.id ?? null,
       storedStagePreviewSource(stage),
@@ -897,10 +866,10 @@ export function DirectorStage({
   const {
     selection, cameraEndpoint, cameraPreview, previewMode, viewFlags,
     viewMenuOpen: viewMenu, interactionMode, activeGizmo, layout: stageLayout,
-    assetRole, leftTab, treeGroups, helpOpen, previewStillId, exportDialog,
+    assetRole, leftTab, treeGroups, helpOpen, exportDialog,
   } = viewState;
   const { source: exportSource, clarity: exportClarity, fps: exportFps } = exportDialog;
-  const exportOpen = exportDialog.kind === "open";
+  const exportOpen = exportDialog.kind === "open" && exportSource.kind === "camera";
   const selected = selection?.kind === "object" ? selection.objectId : null;
   const selectedCameraId = selection?.kind === "camera" ? selection.cameraId : null;
   const viewfinder = interactionMode.kind === "viewfinder";
@@ -941,8 +910,6 @@ export function DirectorStage({
   const setExportFps = (fps: number) => setView({ type: "setExportFps", fps });
 
   const setHelpOpen = (open: boolean) => setView({ type: "setHelp", open });
-  const setStoryboardSelection = (blockId: string | null) =>
-    setView({ type: "selectStoryboardBlock", blockId });
   const setPreviewSourceView = (source: StagePreviewSource) =>
     setView({ type: "setPreviewSource", source });
   const setLayoutSizeView = (target: DirectorStageResizeTarget, value: number) =>
@@ -961,7 +928,6 @@ export function DirectorStage({
   const openExportDialog = (source: StagePreviewSource, clarity: number, fps: number) =>
     setView({ type: "openExport", source, clarity, fps });
   const closeExport = () => setView({ type: "closeExport" });
-  /** Selects a camera and the end of it being edited, its body or its viewpoint. */
   const selectCameraEndpoint = (
     cameraId: string,
     endpoint: StageCameraEndpointKind,
@@ -995,11 +961,9 @@ export function DirectorStage({
     ? "help"
     : exportOpen
       ? "export"
-      : previewStillId
-        ? "preview"
-        : confirmingClose
-          ? "confirm"
-          : null;
+      : confirmingClose
+        ? "confirm"
+        : null;
   useEffect(() => {
     if (!nestedDialog) return;
     const previous =
@@ -1060,7 +1024,6 @@ export function DirectorStage({
   const pendingCameraPresetRef = useRef<CameraPresetId | null>(null);
   pendingCameraPresetRef.current = pendingCameraPreset;
 
-  /** One-time first-add help: survives reloads and sibling editors. */
   const helpSeen = useRef(
     (() => {
       try {
@@ -1088,8 +1051,6 @@ export function DirectorStage({
   >(null);
   const [rendered, setRendered] = useState<Blob | null>(null);
   const exporting = useRef<AbortController | null>(null);
-  // The view HUD is plain DOM built inside the mount-only runtime effect;
-  // this ref lets a locale switch re-render its labels.
   const viewHudRef = useRef<{
     mode: HTMLElement;
     reset: HTMLElement;
@@ -1177,11 +1138,7 @@ export function DirectorStage({
     () => resolveStagePreviewSource(stage, previewSource),
     [stage, previewSource],
   );
-  /** The camera-preview frame has the shape of what it shows. Its picture is posed
-   * with the same value, so the frame and the picture never disagree. */
   const previewAspectRatio = previewAspectOf(stage, resolvedPreviewSource);
-  /** The preview as it is now, for the code that runs between renders: the viewport
-   * loop, the transport and the flows that await. */
   const editingSampleNow = (): StageSample =>
     sampleStageEditingViewport(readLive().previewStage, draft.previewSource, readLive().time);
   const sampled = useMemo(
@@ -1190,14 +1147,7 @@ export function DirectorStage({
   );
 
   const timeline = useMemo(() => projectStageTimeline(stage), [stage]);
-  const timelineGroups = useMemo(() => groupStageTimelineTracks({ ...timeline, tracks: timeline.tracks.filter((track) => track.kind !== "shots") }), [timeline]);
-  /** What the draft's Storyboard stores and whether another block can follow. The
-   * server decides the block itself; this only drives presentation and the `+`. */
-  const storyboard = useMemo(() => readStageStoryboard(stage), [stage]);
-  /** The one preview-source selector. The inspector shows it in two places and the
-   * camera-preview frame shows it in its control bar; all are this element, so there is
-   * one option list and one choice to make. It shows the resolved source, so a disabled
-   * option is never the selected one. */
+  const timelineGroups = useMemo(() => groupStageTimelineTracks(timeline).filter((group) => group.kind !== "shots"), [timeline]);
   const previewSourceSelect = (
     <StagePreviewSourceSelect
       value={resolvedPreviewSource}
@@ -1205,7 +1155,6 @@ export function DirectorStage({
       onSelect={choosePreviewSource}
     />
   );
-  const selectedStoryboardBlockId = viewState.selectedStoryboardBlockId;
 
   const timelineDuration = Math.max(timeline.duration, Number.EPSILON);
   const timelineRuler = useMemo(
@@ -1261,18 +1210,6 @@ export function DirectorStage({
     };
     return t(keys[channel]);
   };
-  const timelineTrackLabel = (track: StageTimelineTrack): string =>
-    track.label.kind === "shots"
-      ? t("editors.stage.ui.trackShots")
-      : `${track.label.name} · ${timelineChannelLabel(track.label.channel)}`;
-  const timelineTrackGroupLabel = (group: (typeof timelineGroups)[number]): string =>
-    group.label.kind === "shots"
-      ? t("editors.stage.ui.trackShots")
-      : group.label.name;
-  const timelineTrackChildLabel = (track: StageTimelineTrack): string =>
-    track.label.kind === "shots"
-      ? t("editors.stage.ui.trackShots")
-      : timelineChannelLabel(track.label.channel);
   const isTimelineGroupExpanded = (groupId: string): boolean =>
     expandedTimelineGroups[groupId] ?? true;
   const toggleTimelineGroup = (groupId: string): void => {
@@ -1312,11 +1249,6 @@ export function DirectorStage({
       setError("");
       setAssetNotice("");
       if (change.kind === "install") {
-        // Keep the original post-history selection cleanup confined to installs.
-        const selectedBlock = readLive().selectedStoryboardBlockId;
-        if (selectedBlock !== null &&
-            !change.history.present.shots.some((shot) => shot.id === selectedBlock))
-          setStoryboardSelection(null);
         const selectedCamera = readLive().selectedCameraId;
         if (selectedCamera && !change.history.present.cameras.some((camera) => camera.id === selectedCamera))
           setSelectedCamera(change.history.present.cameras[0]?.id ?? null);
@@ -1524,7 +1456,6 @@ export function DirectorStage({
         return;
       }
       if (event.metaKey || event.ctrlKey || event.altKey) return;
-      // A focused range slider owns its arrow keys; so does the page scroll.
       const arrows = event.key.startsWith("Arrow");
       if (
         arrows &&
@@ -1573,16 +1504,12 @@ export function DirectorStage({
     return () => window.removeEventListener("keydown", onKey, true);
   }, []);
 
-  // The view HUD is created inside the mount-only runtime effect; keep its
-  // labels in the active language when the locale changes mid-session.
   useEffect(() => {
     const hud = viewHudRef.current;
     if (!hud) return;
     hud.mode.textContent = t("editors.stage.ui.directorView");
     hud.reset.textContent = t("editors.stage.ui.resetView");
   }, [t, ready]);
-  // A preset is placed by clicking a subject. Once the stage has none left, an armed
-  // preset has nowhere to go and is cancelled rather than left waiting.
   useEffect(() => {
     if (!hasSubjects && viewState.interactionMode.kind === "cameraPreset")
       setPendingCameraPreset(null);
@@ -1602,7 +1529,6 @@ export function DirectorStage({
       },
       readLive,
       draft,
-      editingSampleNow,
       effects: {
         t,
         setError,
@@ -1626,8 +1552,6 @@ export function DirectorStage({
         child.userData.assetSource !== item.source;
       if (!item || child.userData.objectKind !== item.kind || sourceChanged) {
         current.root.remove(child);
-        // Loaded imported clones share GPU resources with the cached scene;
-        // placeholders own theirs and must be disposed.
         if (child.userData.objectKind !== "gltf" || child.userData.placeholder)
           disposeObject(child);
         current.imported.get(child.userData.objectId as string)?.materials?.forEach((m) => m.dispose());
@@ -1677,8 +1601,6 @@ export function DirectorStage({
           if (!pending) {
             pending = loadStageAsset(item.source);
             current.assetCache.set(cacheKey, pending);
-            // A failed load must not poison the cache; evict it so a later
-            // effect run can retry.
             pending.catch(() => {
               if (current.assetCache.get(cacheKey) === pending)
                 current.assetCache.delete(cacheKey);
@@ -1689,8 +1611,6 @@ export function DirectorStage({
           const previous = stageObjectGroup(current.root, item.id);
           if (previous) {
             current.root.remove(previous);
-            // A mid-drag model swap kills the drag rather than continuing it
-            // on a detached group.
             if (
               previous === current.translate.object ||
               previous === current.rotate.object
@@ -1743,9 +1663,6 @@ export function DirectorStage({
           displayObjects(current, editingSampleNow());
         } catch {
           if (cancelled || !active.current) return;
-          // The placeholder stays. A picture made before the load landed is made
-          // again for the scene as it stands now, and one that could not be made is
-          // asked for again instead of waiting for a document change that may not come.
           setError(
             t("editors.stage.ui.assetLoadFailed", { name: item.name }),
           );
@@ -1807,8 +1724,6 @@ export function DirectorStage({
     if (!current || !ready) return;
     const item = stage.objects.find((entry) => entry.id === selected);
     const group = stageObjectGroup(current.root, selected);
-    // The gizmo edits the selected camera's body or viewpoint, whichever end is
-    // selected; a subject is edited as a whole.
     const endpointGroup = selectedCameraId
       ? current.cameraRigs.get(selectedCameraId)?.[cameraEndpoint].group
       : undefined;
@@ -1817,7 +1732,6 @@ export function DirectorStage({
       visible: boolean,
       target: THREE.Object3D | undefined,
     ) => {
-      // A camera is moved, never rotated or scaled: its direction is the viewpoint's.
       const allowed = selectedCameraId
         ? gizmo === current.translate
         : !!item && item.visible && !item.locked;
@@ -1842,13 +1756,6 @@ export function DirectorStage({
   ]);
   useEffect(() => {
     if (!runtime.current) return;
-    // The preview renderer stays in the visible fullscreen viewport. Output
-    // dimensions belong to still capture/export, not to stage edits;
-    // changing the document or playhead must not stretch the pointer surface. The
-    // sample changes with the document, the playhead and the preview source alike, so
-    // choosing another source poses the objects as that source shows them, in the same
-    // render. Only the objects follow the sample: the director's own view is not the
-    // sample's camera and stays where the director left it.
     displayObjects(runtime.current, sampled);
   }, [sampled, ready]);
   useEffect(() => {
@@ -1927,8 +1834,6 @@ export function DirectorStage({
       );
     });
   }, [assetQuery, backgroundAssets, backgroundFilter]);
-  /** Centers the orbit view on a subject. View-only: no camera pose is
-   * committed, so focusing never dirties the document. */
   const focusObject = (id: string) => {
     setSelected(id);
     const current = runtime.current;
@@ -2018,9 +1923,6 @@ export function DirectorStage({
         ],
       };
     });
-    // A projected template deliberately carries no capture (its preview
-    // resolves from the registered asset); only a real thumbnail miss
-    // deserves the failure notice.
     if (
       !thumbnailCapture &&
       !thumbnailObject.thumbnailCapture &&
@@ -2032,7 +1934,6 @@ export function DirectorStage({
       );
     setSelected(id);
   }
-  // Completing a placement is also the first-run teachable moment.
   const place = (x: number, z: number) => {
     const placement = readLive().pendingPlacement;
     if (!placement) return;
@@ -2048,13 +1949,10 @@ export function DirectorStage({
       try {
         localStorage.setItem("opendirector.stageHelp.v1", "seen");
       } catch {
-        // Private-mode storages throw; the help just shows again.
       }
       setHelpOpen(true);
     }
   };
-  /** The camera a pose committed from the transport lands on: the one the preview
-   * shows. Only a stage without any camera falls back to the stored one. */
   const poseCommitCameraId = (doc: LocalStageDocument) =>
     stagePreviewCameraId(
       doc,
@@ -2067,9 +1965,6 @@ export function DirectorStage({
     const bounds = new THREE.Box3().setFromObject(group);
     return bounds.isEmpty() ? undefined : bounds.max.y - bounds.min.y;
   };
-  /** Places a new camera with a preset beside the subject the director clicked: the
-   * preset's offset is turned to follow the subject's facing. It ends the armed
-   * placement; adding the camera itself is the one path every camera is added by. */
   const addCameraForPreset = (
     preset: CameraPresetId,
     objectId: string,
@@ -2089,7 +1984,6 @@ export function DirectorStage({
     liveFov.current = null;
     if (fov === null) return;
     readLive().commands.edit((doc) =>
-      // Only the field of view is passed: the camera keeps the rest of its own pose.
       editStageCameraAt(doc, poseCommitCameraId(doc), readLive().time, { fov }),
     );
   };
@@ -2111,8 +2005,6 @@ export function DirectorStage({
   };
   const removeObject = () => {
     if (!selected) return;
-    // The backend refuses to remove locked stage objects; refusing here
-    // keeps the local draft and the persisted document in step.
     const source = draft.stage.objects.find(
       (item) => item.id === selected,
     );
@@ -2126,12 +2018,10 @@ export function DirectorStage({
     }));
     setSelected(null);
   };
-  /** Key the objects and the camera the preview shows where they are at the playhead. */
   const captureKeyframe = () =>
     edit((current) =>
       captureStagePreviewFrame(current, draft.previewSource, readLive().time),
     );
-  /** Capture an encoder-sized frame from the current stage sampler. */
   const outputAssetError = (value: LocalStageDocument, current: StageRuntime) => {
     const missing = missingStageModel(value, current);
     if (missing) return t("editors.stage.ui.outputModelMissing", { name: missing.name });
@@ -2152,9 +2042,6 @@ export function DirectorStage({
     }
     const size = stageOutputSize(draft.stage.aspectRatio);
     const dom = current.renderer.domElement;
-    // setSize() takes CSS units while the drawing buffer multiplies by the
-    // pixel ratio; save CSS units and pin the ratio to 1 so the still is
-    // captured at exactly the encoder resolution on high-DPI displays.
     const previous = current.renderer.getSize(new THREE.Vector2());
     const ratio = current.renderer.getPixelRatio();
     const environment = projectStageEnvironment(
@@ -2168,10 +2055,6 @@ export function DirectorStage({
       ground.material.transparent &&
       ground.material.opacity === STAGE_UNDERGROUND_GROUND_OPACITY;
     const previousBackground = current.scene.background;
-    // A still is the picture of the preview source, taken through a camera of its own and
-    // posed as the preview surfaces pose theirs, at the frame time a preview shows. The
-    // output's size fixes the picture's shape. The viewport's camera is the director's
-    // view and stays exactly as it is, its aspect included.
     const source = draft.previewSource;
     const frame = sampleStagePreview(draft.stage, source, readLive().time, t);
     const shape = aspectOf(size);
@@ -2189,7 +2072,6 @@ export function DirectorStage({
         previousBackground.userData.stageBackgroundAssetId === environment.backgroundAsset.assetId
       )
         current.scene.background = previousBackground;
-      // The objects are where the preview frame has them.
       displayObjects(current, frame);
       current.renderer.render(current.scene, stillCamera);
       return dom.toDataURL("image/png");
@@ -2218,8 +2100,6 @@ export function DirectorStage({
         setStageGroundReveal(restoredGround, previousGroundReveal);
       }
       restoreDirectorLayers();
-      // A frame held past the Storyboard's end posed the objects at another time
-      // than the playhead; the viewport shows them at the playhead again.
       displayObjects(current, readLive().editingSample);
       updateStageInfiniteGridObjects(current.grid, current.root);
       updateStageInfiniteGrid(current.grid, current.camera);
@@ -2228,21 +2108,13 @@ export function DirectorStage({
   };
 
   const openExport = () => {
-    // The dialog keeps its own rule: the Storyboard exactly when an edit list exists.
-    // Without one it opens on the camera being previewed, as it did when choosing a
-    // camera to edit still wrote the stored active camera.
     const resolved = resolvedPreviewSource;
-    // Seed the dialog from the persisted document once. Submit reads the
-    // dialog state so a user's later FPS choice remains authoritative.
     openExportDialog(
       { kind: "camera", cameraId: resolved.kind === "camera" ? resolved.cameraId : draft.stage.activeCameraId },
       exportClarity,
       stage.fps,
     );
   };
-  /** mm:ss.d clock matching the export dialog of the reference console.
-   * Arithmetic on total tenths so a rounded 59.96s renders 01:00.0, never
-   * 00:60.0. */
   const formatClock = (seconds: number) => {
     const tenths = Math.max(0, Math.round(seconds * 10));
     const minutes = Math.floor(tenths / 600);
@@ -2275,8 +2147,6 @@ export function DirectorStage({
         edit(() => next);
         setTime(0);
         setSelected(next.objects[0]?.id ?? null);
-        // The imported document replaces the one being edited, so the preview opens on
-        // what that document stores as its source, as it does when the editor opens.
         choosePreviewSource(storedStagePreviewSource(next));
       }
     } catch (reason) {
@@ -2325,8 +2195,6 @@ export function DirectorStage({
       ownedAssetUrls.current.add(url);
       let loaded: LoadedStageAsset;
       try {
-        // Seed the shared cache so the effect run that follows this edit
-        // reuses this load instead of parsing the same blob twice.
         const current = runtime.current;
         const pending = loadStageAsset(url);
         if (current) {
@@ -2359,7 +2227,6 @@ export function DirectorStage({
         format: probed.format,
         source,
         animationNames: loaded.animations.map(
-          // Fallback must match the backend probe's animation_{index}.
           (clip, index) => clip.name.trim() || `animation_${index}`,
         ),
         hasAnimation: loaded.animations.length > 0,
@@ -2444,7 +2311,6 @@ export function DirectorStage({
     exporting.current = controller;
     const basis = draft.stage;
     const exportStage = parseLocalStageValue(basis, t);
-    // Freeze the dialog selection and the stage before preparing publication.
     const size = stageOutputSize(exportStage.aspectRatio, clarity);
     setPlaying(false);
     setError("");
@@ -2454,8 +2320,6 @@ export function DirectorStage({
     let scene: THREE.Scene | undefined;
     const materials = new Set<THREE.Material>();
     let renderer: THREE.WebGLRenderer | undefined;
-    // The export scene must not contain the placement gizmos; restore them
-    // even on abort or throw, but only while this preview runtime still lives.
     const helpers = [
       previewRuntime.translate,
       previewRuntime.rotate,
@@ -2483,7 +2347,6 @@ export function DirectorStage({
       if (currentIssue) throw new Error(currentIssue);
       scene = previewRuntime.scene.clone(true);
       applyStageEnvironment(scene, projectStageEnvironment(exportStage));
-      // The export must not contain the viewport helpers either.
       scene.getObjectByName("stage-helpers")?.removeFromParent();
       scene.getObjectByName("stage-camera-helpers")?.removeFromParent();
       scene.getObjectByName(STAGE_GRID_NAME)?.removeFromParent();
@@ -2492,8 +2355,6 @@ export function DirectorStage({
       for (const [id, binding] of previewRuntime.imported) {
         const item = exportStage.objects.find((object) => object.id === id);
         const cloned = stageObjectGroup(root, id);
-        // Clone from the pristine cached scene, not the posed runtime clone,
-        // so frames outside motion clips render the authored rest pose.
         const cached = previewRuntime.assetCache.get(
           item?.asset?.assetId ?? item?.source ?? "",
         );
@@ -2612,8 +2473,6 @@ export function DirectorStage({
   };
 
   const downloadDraft = () => {
-                // Exports carry no model bytes: an import that exists only as a
-                // browser URL would become an unopenable object, so name it.
                 const unsaved = draft.stage.objects.filter(
                   (object) => object.kind === "gltf" && !object.asset,
                 );
@@ -2741,8 +2600,6 @@ export function DirectorStage({
               stage.cameras
                 .filter((rig) => matchesTreeQuery(rig.name))
                 .map((rig) => (
-                  // Clicking a camera or its viewpoint only selects it: neither writes
-                  // the stored active camera nor moves the preview source.
                   <div key={rig.id} role="group">
                     {(["camera", "viewpoint"] as const).map((endpoint) => {
                       const body = endpoint === "camera";
@@ -2782,7 +2639,6 @@ export function DirectorStage({
     time,
     previewStage,
     editingSample: sampled,
-    selectedStoryboardBlockId,
     environment: stageEnvironment,
     commands: { edit, place, placeCamera: addCameraForPreset },
     navigate,
@@ -2834,7 +2690,6 @@ export function DirectorStage({
           }
         }}
       >
-      {/* The 3D frame is the base layer; every panel floats above it. */}
       <div
         inert={renderProgress !== null}
         className="cw-stage-scene"
@@ -2955,8 +2810,6 @@ export function DirectorStage({
               min={20}
               max={110}
               step={1}
-              // Opens on the field of view of the camera the preview shows; a change
-              // is committed to that same camera.
               defaultValue={sampleStageCamera(
                 stage,
                 sampled.cameraId,
@@ -2999,11 +2852,6 @@ export function DirectorStage({
           })}
         </div>
       )}
-      {/* The camera-preview frame: a handle to move it, the preview-source selector
-          while it is open, and a toggle to collapse it. The selector is the same
-          element the inspector shows, so the preview has one choice to make. The
-          stylesheet lays the frame out at --stage-pip-aspect, which follows what the
-          preview shows; the stage's own --stage-aspect stays one value. */}
       <div
         ref={pipFrameRef}
         inert={renderProgress !== null}
@@ -3679,8 +3527,6 @@ export function DirectorStage({
                   </InspectorSection>
                 </section>
               )}
-              {/* The preview source is a view choice rather than a property of the
-                  selected subject or camera, so it stays reachable either way. */}
               <section className="cw-stage-inspector-section">
               <InspectorPropertyList>
               <InspectorPropertyRow label={t("editors.stage.ui.source")}>
@@ -3700,8 +3546,6 @@ export function DirectorStage({
                 <select
                   aria-label={t("editors.stage.ui.editCamera")}
                   value={selectedCamera.id}
-                  // Which camera the inspector edits is a selection and nothing else: it
-                  // writes no document, and it does not choose what the preview shows.
                   onChange={(event) => setSelectedCamera(event.target.value)}
                 >
                   {stage.cameras.map((camera) => (
@@ -3774,8 +3618,6 @@ export function DirectorStage({
                   {...valueDrag}
                 />
               ))}
-              {/* The title keeps the note on the convention; the row names the
-                  value, which a unit of its own follows. */}
               <InspectorSection title={t("editors.stage.ui.focal")}>
                 {cameraNumber(
                   t("editors.stage.ui.focalLabel"), Number(focalLength(cameraValue.fov).toFixed(2)),
@@ -3783,8 +3625,6 @@ export function DirectorStage({
                   (focal) => ({ fov: fovFromFocal(focal) }),
                 )}
               </InspectorSection>
-              {/* The title carries the live angle for while the section is
-                  folded; the field carries it once, beside its unit. */}
               <InspectorSection
                 title={t("editors.stage.ui.verticalFov", {
                   value: formatStageNumber(cameraValue.fov),
@@ -4000,15 +3840,13 @@ export function DirectorStage({
 
             {timelineGroups.map((group) => {
               const expanded = isTimelineGroupExpanded(group.id);
-              const groupLabel = timelineTrackGroupLabel(group);
+              const groupLabel = group.label.name;
               return (
                 <Fragment key={group.id}>
                 <div
                   className="cw-stage-track-group-row"
                   data-track-group-kind={group.kind}
-                  {...(group.kind === "shots"
-                    ? {}
-                    : { "data-source-id": group.sourceId })}
+                  data-source-id={group.sourceId}
                 >
                   <button
                     className="cw-stage-track-group-toggle"
@@ -4051,6 +3889,9 @@ export function DirectorStage({
                   </div>
                 )}
                 {expanded && group.tracks.map((track) => {
+                  if (track.label.kind !== "source") return null;
+                  const channelLabel = timelineChannelLabel(track.label.channel);
+                  const trackLabel = `${track.label.name} · ${channelLabel}`;
                   const intervals = stageTimelineIntervals(track);
                   const hasKeyframeAtPlayhead = track.points.some(
                     (point) =>
@@ -4067,10 +3908,10 @@ export function DirectorStage({
                     >
                       <div
                         className="cw-stage-track-label"
-                        title={timelineTrackLabel(track)}
+                        title={trackLabel}
                       >
                         <span className="cw-stage-track-label-text">
-                          {timelineTrackChildLabel(track)}
+                          {channelLabel}
                         </span>
                         {track.kind !== "shots" && track.channel !== "motion" && (
                           <button
@@ -4078,11 +3919,11 @@ export function DirectorStage({
                             type="button"
                             aria-pressed={hasKeyframeAtPlayhead}
                             aria-label={t("editors.stage.ui.addTrackKeyframe", {
-                              label: timelineTrackLabel(track),
+                              label: trackLabel,
                               time: time.toFixed(2),
                             })}
                             title={t("editors.stage.ui.addTrackKeyframe", {
-                              label: timelineTrackLabel(track),
+                              label: trackLabel,
                               time: time.toFixed(2),
                             })}
                             onClick={(event) => {
@@ -4119,23 +3960,18 @@ export function DirectorStage({
                                 width: `${((Math.min(interval.end.time, stage.duration) - interval.start.time) / timelineDuration) * 100}%`,
                               }}
                               title={t("editors.stage.ui.timelineIntervalAria", {
-                                label: timelineTrackLabel(track),
+                                label: trackLabel,
                                 start: interval.start.time.toFixed(2),
                                 end: interval.end.time.toFixed(2),
                               })}
                               aria-label={t("editors.stage.ui.timelineIntervalAria", {
-                                label: timelineTrackLabel(track),
+                                label: trackLabel,
                                 start: interval.start.time.toFixed(2),
                                 end: interval.end.time.toFixed(2),
                               })}
                             />
 
                           ))}
-                        {/* A Storyboard block is one target across its whole box and
-                         * the block on its own says where it ends. The track's boundary
-                         * points are drawn on every other lane; here each would sit on
-                         * a block's edge, over the playhead's ring, and take the clicks
-                         * of the block it belongs to. */}
                         {track.kind !== "shots" &&
                           track.points.filter((point) => point.time <= stage.duration).map((point) => (
                             <Fragment key={point.id}>
@@ -4144,11 +3980,11 @@ export function DirectorStage({
                               type="button"
                               style={{ left: `${(point.time / timelineDuration) * 100}%` }}
                               title={t("editors.stage.ui.timelinePointAria", {
-                                label: timelineTrackLabel(track),
+                                label: trackLabel,
                                 time: point.time.toFixed(2),
                               })}
                               aria-label={t("editors.stage.ui.timelinePointAria", {
-                                label: timelineTrackLabel(track),
+                                label: trackLabel,
                                 time: point.time.toFixed(2),
                               })}
                               aria-pressed={selectedTimelinePoint?.trackId === track.id && selectedTimelinePoint?.pointId === point.id}
@@ -4165,7 +4001,7 @@ export function DirectorStage({
                                 type="button"
                                 style={{ left: `calc(${(point.time / timelineDuration) * 100}% + 9px)` }}
                                 aria-label={t("editors.stage.ui.deleteTrackKeyframe", {
-                                  label: timelineTrackLabel(track),
+                                  label: trackLabel,
                                   time: point.time.toFixed(2),
                                 })}
                                 onClick={(event) => {
@@ -4269,7 +4105,7 @@ export function DirectorStage({
                 {t("editors.stage.ui.exportSourceLabel")}
                 <select
                   autoFocus
-                  value={exportSource.kind === "storyboard" ? "storyboard" : `camera:${exportSource.cameraId}`}
+                  value={`camera:${exportSource.cameraId}`}
                   onChange={({ target }) => setExportSource({ kind: "camera", cameraId: target.value.slice("camera:".length) })}
                 >
                   {stage.cameras.map((camera) => (
@@ -4287,7 +4123,7 @@ export function DirectorStage({
                 <span>
                   {t("editors.stage.ui.exportDurationLabel")}:{" "}
                   {formatClock(
-                    exportSource.kind === "storyboard" ? storyboard.end : stage.duration,
+                    stage.duration,
                   )}
                 </span>
               </div>
@@ -4327,14 +4163,9 @@ export function DirectorStage({
                 </select>
               </label>
               <p className="cw-domain-note">
-                {exportSource.kind === "storyboard"
-                  ? t("editors.stage.ui.exportNoteStoryboard")
-                  : t("editors.stage.ui.exportNoteCamera", {
-                      name:
-                        stage.cameras.find(
-                          (camera) => camera.id === exportSource.cameraId,
-                        )?.name ?? "",
-                    })}
+                {t("editors.stage.ui.exportNoteCamera", {
+                  name: stage.cameras.find((camera) => camera.id === exportSource.cameraId)?.name ?? "",
+                })}
                 <br />
                 {t("editors.stage.ui.exportNoteClean")}
               </p>
@@ -4348,9 +4179,6 @@ export function DirectorStage({
                 <button
                   type="submit"
                   className="cw-stage-drawer-primary"
-                  disabled={
-                    (exportSource.kind === "storyboard" && !stage.shots.length)
-                  }
                 >
                   {t("editors.stage.ui.exportConfirm")}
                 </button>

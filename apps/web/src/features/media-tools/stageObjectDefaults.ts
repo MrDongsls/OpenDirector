@@ -6,7 +6,6 @@ export function defaultStageObjectColor(kind: StageObject["kind"]): string {
   return kind === "box" ? "#c4c4c4" : "#b8b8b8";
 }
 
-/** Each new object receives its own editable vectors and animation collections. */
 export function stageObjectDefaults(): Pick<
   StageObject,
   | "rotation"

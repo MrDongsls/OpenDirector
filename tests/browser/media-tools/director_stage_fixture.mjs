@@ -1,4 +1,3 @@
-/** GLB and image fixtures for Director Stage browser checks. */
 import { Buffer } from "node:buffer";
 import { deflateSync } from "node:zlib";
 
@@ -105,7 +104,6 @@ export function makePng(width, height, [red, green, blue]) {
   const header = Buffer.alloc(13);
   header.writeUInt32BE(width, 0);
   header.writeUInt32BE(height, 4);
-  // Eight bits to a channel, three channels, no interlace.
   header[8] = 8;
   header[9] = 2;
   return Buffer.concat([

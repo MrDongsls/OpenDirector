@@ -233,9 +233,6 @@ export const editors = {
   "editors.stage.error.cameraMissing": "The camera does not exist.",
   "editors.stage.error.exportStoryboardEmpty":
     "Exporting from the storyboard needs at least one shot.",
-  // Why the Storyboard is not continuous or cannot take another block. The stable codes
-  // never change; this is display copy only, worded like the backend storyboard_errors
-  // catalog so a precheck and a server rejection read the same.
   "editors.stage.storyboard.reason.leadingGap":
     "The Storyboard must start at 0; the first block cannot begin later.",
   "editors.stage.storyboard.reason.internalGap":
@@ -324,15 +321,6 @@ export const editors = {
   "editors.stage.ui.objectPerson": "Person",
   "editors.stage.ui.objectBox": "Box",
   "editors.stage.ui.objectSphere": "Sphere",
-  "editors.stage.ui.objectCylinder": "Cylinder",
-  "editors.stage.ui.objectCone": "Cone",
-  "editors.stage.ui.objectPyramid": "Pyramid",
-  "editors.stage.ui.objectTorus": "Torus",
-  "editors.stage.ui.objectPlane": "Plane",
-  "editors.stage.ui.objectCapsule": "Capsule",
-  "editors.stage.ui.objectDisk": "Disk",
-  "editors.stage.ui.objectArc": "Arc",
-  "editors.stage.ui.objectHalfCylinder": "Half cylinder",
   "editors.stage.ui.objectGltf": "Imported model",
   "editors.stage.ui.importAsset": "Import GLB / GLTF / OBJ / FBX",
   "editors.stage.ui.assetRole": "Imported asset role",
@@ -380,7 +368,7 @@ export const editors = {
   "editors.stage.ui.redo": "Redo",
   "editors.stage.ui.importJson": "Import stage JSON",
   "editors.stage.ui.exportJson": "Export stage JSON",
-  "editors.stage.ui.screenshot": "Capture camera still",
+  "editors.stage.ui.screenshot": "Download camera still",
   "editors.stage.ui.shortcuts": "Shortcuts",
   "editors.stage.ui.leftPanelWidthAria": "Left Director Stage panel width",
   "editors.stage.ui.rightPanelWidthAria": "Right Director Stage panel width",
@@ -437,7 +425,6 @@ export const editors = {
   "editors.stage.ui.exportClarityHigh": "High · 1920 px long edge",
   "editors.stage.ui.exportFpsLabel": "Frame rate",
   "editors.stage.ui.exportFpsOption": "{fps} FPS",
-  "editors.stage.ui.exportNoteStoryboard": "Uses hard cuts and ends at the last Storyboard block.",
   "editors.stage.ui.exportNoteCamera":
     "Uses {name} throughout, keeping that camera's moves and the subjects' motion.",
   "editors.stage.ui.exportNoteClean":
@@ -561,7 +548,6 @@ export const editors = {
   "editors.stage.ui.timelinePointAria": "{label} at {time} seconds",
   "editors.stage.ui.timelineIntervalAria":
     "{label} interval from {start} to {end} seconds",
-  "editors.stage.ui.trackShots": "Shots",
   "editors.stage.ui.timelineCollapseGroup": "Collapse {label}",
   "editors.stage.ui.timelineExpandGroup": "Expand {label}",
   "editors.stage.ui.trackPosition": "Position",
@@ -600,8 +586,7 @@ export const editors = {
   "editors.stage.ui.outputAspectAria": "Director output aspect",
   "editors.stage.ui.source": "Preview source",
   "editors.stage.ui.sourceAria": "Director preview source",
-  "editors.stage.ui.storyboardCut": "Storyboard",
-  // The Storyboard track: its `+`, the camera chooser above it, the blocks and the preview.
+  "editors.stage.ui.storyboardCut": "Storyboard cuts",
   "editors.stage.ui.cameraShort": "Camera",
   "editors.stage.ui.target": "Target",
   "editors.stage.ui.focal": "Focal length (35mm film, 16:9 equivalent)",

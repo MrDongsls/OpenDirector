@@ -61,8 +61,6 @@ export type DirectorStageFocusedSurface =
   | "drawer"
   | "dialog";
 
-/** Mutually exclusive interaction modes. Display options live separately so
- * camera preview can retain its current independent behavior. */
 export type DirectorStageInteractionMode =
   | { kind: "edit" }
   | { kind: "viewfinder" }
@@ -99,19 +97,11 @@ export type DirectorStageExportDialog =
 
 export interface DirectorStageViewState {
   selection: DirectorStageSelection;
-  /** The explicitly selected Storyboard block. View state only: it is never saved with the
-   * stage, and it is neither the block under the playhead nor the camera preview source. */
-  selectedStoryboardBlockId: string | null;
-  /** What the camera surfaces show. View state only: switching it is not an edit, and it
-   * names a camera by identity without holding anything of the camera or the stage. */
   previewSource: StagePreviewSource;
-  /** Which end of the selected camera is being edited: its body or its viewpoint. It
-   * qualifies a camera selection and is read only while the selection is a camera. */
   cameraEndpoint: StageCameraEndpointKind;
   focusedSurface: DirectorStageFocusedSurface;
   interactionMode: DirectorStageInteractionMode;
   cameraPreview: boolean;
-  /** Ephemeral sampling preference; never part of LocalStageDocument. */
   previewMode: DirectorStagePreviewMode;
   viewFlags: DirectorStageViewFlags;
   viewMenuOpen: boolean;
@@ -119,9 +109,6 @@ export interface DirectorStageViewState {
   assetRole: StageAssetRole;
   treeGroups: Record<DirectorStageTreeGroup, boolean>;
   helpOpen: boolean;
-  drawerOpen: boolean;
-  selectedStillIds: ReadonlySet<string>;
-  previewStillId: string | null;
   lastExportFps: number | null;
   exportDialog: DirectorStageExportDialog;
   activeGizmo: DirectorStageGizmo;
@@ -131,9 +118,7 @@ export interface DirectorStageViewState {
 export type DirectorStageViewAction =
   | { type: "selectObject"; objectId: string | null }
   | { type: "selectCamera"; cameraId: string | null }
-  | { type: "selectStoryboardBlock"; blockId: string | null }
   | { type: "setPreviewSource"; source: StagePreviewSource }
-  /** Selects a camera and the end of it being edited, body or viewpoint. */
   | {
       type: "selectCameraEndpoint";
       cameraId: string;
@@ -170,12 +155,6 @@ export type DirectorStageViewAction =
     }
   | { type: "toggleHelp" }
   | { type: "setHelp"; open: boolean }
-  | { type: "toggleDrawer" }
-  | { type: "setDrawer"; open: boolean }
-  | { type: "toggleStillSelection"; stillId: string }
-  | { type: "setStillSelection"; stillIds: readonly string[] }
-  | { type: "clearStillSelection" }
-  | { type: "setPreviewStill"; stillId: string | null }
   | {
       type: "openExport";
       source: StagePreviewSource;
@@ -209,9 +188,6 @@ const DEFAULT_TREE_GROUPS: Record<DirectorStageTreeGroup, boolean> = {
   cameras: true,
 };
 
-/** The second parameter is the preview source the stage opens with, which the caller
- * reads from the stored document once. It is required on purpose: view state has no
- * sensible default for what a preview shows. */
 export function createDirectorStageViewState(
   selectedObjectId: string | null,
   previewSource: StagePreviewSource,
@@ -220,7 +196,6 @@ export function createDirectorStageViewState(
     selection: selectedObjectId
       ? { kind: "object", objectId: selectedObjectId }
       : null,
-    selectedStoryboardBlockId: null,
     previewSource,
     cameraEndpoint: "camera",
     focusedSurface: "console",
@@ -233,9 +208,6 @@ export function createDirectorStageViewState(
     assetRole: "character",
     treeGroups: { ...DEFAULT_TREE_GROUPS },
     helpOpen: false,
-    drawerOpen: false,
-    selectedStillIds: new Set<string>(),
-    previewStillId: null,
     lastExportFps: null,
     exportDialog: { kind: "closed", source: previewSource, clarity: 1280, fps: 30 },
     activeGizmo: "translate",
@@ -260,7 +232,6 @@ export function directorStageViewReducer(
           : null,
       };
     case "selectCamera":
-      // A camera offers translation only, and is first edited through its body.
       return {
         ...state,
         selection: action.cameraId
@@ -270,16 +241,12 @@ export function directorStageViewReducer(
         activeGizmo: "translate",
       };
     case "selectCameraEndpoint":
-      // Selecting writes neither the document nor the preview source: the camera
-      // stays as it is, and only the edited end and the gizmo follow.
       return {
         ...state,
         selection: { kind: "camera", cameraId: action.cameraId },
         cameraEndpoint: action.endpoint,
         activeGizmo: "translate",
       };
-    case "selectStoryboardBlock":
-      return { ...state, selectedStoryboardBlockId: action.blockId };
     case "setPreviewSource":
       return { ...state, previewSource: action.source };
     case "focusSurface":
@@ -365,32 +332,7 @@ export function directorStageViewReducer(
       return { ...state, helpOpen: !state.helpOpen };
     case "setHelp":
       return { ...state, helpOpen: action.open };
-    case "toggleDrawer":
-      return { ...state, drawerOpen: !state.drawerOpen };
-    case "setDrawer":
-      return { ...state, drawerOpen: action.open };
-    case "toggleStillSelection": {
-      const selectedStillIds = new Set(state.selectedStillIds);
-      if (selectedStillIds.has(action.stillId))
-        selectedStillIds.delete(action.stillId);
-      else selectedStillIds.add(action.stillId);
-      return { ...state, selectedStillIds };
-    }
-    case "setStillSelection":
-      return { ...state, selectedStillIds: new Set(action.stillIds) };
-    case "clearStillSelection":
-      return {
-        ...state,
-        selectedStillIds: new Set<string>(),
-        previewStillId:
-          state.previewStillId && state.selectedStillIds.has(state.previewStillId)
-            ? null
-            : state.previewStillId,
-      };
-    case "setPreviewStill":
-      return { ...state, previewStillId: action.stillId };
     case "openExport": {
-      // The dialog reopens at the frame rate the director last exported with.
       const fps = state.lastExportFps ?? action.fps;
       return {
         ...state,
@@ -429,8 +371,6 @@ export function directorStageViewReducer(
         exportDialog: { ...state.exportDialog, fps: action.fps },
       };
     case "setGizmo":
-      // A selected camera is edited through its body or viewpoint by translation
-      // only; the other modes stay available for subjects.
       if (state.selection?.kind === "camera" && action.gizmo !== "translate")
         return { ...state, activeGizmo: "translate" };
       return { ...state, activeGizmo: action.gizmo };

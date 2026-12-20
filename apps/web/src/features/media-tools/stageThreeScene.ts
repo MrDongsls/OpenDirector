@@ -58,25 +58,15 @@ export interface StageRuntime {
   scale: TransformControls;
   root: THREE.Group;
   grid: StageInfiniteGrid;
-  /** Viewport-local helper group (motion paths, height guides). */
   helpers: THREE.Group;
-  /** Director-only camera and viewpoint handles. */
   cameraHelpers: THREE.Group;
   cameraRigs: Map<string, CameraHelperRuntime>;
   imported: Map<string, ImportedRuntime>;
-  /** In-flight or resolved loads keyed by pinned asset id or source URL, so
-   * concurrent effect runs share one load and one set of GPU resources. */
   assetCache: Map<string, Promise<LoadedStageAsset>>;
 }
 
 export const STAGE_UNDERGROUND_GROUND_OPACITY = 0.45;
 
-/**
- * The ground is opaque during normal output, but the director viewport needs
- * to reveal a subject that intersects it. A translucent ground veil keeps the
- * below-ground part visible without changing the saved transform or camera
- * render.
- */
 export function setStageGroundReveal(ground: THREE.Mesh, reveal: boolean) {
   if (!(ground.material instanceof THREE.MeshStandardMaterial)) return;
   const material = ground.material;
@@ -166,8 +156,6 @@ export function applyImportedAnimation(
   if (binding.activeClip !== clip) {
     binding.mixer.stopAllAction();
     if (clip) binding.mixer.clipAction(clip).reset().play();
-    // Leaving a clip must return the skeleton to its authored rest pose;
-    // stopAllAction alone leaves bones at the last sampled pose.
     else
       for (const part of binding.restPose) {
         part.object.position.copy(part.position);
@@ -251,13 +239,7 @@ export function missingStageModel(stage: LocalStageDocument, runtime: Pick<Stage
   });
 }
 
-/** Pose the scene's objects as a sample has them at its time. The camera is not this
- * function's: a thumbnail poses the objects for its own frame and then for the
- * viewport's, and the viewport's camera is never moved. The viewport camera is the
- * director's own view; stage cameras are drawn by poseCameraFor() in separate passes. */
 export function displayObjects(runtime: StageRuntime, pose: StageSample) {
-  // The gizmo owns object transforms while a drag is in flight; an async
-  // GLTF-load or undo re-pose must not stomp it.
   if (
     runtime.translate.dragging ||
     runtime.rotate.dragging ||
@@ -368,7 +350,6 @@ function positionCameraRig({ camera, viewpoint }: CameraHelperRuntime, pose: Sta
   const origin = camera.group.position.copy(pose.position);
   const target = viewpoint.group.position.copy(pose.target);
   camera.group.lookAt(target);
-  // Group.lookAt points local +Z forward; its local roll sign is reversed.
   camera.group.rotateZ(-(pose.roll ?? 0));
   camera.hitTarget.position.copy(origin);
   viewpoint.hitTarget.position.copy(target);
@@ -414,9 +395,6 @@ export function syncStageCameraRigs(
   }
 }
 
-/** The one selected object glows faintly and nothing else does. It is a mark of the
- * viewport, not of the scene: a thumbnail pictures the scene without it and puts it
- * back by calling this again. */
 export function tintStageSelection(
   root: THREE.Group,
   selectedId: string | null,
@@ -432,15 +410,9 @@ export function tintStageSelection(
   });
 }
 
-/** The aspect of an output size, as its width divided by its height. */
 export const aspectOf = (size: { width: number; height: number }) =>
   size.width / size.height;
 
-/** The shape of what a preview source shows. A camera that has an aspect of its own is
- * previewed in that shape; a camera without one, and the Storyboard, take the stage's.
- * The Storyboard is cut from its cameras but delivered as one video, so its frame does
- * not change shape from block to block. The camera-preview frame is laid out with this
- * value and its picture is posed with the same one. */
 export function previewAspectOf(
   stage: Pick<LocalStageDocument, "aspectRatio" | "cameras">,
   source: StagePreviewSource,

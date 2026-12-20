@@ -48,25 +48,14 @@ export interface StageTransformFrame {
   transitions?: StageTransformTransitions;
 }
 export interface StageObject extends Omit<ProjectObject, "kind" | "keyframes"> {
-  kind: ProjectObject["kind"]
-    | "cylinder"
-    | "cone"
-    | "pyramid"
-    | "torus"
-    | "plane"
-    | "capsule"
-    | "disk"
-    | "arc"
-    | "halfCylinder";
+  kind: ProjectObject["kind"];
   keyframes: StageTransformFrame[];
 }
 export interface StageCamera extends ProjectCamera {
-  /** Roll around the view axis in radians; 0 is level. */
   roll?: number;
 }
 export type StageCameraEndpointKind = "camera" | "viewpoint";
 export interface StageCameraEndpoint {
-  /** Stable presentation identity derived from the owning camera rig. */
   id: string;
   cameraId: string;
   kind: StageCameraEndpointKind;
@@ -100,7 +89,6 @@ export interface StageCameraRig {
   name: string;
   aspectRatio?: (typeof STAGE_RATIOS)[number];
   pose: StageCamera;
-  /** Independent authoritative channels; keyframes remains a compatibility projection. */
   channels?: StageCameraChannels;
   keyframes: { id: string; time: number; value: StageCamera }[];
 }
@@ -185,18 +173,8 @@ const LEGACY_DEFAULT_PERSON_NAMES = new Set([
   "Person 1",
 ]);
 
-/** The built-in default person's color before stages started empty; a person
- * freshly placed from the generic template carries the template color
- * instead, so the label migration can leave new placements alone. */
 const LEGACY_DEFAULT_PERSON_COLOR = "#a09af9";
 
-/**
- * Keep stages created before the default-person label change readable in the
- * editor without rewriting arbitrary user-renamed characters. Only the first
- * person with one of the generated legacy names and the legacy default color
- * is eligible for normalization; a subject the user placed and named
- * themselves keeps its name across reopens.
- */
 export function normalizeLegacyDefaultPersonName(
   stage: LocalStageDocument,
   defaultName: string,
@@ -242,7 +220,6 @@ export function createLocalStage(
     activeCameraId: "camera-1",
     cameraSource: "camera",
     shots: [],
-    // Stages start empty; subjects appear through explicit placement.
     objects: [],
     environment: defaultStageEnvironment(),
     lights: defaultStageLights(),
@@ -281,9 +258,6 @@ export function parseLocalStageValue(input: LocalStageDocument, t: Translate = d
   return consoleStage(readStage({ ...input, cameras }, t, projectId));
 }
 
-/** Gesture values round-trip through the renderer's spherical camera math,
- * so an unchanged pose can still differ by float noise; an edit comparison
- * must treat that as unchanged while parseCamera keeps exact validation. */
 const closeVector = (a: Vector3Value, b: Vector3Value) =>
   Math.abs(a.x - b.x) < 1e-9 &&
   Math.abs(a.y - b.y) < 1e-9 &&
@@ -471,13 +445,6 @@ export function editStageCameraEndpointAt(
   );
 }
 
-/**
- * The Storyboard block that owns `time`, or null when none does.
- *
- * A block owns the half-open interval from its start to its end, so a time that is
- * exactly a shared boundary belongs to the block on its right. The exact final endpoint
- * belongs to the last block. Saved boundaries are millisecond-normalized.
- */
 export function stageStoryboardBlockAt(
   stage: LocalStageDocument,
   time: number,
@@ -490,27 +457,13 @@ export function stageStoryboardBlockAt(
   const last = stage.shots.at(-1);
   return last && time === blockRange(last)[1] ? last : null;
 }
-/** A stored block's start and end in millisecond-normalized seconds. */
 const blockRange = (shot: StageShot): readonly [number, number] => {
   const start = normalizeStoryboardTime(shot.start);
   return [start, storyboardBlockEnd(shot)];
 };
-/**
- * What a preview shows: the Storyboard, whose camera is the one of the block under the
- * playhead, or one camera held for the whole timeline. It is view state and is never
- * saved with the stage.
- */
 export type StagePreviewSource =
   | { kind: "storyboard" }
   | { kind: "camera"; cameraId: string };
-/**
- * The camera a preview source shows at `time`, or null when it names none.
- *
- * The Storyboard names the camera of the block that owns the time, and after its end it
- * stays on the last block's camera: no further cut and no other camera, exactly like the
- * terminal time of the main timeline. A concrete camera names itself while it exists.
- * The chosen source uses the same fallback as the selector.
- */
 export function stagePreviewCameraId(
   stage: LocalStageDocument,
   source: StagePreviewSource,
@@ -526,14 +479,6 @@ export function stagePreviewCameraId(
   const block = stageStoryboardBlockAt(stage, time) ?? held;
   return block && exists(block.cameraId) ? block.cameraId : null;
 }
-/**
- * The one fallback rule for a preview source. A Storyboard with no blocks and a camera
- * that no longer exists resolve to the first existing camera; a source that names
- * something is returned as it was chosen.
- *
- * It only derives. The chosen source is kept as it is, so it applies again by itself
- * once it names something again, for example after an undo.
- */
 export function resolveStagePreviewSource(
   stage: LocalStageDocument,
   source: StagePreviewSource,
@@ -543,18 +488,9 @@ export function resolveStagePreviewSource(
       ? stage.shots.length > 0
       : stage.cameras.some((camera) => camera.id === source.cameraId);
   if (usable) return source;
-  // Nothing can be shown without a camera; a stage that holds none has none to offer.
   const first = stage.cameras[0];
   return first ? { kind: "camera", cameraId: first.id } : source;
 }
-/**
- * The preview source a stored document opens with: its Storyboard when the document
- * stores that as its source, otherwise the camera it stores as the active one.
- *
- * A document becomes the draft when the editor opens and when one is imported, and these
- * are the only moments the preview reads what it stores. The result is kept as chosen;
- * `resolveStagePreviewSource` settles whatever it fails to name.
- */
 export function storedStagePreviewSource(
   stage: LocalStageDocument,
 ): StagePreviewSource {
@@ -578,7 +514,6 @@ export function stageMotionPath({ position, keyframes }: StageObject, duration: 
   );
 }
 
-/** The scene at a time: every object as its keyframes and motion clips have it there. */
 const sampleStageObjects = (
   stage: LocalStageDocument,
   at: number,
@@ -601,7 +536,6 @@ const sampleStageObjects = (
       motionTime: clip ? at - clip.start : 0,
     };
   });
-/** Same global timeline and half-open cut boundaries for editor, screenshots and MP4. */
 export function sampleStage(
   stage: LocalStageDocument,
   time: number,
@@ -615,7 +549,6 @@ export function sampleStage(
     objects: sampleStageObjects(stage, at),
   };
 }
-/** The transport time a picture uses, with a Storyboard's final frame held. */
 export function stagePreviewFrameTime(
   stage: LocalStageDocument,
   source: StagePreviewSource,
@@ -626,7 +559,6 @@ export function stagePreviewFrameTime(
   return last ? Math.min(at, blockRange(last)[1]) : at;
 }
 
-/** The frame shown in a preview pane or captured as a still. */
 export function sampleStagePreview(
   stage: LocalStageDocument,
   source: StagePreviewSource,
@@ -636,7 +568,6 @@ export function sampleStagePreview(
   return sampleStageEditingViewport(stage, source, stagePreviewFrameTime(stage, source, time), t);
 }
 
-/** Keep the viewport editable at the playhead through the preview's chosen camera. */
 export function sampleStageEditingViewport(
   stage: LocalStageDocument,
   source: StagePreviewSource,
@@ -690,7 +621,6 @@ function authorFrame<T>(
   value: T,
   base: T,
 ) {
-  // The first edit later in time must not retroactively replace the opening pose.
   return putStageFrame(
     !frames.length && time > 0
       ? putStageFrame<{ id: string; time: number; value: T }>([], 0, base)
@@ -771,8 +701,6 @@ export function editStageObjectAt(
     t,
   );
 }
-/** Placement writes the base transform only and never authors keyframes:
- * dragging repositions a static subject instead of animating it. */
 export function editStageObjectPlacement(
   stage: LocalStageDocument,
   id: string,
@@ -864,7 +792,6 @@ export function editStageCameraAt(
     t,
   );
 }
-/** Key the editable scene and the selected preview camera at the transport time. */
 export function captureStagePreviewFrame(
   stage: LocalStageDocument,
   source: StagePreviewSource,
@@ -878,7 +805,6 @@ export function captureStagePreviewFrame(
     t,
   );
 }
-/** Key every unlocked object, and one named camera, where they are on the frame grid. */
 function captureFrameFor(
   stage: LocalStageDocument,
   cameraId: string | null,
@@ -901,10 +827,6 @@ function captureFrameFor(
               at,
               parseTransform(pose.find((p) => p.id === o.id)!, t),
             ).map((frame) =>
-              // The captured frame keys every channel; pre-channel frames
-              // also keyed every channel, so once per-channel keying enters
-              // the list they must carry the full set or the sampler drops
-              // them as unkeyed.
               frame.time === at || !frame.keyedChannels
                 ? { ...frame, keyedChannels: ["position", "rotation", "scale"] }
                 : frame,
@@ -927,8 +849,6 @@ function captureFrameFor(
     t,
   );
 }
-/** Encoder resolution for a stage ratio. The default long edge matches the
- * standard export quality; high quality doubles nothing but the long edge. */
 export function stageOutputSize(
   ratio: LocalStageDocument["aspectRatio"],
   longEdge = 1280,
@@ -942,10 +862,6 @@ export function stageOutputSize(
     height: Math.round((longEdge * h!) / Math.max(w!, h!) / 2) * 2,
   };
 }
-/** Imported objects pinning assets the current project has not registered.
- * Stage JSON exports carry no model bytes, so such objects can neither
- * preview nor apply; importers reject them explicitly instead of failing
- * at save time. */
 export function unregisteredStageAssets(
   stage: LocalStageDocument,
   isRegistered: (asset: AssetRef) => boolean,

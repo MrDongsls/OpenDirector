@@ -34,7 +34,6 @@ export function clampLayoutSize(
   return Math.min(limits.max, Math.max(limits.min, value));
 }
 
-/** Physical rail width available after reserving the other rail and viewport. */
 export function maximumSidePanelWidth(
   layout: DirectorStageLayout,
   target: "left" | "right",
@@ -52,7 +51,6 @@ export function maximumSidePanelWidth(
   );
 }
 
-/** The input interaction caps side widths before the reducer clamps the size. */
 export function constrainLayoutResize(
   layout: DirectorStageLayout,
   target: DirectorStageResizeTarget,
@@ -79,7 +77,6 @@ export function layoutResizeRange(
   };
 }
 
-/** Side defaults remain in CSS until resized; the timeline is always explicit. */
 export function layoutCssVariables(
   layout: DirectorStageLayout,
 ): Record<string, string> {

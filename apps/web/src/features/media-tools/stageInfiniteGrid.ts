@@ -81,7 +81,6 @@ const fragmentShader = /* glsl */ `
       0.65
     );
 
-    // Suppress sub-pixel minor cells before they shimmer or form moire.
     vec2 minorDerivative = fwidth(
       worldCoordinate / ${STAGE_GRID_MINOR_SPACING.toFixed(1)}
     );
@@ -127,11 +126,6 @@ const fragmentShader = /* glsl */ `
   }
 `;
 
-/**
- * Creates a viewport-only world-space grid. The plane is moved with each
- * rendering camera while the shader samples world coordinates, so cells and
- * axes remain fixed in the scene and the finite carrier plane is never seen.
- */
 export function createStageInfiniteGrid(): StageInfiniteGrid {
   const state: StageInfiniteGridState = {
     cameraPosition: { value: new THREE.Vector3() },
@@ -174,14 +168,11 @@ export function createStageInfiniteGrid(): StageInfiniteGrid {
     material,
   );
   grid.rotation.x = -Math.PI / 2;
-  // Draw before other transparent scene content so transparent subjects can
-  // still blend over the helper grid after the opaque depth pass.
   grid.renderOrder = -10;
   gridStates.set(grid, state);
   return grid;
 }
 
-/** Collects animated object bounds once for all camera passes in this frame. */
 export function updateStageInfiniteGridObjects(
   grid: StageInfiniteGrid,
   objects: THREE.Object3D,
@@ -201,7 +192,6 @@ export function updateStageInfiniteGridObjects(
   state.objectBoundsReady = true;
 }
 
-/** Updates live uniforms and recenters the carrier plane without React work. */
 export function updateStageInfiniteGrid(
   grid: StageInfiniteGrid,
   camera: THREE.Camera,

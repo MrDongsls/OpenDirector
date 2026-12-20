@@ -71,33 +71,6 @@ export function buildObject(value: StageObject): THREE.Group {
   if (value.kind === "box") add(new THREE.BoxGeometry(1, 1, 1), 0, 0.5, 0);
   else if (value.kind === "sphere")
     add(new THREE.SphereGeometry(0.6, 32, 24), 0, 0.6, 0);
-  else if (value.kind === "cylinder")
-    add(new THREE.CylinderGeometry(0.5, 0.5, 1.4, 32), 0, 0.7, 0);
-  else if (value.kind === "cone")
-    add(new THREE.ConeGeometry(0.6, 1.4, 32), 0, 0.7, 0);
-  else if (value.kind === "pyramid")
-    add(new THREE.ConeGeometry(0.7, 1.2, 4), 0, 0.6, 0);
-  else if (value.kind === "torus")
-    add(new THREE.TorusGeometry(0.55, 0.2, 20, 40), 0, 0.75, 0);
-  else if (value.kind === "plane") {
-    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), material);
-    mesh.rotation.x = -Math.PI / 2;
-    mesh.position.y = 0.02;
-    mesh.receiveShadow = true;
-    group.add(mesh);
-  } else if (value.kind === "capsule")
-    add(new THREE.CapsuleGeometry(0.35, 0.9, 8, 16), 0, 0.8, 0);
-  else if (value.kind === "disk")
-    add(new THREE.CylinderGeometry(0.8, 0.8, 0.12, 40), 0, 0.06, 0);
-  else if (value.kind === "arc")
-    add(new THREE.TorusGeometry(0.7, 0.16, 16, 40, Math.PI), 0, 0.16, 0);
-  else if (value.kind === "halfCylinder")
-    add(
-      new THREE.CylinderGeometry(0.6, 0.6, 1.2, 32, 1, false, 0, Math.PI),
-      0,
-      0.6,
-      0,
-    );
   else if (value.kind === "gltf") {
     material.transparent = true;
     material.opacity = 0.35;

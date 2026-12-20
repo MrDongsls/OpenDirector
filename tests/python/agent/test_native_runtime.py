@@ -486,8 +486,6 @@ def real_opencode_worker(tmp_path, tmp_path_factory, monkeypatch, request):
     assert native.executable('default') is not None, 'Bundled OpenCode is not installed'
     timeout = 105 if 'windows_unicode_pipeline' in request.node.name else 60
     if os.environ.get('OPENDIRECTOR_REAL_CLI_WORKER') != '1':
-        # The child creates its own per-test directory. Nesting it under
-        # the same test name twice can exceed the Windows .cmd path limit.
         args, env = isolated_worker_launch(tmp_path_factory.mktemp('cli'), request.node.nodeid)
         result = subprocess.run(args, env=env,
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding="utf-8", errors="replace", timeout=timeout + 30)

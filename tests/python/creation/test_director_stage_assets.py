@@ -1,4 +1,3 @@
-"""The Director Stage contract keeps imported model identity in project assets."""
 import json
 import struct
 from uuid import uuid4
@@ -212,7 +211,6 @@ def test_editor_commands_reject_stage_objects_mixing_gltf_format_with_glb_bytes(
     scene = json.dumps(dict(asset=dict(version='2.0'), animations=[dict(name='Idle')])).encode('utf-8')
     projects, pid, send, asset = stage_with_asset(tmp_path, 'scene.gltf', scene)
     assert asset.metadata.mimeType == 'model/gltf+json'
-    # The declared container format must match the pinned bytes' media type.
     objects = [dict(imported_stage_object(asset_ref(asset).model_dump(mode='json')), format='glb')]
     assert send('editor.create', document=stage_document(pid, uuid4(), objects)).status == 'rejected'
     assert projects.snapshot(pid).editorDocuments == ()
@@ -227,7 +225,6 @@ def test_editor_commands_reject_stage_objects_pinning_malformed_glb(tmp_path):
 
 
 def test_truncated_glb_with_valid_header_stays_a_generic_file(tmp_path):
-    # Version 2 and a plausible magic, but the declared total exceeds the file.
     projects, pid, send, asset = stage_with_asset(tmp_path, 'prop.glb', b'glTF' + struct.pack('<II', 2, 4096))
     assert asset.metadata.mimeType == 'application/octet-stream' and asset.metadata.selfContained is None
     document = stage_document(pid, uuid4(), [imported_stage_object(asset_ref(asset).model_dump(mode='json'))])
@@ -281,7 +278,6 @@ def test_oversized_stage_models_are_rejected_before_parsing(tmp_path):
         fields = dict(status=error.status, code=error.code, chinese=str(error))
         assert localized_error_for_language("en-US", **fields) == "Stage model files must not exceed 100 MiB."
         assert localized_error_for_language("zh-CN", **fields) == "舞台模型文件不能超过 104,857,600 字节。"
-    # Oversized JSON without a model suffix stays a generic file, not a stage error.
     info = upload('data.json', b'{"payload":' + b' ' * oversized)
     assert info.kind == 'file' and info.metadata.mimeType == 'application/octet-stream'
 

@@ -60,11 +60,6 @@ import {
 import { copyMotionWebDoc, type MotionWebDoc } from "../features/motion/motionWebDoc.ts";
 import { sanitizeMotionChatHistory } from "../features/motion/motionPresets.ts";
 
-/**
- * Stage object names are free display text; the backend upload name must
- * stay path-free, control-free and within its 255-character limit. The cut
- * counts code points, never splitting a surrogate pair.
- */
 export function stageUploadTitle(name: string, format: string): string {
   const safe =
     Array.from(name.replace(/[/\\\u0000-\u001f]+/g, "_").trim())

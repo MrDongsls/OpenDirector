@@ -38,15 +38,10 @@ export interface StageObject extends StageTransform {
   opacity: number;
   keyframes: StageTransformFrame[];
   motionClips: StageMotionClip[];
-  /** Registered asset identity. Omitted only while a local import is unsaved. */
   asset?: AssetRef;
-  /** Browser URL used to reconstruct a preview; never sent to the backend. */
   source?: string;
-  /** Registered PNG asset for the object-card thumbnail. */
   thumbnailAsset?: AssetRef;
-  /** Unsaved PNG bytes; the backend turns these into thumbnailAsset on apply. */
   thumbnailCapture?: string;
-  /** Browser URL projected from thumbnailAsset; never sent to the backend. */
   thumbnailSource?: string;
   role?: StageAssetRole;
   format?: StageAssetFormat;
@@ -118,15 +113,8 @@ const isGltfDocument = (value: unknown) => {
 };
 export interface StageAssetProbe {
   format: StageAssetFormat;
-  /** Whether the parsed document references external buffers or images. */
   external: boolean;
 }
-/**
- * Container and self-containment come from the actual bytes, matching the
- * backend probe. Returns "corrupt" when a GLB header is valid but its
- * embedded JSON chunk is missing, unparsable, or not a glTF document, and
- * undefined when the bytes are no stage model at all.
- */
 export function probeStageAsset(
   buffer: ArrayBuffer,
 ): StageAssetProbe | "corrupt" | undefined {
