@@ -24,12 +24,7 @@ export function StageDragNumber({
   min?: number;
   max?: number;
   formatValue?: (value: number) => string;
-  /** The value's unit, already translated. It is shown after the number and
-   * read with it. */
   unit?: string;
-  /** Where the number sits in its box. The three-across rows start it after
-   * the axis letter, so values line up as a column and one too long to show
-   * keeps its sign and leading digits. */
   valueAlign?: "start" | "end";
   onDragStart?: () => void;
   onDragCancel?: () => void;
@@ -85,9 +80,6 @@ export function StageDragNumber({
   };
   const handlePointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
     if (event.button !== 0) return;
-    // The input is intentionally part of the drag surface. Preventing the
-    // browser's native input/text drag keeps it from rendering a second,
-    // differently sized drag ghost on top of the real value row.
     event.preventDefault();
     dragRef.current = {
       pointerId: event.pointerId,
@@ -97,9 +89,6 @@ export function StageDragNumber({
     };
     event.currentTarget.setPointerCapture(event.pointerId);
     onDragStart?.();
-    // A press anywhere on the row puts the caret in the number, on the axis
-    // letter and the unit as much as on the number itself, so typing
-    // follows a click wherever it landed.
     const input = inputRef.current;
     if (input) input.focus({ preventScroll: true });
     else event.currentTarget.focus({ preventScroll: true });
@@ -181,7 +170,6 @@ export function StageDragNumber({
         />
       </span>
       {unit ? (
-        // The row's slider text reads the unit; this text is for the eye only.
         <span className="cw-stage-unit" aria-hidden="true">
           {unit}
         </span>

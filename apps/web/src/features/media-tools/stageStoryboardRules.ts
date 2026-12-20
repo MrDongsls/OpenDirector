@@ -6,11 +6,6 @@ import type { StageShot } from "./stageDocument.ts";
 
 export const STORYBOARD_TIME_TOLERANCE = 1e-8;
 
-/**
- * Seconds rounded to milliseconds: half toward positive infinity, which is what
- * `Math.round` does. The Python service reproduces this exact rule on the same double
- * `value * 1000`, because its own `round` would send 1000.5 down where this sends it up.
- */
 export function normalizeStoryboardTime(value: number): number {
   const scaled = value * 1000;
   return Number.isFinite(scaled) ? Math.round(scaled) / 1000 : value;
@@ -22,11 +17,6 @@ export function storyboardBlockEnd(shot: Pick<StageShot, "start" | "duration">):
   );
 }
 
-/**
- * Stable reasons a Storyboard is not continuous or cannot take another block. They are
- * business values shared with the backend catalog and are never translated; only the text
- * {@link stageStoryboardIssueMessageKey} selects changes with the interface language.
- */
 export const STAGE_STORYBOARD_ISSUES = [
   "storyboard_leading_gap",
   "storyboard_internal_gap",
@@ -43,20 +33,12 @@ export const STAGE_STORYBOARD_ISSUES = [
 
 export type StageStoryboardIssue = (typeof STAGE_STORYBOARD_ISSUES)[number];
 
-/**
- * What the Storyboard rules read. A local stage satisfies it, and so does the Director
- * Stage document a command carries, so one validator serves both write boundaries.
- */
 export interface StageStoryboardSource {
   readonly duration: number;
   readonly shots: readonly StageShot[];
   readonly cameras: readonly { readonly id: string }[];
 }
 
-/**
- * The generated contract is the source of truth. A backend code without an entry here, or
- * an entry the backend does not know, makes this type `never`.
- */
 type BackendStoryboardIssue = Extract<ContractIssue["code"], `storyboard_${string}`>;
 export type StoryboardIssuesMatchTheBackend = [
   Exclude<BackendStoryboardIssue, StageStoryboardIssue>,
@@ -65,20 +47,8 @@ export type StoryboardIssuesMatchTheBackend = [
   ? true
   : never;
 
-/**
- * Keeps the promise above: the build fails on this line when the two lists disagree.
- * `never` accepts no value, so one code that either side has alone is a compile error.
- */
 export const STORYBOARD_ISSUES_MATCH_BACKEND: StoryboardIssuesMatchTheBackend = true;
 
-/**
- * The first continuity violation of a stage's Storyboard, or null when it is continuous.
- *
- * Blocks are read in stored order and never changed: the first starts at zero, each later
- * one starts where the previous one ends, every duration is positive, every camera exists
- * and every identity is used once. Times are judged after normalization, so float noise is
- * neither a gap nor an overlap and a duration that rounds to nothing is not positive.
- */
 export function stageStoryboardIssue(
   stage: StageStoryboardSource,
 ): StageStoryboardIssue | null {
@@ -118,17 +88,12 @@ const ISSUE_MESSAGE_KEYS = {
   storyboard_exhausted: "editors.stage.storyboard.reason.exhausted",
 } as const satisfies Record<StageStoryboardIssue, MessageKey>;
 
-/** The catalog entry that explains one stable reason. */
 export function stageStoryboardIssueMessageKey(
   issue: StageStoryboardIssue,
 ): MessageKey {
   return ISSUE_MESSAGE_KEYS[issue];
 }
 
-/**
- * Reject a discontinuous Storyboard at a frontend write boundary, with the localized
- * reason. The backend validates the same rule again when the document is saved.
- */
 export function assertStageStoryboard(
   stage: StageStoryboardSource,
   t: Translate = defaultTranslate,

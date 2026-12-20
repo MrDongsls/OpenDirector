@@ -1,5 +1,3 @@
-/** Third-phase Director Stage acceptance: an animated GLB follows the stage
- * timeline into the same sampled MP4. Runs against the isolated fixture. */
 import assert from "node:assert/strict";
 import { makeAnimatedGlb } from "./director_stage_fixture.mjs";
 import {
@@ -67,9 +65,6 @@ try {
     exact: true,
   });
   await viewport.waitFor();
-  // Screenshots of the same pose differ by rasterization jitter alone, so
-  // compare decoded pixels: identical poses stay near zero, a rotated model
-  // does not. Byte equality is too strict for WebGL output.
   const pixelDiff = async (a, b) =>
     page.evaluate(async ([aSrc, bSrc]) => {
       const load = (src) =>
@@ -112,7 +107,6 @@ try {
   await playhead.fill("0.1");
   await page.waitForTimeout(200);
   const rest = await viewport.screenshot();
-  // 1.5 is inside the clip, 0.1 has left it again.
   await playhead.fill("1.5");
   await page.waitForTimeout(200);
   const animated = await viewport.screenshot();
@@ -131,15 +125,12 @@ try {
   );
 
   await buttonNamed(page, "Render preview MP4").click();
-  // The render button opens the export dialog; the defaults (active camera,
-  // standard quality, 30 FPS) match what this flow used to render directly.
   await buttonNamed(page
     .getByRole("dialog", { name: "Export video" }), "Export")
     .click();
   await page
     .getByText("Preview MP4 complete · 1280×720 · 30 fps", { exact: true })
     .waitFor({ timeout: 240000 });
-  // Applying saves and closes the stage editor in one step.
   await buttonNamed(page, "Apply edits").click();
   await buttonNamed(page, "Apply edits").waitFor({ state: "detached" });
 

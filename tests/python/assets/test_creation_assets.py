@@ -297,8 +297,6 @@ def test_missing_and_changed_files_never_return_empty_or_wrong_content(storage):
     file = project_dir(projects, project_id) / asset.path
     before = file.stat()
     file.write_bytes(b'x' * asset.metadata.size)
-    # A same-size rewrite can keep its mtime on a kernel with a coarse clock
-    # tick (10 ms on WSL2), which leaves the verification signature unchanged.
     os.utime(file, ns=(before.st_atime_ns, before.st_mtime_ns + 1_000_000_000))
     with pytest.raises(ProjectError, match='内容已变化'):
         service.open_media(project_id, asset.id)

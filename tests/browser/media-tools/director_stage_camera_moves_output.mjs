@@ -1,5 +1,3 @@
-/** Production-only camera movement journey, decoded MP4 landmarks and raw latency.
- * No in-page source imports, paid providers or background renderer. */
 import { stageLabels } from "../support/directorStage.mjs";
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
@@ -41,7 +39,6 @@ const L = stageLabels(locale, {
 });
 const api = process.env.CREATION_API_URL ?? "http://127.0.0.1:8065";
 const base = process.env.CREATION_WEB_URL ?? "http://127.0.0.1:5265";
-// Each run gets its own unique directory under the system temp directory.
 const out =
   process.env.CREATION_SCREENSHOTS ??
   mkdtempSync(
@@ -368,8 +365,6 @@ async function apply() {
   await page.getByRole("button", { name: L.edits, exact: true }).click();
   await page.locator(".cw-stage-console").waitFor({ state: "detached" });
 }
-// Start at trusted browser pointer/input event; second rAF observes its painted
-// state. Readiness also waits for both current dual-preview PNGs to decode.
 async function measure(action, kind, { changed = false } = {}) {
   await page.evaluate(
     ({ kind, changed }) => {
@@ -446,9 +441,6 @@ async function measure(action, kind, { changed = false } = {}) {
   samples.push({ kind, ...s });
   return s;
 }
-// Public geometry and authoritative project seams. The production fixture's
-// director framing is derived from its initial path, rather than the unrelated
-// geometry-only fixture. Pointer placement is separate from the media oracle.
 const positionLabel = zh ? "起始位置" : "Starting position";
 const targetLabel = zh ? "起始目标" : "Starting target";
 const playheadLabel = zh ? "舞台播放位置" : "Stage playhead";
@@ -553,8 +545,6 @@ async function sameRecipeConflict(saved) {
   });
   await agent("editor.save", { document: intervening });
   const projection = (await (await refreshed).json()).snapshot;
-  // Observe the event-driven authoritative projection, then the open editor
-  // deliberately retaining its mount-time basis; elapsed time is not evidence.
   const frozenCameraName = await page
     .locator(".cw-stage-camera-tree-row")
     .allTextContents();
@@ -708,9 +698,6 @@ function decoded(path, stage, source) {
       ["blue", v(at / 2.4 - 0.5, 3.18, -2), 2],
       ["registered-magenta-model", v(3, 1, -2), 3],
     ]) {
-      // The imported flat panel intentionally becomes edge-on during the
-      // orbit. Its front-facing first frame proves registered model pixels;
-      // the three spherical landmarks remain observable at every timestamp.
       if (channel === 3 && frame !== 0) continue;
       let x = 0,
         y = 0,
@@ -762,7 +749,6 @@ try {
     .getByRole("button", { name: "orbitCamera", exact: true })
     .click();
   const before = doc(await state());
-  // The preserved library can switch presets while the central wizard is open.
   await page
     .getByRole("button", { name: zh ? "拉远" : "Pull out", exact: true })
     .click();
@@ -811,8 +797,6 @@ try {
   const duration = dialog.getByLabel(L.duration, { exact: true });
   await duration.fill("2.4");
   await duration.press("Tab");
-  // These samples measure duration edits and shared-timeline resizing.
-  // They are different interactions from the removed preview-time slider.
   for (let i = 0; i < 12; i++) {
     await measure(() => duration.fill(i % 2 ? "2.4" : "2.3"), "numeric", {
       changed: true,
@@ -1005,7 +989,6 @@ try {
     await until((s) => doc(s).data.cameras[0].moveClips[0].duration === 2.2);
     await apply();
     await open();
-    // Reopen proves timing persisted. Restore full path length with shared Agent.
     const updated = doc(await state()).data.cameras[0].moveClips[0];
     await agent("director.cameraMove.retime", {
       documentId: did,
@@ -1104,8 +1087,6 @@ try {
       await page.reload();
       await open();
     }
-    // Finish the same project by converting the saved curved movement and
-    // verifying its recipe disappears in favor of editable ordinary channels.
     const preconvert = doc(await state()),
       convertClip = preconvert.data.cameras[0].moveClips[0];
     await page.locator(`[data-camera-move-id="${convertClip.id}"]`).click();

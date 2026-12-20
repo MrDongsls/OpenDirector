@@ -8,19 +8,13 @@ import {
 import { useI18n } from "../../i18n/I18nProvider.tsx";
 import type { LocalStageDocument } from "./stageDocument.ts";
 
-/** Space between the chooser and the `+` it opens from. */
 const ANCHOR_GAP = 6;
-/** Longer camera lists scroll inside the chooser instead of covering the stage. */
 const MAX_HEIGHT = 260;
-/** The chooser never touches the viewport edge, however short the window is. */
 const VIEWPORT_MARGIN = 8;
 
 export interface StageStoryboardChooserProps {
-  /** The element id the `+` names through `aria-controls` while the chooser is open. */
   id: string;
-  /** The `+` the chooser is anchored to. */
   anchor: RefObject<HTMLElement | null>;
-  /** Every existing camera, in stored order. One selection reports one of them. */
   cameras: LocalStageDocument["cameras"];
   onSelect: (cameraId: string) => void;
   onClose: () => void;
@@ -32,14 +26,6 @@ interface Placement {
   maxHeight: number;
 }
 
-/**
- * Single-selection list of the stage's cameras, opened above the timeline's `+`.
- *
- * It is view state only: choosing a camera reports it to the caller, which appends
- * it through the shared command. The list closes after one choice, on Escape, on a
- * pointer-down outside, or when the caller's `+` is pressed again. It sits in fixed
- * viewport coordinates, so the scrolling track surface neither clips nor scrolls it.
- */
 export function StageStoryboardChooser({
   id,
   anchor,
@@ -55,8 +41,6 @@ export function StageStoryboardChooser({
   const close = useRef(onClose);
   close.current = onClose;
 
-  // Above the anchor with the left edges aligned and a small gap. The timeline can
-  // be resized and scrolled while the chooser is open, so the anchor is measured again.
   useLayoutEffect(() => {
     const measure = () => {
       const bounds = anchor.current?.getBoundingClientRect();
@@ -72,7 +56,6 @@ export function StageStoryboardChooser({
     };
     measure();
     window.addEventListener("resize", measure);
-    // Scroll events do not bubble; the capture phase still sees every scroll container.
     window.addEventListener("scroll", measure, true);
     return () => {
       window.removeEventListener("resize", measure);
@@ -88,7 +71,6 @@ export function StageStoryboardChooser({
     search.current?.focus();
     const outside = (event: PointerEvent) => {
       const target = event.target;
-      // A press on the anchor is the caller's toggle, not a dismissal.
       if (
         target instanceof Node &&
         (root.current?.contains(target) || anchor.current?.contains(target))

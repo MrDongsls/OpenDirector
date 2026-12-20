@@ -24,7 +24,6 @@ export interface StageEnvironmentPresetValues {
   readonly lights: Readonly<Record<StageLightId, Omit<StageEnvironmentLightDescriptor, "id">>>;
 }
 
-/** Stable values materialized by the background-tab selector through the normal edit path. */
 export const STAGE_ENVIRONMENT_PRESETS: readonly StageEnvironmentPresetValues[] = [
   {
     preset: "studio", background: "#0d0d0d", groundColor: "#181818", groundVisible: true, exposure: 1,
@@ -71,7 +70,6 @@ export interface StageEnvironmentDescriptor {
   readonly lights: Readonly<Record<StageLightId, StageEnvironmentLightDescriptor>>;
 }
 
-/** Projects persisted environment facts into the one scene description used by all render adapters. */
 export function projectStageEnvironment(
   stage: Pick<LocalStageDocument, "background" | "environment" | "lights">,
 ): StageEnvironmentDescriptor {

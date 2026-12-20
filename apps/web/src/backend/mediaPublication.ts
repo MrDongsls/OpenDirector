@@ -31,8 +31,6 @@ type Delivery = {
   key: string;
   payload: CanvasPublishMediaInput;
   versions: ReturnType<typeof objectVersion>[];
-  /** Stable slots are written before the first upload, so a failed later
-   * upload can resume without changing the already-imported outputs. */
   prepared?: DeliverySlot[];
   anchor?: { item: CanvasItem; commandId: string };
 };
@@ -159,8 +157,6 @@ export class MediaPublication {
             inputConnections: [],
           };
           sourceEditorId = original.id;
-          // Accepted video publication validates its historical source; the
-          // current canvas version still protects binding and locks.
           if (!directorPlan) versions.push(objectVersion("editor_document", original));
         } else if (item.kind === "motion" && item.binding.role === "editor") {
           const editorId = item.binding.objectRef.id;

@@ -1,4 +1,3 @@
-"""Fixed Director render inputs recorded with the published asset."""
 from typing import Literal
 from uuid import UUID
 

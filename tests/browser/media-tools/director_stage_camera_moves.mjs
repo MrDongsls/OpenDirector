@@ -1,4 +1,3 @@
-/** Minimal durable push/pull flow. No model service; real shared renderer and storage. */
 import { stageLabels } from "../support/directorStage.mjs";
 import assert from "node:assert/strict";
 import { pythonExecutable } from "../host.mjs";
@@ -420,8 +419,6 @@ async function checkReviewTimelineLayering() {
   for (const height of [minimum, maximum, original]) {
     const bounds = await handle.boundingBox();
     const console = await page.locator('.cw-stage-console').boundingBox();
-    // The middle is intentionally behind the floating review. Use the exposed
-    // end of the existing separator, outside the wizard's side boundary.
     const x = console.x + 18;
     await page.mouse.move(x, bounds.y + 8);
     await page.mouse.down();
@@ -671,7 +668,6 @@ image=Image.open(io.BytesIO(sys.stdin.buffer.read())).convert('RGB')
 points=[(x,y) for y in range(image.height) for x in range(image.width) if (lambda p:p[1]>180 and 70<p[0]<170 and p[2]<140)(image.getpixel((x,y)))]
 assert points, 'green bearing arc is visible'
 green=set(points)
-# The solid diamond has a thicker interior than the arc. Start on its center.
 center=max(points,key=lambda p:sum((p[0]+dx,p[1]+dy) in green for dx in range(-3,4) for dy in range(-3,4)))
 assert sum((center[0]+dx,center[1]+dy) in green for dx in range(-2,3) for dy in range(-2,3)) >= 20, 'solid green diamond is visible'
 print(json.dumps([center,min(points)]))
@@ -859,7 +855,6 @@ try {
   );
   await cancel();
   assert.deepEqual(await saved(), before, "cancel leaves no camera or recipe");
-  // Re-enter and verify atomic creation, persistence, editable recipe and no easing.
   await page.getByRole("button", { name: L.push, exact: true }).click();
   await place();
   await next();
@@ -934,7 +929,6 @@ try {
     camera,
     "reopening retains camera, recipe and parameters",
   );
-  // Each remaining preset shares the same scene-first steps and cancels cleanly.
   const catalog = await page.evaluate(async () => {
     const { CAMERA_MOVE_PRESETS } =
       await import("/src/features/media-tools/stageCameraMoves.ts");

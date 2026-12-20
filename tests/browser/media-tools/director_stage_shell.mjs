@@ -1,15 +1,9 @@
-/** Director shell contract, recorded from the unchanged workbench before extraction.
- * Run DIRECTOR_STAGE_RECORD_SHELL=1 only when deliberately reviewing a new baseline.
- * Geometry/computed styles are asserted; PNGs remain separate visual evidence.
- */
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 
-// Derive defaults from the recording only. Missing elements remain explicit nulls.
-// Keep a single row per field group and per element in every scenario.
 const differences = (value, base) =>
   Object.fromEntries(Object.entries(value).filter(([key, item]) => item !== base[key]));
 
@@ -198,7 +192,6 @@ try {
       assert.equal(await value(left), 184);
       assert.equal(await value(right), 153);
       const capture = async (state) => {
-        // Blurring the resize control and parking the pointer makes focus/hover comparable.
         await page.locator(".cw-stage-console").focus();
         await page.mouse.move(width / 2, height / 2);
         await page.evaluate(
@@ -290,7 +283,6 @@ try {
         assert.equal(await value(control), expectedValue);
       }
       await capture("resized");
-      // Real pointer capture and cancellation on all three separators.
       for (const [control, dx, dy] of [
         [left, 40, 0],
         [right, -40, 0],

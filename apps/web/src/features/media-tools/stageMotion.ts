@@ -13,7 +13,6 @@ export interface StageMotion {
   speed: number;
   amount: number;
 }
-/** Name hints that map a procedural motion preset onto imported animation clips. */
 export const STAGE_ANIMATION_HINTS: Record<
   StageMotion["preset"],
   readonly string[]
@@ -23,7 +22,6 @@ export const STAGE_ANIMATION_HINTS: Record<
   run: ["run", "running"],
   wave: ["wave", "waving"],
 };
-/** Clip choice for a preset: first clip whose name contains a hint, else the first clip. */
 export function selectStageAnimation<T extends { name: string }>(
   clips: readonly T[],
   preset: StageMotion["preset"],

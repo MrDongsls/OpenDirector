@@ -42,8 +42,6 @@ export interface WorkspaceEditorCommitHost {
   t: Translate;
 }
 
-/** Install authoritative content with the current client view, before publishing
- * its matching history. A live basis is read at the original assignment point. */
 export function installWorkspaceEditorReadback(
   projection: ReadbackProjection,
   next: CanvasDocument,
@@ -62,8 +60,6 @@ export function installWorkspaceEditorReadback(
   return merged;
 }
 
-/** Commit the open editor through the workspace's existing save barrier.
- * Coordination handles stay live across waits; the selected session stays fixed. */
 export async function commitWorkspaceEditorData(
   host: WorkspaceEditorCommitHost,
   data: Partial<CanvasNodeData>,

@@ -1,11 +1,3 @@
-/**
- * V1 visual-alignment evidence for the Director Stage workbench shell.
- *
- * The assertions intentionally cover geometry and computed surface colors,
- * while the PNG is the human comparison artifact against the local Jiemeng
- * screenshots. DIRECTOR_STAGE_LOCALE reruns the journey in another UI language
- * and writes its pictures under a name ending in that language.
- */
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
@@ -35,8 +27,6 @@ const L = stageLabels(locale, {
   viewfinder: ["Viewfinder", "取景器"],
 });
 
-/** The view every stage opens with. The viewport camera is the director's own and
- * never a stage camera, so a point of the stage is put on screen from here. */
 const DIRECTOR_VIEW = {
   eye: { x: 8, y: 6, z: 10 },
   target: { x: 0, y: 1, z: 0 },
@@ -58,8 +48,6 @@ const DIRECTOR_BASIS = (() => {
   const right = unit(cross(forward, { x: 0, y: 1, z: 0 }));
   return { sub, dot, forward, right, up: cross(right, forward) };
 })();
-/** Where a point of the stage lies on screen in the director view, inside the box
- * of the viewport. */
 const directorViewPoint = (point, box) => {
   const view = DIRECTOR_BASIS.sub(point, DIRECTOR_VIEW.eye);
   const halfHeight =
@@ -84,8 +72,6 @@ await page.addInitScript((value) => {
   localStorage.setItem("opendirector.locale.v1", value);
   localStorage.setItem("opendirector.modelSetup.v1", "dismissed");
 }, locale);
-/** Send one command the way an external caller does, in the session the page holds
- * the project with: a project is open in one session at a time. */
 let browserSession;
 page.on("request", (request) => {
   browserSession = request.headers()["x-opendirector-session"] ?? browserSession;
@@ -116,8 +102,6 @@ const send = async (type, payload) => {
 
 const outputDirectory = path.resolve(process.env.DIRECTOR_STAGE_VISUAL_OUTPUT ?? "artifacts/director-stage/visual");
 fs.mkdirSync(outputDirectory, { recursive: true });
-/** The English pictures keep the names they have always had; another language's
- * end with its code. */
 const picture = (name) =>
   path.join(
     outputDirectory,
@@ -314,10 +298,6 @@ try {
   );
   await viewMenu.waitFor({ state: "detached" });
 
-  // The right object tree is the source for camera selection. The left camera
-  // tab keeps presets and moves, but no longer duplicates the camera list. A camera
-  // is added by placing a preset on a subject: the preset is armed, then the
-  // subject is clicked where the director's view shows it.
   await page.getByRole("tab", { name: L.camerasTab, exact: true }).click();
   const cameraTree = page.locator(".cw-stage-tree").first();
   assert.equal(
@@ -325,8 +305,6 @@ try {
     0,
   );
   assert.equal(await page.locator(".cw-stage-camera-list").count(), 0);
-  // The subject the preset is placed on: the person this journey placed, selected
-  // by its row in the tree so that the inspector shows where it stands.
   await rightTree.getByRole("button", { name: L.person, exact: true }).click();
   const subjectAxis = (axis) =>
     page.getByLabel(`${L.position} ${axis}`, { exact: true }).inputValue();
@@ -370,8 +348,6 @@ try {
   const pipCanvas = page.locator(".cw-stage-pipcanvas");
   await pipFrame.waitFor();
   await pipCanvas.waitFor({ state: "visible" });
-  // The open frame carries the preview-source selector, the same element the
-  // inspector shows, under the same name. It shows the camera that was placed.
   const inspectorSource = page
     .locator(".cw-stage-inspector")
     .getByRole("combobox", { name: L.previewSource, exact: true });
@@ -387,7 +363,6 @@ try {
   );
   assert.equal(await previewCamera.inputValue(), `camera:${secondCameraId}`);
   assert.equal(await previewCamera.locator("option").count(), 3);
-  // The selector's second option is the camera the stage opened with.
   const firstCameraOption = await previewCamera
     .locator("option")
     .nth(1)
@@ -407,7 +382,6 @@ try {
   await page.waitForTimeout(250);
   const cameraTwoFrame = await frameSignature();
   await previewCamera.selectOption(firstCameraOption);
-  // One choice: the inspector's selector follows the frame's.
   assert.equal(await inspectorSource.inputValue(), firstCameraOption);
   assert.equal(await editCamera.inputValue(), secondCameraId);
   await page.waitForTimeout(250);
@@ -417,8 +391,6 @@ try {
     cameraTwoFrame,
     "switching the preview camera changes the rendered preview pixels",
   );
-  /** Of a canvas, the pixels that are the transform handles' red, green or blue.
-   * The stage itself is grey and white, so it has none of them. */
   const handlePixels = (locator) =>
     locator.evaluate(
       (element) =>
@@ -448,9 +420,6 @@ try {
           image.src = element.toDataURL();
         }),
     );
-  // The placed camera is still selected, so its translate handles stand in the
-  // scene, and from the first camera they are in view. The preview shows the stage
-  // as that camera sees it, without them.
   const handles = {
     director: await handlePixels(
       scene.locator("canvas:not(.cw-stage-pipcanvas)").first(),
@@ -478,8 +447,6 @@ try {
   assert.ok(Math.abs(pipCanvasBox.y - pipBox.y) <= 1);
   assert.ok(Math.abs(pipCanvasBox.width - pipBox.width) <= 1);
   assert.ok(Math.abs(pipCanvasBox.height - pipBox.height) <= 1);
-  // The selector fits in the frame's bar: it neither covers the drag handle nor
-  // the collapse toggle, and it stays inside the frame.
   const [grabBox, toggleBox, selectorBox] = await Promise.all(
     [
       pipFrame.getByRole("button", { name: L.moveCameraPreview }),
@@ -501,7 +468,6 @@ try {
   );
   await page.waitForTimeout(250);
   await page.screenshot({ path: pipScreenshotPath, fullPage: false });
-  // Collapsed, the frame stays as its label and toggle and carries is-collapsed.
   await cameraPreviewButton.click();
   await pipCanvas.waitFor({ state: "hidden" });
   assert.equal(await cameraPreviewButton.getAttribute("aria-expanded"), "false");
@@ -579,8 +545,6 @@ try {
   assert.equal(await firstPreview.getAttribute("data-thumbnail-state"), "ready");
   const thumbnail = firstPreview.locator("img");
   assert.equal(await thumbnail.count(), 1);
-  // Builtin template previews render to data URLs; imported models keep
-  // their blob: preview URLs. Both must be real, loadable sources.
   assert.match(await thumbnail.getAttribute("src"), /^(blob|data):/);
   assert.ok(await thumbnail.evaluate((element) => element.naturalWidth > 0 && element.naturalHeight > 0));
   assert.equal(
@@ -600,10 +564,6 @@ try {
 
   await page.screenshot({ path: screenshotPath, fullPage: false });
 
-  // ─── A camera's own aspect ratio shapes its preview; the Storyboard takes the
-  // stage's. The interface has no field for a camera's own aspect, so a second
-  // Director Stage is stored the way an Agent stores one, with three cameras that
-  // differ only in it. Its one block is cut by the tall camera.
   await apply.click();
   await apply.waitFor({ state: "detached" });
   const stored = (await call(`/api/creation/projects/${projectId}`))
@@ -680,7 +640,6 @@ try {
     exact: true,
   });
   await shapeFrame.waitFor();
-  /** The frame is laid out at the aspect of what it shows. */
   const frameShows = async (ratio, what) => {
     await page.waitForTimeout(250);
     const box = await shapeFrame.boundingBox();

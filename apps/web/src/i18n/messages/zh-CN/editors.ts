@@ -208,9 +208,6 @@ export const editors = {
   "editors.stage.error.shotCamera": "分镜引用了不存在的摄像机。",
   "editors.stage.error.cameraMissing": "摄像机不存在。",
   "editors.stage.error.exportStoryboardEmpty": "按分镜编排导出时至少需要一个分镜。",
-  // Why the Storyboard is not continuous or cannot take another block. The stable codes
-  // never change and are not translated; this is display copy only, worded like the
-  // backend storyboard_errors catalog so a precheck and a server rejection read the same.
   "editors.stage.storyboard.reason.leadingGap": "分镜必须从 0 秒开始，第一个分镜块之前不能留空。",
   "editors.stage.storyboard.reason.internalGap":
     "分镜块之间不能留有空隙，请让每个分镜块从前一个分镜块结束的位置开始。",
@@ -591,7 +588,6 @@ export const editors = {
   "editors.stage.ui.source": "预览来源",
   "editors.stage.ui.sourceAria": "导演预览来源",
   "editors.stage.ui.storyboardCut": "分镜",
-  // The Storyboard track: its `+`, the camera chooser above it, the blocks and the preview.
   "editors.stage.ui.storyboardAdd": "向分镜添加机位",
   "editors.stage.ui.storyboardEditing": "正在编辑分镜…",
   "editors.stage.ui.storyboardAdding": "正在添加分镜块…",

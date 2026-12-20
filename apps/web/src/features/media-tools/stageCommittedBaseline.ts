@@ -9,8 +9,6 @@ export interface StageCommittedBaseline {
   isDirty: (stage: LocalStageDocument, stills: StageStillItem[]) => boolean;
 }
 
-/** Retains the exact acknowledged values; callers choose their commit boundary.
- * Before the first stage acknowledgment, comparisons use the mount-time stage. */
 export function createStageCommittedBaseline(
   loadedStage: LocalStageDocument,
   initialStills: StageStillItem[],

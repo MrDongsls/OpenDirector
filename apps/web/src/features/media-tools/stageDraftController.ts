@@ -97,7 +97,6 @@ export interface StageDraftController {
   readonly gestureActive: boolean;
   readonly previewSource: StagePreviewSource;
   readonly committed: StageCommittedBaseline;
-  /** Acknowledge the rendered presentation at its existing render-time boundary. */
   renderStage: (stage: LocalStageDocument) => void;
   renderPreviewSource: (source: StagePreviewSource) => void;
   installHistory: (next: StageHistory, transition: HistoryTransition | undefined, effects: StageDraftEffects) => void;
@@ -112,12 +111,9 @@ export interface StageDraftController {
   acceptMovement: (delivery: StageDraftMovementDelivery, effects: StageDraftMovementEffects) => void;
   appendStoryboardBlock: (block: StageShot, t: Translate, effects: StageDraftEffects) => void;
   prepareStoryboardEdit: (operation: StageCutEdit, renderedDirty: boolean) => StageStoryboardEditBasis;
-  /** True means the original Storyboard-match branch ran, including a history no-op. */
   acceptStoryboardEdit: (capture: StageStoryboardEditBasis, operation: StageCutEdit, before: readonly StageShot[], receipt: StageCutReceipt, stills: StageStillItem[], effects: StageDraftEffects) => boolean;
 }
 
-/** Owns draft transitions independently of React. Effects belong to the initiating
- * operation; render-captured admission flags stay distinct from the delivery lock. */
 export function createStageDraftController(
   initialHistory: StageHistory,
   initialStills: StageStillItem[],

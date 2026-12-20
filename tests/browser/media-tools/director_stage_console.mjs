@@ -1,5 +1,3 @@
-/** Console-phase acceptance: controls cheat-sheet and
- * transform sliders over the fullscreen console. */
 import { projectToViewport } from "../support/directorStageProjection.mjs";
 import assert from "node:assert/strict";
 import {
@@ -39,8 +37,6 @@ try {
   );
   itemId = created.canvasItems.find((item) => item.kind === "external").id;
 
-  // The first completed placement opens the console controls once: arm,
-  // land the click, then the panel appears.
   const scene = await page.locator(".cw-stage-scene").boundingBox();
   assert.ok(scene);
   await page
@@ -95,7 +91,6 @@ try {
       ) <= 1,
     `object and properties icons align: ${JSON.stringify({ objectIconBox, propertiesIconBox })}`,
   );
-  // A second placement does not reopen it: the marker is one-shot.
   await page
     .locator('.cw-stage-object-grid button[data-stage-placement-kind="person"]')
     .first()
@@ -111,7 +106,6 @@ try {
       .count(),
     0,
   );
-  // The top-bar entry reopens the same panel; Escape owns the close.
   await buttonNamed(page, "Shortcuts").click();
   const reopened = page.getByRole("dialog", { name: "Director console controls" });
   await reopened.waitFor();
@@ -130,8 +124,6 @@ try {
     "the editor itself stays open",
   );
 
-  // Transform values use the compact Jiemeng-style drag rows and pair with
-  // exact inputs. Groups can collapse without losing their current values.
   await page
     .locator('.cw-stage-object-grid button[data-stage-placement-kind="person"]')
     .first()
@@ -306,9 +298,6 @@ try {
       (object) => Math.abs(object.position.x - draggedPositionX) < 1e-6,
     ).id;
 
-  // Select a camera in the object tree before editing its inspector. The
-  // property panel follows the selected scene object rather than the asset
-  // library tab.
   await page.locator(`.react-flow__node[data-id="${itemId}"]`).click();
   await buttonNamed(page, "Open Director Stage").click();
   await buttonNamed(page, "Apply edits").waitFor();
@@ -323,9 +312,6 @@ try {
     "Camera 1",
     "the inspector follows the camera selected in the tree",
   );
-  // A camera is added by placing a preset on a subject: the preset is armed, the
-  // subject is clicked where the director's view shows it, and the new camera is
-  // the one selected. Selecting in the tree moves nothing else.
   await buttonNamed(page
     .getByRole("treeitem"), "Person 1")
     .click();
@@ -354,8 +340,6 @@ try {
   );
   const cameraPreview = buttonNamed(page, "Camera preview");
   assert.equal(await cameraPreview.getAttribute("aria-expanded"), "true");
-  // The camera preview shows the camera that was placed: its selector is the same
-  // element the inspector shows.
   assert.equal(
     await page.locator(".cw-stage-pipframe select").inputValue(),
     `camera:${await page
@@ -368,7 +352,6 @@ try {
   await cameraPreview.click();
   assert.equal(await cameraPreview.getAttribute("aria-expanded"), "true");
 
-  // The preview selection is editor-local: the moved object stays as saved.
   await buttonNamed(page, "Apply edits").click();
   await buttonNamed(page, "Apply edits").waitFor({ state: "detached" });
   const final = await state();

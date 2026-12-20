@@ -66,7 +66,6 @@ import type {
   StageViewportRuntimeHost,
 } from "./stageViewportRuntimeTypes.ts";
 
-/** The orbit camera is a viewport concern, never the persisted stage camera. */
 const DEFAULT_DIRECTOR_VIEW: StageCamera = {
   position: { x: 8, y: 6, z: 10 },
   target: { x: 0, y: 1, z: 0 },
@@ -112,7 +111,6 @@ function setDirectorView(runtime: StageRuntime, value: StageCamera) {
   applyRoll(runtime.camera, value);
 }
 
-/** Pose cameras carry roll; apply it after lookAt by rotating on the view axis. */
 function applyRoll(camera: THREE.PerspectiveCamera, value: StageCamera) {
   camera.lookAt(value.target.x, value.target.y, value.target.z);
   camera.rotateZ(value.roll ?? 0);
@@ -181,8 +179,6 @@ export function mountStageViewportRuntime(
         preserveDrawingBuffer: true,
       });
     } catch (first) {
-      // Some drivers refuse multisample buffers or run out of context
-      // slots under pressure; a plain context is enough to keep editing.
       console.debug("stage renderer retry without antialias", first);
       renderer = createRenderer({
         antialias: false,
@@ -216,9 +212,6 @@ export function mountStageViewportRuntime(
   controls.maxDistance = 200;
   root.name = "stage-objects";
   scene.add(root);
-  // Created first on purpose: both controls listen on the same canvas and
-  // pointerdown listeners run in registration order, so the translate gizmo
-  // wins any pointerdown that hits both gizmos.
   const translate = new TransformControls(camera, renderer.domElement);
   translate.showXY = false;
   translate.showYZ = false;
@@ -227,22 +220,16 @@ export function mountStageViewportRuntime(
   scene.add(translate.getHelper());
   const rotate = new TransformControls(camera, renderer.domElement);
   rotate.setMode("rotate");
-  // Rings sized to sit inside the arrow band instead of crossing it.
   rotate.size = 0.65;
   scene.add(rotate.getHelper());
   const scale = new TransformControls(camera, renderer.domElement);
   scale.setMode("scale");
   scale.size = 0.5;
-  // A never-attached helper renders undefined internals into the export
-  // clone; it joins the scene only when first shown.
   const grid = createStageInfiniteGrid();
   grid.name = STAGE_GRID_NAME;
   scene.add(grid);
   const { ground, light } = addStageEnvironment(scene);
   const pipCamera = new THREE.PerspectiveCamera(45, 16 / 9, 0.05, 1000);
-  // Viewport-local helpers live in one named group so captures and the
-  // export clone can drop them wholesale; object-name labels stay in the
-  // DOM and never touch a render.
   const helpers = new THREE.Group();
   helpers.name = "stage-helpers";
   scene.add(helpers);
@@ -267,15 +254,9 @@ export function mountStageViewportRuntime(
   };
   runtime.current = current;
   applyStageEnvironment(scene, readLive().environment, undefined, renderer);
-  // The viewport opens on the director's own view of the stage, never through a
-  // stage camera: those are seen in the preview surfaces.
   setDirectorView(current, DEFAULT_DIRECTOR_VIEW);
   let viewportSize: { width: number; height: number } | null = null;
   const resize = () => {
-    // Use the rendered CSS box as the source of truth. clientHeight can
-    // briefly describe the pre-layout dialog box while the fullscreen
-    // console is settling, leaving the WebGL projection narrower than the
-    // visible canvas and moving every pointer-driven object interaction.
     const rect = container.getBoundingClientRect();
     const width = Math.max(1, rect.width);
     const height = Math.max(1, rect.height);
@@ -299,8 +280,6 @@ export function mountStageViewportRuntime(
   const renderSize = new THREE.Vector2();
   const objectBounds = new THREE.Box3();
   window.addEventListener("resize", resize);
-  // View indicator: live pitch/yaw/FOV readout with a reset to the pose
-  // the stage opened with. Plain DOM writes keep React out of the frame.
   const home = {
     position: camera.position.clone(),
     target: controls.target.clone(),
@@ -380,9 +359,6 @@ export function mountStageViewportRuntime(
     element.style.left = `${position.x}px`;
     element.style.top = `${position.y}px`;
   };
-  // How far a lifted subject stands above the ground: a line down to where it
-  // would land, a ring there, and the value between. Like the names it is DOM
-  // over the orbit view, so no capture, export or camera preview holds it.
   const svgNamespace = "http://www.w3.org/2000/svg";
   const elevationLayer = document.createElement("div");
   elevationLayer.className = "cw-stage-elevation";
@@ -420,8 +396,6 @@ export function mountStageViewportRuntime(
       ? stageObjectGroup(root, selectedId)
       : undefined;
     if (!group?.visible) return hideElevation();
-    // The gizmo owns the transform during a drag, so the rendered subject is
-    // measured as it stands now, never the saved pose.
     elevationBounds.setFromObject(group);
     const height = stageElevationHeight(elevationBounds.min.y);
     if (height === null) return hideElevation();
@@ -438,8 +412,6 @@ export function mountStageViewportRuntime(
       text.length !== elevationText.length ||
       translate !== elevationTranslate
     ) {
-      // A value of another width is rare: a digit more, or another language.
-      // Measuring then costs one layout, not one per frame of a drag.
       elevationTranslate = translate;
       elevationText = text;
       elevationLabel.textContent = text;
@@ -450,13 +422,9 @@ export function mountStageViewportRuntime(
       elevationText = text;
       elevationLabel.textContent = text;
     }
-    // The line drops from under what is rendered, not from where the model's
-    // own origin happens to sit.
     elevationBounds.getCenter(elevationBottom);
     elevationFoot.set(elevationBottom.x, STAGE_GROUND_LEVEL, elevationBottom.z);
     elevationBottom.y = elevationBounds.min.y;
-    // Orbiting and the stride keys move the camera between renders; its
-    // inverse from the last one would draw this frame a frame late.
     camera.updateMatrixWorld();
     const toViewport = (point: { x: number; y: number }) =>
       projectToContainer(ndcPoint.set(point.x, point.y, 0));
@@ -486,8 +454,6 @@ export function mountStageViewportRuntime(
     if (ring !== elevationRing.getAttribute("d"))
       elevationRing.setAttribute("d", ring);
     const { x, y } = layout.label;
-    // A value that would leave the viewport is not half shown; the line and
-    // ring simply run to its edge.
     const inside =
       x >= 0 &&
       y >= 0 &&
@@ -505,23 +471,16 @@ export function mountStageViewportRuntime(
     }
   };
   let lastReadout = "";
-  // Orbiting inspects the stage from a director viewpoint; it must not
-  // author a camera pose. Camera position and direction are edited only by
-  // the camera and viewpoint translation endpoints below.
   const orbitStart = () => {
     setPlaying(false);
   };
   controls.addEventListener("start", orbitStart);
   let dragTarget: THREE.Object3D | null = null;
-  // Both gizmos share one handler; whichever starts a drag disables its
-  // sibling so the released pointer cannot also grab the other gizmo.
   const dragChanged =
     (gizmo: TransformControls, siblings: TransformControls[]) =>
     (event: { value: unknown }) => {
       if (event.value) {
         dragTarget = gizmo.object;
-        // The same pointerdown also started an orbit gesture, so the drag
-        // pauses playback as an orbit does.
         setPlaying(false);
 
         controls.enabled = false;
@@ -530,11 +489,6 @@ export function mountStageViewportRuntime(
       }
       controls.enabled = true;
       for (const sibling of siblings) sibling.enabled = true;
-      // detach() never resets dragging, so this end event can still arrive
-      // after undo removed the object, or after a GLTF clone replaced the
-      // group; only a live subject commits. A keyframe-free subject places
-      // through its base transform; a keyframed one poses at the playhead,
-      // exactly like a numeric field edit on the same sampler.
       const group = dragTarget;
       dragTarget = null;
       if (!group || gizmo.object !== group) return;
@@ -598,9 +552,6 @@ export function mountStageViewportRuntime(
       (-(event.clientY - rect.top) / rect.height) * 2 + 1,
     );
     raycaster.setFromCamera(pointer, camera);
-    /** The first thing under the pointer that has an identity: a subject, or in the
-     * director view a camera's body or viewpoint. A rig's sight line and frustum are
-     * drawn but not clicked; a hit on one keeps looking for what lies behind it. */
     const pick = (targets: THREE.Object3D[]) => {
       for (const intersection of raycaster.intersectObjects(targets, true)) {
         let candidate: THREE.Object3D | undefined = intersection.object;
@@ -614,9 +565,6 @@ export function mountStageViewportRuntime(
       }
       return undefined;
     };
-    // Camera presets are a two-step interaction: choose the preset first,
-    // then choose the scene subject that owns the new camera. Empty-space
-    // clicks and camera guides do not consume the armed preset.
     if (pendingCameraPresetRef.current && !readLive().viewfinder) {
       const objectId = pick(root.children)?.userData.objectId;
       if (typeof objectId === "string") {
@@ -626,8 +574,6 @@ export function mountStageViewportRuntime(
       }
       return;
     }
-    // An armed object placement lands where the click meets the ground plane;
-    // placement stays disabled while the viewfinder reframes the view.
     if (readLive().pendingPlacement && !readLive().viewfinder) {
       const hit = raycaster.ray.intersectPlane(
         new THREE.Plane(new THREE.Vector3(0, 1, 0), 0),
@@ -644,9 +590,6 @@ export function mountStageViewportRuntime(
       readLive().time,
     );
     if (readLive().viewfinder) {
-      // The viewfinder is a camera's picture, drawn through the preview camera and
-      // without the rigs, so it is read through that camera and never picks an
-      // endpoint: those are clicked in the director view alone.
       const throughPreview = () => {
         root.updateMatrixWorld(true);
         raycaster.setFromCamera(
@@ -655,8 +598,6 @@ export function mountStageViewportRuntime(
         );
         return pick(root.children);
       };
-      // Past the Storyboard's last block the picture holds that frame while the
-      // playhead runs on; pick what is shown unless a drag owns the objects.
       if (at < readLive().time && !gizmoOwnsObjects())
         found = withHeldObjects(source, at, throughPreview);
       else found = throughPreview();
@@ -679,9 +620,6 @@ export function mountStageViewportRuntime(
   window.addEventListener("blur", pointerCancel);
   renderer.domElement.addEventListener("pointerdown", pointerDown);
   renderer.domElement.addEventListener("pointerup", pointerUp);
-  // WASD/QE is the default viewport navigation. Native listeners keep
-  // React out of the frame loop and the pose stays viewport-local (no
-  // gesture commit fires).
   const movementKeys = new Set<string>();
   const strideKeys = new Set(["w", "a", "s", "d", "q", "e", "shift"]);
   const cameraKeyDown = (event: KeyboardEvent) => {
@@ -697,8 +635,6 @@ export function mountStageViewportRuntime(
     )
       return;
     const key = event.key.toLowerCase();
-    // Modifier chords stay with the browser/OS (Ctrl+S must save, not
-    // strafe); only bare stride keys drive the camera.
     if (event.metaKey || event.ctrlKey || event.altKey) return;
     if (strideKeys.has(key)) {
       movementKeys.add(key);
@@ -718,15 +654,8 @@ export function mountStageViewportRuntime(
   };
   renderer.domElement.addEventListener("webglcontextlost", contextLost);
   let frame = 0;
-  /** The viewfinder fills the viewport inside the frame the stylesheet outlines at the
-   * stage's aspect, so it keeps the stage's shape whatever camera it shows. Only the
-   * camera-preview frame takes a camera's own shape. */
   const stageAspectNow = () =>
     aspectOf(stageOutputSize(draft.stage.aspectRatio));
-  /** Pose the picture-in-picture camera for a preview source at the playhead: the
-   * camera a Storyboard or a pinned camera shows. A
-   * camera may have an aspect of its own: the preview then takes that camera's
-   * shape, unless the surface it is drawn into fixes one. */
   const poseCameraFor = (
     source: StagePreviewSource,
     at: number,
@@ -734,8 +663,6 @@ export function mountStageViewportRuntime(
   ) => {
     const stage = readLive().previewStage;
     const liveCameraId = stagePreviewCameraId(stage, source, at);
-    // A monitor can outlive the rig it references; fall back to the
-    // default camera instead of throwing inside the frame loop.
     const pose = liveCameraId
       ? sampleStageCamera(stage, liveCameraId, at, t)
       : defaultStageCamera();
@@ -747,7 +674,6 @@ export function mountStageViewportRuntime(
     );
     return pipCamera;
   };
-  // Reuse the sampled endpoint while the transport keeps running past it.
   let held:
     | { stage: LocalStageDocument; time: number; sample: StageSample }
     | undefined;
@@ -781,10 +707,6 @@ export function mountStageViewportRuntime(
     const previewCamera = poseCameraFor(source, at, aspect);
     updateStageInfiniteGrid(grid, previewCamera);
     const renderFrame = () => renderer.render(scene, previewCamera);
-    // A preview surface shows the stage as a camera sees it, never with the
-    // director's rigs or the transform handles that stand on whatever is
-    // selected. This runs every frame, so it only switches visibility; how the
-    // other viewport layers reach a preview is unchanged.
     const hidden = [
       cameraHelpers,
       translate.getHelper(),
@@ -796,7 +718,6 @@ export function mountStageViewportRuntime(
       layer.visible = false;
     });
     try {
-      // The drag's live transforms take precedence until the gesture ends.
       if (at === readLive().time || gizmoOwnsObjects()) renderFrame();
       else withHeldObjects(source, at, renderFrame);
     } finally {
@@ -805,16 +726,8 @@ export function mountStageViewportRuntime(
       });
     }
   };
-  /** One frame of the viewport, as it is now, without asking for the next. The loop
-   * below asks; a thumbnail pass draws the frame again itself, to put back what it
-   * borrowed from the canvas. */
   const draw = () => {
-    // The modal owns its sampled dual previews. Avoid continuously drawing
-    // the covered main viewport while its GPU captures need foreground time.
     if (readLive().movementPreviewOpen) return;
-    // The fullscreen overlay can finish its flex/layout pass after the
-    // effect's first measurement. Reconcile before drawing so the camera,
-    // gizmo and pointer projection always use the same visible CSS box.
     resize();
     pipCanvas.style.display = "none";
     if (!readLive().viewfinder && movementKeys.size) {
@@ -822,12 +735,7 @@ export function mountStageViewportRuntime(
       const planarSpeed = speed * 2;
       const forward = new THREE.Vector3();
       camera.getWorldDirection(forward);
-      // WASD follows the current director view on the XZ plane. Removing
-      // the pitch component keeps it horizontal while preserving the view
-      // direction's yaw; Q/E remains the dedicated global Y movement.
       forward.y = 0;
-      // A straight-down/up view leaves no horizontal component; fall back
-      // to the world axes so movement never silently no-ops.
       if (forward.lengthSq() < 1e-6) forward.set(0, 0, -1);
       forward.normalize();
       const right = new THREE.Vector3()
@@ -840,14 +748,9 @@ export function mountStageViewportRuntime(
       if (movementKeys.has("d")) stride.addScaledVector(right, planarSpeed);
       if (movementKeys.has("e")) stride.y += speed;
       if (movementKeys.has("q")) stride.y -= speed;
-      // Carry the orbit pivot with the eye: the readout and the next orbit
-      // gesture then track where the eye actually looks after the move.
       camera.position.add(stride);
       controls.target.add(stride);
     }
-    // Viewport-local flags apply every frame: the document keeps its own
-    // grid default, helpers never reach captures, and DOM labels follow
-    // the orbit view only.
     const flags = readLive().flags;
     const environment = projectStageEnvironment(draft.stage);
     ground.visible = environment.ground.visible && flags.ground;
@@ -867,16 +770,10 @@ export function mountStageViewportRuntime(
     renderer.getSize(renderSize);
     const logicalWidth = renderSize.x;
     const logicalHeight = renderSize.y;
-    // The readout belongs to the orbit view and, like the gizmo, to editing:
-    // the viewfinder shows a camera, and an export shows its progress. The
-    // export's own controller outlives the export, so the progress is what
-    // says whether one is running.
     if (readLive().viewfinder || readLive().renderProgress !== null)
       hideElevation();
     else updateElevation();
     renderer.setViewport(0, 0, logicalWidth, logicalHeight);
-    // Viewfinder renders the camera the preview shows as the main view; the preview
-    // pass keeps the orbit view so the working frame is never lost.
     if (readLive().viewfinder) {
       setStageGroundReveal(ground, false);
       renderPreview(draft.previewSource, stageAspectNow());
@@ -888,8 +785,6 @@ export function mountStageViewportRuntime(
     const pipFrame = pipFrameRef.current;
     if (readLive().cameraPreview && !readLive().viewfinder && pipFrame) {
       setStageGroundReveal(ground, false);
-      // The frame is laid out by the stylesheet and moved by its handle, so the
-      // rendered rectangle is read from it rather than computed here.
       const pixelRatio = renderer.getPixelRatio();
       const x = pipFrame.offsetLeft;
       const top = pipFrame.offsetTop;
@@ -899,8 +794,6 @@ export function mountStageViewportRuntime(
       renderer.setScissorTest(true);
       renderer.setViewport(x, y, width, height);
       renderer.setScissor(x, y, width, height);
-      // The main orbit pass populated the depth buffer. Clear only the
-      // preview rectangle so the camera pass can draw its own scene.
       renderer.clearDepth();
       renderPreview(draft.previewSource);
       if (pipContext) {
@@ -934,15 +827,10 @@ export function mountStageViewportRuntime(
       readout.textContent = text;
     }
   };
-  // One pending frame at a time: each draw asks for the next.
   const render = () => {
     draw();
     frame = requestAnimationFrame(render);
   };
-  /** Hide what only the viewport shows, and tell how to put it back. A thumbnail
-   * pictures the scene the way a still or an export does: without the gizmos, the
-   * camera rigs, the motion paths and guides, the grid, the ground's reveal and the
-   * selection glow. */
   const hideViewport = () => {
     const gizmos = [translate, rotate, scale].map((gizmo) => {
       const helper = gizmo.getHelper();
@@ -976,15 +864,11 @@ export function mountStageViewportRuntime(
     };
   };
   storyboardThumbnail.current = (cameraId, start) => {
-    // A gizmo drag owns the objects' transforms until it ends. Posing them for a
-    // picture would take them from under the drag, so the picture waits for it.
     if (translate.dragging || rotate.dragging || scale.dragging)
       return { kind: "wait" };
     const stage = draft.stage;
-    // A block whose camera the document no longer holds has no picture to show.
     if (!stage.cameras.some((camera) => camera.id === cameraId))
       return { kind: "failed" };
-    // The picture is the block's camera at the block's start, sampled as a preview samples.
     const sample = sampleStagePreview(
       stage,
       { kind: "camera", cameraId },
@@ -1010,7 +894,6 @@ export function mountStageViewportRuntime(
         ),
       };
     } catch {
-      // Nothing could be made for this frame. The block says so until what it pictures changes.
       return { kind: "failed" };
     }
   };
@@ -1056,8 +939,6 @@ export function mountStageViewportRuntime(
     for (const url of ownedAssetUrls.current) URL.revokeObjectURL(url);
     ownedAssetUrls.current.clear();
     light.shadow.dispose();
-    // Release the context slot immediately: browsers keep disposed
-    // contexts counted against their cap until garbage collection.
     renderer.forceContextLoss();
     renderer.dispose();
     renderer.domElement.remove();

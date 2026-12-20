@@ -1,4 +1,3 @@
-/** GLB and image fixtures for Director Stage browser checks. */
 import { execFileSync } from "node:child_process";
 import { Buffer } from "node:buffer";
 import { fileURLToPath } from "node:url";
@@ -139,8 +138,6 @@ export function makeGlb(overrides = {}) {
   return glbOf({ ...baseDocument(), ...overrides }, baseBinary());
 }
 
-/** A valid GLB container whose embedded JSON chunk cannot be parsed; the
- * browser probe must report corruption instead of external resources. */
 export function makeCorruptGlb() {
   const json = Buffer.from("not json at all");
   const jsonChunk = Buffer.concat([
@@ -155,7 +152,6 @@ export function makeCorruptGlb() {
   return Buffer.concat([header, body]);
 }
 
-/** A one-triangle GLB whose "Walk" clip rotates the node 90 degrees in one second. */
 export function makeAnimatedGlb() {
   const base = baseDocument();
   const document = {
@@ -202,14 +198,9 @@ export function makeAnimatedGlb() {
   return glbOf(document, binary);
 }
 
-/** A GLB whose one mesh is a square of `size` units to a side, centred where the
- * object stands and facing +Z, in a plain diffuse colour given as linear red, green
- * and blue. It is lit from both sides, so a camera on its +Z side sees it as that
- * colour, and how much of the picture it fills is set by `size` alone. */
 export function makePanelGlb(size = 3, colour = [0.8, 0.05, 0.05]) {
   const half = size / 2;
   const positions = [-half, -half, 0, half, -half, 0, half, half, 0, -half, half, 0];
-  // Four vertices at three floats, four normals at three floats, six corners.
   const [positionsAt, normalsAt, indicesAt] = [0, 48, 96];
   const binary = Buffer.alloc(indicesAt + 12);
   positions.forEach((value, index) => binary.writeFloatLE(value, positionsAt + index * 4));
@@ -261,7 +252,6 @@ export function makePanelGlb(size = 3, colour = [0.8, 0.05, 0.05]) {
   );
 }
 
-/** A PNG of one plain colour, `width` by `height`, for a background an image makes. */
 export function makePng(width, height, [red, green, blue]) {
   const row = Buffer.alloc(1 + width * 3);
   for (let x = 0; x < width; x += 1) row.set([red, green, blue], 1 + x * 3);
@@ -285,7 +275,6 @@ export function makePng(width, height, [red, green, blue]) {
   const header = Buffer.alloc(13);
   header.writeUInt32BE(width, 0);
   header.writeUInt32BE(height, 4);
-  // Eight bits to a channel, three channels, no interlace.
   header[8] = 8;
   header[9] = 2;
   return Buffer.concat([
@@ -299,7 +288,6 @@ export function makePng(width, height, [red, green, blue]) {
   ]);
 }
 
-/** Inspect the downloaded bytes with independent media tools. */
 export function probeMp4(path) {
   const probe = JSON.parse(execFileSync("ffprobe", [
     "-v", "error", "-count_frames", "-show_streams", "-show_format",

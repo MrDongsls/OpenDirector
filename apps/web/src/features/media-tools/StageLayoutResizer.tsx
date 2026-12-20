@@ -20,7 +20,6 @@ interface StageLayoutResizerProps {
   ) => void;
 }
 
-/** The existing separators share DOM, accessibility and gesture wiring. */
 export function StageLayoutResizer({
   target,
   label,

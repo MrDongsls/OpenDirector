@@ -2401,11 +2401,7 @@ test("recoverable notifications ignore duplicates and old order, and reconnect g
   client.listen(snapshot=>{observed.push(snapshot.eventCursor);if(snapshot.eventCursor===7)finish();});
   try {
     client.resumeDisplayReads();
-    // Stream processing awaits each refresh, so the third line becomes an old
-    // event only after the authoritative cursor has advanced to three.
     stream.enqueue(new TextEncoder().encode([1,3,2,3].map(cursor=>JSON.stringify({projectId:initial.project.id,cursor})+'\n').join('')));
-    // A read barrier waits until cursor three was installed before breaking the
-    // stream. Missing retained events must recover from the snapshot at seven.
     await new Promise<void>(resolve=>{
       const stop=client.listen(snapshot=>{if(snapshot.eventCursor===3){stop();resolve();}});
     });

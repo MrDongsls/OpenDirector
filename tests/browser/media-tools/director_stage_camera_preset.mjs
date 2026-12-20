@@ -1,11 +1,3 @@
-/** Director Stage camera-preset placement acceptance.
- * A preset is an armed interaction: the next viewport click on a scene object
- * creates a new camera around that object's position and local facing.
- * A new stage opens without a subject, so the journey brings its own: until a
- * character has been placed every preset is disabled and the Cameras tab says
- * why. Placing a camera is also the only way the interface adds one.
- * DIRECTOR_STAGE_LOCALE runs the same flow in another UI language.
- */
 import { projectToViewport } from "../support/directorStageProjection.mjs";
 import assert from "node:assert/strict";
 import {
@@ -71,9 +63,6 @@ try {
   const scene = page.locator(".cw-stage-scene");
   await scene.locator("canvas:not(.cw-stage-pipcanvas)").waitFor();
 
-  // Placing a preset is the only way a camera is added: the Cameras tab holds the
-  // presets alone, with neither an add button nor a second camera list, and the
-  // inspector has no duplicate button.
   const camerasTab = page.getByRole("tab", { name: L.cameras, exact: true });
   await camerasTab.click();
   assert.equal(
@@ -92,8 +81,6 @@ try {
     "the inspector offers no other way to add a camera",
   );
 
-  // A new stage has no subject for a preset to be placed on: every preset is
-  // disabled until one is placed, and the tab says why.
   const presetButtons = page.locator(
     '.cw-stage-preset-grid[data-stage-preset="camera"] button',
   );
@@ -111,7 +98,6 @@ try {
     "the Cameras tab says why no preset can be placed",
   );
 
-  // Place a character. The first placement opens the console's help once.
   await page
     .getByRole("tab", { name: L.charactersTab, exact: true })
     .click();
@@ -137,9 +123,6 @@ try {
     L.positionX,
   );
 
-  // Seat the subject exactly where the expectations below are written: at the
-  // origin, turned a quarter to its left, so the assertion proves that the
-  // preset uses the object's local facing instead of world-space offsets.
   const fill = async (label, value) => {
     const field = page.getByLabel(label, { exact: true });
     await field.fill(value);
@@ -159,8 +142,6 @@ try {
   await fill(L.positionZ, "0");
   await fill(L.rotationY, "90");
 
-  // With a subject on the stage every preset can be placed again, and the
-  // reason is gone.
   await camerasTab.click();
   for (const button of presets)
     assert.equal(
@@ -179,8 +160,6 @@ try {
   assert.equal(await preset.getAttribute("aria-pressed"), "true");
   await page.getByText(L.presetHint, { exact: false }).waitFor();
 
-  // A click where no subject lies does not consume the armed preset, and Escape
-  // takes it back.
   await page.mouse.click(
     sceneBox.x + sceneBox.width * 0.3,
     sceneBox.y + sceneBox.height * 0.78,
@@ -203,7 +182,6 @@ try {
   await page.mouse.click(objectPoint.x, objectPoint.y);
   assert.equal(await preset.getAttribute("aria-pressed"), "false");
 
-  // The new camera is selected, and the preview shows it.
   const cameraRows = page.locator(
     ".cw-stage-camera-tree-row:not(.cw-stage-camera-tree-row-child)",
   );
@@ -237,8 +215,6 @@ try {
   const document = director(snapshot);
   assert.ok(document);
   const [original, placed] = document.data.cameras;
-  // The server's camera contract carries roll always, as the backend's own model
-  // form of the pose, zero included.
   assert.deepEqual(original.pose, {
     position: { x: 5, y: 3.5, z: 7 },
     target: { x: 0, y: 1, z: 0 },
@@ -248,10 +224,6 @@ try {
   assert.ok(placed);
   assert.equal(placed.id, placedId);
   assert.equal(placed.name, L.camera2);
-  // Front medium stands three subject heights in front of the person and 0.08 of
-  // that height above the subject's centre. The mannequin measures 1.81 m, so its
-  // centre is 0.905 m up and the camera sits 5.43 m out and 1.0498 m up. Turned a
-  // quarter, "in front" is the +X side.
   assert.ok(
     Math.abs(placed.pose.position.x - 5.43) < 0.01,
     `front medium distance follows the subject height: ${JSON.stringify(placed.pose)}`,

@@ -1,19 +1,4 @@
 #!/usr/bin/env node
-/**
- * Guards the UI language of the isolated browser workflows.
- *
- * Chromium starts in the language of the machine that runs it, and the app
- * follows the browser language while no preference is stored. A script that
- * asserts localized text without pinning `locale` therefore passes on one
- * machine and times out on another (issue #160). Every page states its
- * language — through `newPage({ locale })` (including a validated environment-
- * backed local variable) or through a stored
- * `opendirector.locale.v1` preference that the app applies before first
- * paint — and that language must match the selectors the script asserts.
- *
- * Usage:
- *   node scripts/check-browser-locale.mjs
- */
 import { readFile, readdir } from "node:fs/promises";
 import { join, relative } from "node:path";
 
@@ -79,7 +64,6 @@ function newPageCalls(text) {
   }
 }
 
-/** Return the fallback locale for a local variable backed by the suite env. */
 function environmentLocale(text, name) {
   const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   return new RegExp(

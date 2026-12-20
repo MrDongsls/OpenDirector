@@ -1,5 +1,3 @@
-// Fixed test camera and math keep pointer expectations independent of production projection.
-/** The view every stage opens with: the director's own, never a stage camera. */
 const DEFAULT_CAMERA = {
   eye: { x: 8, y: 6, z: 10 },
   target: { x: 0, y: 1, z: 0 },
@@ -32,7 +30,6 @@ export function projectToViewport(point, box) {
   };
 }
 
-/** Intersect the ray from a viewport fraction with the ground plane. */
 export function groundPointAt(box, xFraction, yFraction) {
   const { forward, right, up } = VIEW_BASIS;
   const nx = xFraction * 2 - 1;

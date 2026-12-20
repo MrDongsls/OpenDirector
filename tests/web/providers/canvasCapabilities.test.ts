@@ -79,10 +79,6 @@ test("interactive reference policy enforces ports and source capabilities while 
 });
 
 test("node frames keep both edge anchors for every kind but the Director Stage node and group", () => {
-  // Deliberately wider than `nodePorts`: a timeline is no reference source and a stack
-  // is neither, yet the `timeline-pending:` and `publication:` edges start at a
-  // timeline and projectCanvasStacks redraws a folded member's edges to its stack.
-  // Deriving the anchors from the reference policy dropped all of those edges.
   assert.deepEqual(UNANCHORED_KINDS, ["group", "external"]);
   assert.equal(nodePorts("timeline").source, false);
   assert.deepEqual(nodePorts("stack"), { source: false, target: false });

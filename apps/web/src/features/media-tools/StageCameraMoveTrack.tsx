@@ -14,8 +14,6 @@ import {
   type CameraMoveEdge,
 } from "./stageCameraMoves.ts";
 
-/** A gesture owns only temporary interval presentation. Geometry and the main
- * playhead remain untouched until one admitted release is committed. */
 export function StageCameraMoveTrack({
   camera,
   shots,
@@ -56,8 +54,6 @@ export function StageCameraMoveTrack({
     if (gesture.current) onPreview?.(gesture.current.clip);
     gesture.current = null;
     setShown(null);
-    // Keep capture until release, including after Escape/blur. The release and
-    // its synthesized click must not reach the lane or controls underneath.
   };
   useEffect(() => {
     const escape = (event: KeyboardEvent) => {

@@ -17,7 +17,6 @@ import type { StageRuntime } from "./stageThreeScene.ts";
 
 type ValueRef<T> = { current: T };
 
-/** Values published during React render, read at each original runtime read point. */
 export interface StageViewportLiveInputs {
   readonly movementPreviewOpen: boolean;
   readonly selectedId: string | null;
@@ -25,9 +24,7 @@ export interface StageViewportLiveInputs {
     DirectorStageInteractionMode,
     { kind: "placement" }
   > | null;
-  /** Viewport helpers never dirty the document or reach stills/MP4s. */
   readonly flags: DirectorStageViewFlags;
-  /** The frame loop follows language changes between renders. */
   readonly translate: Translate;
   readonly renderProgress: number | null;
   readonly cameraPreview: boolean;
@@ -82,7 +79,6 @@ export interface StageViewportRuntimeHost {
   };
 }
 
-/** GPU construction is the only substituted boundary in lifecycle tests. */
 export type StageViewportRendererFactory = (
   options: THREE.WebGLRendererParameters,
 ) => THREE.WebGLRenderer;

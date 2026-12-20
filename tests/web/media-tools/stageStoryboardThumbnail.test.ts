@@ -12,7 +12,6 @@ import {
   stageStoryboardThumbnailSize,
 } from "../../../apps/web/src/features/media-tools/stageStoryboardThumbnail.ts";
 
-/** A stage with two cameras, one block for each, and one subject between them. */
 function storyboardStage(): LocalStageDocument {
   const [first] = createLocalStage().cameras;
   return {
@@ -45,7 +44,6 @@ function storyboardStage(): LocalStageDocument {
 }
 const blockOf = (stage: LocalStageDocument, id: string): StageShot =>
   stage.shots.find((shot) => shot.id === id)!;
-/** A block's key in a stage whose scene content stands as it was when it opened. */
 const thumbnailKey = (stage: LocalStageDocument, block: StageShot): string =>
   prepareStageStoryboardThumbnailKeys(stage, 0)(block);
 
@@ -158,7 +156,6 @@ test("a block's start is part of its key, compared after millisecond normalizati
     thumbnailKey(stage, { ...block, start: 2.5 }),
     key,
   );
-  // The same start written with sub-millisecond noise pictures the same frame.
   for (const start of [2, 2.0004, 1.9996])
     assert.equal(
       thumbnailKey(stage, { ...block, start }),
@@ -334,9 +331,6 @@ test("what the stage stores as its preview source is not part of the key", () =>
   const stage = storyboardStage();
   for (const id of ["a", "b"]) {
     const block = blockOf(stage, id);
-    // The key takes a stage, a block and the scene's content revision, and
-    // nothing else: no playhead, no selection and no hover reach it, and neither
-    // does the stored source.
     for (const source of [
       { cameraSource: "camera" as const, activeCameraId: "camera-2" },
       { cameraSource: "storyboard" as const, activeCameraId: "camera-1" },
@@ -382,7 +376,6 @@ test("a picture is ready for the key it was made for, and for no other", () => {
   assert.equal(cache.state("a"), "ready");
   assert.equal(cache.image("a"), "data:image/png;base64,first");
   assert.deepEqual(cache.pending(), []);
-  // The block moved on to another key: the old picture is not what it shows.
   cache.want("a", "key-2");
   assert.equal(cache.state("a"), "pending");
   assert.equal(cache.image("a"), null);
@@ -392,13 +385,11 @@ test("a picture is ready for the key it was made for, and for no other", () => {
 test("a result that arrives after its key was left is discarded: the newer picture is never overwritten", () => {
   const cache = new StageStoryboardThumbnailCache();
   cache.want("a", "key-1");
-  // The block moves on while the picture for key-1 is still being made.
   cache.want("a", "key-2");
   assert.equal(cache.store("a", "key-1", "data:image/png;base64,old"), false);
   assert.equal(cache.state("a"), "pending", "the old result leaves the block waiting");
   assert.equal(cache.store("a", "key-2", "data:image/png;base64,new"), true);
   assert.equal(cache.image("a"), "data:image/png;base64,new");
-  // The same stale result arriving again, after the newer one is in place.
   cache.store("a", "key-1", "data:image/png;base64,old");
   assert.equal(cache.state("a"), "ready");
   assert.equal(cache.image("a"), "data:image/png;base64,new");
@@ -442,9 +433,7 @@ test("a thumbnail is pictured in the stage's output frame: as wide as the output
       `${ratio}: whole pixels, ${JSON.stringify(size)}`,
     );
   }
-  // A known frame: sixteen to nine at this height.
   assert.deepEqual(stageStoryboardThumbnailSize("16:9"), { width: 128, height: 72 });
-  // Portrait stays portrait: the picture is never stretched to fit a landscape box.
   const portrait = stageStoryboardThumbnailSize("9:16");
   assert.ok(portrait.width < portrait.height, JSON.stringify(portrait));
 });

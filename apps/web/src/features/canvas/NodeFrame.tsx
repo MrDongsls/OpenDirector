@@ -179,7 +179,6 @@ export function NodeFrame({
             <CanvasIcon name="chevronDown" size={11} />
           </button>
         )}
-      {/* Anchors only attach edges, so they follow UNANCHORED_KINDS, not nodePorts. */}
       {!UNANCHORED_KINDS.includes(kind) && (
         <>
           <Handle

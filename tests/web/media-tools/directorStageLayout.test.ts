@@ -61,7 +61,6 @@ test("viewport constraints reserve the other rail and clamp to each side's limit
   assert.equal(maximumSidePanelWidth(layout, "right", 1200), 316);
   assert.equal(maximumSidePanelWidth(layout, "left", 1700), 420);
   assert.equal(maximumSidePanelWidth(layout, "right", 1700), 345);
-  // Interactions cap positive infinity before the reducer sees it; direct reducer inputs retain their fallback.
   assert.equal(constrainLayoutResize(layout, "left", Infinity, 1200), 347);
   assert.equal(
     constrainLayoutResize(layout, "timeline", Infinity, 1200),

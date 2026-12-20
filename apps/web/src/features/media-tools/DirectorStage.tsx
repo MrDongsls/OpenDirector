@@ -200,15 +200,6 @@ import {
 import { mountStageViewportRuntime } from "./stageViewportRuntime.ts";
 import type { StageViewportLiveInputs } from "./stageViewportRuntimeTypes.ts";
 
-/** Host delivery contract:
- * - Apply resolves true after persistence and baseline refresh, or rejects;
- *   React may not have installed the refreshed document when it resolves.
- * - After Apply, append passes savedDraft so the host skips another canvas flush.
- * - Prepare commits the stage/stills and returns a publisher bound to that source;
- *   publishing retains its boolean acknowledgement separately from saving.
- * - Storyboard edits keep their receipt/before/draft protocol; camera operations
- *   keep their accepted before/stage, review and history identities.
- */
 export interface DirectorStageProps {
   projectId: string;
   onPreviewCameraMove: (input: CameraMoveRequest) => Promise<CameraMovePreflight>;
@@ -225,20 +216,15 @@ export interface DirectorStageProps {
     stills?: StageStillItem[],
     directorPlan?: DirectorOutputPlanInput,
   ) => Promise<(result: LinkedMediaResult) => Promise<boolean>>;
-  /** Appends an existing camera to the open stage's Storyboard through the shared
-   * `director.storyboard.append` command and returns the block as the server stored it. */
   onAppendStoryboard: (input: {
     cameraId: string;
     blockId: string;
-    /** An unsaved draft was just committed through `onApply` before this call. */
     savedDraft?: boolean;
   }) => Promise<StageShot>;
   onEditStoryboard: (input: StageCutEdit & {
     before: readonly StageShot[];
     draft?: Pick<CanvasNodeData, "localStage" | "stills">;
   }) => Promise<StageCutReceipt>;
-  /** Whether a pinned asset is registered in the currently open project;
-   * stage JSON imports reject objects pinning assets it reports as absent. */
   isRegisteredAsset: (asset: AssetRef) => boolean;
   backgroundAssets: readonly Asset[];
   resolveAssetUrl: (asset: AssetRef) => Promise<string>;
@@ -248,9 +234,6 @@ export interface DirectorStageProps {
 const STAGE_TIMELINE_RULER_HEIGHT = 27;
 const STAGE_TIMELINE_GROUP_ROW_HEIGHT = 22;
 const STAGE_TIMELINE_TRACK_ROW_HEIGHT = 20;
-/** The Storyboard row is taller than an ordinary one, so a block can hold a thumbnail.
- * The track surface receives it as a custom property: the rows the CSS lays out and
- * the height this file computes for the surface are the same number. */
 const STAGE_TIMELINE_STORYBOARD_ROW_HEIGHT = 40;
 const STAGE_TIMELINE_SURFACE_PADDING = 0;
 
@@ -373,7 +356,6 @@ function renderStageObjectModelThumbnail(
 
     const bounds = new THREE.Box3().setFromObject(model);
     if (frontPortrait) {
-      // Keep the person centered over the origin with its lowest point on y=0.
       model.position.y -= bounds.min.y;
       bounds.translate(new THREE.Vector3(0, -bounds.min.y, 0));
     }
@@ -388,7 +370,6 @@ function renderStageObjectModelThumbnail(
     );
     const verticalHalfAngle = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
     if (frontPortrait) {
-      // Fit the full bounds on the final image, with room around head and feet.
       const fit = Math.max(size.y, size.x / camera.aspect);
       const distance = size.z / 2 + (fit * 1.2) / (2 * verticalHalfAngle);
       camera.position.set(center.x, center.y, center.z + distance);
@@ -538,9 +519,6 @@ function createStageObjectTemplate(
   };
 }
 
-/** Measure a placement preview and return the root Y that puts its lowest
- * rendered point on the business ground plane. Built-ins use the same geometry
- * as the viewport; imported scenes use their authored bounds. */
 function groundedPlacementY(
   value: StageObject,
   desiredY: number,
@@ -572,13 +550,6 @@ async function loadStageAsset(source: string): Promise<LoadedStageAsset> {
   return { scene: loaded.scene, animations: loaded.animations };
 }
 
-/**
- * A still is a clean frame. What only the director works with goes out of it for
- * that one render and comes back afterwards: the camera rigs, the motion paths and
- * guides, the grid and the gizmos. The preview surfaces and the Storyboard pictures
- * leave the rigs and the gizmos out where they draw, and the export drops the rigs'
- * group.
- */
 function hideDirectorOnlyLayers(runtime: StageRuntime): () => void {
   const layers = [
     runtime.cameraHelpers,
@@ -878,7 +849,6 @@ function VectorFields({
   onDragCancel?: () => void;
   rotation?: boolean;
   min?: number;
-  /** The unit of each axis, already translated; none for a ratio such as scale. */
   unit?: string;
 }) {
   const rangeMin = rotation ? stageRotationMin : min ?? stagePositionMin;
@@ -907,9 +877,6 @@ function VectorFields({
             <StageDragNumber
               key={axis}
               label={axis.toUpperCase()}
-              // Show the persisted value even when it sits outside the
-              // input range: pre-clamping here displays a value the object
-              // does not hold and the first drag would commit the clamp.
               value={display(axis)}
               ariaLabel={label + " " + axis.toUpperCase()}
               step={stageNumberStep}
@@ -974,7 +941,6 @@ export function DirectorStage({
   const stage = historyState.present;
   interface DirectorStageLiveInputs extends StageViewportLiveInputs {
     selectedCameraId: string | null;
-    /** Read by history paths that install a document outside a render. */
     selectedStoryboardBlockId: string | null;
     dirty: boolean;
     navigate: (direction: "undo" | "redo") => void;
@@ -999,7 +965,6 @@ export function DirectorStage({
 
   const [viewState, setView] = useReducer(
     directorStageViewReducer,
-    // What the preview opens on is read from the stored document this one time.
     createDirectorStageViewState(
       stage.objects[0]?.id ?? null,
       storedStagePreviewSource(stage),
@@ -1076,7 +1041,6 @@ export function DirectorStage({
   const openExportDialog = (source: StagePreviewSource, clarity: number, fps: number) =>
     setView({ type: "openExport", source, clarity, fps });
   const closeExport = () => setView({ type: "closeExport" });
-  /** Selects a camera and the end of it being edited, its body or its viewpoint. */
   const selectCameraEndpoint = (
     cameraId: string,
     endpoint: StageCameraEndpointKind,
@@ -1103,10 +1067,7 @@ export function DirectorStage({
   const [expandedTimelineGroups, setExpandedTimelineGroups] = useState<
     Record<string, boolean>
   >({});
-  /** The camera chooser above the Storyboard track's `+`. View state only: it is
-   * never saved, and it closes with the timeline that owns the `+`. */
   const [storyboardChooserOpen, setStoryboardChooserOpen] = useState(false);
-  /** One add at a time: the `+` cannot start a second command while one is in flight. */
   const [storyboardAppending, setStoryboardAppending] = useState(false);
   const storyboardAppendingRef = useRef(false);
   const [storyboardEditPending, setStoryboardEditPending] = useState(false);
@@ -1117,19 +1078,12 @@ export function DirectorStage({
     storyboardPreviewRef.current = shots;
     setStoryboardPreview(shots);
   };
-  /** A block is being dragged to another place in the Storyboard. Like a command in
-   * flight or a preview, it keeps what would change the Storyboard unusable until it is
-   * over. It is view state, and nothing is written. */
   const [storyboardDragging, setStoryboardDragging] = useState(false);
   const storyboardDraggingRef = useRef(false);
   const dragStoryboard = (dragging: boolean) => {
     storyboardDraggingRef.current = dragging;
     setStoryboardDragging(dragging);
   };
-  /** Whether the Storyboard is being changed, and whatever would change it must
-   * wait: one of its commands is in flight, an edit of it is previewed, or a block is
-   * being dragged to another place. The first is read in a render, the second by the
-   * code that runs between renders. */
   const storyboardBusy = storyboardEditPending || storyboardPreview !== null || storyboardDragging;
   const storyboardBusyNow = () =>
     storyboardEditPendingRef.current || storyboardPreviewRef.current ||
@@ -1216,7 +1170,6 @@ export function DirectorStage({
   const pendingCameraPresetRef = useRef<CameraPresetId | null>(null);
   pendingCameraPresetRef.current = pendingCameraPreset;
 
-  /** One-time first-add help: survives reloads and sibling editors. */
   const helpSeen = useRef(
     (() => {
       try {
@@ -1232,15 +1185,10 @@ export function DirectorStage({
   const [assetNotice, setAssetNotice] = useState("");
   const [durationInput, setDurationInput] = useState<string | null>(null);
   const [durationNotice, setDurationNotice] = useState("");
-  /** Drawer draft over node.data.stills: pinned items plus unsaved captures,
-   * committed as a whole by the next prepare or apply operation. */
   const [stills, setStills] = useState<StageStillItem[]>(
     node.data.stills ?? [],
   );
   const [stillSaving, setStillSaving] = useState(false);
-  /** Last state a prepare or apply committed. The unsaved-close guard and
-   * the auto-poster rule must compare against this, not the mount-time
-   * node props, because prepares commit mid-session. */
   const committedBaseline = draft.committed;
   const [renderedAt, setRenderedAt] = useState<{
     width: number;
@@ -1252,20 +1200,11 @@ export function DirectorStage({
   >(null);
   const [rendered, setRendered] = useState<Blob | null>(null);
   const exporting = useRef<AbortController | null>(null);
-  /** Pictures one Storyboard block's frame on the live scene. It exists only while the
-   * viewport does, and the track asks it for one picture at a time, in idle time. */
   const storyboardThumbnail = useRef<
     ((cameraId: string, start: number) => StageStoryboardThumbnailShot) | null
   >(null);
-  /** How many times the live scene gained what the document alone does not announce:
-   * a model's load landing, a background texture arriving or failing. The Storyboard
-   * pictures name it, so one made before such a change is made again. It is view
-   * state: never written into the stage. */
   const [sceneRevision, setSceneRevision] = useState(0);
-  /** Call where the scene itself changes and no document field does. */
   const sceneGained = () => setSceneRevision((count) => count + 1);
-  // The view HUD is plain DOM built inside the mount-only runtime effect;
-  // this ref lets a locale switch re-render its labels.
   const viewHudRef = useRef<{
     mode: HTMLElement;
     reset: HTMLElement;
@@ -1356,11 +1295,7 @@ export function DirectorStage({
     () => resolveStagePreviewSource(stage, previewSource),
     [stage, previewSource],
   );
-  /** The camera-preview frame has the shape of what it shows. Its picture is posed
-   * with the same value, so the frame and the picture never disagree. */
   const previewAspectRatio = previewAspectOf(stage, resolvedPreviewSource);
-  /** The preview as it is now, for the code that runs between renders: the viewport
-   * loop, the transport and the flows that await. */
   const editingSampleNow = (): StageSample =>
     sampleStageEditingViewport(readLive().previewStage, draft.previewSource, readLive().time);
   const sampled = useMemo(
@@ -1370,8 +1305,6 @@ export function DirectorStage({
 
   const timeline = useMemo(() => projectStageTimeline(stage), [stage]);
   const timelineGroups = useMemo(() => groupStageTimelineTracks(timeline), [timeline]);
-  /** What the draft's Storyboard stores and whether another block can follow. The
-   * server decides the block itself; this only drives presentation and the `+`. */
   const storyboard = useMemo(() => readStageStoryboard(stage), [stage]);
   const storyboardAddReason = storyboard.cannotAppendReason
     ? t(stageStoryboardIssueMessageKey(storyboard.cannotAppendReason))
@@ -1382,10 +1315,6 @@ export function DirectorStage({
       : commit.saving
         ? t("canvas.workspace.error.editorSaving")
         : undefined;
-  /** The one preview-source selector. The inspector shows it in two places and the
-   * camera-preview frame shows it in its control bar; all are this element, so there is
-   * one option list and one choice to make. It shows the resolved source, so a disabled
-   * option is never the selected one. */
   const previewSourceSelect = (
     <StagePreviewSourceSelect
       value={resolvedPreviewSource}
@@ -1396,7 +1325,6 @@ export function DirectorStage({
       onSelect={choosePreviewSource}
     />
   );
-  // The chooser belongs to the `+`; it cannot stay open without the track that holds it.
   const storyboardTrackShown =
     previewMode === "dynamic" && (expandedTimelineGroups.shots ?? true);
   useEffect(() => {
@@ -1404,17 +1332,12 @@ export function DirectorStage({
   }, [storyboardTrackShown]);
   const selectedStoryboardBlockId = viewState.selectedStoryboardBlockId;
 
-  /** Selecting a block also selects its camera, ephemerally. It moves no playhead and
-   * writes neither the persisted active camera nor the preview source. */
   const selectStoryboardBlock = (blockId: string, cameraId: string) => {
     setStoryboardSelection(blockId);
     setSelectedCamera(cameraId);
   };
-  /** The block the playhead is on, derived on every render. It is never stored: a
-   * playhead change moves the outline and selects nothing. */
   const activeStoryboardBlockId =
     stageStoryboardBlockAt(previewStage, time)?.id ?? null;
-  /** A block's thumbnail from the live viewport, or a request to come back later. */
   const photographStoryboardBlock = (
     cameraId: string,
     start: number,
@@ -1556,7 +1479,6 @@ export function DirectorStage({
       setError("");
       setAssetNotice("");
       if (change.kind === "install") {
-        // Keep the original post-history selection cleanup confined to installs.
         const selectedBlock = readLive().selectedStoryboardBlockId;
         if (selectedBlock !== null &&
             !change.history.present.shots.some((shot) => shot.id === selectedBlock))
@@ -1788,7 +1710,6 @@ export function DirectorStage({
         return;
       }
       if (event.metaKey || event.ctrlKey || event.altKey) return;
-      // A focused range slider owns its arrow keys; so does the page scroll.
       const arrows = event.key.startsWith("Arrow");
       if (
         arrows &&
@@ -1837,16 +1758,12 @@ export function DirectorStage({
     return () => window.removeEventListener("keydown", onKey, true);
   }, []);
 
-  // The view HUD is created inside the mount-only runtime effect; keep its
-  // labels in the active language when the locale changes mid-session.
   useEffect(() => {
     const hud = viewHudRef.current;
     if (!hud) return;
     hud.mode.textContent = t("editors.stage.ui.directorView");
     hud.reset.textContent = t("editors.stage.ui.resetView");
   }, [t, ready]);
-  // A preset is placed by clicking a subject. Once the stage has none left, an armed
-  // preset has nowhere to go and is cancelled rather than left waiting.
   useEffect(() => {
     if (!hasSubjects && viewState.interactionMode.kind === "cameraPreset")
       setPendingCameraPreset(null);
@@ -1891,8 +1808,6 @@ export function DirectorStage({
         child.userData.assetSource !== item.source;
       if (!item || child.userData.objectKind !== item.kind || sourceChanged) {
         current.root.remove(child);
-        // Loaded imported clones share GPU resources with the cached scene;
-        // placeholders own theirs and must be disposed.
         if (child.userData.objectKind !== "gltf" || child.userData.placeholder)
           disposeObject(child);
         current.imported.get(child.userData.objectId as string)?.materials?.forEach((m) => m.dispose());
@@ -1942,8 +1857,6 @@ export function DirectorStage({
           if (!pending) {
             pending = loadStageAsset(item.source);
             current.assetCache.set(cacheKey, pending);
-            // A failed load must not poison the cache; evict it so a later
-            // effect run can retry.
             pending.catch(() => {
               if (current.assetCache.get(cacheKey) === pending)
                 current.assetCache.delete(cacheKey);
@@ -1954,8 +1867,6 @@ export function DirectorStage({
           const previous = stageObjectGroup(current.root, item.id);
           if (previous) {
             current.root.remove(previous);
-            // A mid-drag model swap kills the drag rather than continuing it
-            // on a detached group.
             if (
               previous === current.translate.object ||
               previous === current.rotate.object
@@ -2009,9 +1920,6 @@ export function DirectorStage({
           displayObjects(current, editingSampleNow());
         } catch {
           if (cancelled || !active.current) return;
-          // The placeholder stays. A picture made before the load landed is made
-          // again for the scene as it stands now, and one that could not be made is
-          // asked for again instead of waiting for a document change that may not come.
           setError(
             t("editors.stage.ui.assetLoadFailed", { name: item.name }),
           );
@@ -2041,12 +1949,9 @@ export function DirectorStage({
     let cancelled = false;
     const isCurrent = () =>
       !cancelled && runtime.current === current && readLive().environment === stageEnvironment;
-    // A background image is a texture the scene loads after the colour is in.
     const loadsTexture = Boolean(stageEnvironment.backgroundAsset);
     void applyStageBackground(current.scene, stageEnvironment, resolveAssetUrl, isCurrent).then((available) => {
       if (!isCurrent()) return;
-      // Until the texture arrives the scene shows the plain colour, so a picture
-      // made meanwhile is made again, whether the texture arrived or could not.
       if (loadsTexture) sceneGained();
       if (stageEnvironment.backgroundAsset && !available)
         setAssetNotice(t("editors.stage.ui.backgroundAssetUnavailable"));
@@ -2079,8 +1984,6 @@ export function DirectorStage({
     if (!current || !ready) return;
     const item = stage.objects.find((entry) => entry.id === selected);
     const group = stageObjectGroup(current.root, selected);
-    // The gizmo edits the selected camera's body or viewpoint, whichever end is
-    // selected; a subject is edited as a whole.
     const endpointGroup = selectedCameraId
       ? current.cameraRigs.get(selectedCameraId)?.[cameraEndpoint].group
       : undefined;
@@ -2089,7 +1992,6 @@ export function DirectorStage({
       visible: boolean,
       target: THREE.Object3D | undefined,
     ) => {
-      // A camera is moved, never rotated or scaled: its direction is the viewpoint's.
       const allowed = selectedCameraId
         ? gizmo === current.translate
         : !!item && item.visible && !item.locked;
@@ -2114,13 +2016,6 @@ export function DirectorStage({
   ]);
   useEffect(() => {
     if (!runtime.current) return;
-    // The preview renderer stays in the visible fullscreen viewport. Output
-    // dimensions belong to still capture/export, not to stage edits;
-    // changing the document or playhead must not stretch the pointer surface. The
-    // sample changes with the document, the playhead and the preview source alike, so
-    // choosing another source poses the objects as that source shows them, in the same
-    // render. Only the objects follow the sample: the director's own view is not the
-    // sample's camera and stays where the director left it.
     displayObjects(runtime.current, sampled);
   }, [sampled, ready]);
   useEffect(() => {
@@ -2199,8 +2094,6 @@ export function DirectorStage({
       );
     });
   }, [assetQuery, backgroundAssets, backgroundFilter]);
-  /** Centers the orbit view on a subject. View-only: no camera pose is
-   * committed, so focusing never dirties the document. */
   const focusObject = (id: string) => {
     setSelected(id);
     const current = runtime.current;
@@ -2290,9 +2183,6 @@ export function DirectorStage({
         ],
       };
     });
-    // A projected template deliberately carries no capture (its preview
-    // resolves from the registered asset); only a real thumbnail miss
-    // deserves the failure notice.
     if (
       !thumbnailCapture &&
       !thumbnailObject.thumbnailCapture &&
@@ -2304,7 +2194,6 @@ export function DirectorStage({
       );
     setSelected(id);
   }
-  // Completing a placement is also the first-run teachable moment.
   const place = (x: number, z: number) => {
     const placement = readLive().pendingPlacement;
     if (!placement) return;
@@ -2320,13 +2209,10 @@ export function DirectorStage({
       try {
         localStorage.setItem("opendirector.stageHelp.v1", "seen");
       } catch {
-        // Private-mode storages throw; the help just shows again.
       }
       setHelpOpen(true);
     }
   };
-  /** The camera a pose committed from the transport lands on: the one the preview
-   * shows. Only a stage without any camera falls back to the stored one. */
   const poseCommitCameraId = (doc: LocalStageDocument) =>
     stagePreviewCameraId(
       doc,
@@ -2339,9 +2225,6 @@ export function DirectorStage({
     const bounds = new THREE.Box3().setFromObject(group);
     return bounds.isEmpty() ? undefined : bounds.max.y - bounds.min.y;
   };
-  /** Places a new camera with a preset beside the subject the director clicked: the
-   * preset's offset is turned to follow the subject's facing. It ends the armed
-   * placement; adding the camera itself is the one path every camera is added by. */
   const addCameraForPreset = (
     preset: CameraPresetId,
     objectId: string,
@@ -2361,7 +2244,6 @@ export function DirectorStage({
     liveFov.current = null;
     if (fov === null) return;
     readLive().commands.edit((doc) =>
-      // Only the field of view is passed: the camera keeps the rest of its own pose.
       editStageCameraAt(doc, poseCommitCameraId(doc), readLive().time, { fov }),
     );
   };
@@ -2383,8 +2265,6 @@ export function DirectorStage({
   };
   const removeObject = () => {
     if (!selected) return;
-    // The backend refuses to remove locked stage objects; refusing here
-    // keeps the local draft and the persisted document in step.
     const source = draft.stage.objects.find(
       (item) => item.id === selected,
     );
@@ -2398,12 +2278,10 @@ export function DirectorStage({
     }));
     setSelected(null);
   };
-  /** Key the objects and the camera the preview shows where they are at the playhead. */
   const captureKeyframe = () =>
     edit((current) =>
       captureStagePreviewFrame(current, draft.previewSource, readLive().time),
     );
-  /** Capture an encoder-sized frame from the current stage sampler. */
   const outputAssetError = (value: LocalStageDocument, current: StageRuntime) => {
     const missing = missingStageModel(value, current);
     if (missing) return t("editors.stage.ui.outputModelMissing", { name: missing.name });
@@ -2424,9 +2302,6 @@ export function DirectorStage({
     }
     const size = stageOutputSize(draft.stage.aspectRatio);
     const dom = current.renderer.domElement;
-    // setSize() takes CSS units while the drawing buffer multiplies by the
-    // pixel ratio; save CSS units and pin the ratio to 1 so the still is
-    // captured at exactly the encoder resolution on high-DPI displays.
     const previous = current.renderer.getSize(new THREE.Vector2());
     const ratio = current.renderer.getPixelRatio();
     const environment = projectStageEnvironment(
@@ -2440,10 +2315,6 @@ export function DirectorStage({
       ground.material.transparent &&
       ground.material.opacity === STAGE_UNDERGROUND_GROUND_OPACITY;
     const previousBackground = current.scene.background;
-    // A still is the picture of the preview source, taken through a camera of its own and
-    // posed as the preview surfaces pose theirs, at the frame time a preview shows. The
-    // output's size fixes the picture's shape. The viewport's camera is the director's
-    // view and stays exactly as it is, its aspect included.
     const source = draft.previewSource;
     const frame = sampleStagePreview(draft.stage, source, readLive().time, t);
     const shape = aspectOf(size);
@@ -2461,7 +2332,6 @@ export function DirectorStage({
         previousBackground.userData.stageBackgroundAssetId === environment.backgroundAsset.assetId
       )
         current.scene.background = previousBackground;
-      // The objects are where the preview frame has them.
       displayObjects(current, frame);
       current.renderer.render(current.scene, stillCamera);
       return dom.toDataURL("image/png");
@@ -2483,8 +2353,6 @@ export function DirectorStage({
         resolveAssetUrl,
         stillBackgroundIsCurrent,
       ).then(() => {
-        // The restore put the plain colour back for as long as the texture takes to
-        // load again, so a picture made either side of a still is made once more.
         if (
           stillBackgroundIsCurrent() &&
           Boolean(restoredEnvironment.backgroundAsset)
@@ -2498,8 +2366,6 @@ export function DirectorStage({
         setStageGroundReveal(restoredGround, previousGroundReveal);
       }
       restoreDirectorLayers();
-      // A frame held past the Storyboard's end posed the objects at another time
-      // than the playhead; the viewport shows them at the playhead again.
       displayObjects(current, readLive().editingSample);
       updateStageInfiniteGridObjects(current.grid, current.root);
       updateStageInfiniteGrid(current.grid, current.camera);
@@ -2617,8 +2483,6 @@ export function DirectorStage({
           overlays.add(new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(markerPoints),new THREE.LineBasicMaterial({color:0xbda0ff,depthTest:false})));
         }
       }
-      // Even an initially invalid movement needs a director view of its
-      // endpoints: the source rig's own view would put its body at the eye.
       const viewTarget = selected?.startingPose.target ?? sample.camera.target;
       const bounds = new THREE.Box3().setFromPoints([
         ...points,
@@ -2655,9 +2519,6 @@ export function DirectorStage({
     const thumbnailSize = stageStoryboardThumbnailSize(
       view === "scene" ? "16:9" : (camera.aspectRatio ?? draft.aspectRatio),
     );
-    // The full-scene editor must not upscale a Storyboard-sized thumbnail.
-    // Borrow the shared renderer at preview resolution and restore its buffer
-    // synchronously; the covered main viewport keeps its own projection.
     const scale = 768 / Math.max(thumbnailSize.width,thumbnailSize.height);
     const previewSize=view === "scene" ? sceneSize : {width:Math.round(thumbnailSize.width*scale),height:Math.round(thumbnailSize.height*scale)};
     const previousSize=current.renderer.getSize(new THREE.Vector2());
@@ -2675,7 +2536,6 @@ export function DirectorStage({
           scene: current.scene,
           hideViewport: () => {
             const restore = hideDirectorOnlyLayers(current);
-            // Authoring guides belong to the preview, never the exported video.
             const gridPosition=current.grid.position.clone();
             if(view === "scene") {
               current.scene.add(overlays);
@@ -2740,15 +2600,10 @@ export function DirectorStage({
     await onApply(next, stills);
     draft.acceptMovement({ kind: "saved", stage: next, stills }, movementEffects);
   };
-  /** Captures at the encoder resolution through the shared sampler. The
-   * saving state stays visible for the whole render-and-read pass so the
-   * shoot button can honestly report in-flight work. */
   const captureStill = async () => {
     if (stillSaving) return;
     setStillSaving(true);
     try {
-      // Yield two painted frames so the saving label actually shows before
-      // the synchronous render-and-read pass blocks the main thread.
       await new Promise<void>((resolve) =>
         requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
       );
@@ -2782,7 +2637,6 @@ export function DirectorStage({
       const name = `${stillName(stills.indexOf(item))}.png`;
       try {
         if (item.capture) download(item.capture, name, "image/png");
-        // Pinned items resolve their bytes from the view-only media URL.
         else if (item.src)
           downloadFile(await (await fetchMediaSource(item.src)).blob(), name);
       } catch {
@@ -2793,16 +2647,10 @@ export function DirectorStage({
   const addSelectedStillsToCanvas = async () => {
     let added = 0;
     try {
-      // Publishing needs a committed source: always prepare fresh (save the
-      // stage and stills draft, establish the linked publication). Reusing an
-      // MP4-era publication would freeze a document without captures made
-      // since that render, and the fingerprint gate rejects those stills.
       const publisher = await onPrepareRender(
         parseLocalStageValue(draft.stage, t),
         stills,
       );
-      // What just committed is the new baseline for the close guard and the
-      // auto-poster rule. Do not advance it when preparation failed.
       committedBaseline.recordStills(stills);
       committedBaseline.recordStage(draft.stage);
       for (const item of selectedStillItems) {
@@ -2817,8 +2665,6 @@ export function DirectorStage({
                 )
               : undefined;
           if (!src) continue;
-          // One publish per still keeps each image an independent canvas
-          // node the user can place and edit on its own.
           if (
             await publisher({
               kind: "image",
@@ -2830,8 +2676,6 @@ export function DirectorStage({
           )
             added += 1;
         } catch (reason) {
-          // A failed publish must not block the remaining stills, but the
-          // reason stays visible instead of disappearing silently.
           setError(
             stageErrorMessage(reason, () => t("editors.stage.ui.addCanvasFailed")),
           );
@@ -2849,12 +2693,7 @@ export function DirectorStage({
   const previewStill =
     stills.find((item) => item.id === previewStillId) ?? null;
   const openExport = () => {
-    // The dialog keeps its own rule: the Storyboard exactly when an edit list exists.
-    // Without one it opens on the camera being previewed, as it did when choosing a
-    // camera to edit still wrote the stored active camera.
     const resolved = resolvedPreviewSource;
-    // Seed the dialog from the persisted document once. Submit reads the
-    // dialog state so a user's later FPS choice remains authoritative.
     openExportDialog(
       draft.stage.shots.length
         ? { kind: "storyboard" }
@@ -2863,9 +2702,6 @@ export function DirectorStage({
       stage.fps,
     );
   };
-  /** mm:ss.d clock matching the export dialog of the reference console.
-   * Arithmetic on total tenths so a rounded 59.96s renders 01:00.0, never
-   * 00:60.0. */
   const formatClock = (seconds: number) => {
     const tenths = Math.max(0, Math.round(seconds * 10));
     const minutes = Math.floor(tenths / 600);
@@ -2898,8 +2734,6 @@ export function DirectorStage({
         edit(() => next);
         setTime(0);
         setSelected(next.objects[0]?.id ?? null);
-        // The imported document replaces the one being edited, so the preview opens on
-        // what that document stores as its source, as it does when the editor opens.
         choosePreviewSource(storedStagePreviewSource(next));
       }
     } catch (reason) {
@@ -2948,8 +2782,6 @@ export function DirectorStage({
       ownedAssetUrls.current.add(url);
       let loaded: LoadedStageAsset;
       try {
-        // Seed the shared cache so the effect run that follows this edit
-        // reuses this load instead of parsing the same blob twice.
         const current = runtime.current;
         const pending = loadStageAsset(url);
         if (current) {
@@ -2982,7 +2814,6 @@ export function DirectorStage({
         format: probed.format,
         source,
         animationNames: loaded.animations.map(
-          // Fallback must match the backend probe's animation_{index}.
           (clip, index) => clip.name.trim() || `animation_${index}`,
         ),
         hasAnimation: loaded.animations.length > 0,
@@ -3067,7 +2898,6 @@ export function DirectorStage({
     exporting.current = controller;
     const basis = draft.stage;
     const exportStage = parseLocalStageValue(basis, t);
-    // Freeze the dialog selection and the stage before preparing publication.
     const size = stageOutputSize(exportStage.aspectRatio, clarity);
     setPlaying(false);
     setError("");
@@ -3077,8 +2907,6 @@ export function DirectorStage({
     let scene: THREE.Scene | undefined;
     const materials = new Set<THREE.Material>();
     let renderer: THREE.WebGLRenderer | undefined;
-    // The export scene must not contain the placement gizmos; restore them
-    // even on abort or throw, but only while this preview runtime still lives.
     const helpers = [
       previewRuntime.translate,
       previewRuntime.rotate,
@@ -3103,9 +2931,6 @@ export function DirectorStage({
         durationSeconds: plan.duration,
         frameRate: fps,
       } satisfies DirectorOutputPlanInput;
-      // The render's publication freezes the stage AND the stills draft:
-      // captures made before this render are pinned with it, and the
-      // committed baselines advance so the close guard stops nagging.
       renderPublisher.current = await onPrepareRender(exportStage, stills, directorPlan);
       committedBaseline.recordStills(stills);
       committedBaseline.recordStage(exportStage);
@@ -3114,7 +2939,6 @@ export function DirectorStage({
       if (currentIssue) throw new Error(currentIssue);
       scene = previewRuntime.scene.clone(true);
       applyStageEnvironment(scene, projectStageEnvironment(exportStage));
-      // The export must not contain the viewport helpers either.
       scene.getObjectByName("stage-helpers")?.removeFromParent();
       scene.getObjectByName("stage-camera-helpers")?.removeFromParent();
       scene.getObjectByName(STAGE_GRID_NAME)?.removeFromParent();
@@ -3123,8 +2947,6 @@ export function DirectorStage({
       for (const [id, binding] of previewRuntime.imported) {
         const item = exportStage.objects.find((object) => object.id === id);
         const cloned = stageObjectGroup(root, id);
-        // Clone from the pristine cached scene, not the posed runtime clone,
-        // so frames outside motion clips render the authored rest pose.
         const cached = previewRuntime.assetCache.get(
           item?.asset?.assetId ?? item?.source ?? "",
         );
@@ -3223,32 +3045,14 @@ export function DirectorStage({
   const applyEdits = () =>
     onApply(
       parseLocalStageValue(draft.stage, t),
-      // The drawer draft is the source of truth: captures, deletions and
-      // pinned items all commit as one list. A fresh stage with no history
-      // of stills pins a poster so the canvas keeps a preview. The baseline
-      // is the last committed state, not the mount-time node props, so a
-      // mid-session prepare does not resurrect a deleted drawer.
       stills.length || committedBaseline.stills.length
         ? stills
         : runtime.current && !outputAssetError(draft.stage, runtime.current)
           ? [{ id: crypto.randomUUID(), capture: captureOutputStill() }]
           : stills,
     );
-  // Drawer edits (captures, deletions) are unsaved work the close guard
-  // must catch even when the stage itself is untouched. Both baselines
-  // advance on every mid-session prepare, so a committed export stops
-  // counting as unsaved.
   const dirty = committedBaseline.isDirty(stage, stills);
 
-  /**
-   * Add one existing camera at the end of the Storyboard.
-   *
-   * The block is never built here: the shared command computes and stores it, and the
-   * block that comes back is merged into the draft as it is now, as one history step.
-   * A draft with unsaved changes is committed first, exactly like a publication,
-   * because the command extends what the project holds. A failure at any point leaves
-   * the draft as it is and names the reason.
-   */
   const appendStoryboardCamera = async (cameraId: string) => {
     setStoryboardChooserOpen(false);
     if (storyboardAppendingRef.current || storyboardBusyNow() ||
@@ -3259,8 +3063,6 @@ export function DirectorStage({
     try {
       const draftDirty = readLive().dirty;
       if (draftDirty) {
-        // What is sent is what becomes the committed baseline, even if the draft
-        // moves on while the save is in flight.
         const saved = draft.stage;
         await onApply(parseLocalStageValue(saved, t), stills);
         committedBaseline.recordStills(stills);
@@ -3272,11 +3074,7 @@ export function DirectorStage({
         savedDraft: draftDirty,
       });
       if (!active.current) return;
-      // The user may have kept editing while the command was in flight: the block is
-      // merged onto the draft as it is now, never onto a copy from before.
       draft.appendStoryboardBlock(block, t, draftEffects);
-      // The new block is the selected one and its camera the selected camera; the
-      // playhead jumps to the block's start. None of this writes the document.
       selectStoryboardBlock(block.id, block.cameraId);
       setPlayhead(block.start);
     } catch (reason) {
@@ -3302,16 +3100,10 @@ export function DirectorStage({
     storyboardEditPendingRef.current = true;
     setStoryboardEditPending(true);
     setError("");
-    // A drag to another place ends here. The blocks now lie in their new order, and
-    // the playhead goes with the block that was dragged, to where it starts now: once,
-    // in the same frame as that order. It is view state and reaches no command. The
-    // time is not snapped: what it would be snapped to is the stored boundaries, the
-    // very ones this order moves.
     const landing = operation.type === "reorder" && block
       ? packStageStoryboard(before, operation.blockIds)
         .find((shot) => shot.id === block.id)?.start
       : undefined;
-    /** Where the playhead stood before it followed the drag, for a save that fails. */
     const playheadBefore = landing === undefined ? undefined : readLive().time;
     if (landing !== undefined) {
       setPlaying(false);
@@ -3329,10 +3121,6 @@ export function DirectorStage({
       if (matched) {
         if (operation.type === "reorder" && block) {
           selectStoryboardBlock(block.id, block.cameraId);
-          // The playhead went to where the drag would start the block from, read from
-          // the Storyboard as it was. The server says where it stored the block: where
-          // that is another time, and the user has not moved the playhead since, the
-          // playhead follows the block there. The user's own move always wins.
           const stored = receipt.shots.find((shot) => shot.id === block.id);
           if (stored && landing !== undefined && stored.start !== landing &&
               readLive().time === landing)
@@ -3345,16 +3133,11 @@ export function DirectorStage({
             : "");
         }
       } else if (playheadBefore !== undefined) {
-        // The draft's Storyboard was changed elsewhere while the command was in flight,
-        // so this order is not the one the draft holds now. As when nothing was saved,
-        // the playhead goes back to where it stood before the drag ended.
         setTime(playheadBefore);
       }
     } catch (reason) {
       if (active.current) {
         setError(stageErrorMessage(reason, () => t("editors.stage.ui.editFailed")));
-        // Nothing was saved. The blocks are back in their stored order, and the
-        // playhead goes back with them, to where it stood before the drag ended.
         if (playheadBefore !== undefined) setTime(playheadBefore);
       }
     } finally {
@@ -3366,8 +3149,6 @@ export function DirectorStage({
     }
   };
   const downloadDraft = () => {
-                // Exports carry no model bytes: an import that exists only as a
-                // browser URL would become an unopenable object, so name it.
                 const unsaved = draft.stage.objects.filter(
                   (object) => object.kind === "gltf" && !object.asset,
                 );
@@ -3495,8 +3276,6 @@ export function DirectorStage({
               stage.cameras
                 .filter((rig) => matchesTreeQuery(rig.name))
                 .map((rig) => (
-                  // Clicking a camera or its viewpoint only selects it: neither writes
-                  // the stored active camera nor moves the preview source.
                   <div key={rig.id} role="group">
                     {(["camera", "viewpoint"] as const).map((endpoint) => {
                       const body = endpoint === "camera";
@@ -3589,7 +3368,6 @@ export function DirectorStage({
           }
         }}
       >
-      {/* The 3D frame is the base layer; every panel floats above it. */}
       <div
         inert={renderProgress !== null}
         className="cw-stage-scene"
@@ -3710,8 +3488,6 @@ export function DirectorStage({
               min={20}
               max={110}
               step={1}
-              // Opens on the field of view of the camera the preview shows; a change
-              // is committed to that same camera.
               defaultValue={sampleStageCamera(
                 stage,
                 sampled.cameraId,
@@ -3754,11 +3530,6 @@ export function DirectorStage({
           })}
         </div>
       )}
-      {/* The camera-preview frame: a handle to move it, the preview-source selector
-          while it is open, and a toggle to collapse it. The selector is the same
-          element the inspector shows, so the preview has one choice to make. The
-          stylesheet lays the frame out at --stage-pip-aspect, which follows what the
-          preview shows; the stage's own --stage-aspect stays one value. */}
       <div
         ref={pipFrameRef}
         inert={renderProgress !== null}
@@ -4580,8 +4351,6 @@ export function DirectorStage({
                   </InspectorSection>
                 </section>
               )}
-              {/* The preview source is a view choice rather than a property of the
-                  selected subject or camera, so it stays reachable either way. */}
               <section className="cw-stage-inspector-section">
               <InspectorPropertyList>
               <InspectorPropertyRow label={t("editors.stage.ui.source")}>
@@ -4601,8 +4370,6 @@ export function DirectorStage({
                 <select
                   aria-label={t("editors.stage.ui.editCamera")}
                   value={selectedCamera.id}
-                  // Which camera the inspector edits is a selection and nothing else: it
-                  // writes no document, and it does not choose what the preview shows.
                   onChange={(event) => setSelectedCamera(event.target.value)}
                 >
                   {stage.cameras.map((camera) => (
@@ -4686,8 +4453,6 @@ export function DirectorStage({
                   {...valueDrag}
                 />
               ))}
-              {/* The title keeps the note on the convention; the row names the
-                  value, which a unit of its own follows. */}
               <InspectorSection title={t("editors.stage.ui.focal")}>
                 {cameraNumber(
                   t("editors.stage.ui.focalLabel"), Number(focalLength(cameraValue.fov).toFixed(2)),
@@ -4695,8 +4460,6 @@ export function DirectorStage({
                   (focal) => ({ fov: fovFromFocal(focal) }),
                 )}
               </InspectorSection>
-              {/* The title carries the live angle for while the section is
-                  folded; the field carries it once, beside its unit. */}
               <InspectorSection
                 title={t("editors.stage.ui.verticalFov", {
                   value: formatStageNumber(cameraValue.fov),
@@ -5155,11 +4918,6 @@ export function DirectorStage({
                               )}
                             </button>
                           ))}
-                        {/* A Storyboard block is one target across its whole box and
-                         * the block on its own says where it ends. The track's boundary
-                         * points are drawn on every other lane; here each would sit on
-                         * a block's edge, over the playhead's ring, and take the clicks
-                         * of the block it belongs to. */}
                         {track.kind !== "shots" &&
                           track.points.filter((point) => point.time <= stage.duration).map((point) => (
                             <Fragment key={point.id}>
