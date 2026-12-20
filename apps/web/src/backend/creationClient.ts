@@ -105,6 +105,18 @@ export class CreationEditSupersededError extends Error {
   }
 }
 
+export function assertEditorReadback(
+  stored: Pick<ObjectVersion, "id" | "revision">,
+  receipt: Pick<CommandReceipt, "changed">,
+  expectedRevision: number,
+) {
+  const change = receipt.changed.find(
+    (version) => version.objectType === "editor_document" && version.id === stored.id,
+  );
+  if (stored.revision !== (change?.revision ?? expectedRevision))
+    throw new CreationEditSupersededError();
+}
+
 export class CreationPriorOperationResolvedError extends Error {
   readonly receipt: CommandReceipt;
   constructor(receipt: CommandReceipt) {
