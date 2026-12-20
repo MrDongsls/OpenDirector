@@ -452,9 +452,10 @@ test("director saves materialize object thumbnail captures as image assets", asy
     { name: "Stage board-默认人物-thumbnail.png", kind: "image" },
   ]);
 });
-test("director saves use safe filenames for both a model and its thumbnail", async () => {
+
+function stageWithWalker(name: string, thumbnailCapture?: string) {
   const base = stageWithPerson();
-  const stage = parseLocalStageValue({
+  return parseLocalStageValue({
     ...base,
     objects: [
       ...base.objects,
@@ -462,8 +463,8 @@ test("director saves use safe filenames for both a model and its thumbnail", asy
         ...base.objects[0]!,
         id: "walker",
         kind: "gltf",
-        name: "Walker/" + "a".repeat(245),
-        thumbnailCapture: "data:image/png;base64,aVBoTkc=",
+        name,
+        ...(thumbnailCapture === undefined ? {} : { thumbnailCapture }),
         role: "character",
         format: "glb",
         source: "data:application/octet-stream;base64,R0xGQg==",
@@ -473,11 +474,9 @@ test("director saves use safe filenames for both a model and its thumbnail", asy
       },
     ],
   });
-  const write = directorWrite({
-    id: "director-node",
-    title: "Set/A",
-    localStage: stage,
-  });
+}
+
+async function savedWalker(write: ReturnType<typeof directorWrite>) {
   const document = await write.document;
   assert.equal(document.kind, "director");
   const objects = document.data.objects as {
@@ -486,6 +485,17 @@ test("director saves use safe filenames for both a model and its thumbnail", asy
     source?: string;
   }[];
   const walker = objects.find((object) => object.kind === "gltf")!;
+  return { document, walker };
+}
+
+test("director saves use safe filenames for both a model and its thumbnail", async () => {
+  const stage = stageWithWalker("Walker/" + "a".repeat(245), "data:image/png;base64,aVBoTkc=");
+  const write = directorWrite({
+    id: "director-node",
+    title: "Set/A",
+    localStage: stage,
+  });
+  const { walker } = await savedWalker(write);
   assert.equal(walker.asset?.assetId, "imported-2");
   assert.equal(walker.source, undefined);
   assert.deepEqual(write.imported, [
@@ -495,38 +505,13 @@ test("director saves use safe filenames for both a model and its thumbnail", asy
 });
 
 test("director saves register unsaved model bytes as project assets", async () => {
-  const base = stageWithPerson();
-  const stage = parseLocalStageValue({
-    ...base,
-    objects: [
-      ...base.objects,
-      {
-        ...base.objects[0]!,
-        id: "walker",
-        kind: "gltf",
-        name: "Walker",
-        role: "character",
-        format: "glb",
-        source: "data:application/octet-stream;base64,R0xGQg==",
-        animationNames: ["Walk"],
-        hasAnimation: true,
-        motionClips: [],
-      },
-    ],
-  });
+  const stage = stageWithWalker("Walker");
   const write = directorWrite({
     id: "director-node",
     title: "Stage board",
     localStage: stage,
   });
-  const document = await write.document;
-  assert.equal(document.kind, "director");
-  const objects = document.data.objects as {
-    kind: string;
-    asset?: { assetId: string };
-    source?: string;
-  }[];
-  const walker = objects.find((object) => object.kind === "gltf")!;
+  const { walker } = await savedWalker(write);
   assert.equal(walker.asset?.assetId, "imported-1");
   // Browser-only preview URLs never reach the contract.
   assert.equal(walker.source, undefined);

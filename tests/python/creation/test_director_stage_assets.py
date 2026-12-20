@@ -123,27 +123,16 @@ def imported_stage_object(asset_value, **changes):
     return value
 
 
-def test_editor_commands_resolve_every_imported_stage_asset_against_project_assets(tmp_path):
-    projects = CreationProjects(LocalProjects(tmp_path))
-    pid, session = uuid4(), str(uuid4())
-    assert projects.execute(parse_command(dict(projectId=pid, commandId=uuid4(), type='project.create',
-                                               payload=dict(name='Assets')))).status == 'applied'
-    projects.open(pid, session)
-
-    def send(kind, command_id=None, versions=(), **payload):
-        return projects.execute(parse_command(dict(projectId=pid, commandId=command_id or uuid4(),
-                                                   type=kind, expectedVersions=versions, payload=payload)),
-                                session=session)
-
-    handle = uuid4()
-    writer = CreationUploads(projects).begin(pid, handle, session, 'prop.glb')
-    try:
-        writer.write(glb_bytes(dict(asset=dict(version='2.0'), animations=[dict(name='Walk')])))
-        info = writer.finish()
-    finally:
-        writer.abort()
+def stage_with_asset(tmp_path, name, content):
+    projects, pid, send, upload = stage_project(tmp_path)
+    info = upload(name, content)
     assert send('asset.import', uploadHandle=info.id, name=info.name, expectedKind=info.kind).status == 'applied'
-    asset = projects.snapshot(pid).assets[-1]
+    return projects, pid, send, projects.snapshot(pid).assets[-1]
+
+
+def test_editor_commands_resolve_every_imported_stage_asset_against_project_assets(tmp_path):
+    model = glb_bytes(dict(asset=dict(version='2.0'), animations=[dict(name='Walk')]))
+    projects, pid, send, asset = stage_with_asset(tmp_path, 'prop.glb', model)
     assert asset.metadata.animationNames == ('Walk',)
 
     document_id = uuid4()
@@ -188,10 +177,7 @@ def stage_project(tmp_path):
 
 
 def test_editor_commands_reject_stage_objects_pinning_non_model_files(tmp_path):
-    projects, pid, send, upload = stage_project(tmp_path)
-    info = upload('prop.fbx', b'Kaydara FBX Binary\x20\x20\x00\x1a\x00')
-    assert send('asset.import', uploadHandle=info.id, name=info.name, expectedKind=info.kind).status == 'applied'
-    asset = projects.snapshot(pid).assets[-1]
+    projects, pid, send, asset = stage_with_asset(tmp_path, 'prop.fbx', b'Kaydara FBX Binary\x20\x20\x00\x1a\x00')
     assert asset.metadata.mimeType == 'application/octet-stream' and asset.metadata.selfContained is None
     document = stage_document(pid, uuid4(), [imported_stage_object(asset_ref(asset).model_dump(mode='json'))])
     assert send('editor.create', document=document).status == 'rejected'
@@ -199,11 +185,8 @@ def test_editor_commands_reject_stage_objects_pinning_non_model_files(tmp_path):
 
 
 def test_editor_commands_reject_stage_objects_pinning_external_gltf(tmp_path):
-    projects, pid, send, upload = stage_project(tmp_path)
     scene = json.dumps(dict(asset=dict(version='2.0'), buffers=[dict(uri='scene.bin', byteLength=4)])).encode('utf-8')
-    info = upload('scene.gltf', scene)
-    assert send('asset.import', uploadHandle=info.id, name=info.name, expectedKind=info.kind).status == 'applied'
-    asset = projects.snapshot(pid).assets[-1]
+    projects, pid, send, asset = stage_with_asset(tmp_path, 'scene.gltf', scene)
     assert asset.metadata.mimeType == 'model/gltf+json' and asset.metadata.selfContained is False
     objects = [dict(imported_stage_object(asset_ref(asset).model_dump(mode='json')),
                     format='gltf', animationNames=(), hasAnimation=False)]
@@ -212,11 +195,8 @@ def test_editor_commands_reject_stage_objects_pinning_external_gltf(tmp_path):
 
 
 def test_editor_commands_accept_and_round_trip_self_contained_gltf(tmp_path):
-    projects, pid, send, upload = stage_project(tmp_path)
     scene = json.dumps(dict(asset=dict(version='2.0'), animations=[dict(name='Idle')])).encode('utf-8')
-    info = upload('scene.gltf', scene)
-    assert send('asset.import', uploadHandle=info.id, name=info.name, expectedKind=info.kind).status == 'applied'
-    asset = projects.snapshot(pid).assets[-1]
+    projects, pid, send, asset = stage_with_asset(tmp_path, 'scene.gltf', scene)
     assert asset.metadata.mimeType == 'model/gltf+json' and asset.metadata.selfContained is True
     objects = [dict(imported_stage_object(asset_ref(asset).model_dump(mode='json')),
                     format='gltf', animationNames=('Idle',))]
@@ -229,11 +209,8 @@ def test_editor_commands_accept_and_round_trip_self_contained_gltf(tmp_path):
 
 
 def test_editor_commands_reject_stage_objects_mixing_gltf_format_with_glb_bytes(tmp_path):
-    projects, pid, send, upload = stage_project(tmp_path)
     scene = json.dumps(dict(asset=dict(version='2.0'), animations=[dict(name='Idle')])).encode('utf-8')
-    info = upload('scene.gltf', scene)
-    assert send('asset.import', uploadHandle=info.id, name=info.name, expectedKind=info.kind).status == 'applied'
-    asset = projects.snapshot(pid).assets[-1]
+    projects, pid, send, asset = stage_with_asset(tmp_path, 'scene.gltf', scene)
     assert asset.metadata.mimeType == 'model/gltf+json'
     # The declared container format must match the pinned bytes' media type.
     objects = [dict(imported_stage_object(asset_ref(asset).model_dump(mode='json')), format='glb')]
@@ -242,10 +219,7 @@ def test_editor_commands_reject_stage_objects_mixing_gltf_format_with_glb_bytes(
 
 
 def test_editor_commands_reject_stage_objects_pinning_malformed_glb(tmp_path):
-    projects, pid, send, upload = stage_project(tmp_path)
-    info = upload('prop.glb', b'glTF' + b'\x00' * 9)
-    assert send('asset.import', uploadHandle=info.id, name=info.name, expectedKind=info.kind).status == 'applied'
-    asset = projects.snapshot(pid).assets[-1]
+    projects, pid, send, asset = stage_with_asset(tmp_path, 'prop.glb', b'glTF' + b'\x00' * 9)
     assert asset.metadata.mimeType == 'application/octet-stream' and asset.metadata.selfContained is None
     document = stage_document(pid, uuid4(), [imported_stage_object(asset_ref(asset).model_dump(mode='json'))])
     assert send('editor.create', document=document).status == 'rejected'
@@ -253,11 +227,8 @@ def test_editor_commands_reject_stage_objects_pinning_malformed_glb(tmp_path):
 
 
 def test_truncated_glb_with_valid_header_stays_a_generic_file(tmp_path):
-    projects, pid, send, upload = stage_project(tmp_path)
     # Version 2 and a plausible magic, but the declared total exceeds the file.
-    info = upload('prop.glb', b'glTF' + struct.pack('<II', 2, 4096))
-    assert send('asset.import', uploadHandle=info.id, name=info.name, expectedKind=info.kind).status == 'applied'
-    asset = projects.snapshot(pid).assets[-1]
+    projects, pid, send, asset = stage_with_asset(tmp_path, 'prop.glb', b'glTF' + struct.pack('<II', 2, 4096))
     assert asset.metadata.mimeType == 'application/octet-stream' and asset.metadata.selfContained is None
     document = stage_document(pid, uuid4(), [imported_stage_object(asset_ref(asset).model_dump(mode='json'))])
     assert send('editor.create', document=document).status == 'rejected'
@@ -265,10 +236,8 @@ def test_truncated_glb_with_valid_header_stays_a_generic_file(tmp_path):
 
 
 def test_editor_commands_reject_animation_metadata_not_backed_by_asset_bytes(tmp_path):
-    projects, pid, send, upload = stage_project(tmp_path)
-    info = upload('actor.glb', glb_bytes(dict(asset=dict(version='2.0'), animations=[dict(name='Walk')])))
-    assert send('asset.import', uploadHandle=info.id, name=info.name, expectedKind=info.kind).status == 'applied'
-    asset = projects.snapshot(pid).assets[-1]
+    model = glb_bytes(dict(asset=dict(version='2.0'), animations=[dict(name='Walk')]))
+    projects, pid, send, asset = stage_with_asset(tmp_path, 'actor.glb', model)
 
     def document_with(names):
         return stage_document(pid, uuid4(), [imported_stage_object(asset_ref(asset).model_dump(mode='json'),
@@ -283,10 +252,8 @@ def test_editor_commands_reject_animation_metadata_not_backed_by_asset_bytes(tmp
 
 
 def test_animation_names_fall_back_to_the_loader_convention_for_unnamed_clips(tmp_path):
-    projects, pid, send, upload = stage_project(tmp_path)
-    info = upload('actor.glb', glb_bytes(dict(asset=dict(version='2.0'), animations=[dict(channels=[])])))
-    assert send('asset.import', uploadHandle=info.id, name=info.name, expectedKind=info.kind).status == 'applied'
-    asset = projects.snapshot(pid).assets[-1]
+    model = glb_bytes(dict(asset=dict(version='2.0'), animations=[dict(channels=[])]))
+    projects, pid, send, asset = stage_with_asset(tmp_path, 'actor.glb', model)
     assert asset.metadata.animationNames == ('animation_0',)
 
     def document_with(names):
