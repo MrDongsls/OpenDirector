@@ -1,8 +1,3 @@
-"""The agent lays out a Director Stage through the command gateway.
-
-Layout writes never publish media, so these tests run without ffmpeg or ffprobe.
-They cover the stage document contract itself and its write boundary.
-"""
 from uuid import uuid4
 
 import pytest
@@ -17,7 +12,6 @@ TRANSFORM = dict(position=dict(x=0, y=0, z=0), rotation=dict(x=0, y=0, z=0), sca
 
 
 def rejected(response):
-    """A refused write reaches the agent as an error or as a rejected command."""
     if response.error is not None:
         return True
     return (response.value or {}).get('status') == 'rejected'
@@ -44,7 +38,6 @@ def stage_document(pid, document_id, *, duration=10, fps=30, cameras=None, objec
 
 
 def stage_payload(document):
-    """A stored stage in the shape the editing agent sends back."""
     return document.model_dump(mode='json')
 
 
@@ -113,7 +106,7 @@ def test_agent_lays_out_a_whole_stage_and_it_survives_reopen(stage):
         'hemisphere': 1.2, 'key': 4.5, 'fill': 0.8}
     assert next(light for light in written.data.lights if light.id == 'key').castShadow is True
 
-    projects.local.release(run.session)  # hand the edit lease back before a fresh client opens it
+    projects.local.release(run.session)
     reopened = CreationProjects(LocalProjects(root))
     reopened.open(pid, str(uuid4()))
     reloaded = stored(reopened, pid, stage_id)

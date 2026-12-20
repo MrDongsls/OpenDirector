@@ -1,4 +1,3 @@
-/** Pure recipe sampling and channel ownership, independent of admission. */
 import cameraMovePresets from "../../contracts/cameraMovePresets.json" with { type: "json" };
 import type { CameraMovePresetId } from "../../contracts/cameraMovePresetIds.ts";
 import type { StageCamera, StageCameraRig } from "./stageDocument.ts";
@@ -61,8 +60,6 @@ export function isAngularMove(presetId: CameraMoveClip["presetId"]) {
   return ["pan-left", "pan-right", "tilt"].includes(presetId);
 }
 
-/** Pan uses world +Y; tilt uses the captured horizontal camera-right axis.
- * The target is an offset from the effective position, which remains independently authored. */
 export function angularBasis(clip: CameraMoveClip) {
   const p = clip.startingPose;
   const f = {
@@ -103,7 +100,6 @@ export function isOrbitMove(presetId: CameraMoveClip["presetId"]) {
   );
 }
 
-/** Metres in world space. Lateral right is the horizontal right of the opening sightline; elevation follows world Y. */
 export function sampleCameraMove(
   clip: CameraMoveClip,
   progress: number,

@@ -14,8 +14,6 @@ import type { ProjectSnapshot } from "../../../apps/web/src/contracts/generated.
 const VIDEO_ASSET_ID = "00000000-0000-0000-0000-00000000000c";
 const VIDEO_ITEM_ID = "00000000-0000-0000-0000-00000000002a";
 const DIRECTOR_DOC_ID = "00000000-0000-0000-0000-000000000022";
-// The fixture already carries a timeline-kind editor document, so the
-// timeline case points at it instead of synthesizing one.
 const TIMELINE_DOC_ID = "00000000-0000-0000-0000-00000000001f";
 
 test("stage preview excluded tool ids stay catalog members without the kept editors", () => {
@@ -54,8 +52,6 @@ test("isStagePreviewOutput requires a video node carrying the flag", () => {
 });
 
 test("projection stamps stagePreview only for director execution documents", async () => {
-  // An 'edited' source keeps the director document id to prove the source,
-  // not just the lookup, gates the flag.
   const cases = [
     { source: "rendered", editorDocumentId: DIRECTOR_DOC_ID, expected: true },
     { source: "rendered", editorDocumentId: TIMELINE_DOC_ID, expected: undefined },

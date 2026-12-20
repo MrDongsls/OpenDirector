@@ -1,4 +1,3 @@
-/** Opening movement guidance keeps the director's view and device-pixel detail. */
 import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE ?? "playwright-core");
@@ -72,7 +71,6 @@ try {
   await page.mouse.down();
   await page.mouse.move(bounds.x + bounds.width * .69, bounds.y + bounds.height * .58, { steps: 5 });
   await page.mouse.up();
-  // Compare rendered landmarks rather than relying on private React/Three state.
   const pixels = async selector => page.locator(selector).first().evaluate(async element => {
     if (element instanceof HTMLImageElement) await element.decode();
     const width = element instanceof HTMLImageElement ? element.naturalWidth : element.width;

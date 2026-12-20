@@ -377,8 +377,6 @@ class CreationCanvas:
                     blockId=getattr(payload, 'blockId', None), cameraId=getattr(payload, 'cameraId', None),
                     appendLimitReason='storyboard_tail' if limit else None,
                 ))
-        # Compare the transaction's original curves too: splitting erasure and
-        # recipe introduction into batch operations must not evade review.
         from opendirector.domain.creation.camera_moves import validate_replacement_transition
         previous_documents = {str(d.id): d.model_dump(mode='json') for d in before.editorDocuments}
         for document in data['editorDocuments']:
@@ -484,8 +482,6 @@ class CreationCanvas:
                                  object_id=payload.documentId)
         if issue is not None:
             raise issue
-        # Preserve both the effective cut endpoint and the original interval's
-        # stored bounds when clamping a legacy document.
         raw_end = max((shot['start'] + shot['duration'] for shot in stage['shots']), default=0)
         applied = max(payload.duration, storyboard_end(stage['shots']), raw_end)
         from opendirector.domain.creation.camera_moves import validate_camera_moves
@@ -557,7 +553,6 @@ class CreationCanvas:
 
     @staticmethod
     def _validate_director_locks(old, new):
-        """Reject edits to locked stage objects before the document is mutated."""
         if old.get('kind') != 'director' or new.get('kind') != 'director':
             raise ContractError('role_restricted', 'director.apply 只能保存 Director Stage 文档。 director.apply only accepts Director Stage documents.', UUID(str(old['id'])))
         previous = {str(item['id']): item for item in old['data'].get('objects', [])}
@@ -589,12 +584,6 @@ class CreationCanvas:
 
     @staticmethod
     def _write_director(document, previous=None):
-        """The Director Stage write boundary.
-
-        Block times are normalized to milliseconds once, here, as the document enters
-        project state; the continuity rule then judges exactly what will be stored. Reads
-        and unrelated commands never pass through, so older stored values stay as they are.
-        """
         stage = document['data']
         from opendirector.domain.creation.camera_moves import normalize_camera_moves, validate_camera_moves
         stored = {o['id']: o for o in previous['data']['objects']} if previous else {}
@@ -670,8 +659,6 @@ class CreationCanvas:
             raise ContractError('reference_invalid', 'The composite source is not the current timeline. 合成来源不是当前时间线。', payload.itemId)
         self._validate_timeline(doc, snapshot, staged=staged)
         output = self.assets._reference(snapshot, payload.asset)
-        # Browser sessions upload renders; agents register them through
-        # artifact.publish. Either way the render must be fresh and unused.
         if output.kind != 'video' or output.provenance.source not in {'upload', 'agent_written'} or any(r.assetId == output.id for r in asset_references(snapshot)):
             raise ContractError('role_restricted', 'The composite output must be a video asset that has not been published yet. 合成输出必须是尚未发布的视频素材。', output.id)
         if output.id not in staged and any(r.assetId == output.id for record in self.projects.history(snapshot.project.id) for r in asset_references(record.snapshot)):
@@ -706,7 +693,6 @@ class CreationCanvas:
                 node['parentId'] = item.get('parentId')
                 node['position'] = export_position(snapshot, owner, result.width, result.height, owner.position.y)
             data['canvasItems'].append(node)
-        # The asset changes origin, not history: what the agent run recorded stays with it.
         origin = asset['provenance']
         asset['provenance'] = dict(source='rendered', sourceItemId=str(payload.itemId),
                                   editorDocumentId=str(doc.id), editorRevision=doc.revision,
@@ -915,7 +901,6 @@ class CreationCanvas:
                 else:
                     if payload.blockId not in shots_by_id:
                         raise storyboard_rejection('storyboard_block_unknown', payload.documentId)
-                    # Reject grossly oversized input before multiplying in normalization.
                     if payload.duration > stage['duration'] + 0.001:
                         raise storyboard_rejection('storyboard_exceeds_duration', payload.documentId)
                     if payload.duration < 0.0005:
@@ -938,13 +923,10 @@ class CreationCanvas:
                 return
             if payload.cameraId not in camera_ids:
                 raise storyboard_rejection('storyboard_camera_unknown', payload.documentId)
-            # The payload contract already requires a non-blank identity; the service keeps
-            # the rule itself so an internal caller cannot append an unnamed block.
             if not payload.blockId.strip():
                 raise storyboard_rejection('storyboard_block_invalid', payload.documentId)
             if any(shot['id'] == payload.blockId for shot in stage['shots']):
                 raise storyboard_rejection('storyboard_block_exists', payload.documentId)
-            # A stored track that is not continuous is reported as it is, never repaired by appending to it.
             stored = storyboard_issue(stage['shots'], stage['duration'], camera_ids, object_id=payload.documentId)
             if stored is not None:
                 raise stored

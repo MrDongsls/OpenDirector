@@ -1,4 +1,3 @@
-"""Director stage service boundary: identity survives create, save, undo, redo and reload."""
 import asyncio
 from copy import deepcopy
 import json
@@ -104,7 +103,6 @@ TRANSFORM = dict(position=dict(x=0, y=0, z=0), rotation=dict(x=0, y=0, z=0), sca
 
 def director_document(project_id, document_id, *, camera_name='Camera 1',
                       camera_keyframes=(), object_keyframes=()):
-    """The committed shape the canvas projection sends for a fresh local stage."""
     return dict(id=document_id, projectId=project_id, revision=1, kind='director', inputConnections=[], data=dict(
         background='#151923', grid=True, duration=6, aspectRatio='16:9',
         activeCameraId='camera-1', cameraSource='camera', shots=[],
@@ -347,13 +345,9 @@ def test_director_apply_is_director_only_atomic_and_idempotent(project):
     assert next(i for i in snapshot.canvasItems if i.id == item_id).title == 'Batch Stage'
 
 
-# --- Continuous Storyboard: one edit list, validated where data enters the project ---
 
 def test_storyboard_time_normalizes_to_milliseconds_with_javascript_rounding():
     from opendirector.domain.creation.director_storyboard import normalize_storyboard_time
-    # Halfway products round toward positive infinity, exactly as JavaScript's
-    # Math.round does. Python's round() would send the even ones down instead
-    # (0.0, 1.0, 3.0, 1.234, 7.0), which is why both sides pin one explicit rule.
     values = (2, 1.2346, 1.2344, 0.0004, 0.0005, 1.0005, 3.0005, 1.2345, 7.0005, 4.0005, 0.1 + 0.2)
     assert [normalize_storyboard_time(value) for value in values] == [
         2.0, 1.235, 1.234, 0.0, 0.001, 1.001, 3.001, 1.235, 7.001, 4.0, 0.3]
@@ -370,40 +364,28 @@ def storyboard_code(duration, shots, cameras=('camera-1',)):
 
 
 @pytest.mark.parametrize('duration, shots, code', [
-    # A continuous edit list: the first block starts at zero and each later block starts where
-    # the previous one ends. The same camera may be reused and the end may fall short of or
-    # exactly on the main duration.
     (6, [], None),
     (6, [shot('a', 'camera-1', 0, 2)], None),
     (6, [shot('a', 'camera-1', 0, 2), shot('b', 'camera-1', 2, 1.5)], None),
     (6, [shot('a', 'camera-1', 0, 2), shot('b', 'camera-1', 2, 2), shot('c', 'camera-1', 4, 2)], None),
-    # Sub-millisecond input is normalized before it is judged, so float noise and a
-    # sub-millisecond gap or overlap are neither; the same camera may be reused and the end
-    # may fall short of or exactly on the main duration.
     (6.0004, [shot('a', 'camera-1', 0, 2), shot('b', 'camera-1', 2, 2), shot('c', 'camera-1', 4, 2.0004)], None),
     (6, [shot('a', 'camera-1', 0.0004, 1.2346), shot('b', 'camera-1', 1.235, 1)], None),
     (0.3, [shot('a', 'camera-1', 0, 0.1), shot('b', 'camera-1', 0.1, 0.2)], None),
     (6, [shot('a', 'camera-1', 0, 0.1), shot('b', 'camera-1', 0.1004, 0.2)], None),
     (6, [shot('a', 'camera-1', 0, 0.1004), shot('b', 'camera-1', 0.1, 0.2)], None),
     (6, [shot('a', 'camera-1', 0, 0.1), shot('b', 'camera-1', 0.1, 0.2), shot('c', 'camera-1', 0.3, 0.2)], None),
-    # Zero start. Stored order is the edit order, so an unsorted list is not silently sorted.
     (6, [shot('a', 'camera-1', 0.5, 2)], 'storyboard_leading_gap'),
     (6, [shot('a', 'camera-1', 0.0006, 2)], 'storyboard_leading_gap'),
     (6, [shot('b', 'camera-1', 2, 1), shot('a', 'camera-1', 0, 2)], 'storyboard_leading_gap'),
-    # No gaps, including one that only appears after normalization.
     (6, [shot('a', 'camera-1', 0, 1), shot('b', 'camera-1', 2, 1)], 'storyboard_internal_gap'),
     (6, [shot('a', 'camera-1', 0, 1), shot('b', 'camera-1', 1.0006, 1)], 'storyboard_internal_gap'),
-    # No overlap.
     (6, [shot('a', 'camera-1', 0, 2), shot('b', 'camera-1', 1, 1)], 'storyboard_overlap'),
     (6, [shot('a', 'camera-1', 0, 2.0006), shot('b', 'camera-1', 2, 1)], 'storyboard_overlap'),
-    # Positive duration, judged after normalization: 0.0004 s rounds down to nothing.
     (6, [shot('a', 'camera-1', 0, 0.0004)], 'storyboard_duration_invalid'),
     (6, [shot('a', 'camera-1', 0, 2), shot('b', 'camera-1', 2, 0.0004)], 'storyboard_duration_invalid'),
-    # The end never passes the main duration, even one with sub-millisecond precision.
     (5, [shot('a', 'camera-1', 0, 3), shot('b', 'camera-1', 3, 3)], 'storyboard_exceeds_duration'),
     (6, [shot('a', 'camera-1', 0, 3), shot('b', 'camera-1', 3, 3.0006)], 'storyboard_exceeds_duration'),
     (6.0004, [shot('a', 'camera-1', 0, 3), shot('b', 'camera-1', 3, 3.0006)], 'storyboard_exceeds_duration'),
-    # Every block references an existing camera and has an identity of its own.
     (6, [shot('a', 'camera-1', 0, 1), shot('b', 'camera-2', 1, 1)], 'storyboard_camera_unknown'),
     (6, [shot('a', 'camera-1', 0, 1), shot('a', 'camera-1', 1, 1)], 'storyboard_block_exists'),
 ])
@@ -419,12 +401,10 @@ def test_storyboard_issue_names_the_document_and_the_offending_block():
                              object_id=document_id)
     assert (issue.issue.code, issue.issue.objectId, issue.issue.field) == (
         'storyboard_internal_gap', document_id, 'data.shots.1')
-    # The domain raises the Chinese catalog copy; the HTTP boundary selects the language by code.
     assert issue.issue.message == STORYBOARD_MESSAGES['storyboard_internal_gap'][0]
 
 
 def create_director_stage(store, pid, session, *, shots=(), duration=6):
-    """A Director Stage document and its canvas item, created through the shared commands."""
     document_id, item_id = uuid4(), uuid4()
     document = director_document(pid, document_id)
     document['data'].update(duration=duration, shots=list(shots))
@@ -447,7 +427,6 @@ def create_stored_stage(project, document):
 
 
 def applied_document(pid, current, shots, **data):
-    """The whole-document payload the canvas projection sends to save a Director Stage."""
     document = director_document(pid, current.id)
     document['revision'] = current.revision
     document['data'].update(shots=list(shots), **data)
@@ -466,13 +445,11 @@ def test_director_writes_reject_a_discontinuous_storyboard_and_change_nothing(pr
     store, pid, session = project
     document_id, _ = create_director_stage(store, pid, session)
     current = stored_stage(store, pid, document_id)
-    # Applying and saving replace the whole document; both are the same write boundary.
     for kind in ('director.apply', 'editor.save'):
         receipt = edit_document(project, kind, current, document=applied_document(pid, current, shots))
         assert receipt.status == 'rejected', receipt
         assert [(issue.code, issue.objectId, issue.field) for issue in receipt.issues] == [(code, document_id, field)]
         assert stored_stage(store, pid, document_id) == current
-    # Creating a document enters the same project state.
     fresh = director_document(pid, uuid4())
     fresh['data']['shots'] = list(shots)
     created = send(store, pid, 'editor.create', session=session, document=fresh)
@@ -484,7 +461,6 @@ def test_director_writes_normalize_block_times_to_milliseconds_once(project):
     store, pid, session = project
     document_id, _ = create_director_stage(store, pid, session)
     current = stored_stage(store, pid, document_id)
-    # 1.2345 lands exactly between two milliseconds and rounds up; Python's round() would round it down.
     receipt = send(store, pid, 'director.apply', session=session, versions=[ver('editor_document', current)],
                    document=applied_document(pid, current, [
                        shot('a', 'camera-1', 0.0004, 1.2346), shot('b', 'camera-1', 1.235, 1.2345),
@@ -495,20 +471,16 @@ def test_director_writes_normalize_block_times_to_milliseconds_once(project):
 
 
 def stored_commit_document(store, pid, document_id):
-    """One director document exactly as it is serialized in the project's head commit."""
     head = json.loads((project_dir(store, pid) / 'commits' / f'{store.head(pid)}.json').read_text(encoding='utf-8'))
     return json.dumps(next(d for d in head['snapshot']['editorDocuments'] if d['id'] == str(document_id)),
                       ensure_ascii=False)
 
 
 def store_legacy_stage(store, pid, session, shots, *, duration=6):
-    """A Director Stage written by a service that predates the continuity rule."""
     document_id, document = new_director_document(pid)
     document['data'].update(duration=duration, shots=list(shots))
 
     def written_by_an_older_service(before):
-        # No Storyboard rule runs when a snapshot is validated, so the store still accepts
-        # what a service without the continuity rule wrote.
         data = before.model_dump(mode='json')
         data['editorDocuments'].append(document)
         return ProjectSnapshot.model_validate(data)
@@ -524,14 +496,11 @@ def test_a_project_stored_with_sparse_shots_loads_and_keeps_its_stage_until_a_va
     sparse = [shot('a', 'camera-1', 1, 1), shot('b', 'camera-1', 4, 0.000412)]
     document_id = store_legacy_stage(store, pid, session, sparse)
 
-    # It still loads, from disk, with the sparse blocks exactly as they were stored.
     reopened = reopen_store(store)
     legacy = next(d for d in reopened.snapshot(pid).editorDocuments if d.id == document_id)
     assert [(s.id, s.start, s.duration) for s in legacy.data.shots] == [('a', 1, 1), ('b', 4, 0.000412)]
     stored = stored_commit_document(reopened, pid, document_id)
 
-    # Every Director Stage write on it is rejected with the stable code and changes nothing:
-    # re-saving the sparse content, saving it through the editor path, or editing around it.
     for kind, shots, code in (('director.apply', sparse, 'storyboard_leading_gap'),
                               ('editor.save', sparse, 'storyboard_leading_gap'),
                               ('director.apply', [shot('b', 'camera-1', 4, 1)], 'storyboard_leading_gap'),
@@ -543,8 +512,6 @@ def test_a_project_stored_with_sparse_shots_loads_and_keeps_its_stage_until_a_va
         assert [(issue.code, issue.objectId) for issue in receipt.issues] == [(code, document_id)]
     assert stored_commit_document(reopened, pid, document_id) == stored
 
-    # A read and an unrelated command leave the stored blocks alone; they are not
-    # compacted, filled or rewritten to millisecond precision.
     other = uuid4()
     assert send(reopened, pid, 'canvas.show', session=session, item=dict(
         id=other, projectId=pid, kind='image', title='Other',
@@ -552,7 +519,6 @@ def test_a_project_stored_with_sparse_shots_loads_and_keeps_its_stage_until_a_va
     assert stored_stage(reopened, pid, document_id) == legacy
     assert stored_commit_document(reopened, pid, document_id) == stored
 
-    # The project is not bricked: a continuous Storyboard is still accepted and normalized.
     fixed = send(reopened, pid, 'director.apply', session=session, versions=[ver('editor_document', legacy)],
                  document=applied_document(pid, legacy, [shot('a', 'camera-1', 0, 2), shot('b', 'camera-1', 2.0004, 1)]))
     assert fixed.status == 'applied', fixed
@@ -568,17 +534,13 @@ def test_a_project_stored_with_sparse_shots_loads_and_keeps_its_stage_until_a_va
 ])
 def test_the_stored_director_model_still_rejects_broken_shots_but_never_gaps(shots):
     data = director_document(uuid4(), uuid4())['data']
-    # Stored snapshots are still validated by the model: these never load.
     with pytest.raises(ValidationError):
         DirectorData.model_validate({**data, 'shots': shots})
-    # A gap is not a model rule, so a project stored before the continuity rule keeps loading.
     stored = DirectorData.model_validate({**data, 'shots': [shot('a', 'camera-1', 1, 1), shot('b', 'camera-1', 4, 1)]})
     assert [(s.id, s.start) for s in stored.shots] == [('a', 1), ('b', 4)]
 
 
 def test_an_incoming_director_document_dumps_exactly_like_the_stored_one():
-    # Commit records store commands and idempotent replay compares their fingerprints, so
-    # the type a command is parsed with must serialize exactly like the stored document.
     value = director_document(uuid4(), uuid4())
     value['data']['shots'] = [shot('a', 'camera-1', 0, 1.5)]
     assert DirectorDocumentWrite.model_validate(value).model_dump(mode='json') == (
@@ -587,8 +549,6 @@ def test_an_incoming_director_document_dumps_exactly_like_the_stored_one():
 
 def test_the_stored_model_is_the_last_line_of_defence_for_a_director_write(project):
     store, pid, session = project
-    # Storyboard playback without any block is not a continuity violation, so the write
-    # boundary lets it through; the stored model still refuses to keep it.
     document = director_document(pid, uuid4())
     document['data']['cameraSource'] = 'storyboard'
     receipt = send(store, pid, 'editor.create', session=session, document=document)
@@ -609,31 +569,24 @@ def test_appending_an_existing_camera_adds_a_two_second_block_at_the_end_of_the_
     receipt = append(store, pid, session, current, 'block-a')
     assert receipt.status == 'applied', receipt
     assert [(v.objectType, v.id, v.revision) for v in receipt.changed] == [('editor_document', document_id, 2)]
-    # The same camera can be used again; every use is a block of its own.
     second = append(store, pid, session, stored_stage(store, pid, document_id), 'block-b')
     assert second.status == 'applied', second
     saved = stored_stage(store, pid, document_id)
     assert [(s.id, s.cameraId, s.start, s.duration) for s in saved.data.shots] == [
         ('block-a', 'camera-1', 0.0, 2.0), ('block-b', 'camera-1', 2.0, 2.0)]
-    # The receipt and the change event that carries it name the same change.
     event = store.changes(pid, after=second.eventCursor - 1)['events'][0]
     assert (event.commandId, event.cursor, event.source) == (second.commandId, second.eventCursor, 'ui')
     assert [(c.version.objectType, c.version.id, c.version.revision, c.change) for c in event.changed] == [
         ('editor_document', document_id, 3, 'updated')]
     assert receipt.eventCursor == second.eventCursor - 1
-    # Reopened from disk, the blocks keep their identity, order, cameras and times.
     assert stored_stage(reopen_store(store), pid, document_id) == saved
 
 
 @pytest.mark.parametrize('duration, blocks, expected', [
-    # Two seconds by default.
     (6, ['a', 'b'], [('a', 0.0, 2.0), ('b', 2.0, 2.0)]),
-    # Less than two seconds left: the block takes all of the remaining time.
     (5, ['a', 'b', 'c'], [('a', 0.0, 2.0), ('b', 2.0, 2.0), ('c', 4.0, 1.0)]),
     (3.5, ['a', 'b'], [('a', 0.0, 2.0), ('b', 2.0, 1.5)]),
     (0.5, ['a'], [('a', 0.0, 0.5)]),
-    # A remainder with sub-millisecond precision is normalized, but the block never runs
-    # past the main duration: rounding up gives a millisecond back instead.
     (4.3456, ['a', 'b', 'c'], [('a', 0.0, 2.0), ('b', 2.0, 2.0), ('c', 4.0, 0.345)]),
     (3.9996, ['a', 'b'], [('a', 0.0, 2.0), ('b', 2.0, 1.999)]),
     (3.0006, ['a', 'b'], [('a', 0.0, 2.0), ('b', 2.0, 1.0)]),
@@ -650,11 +603,11 @@ def test_an_appended_block_takes_two_seconds_or_whatever_time_is_left(project, d
 
 
 @pytest.mark.parametrize('duration, blocks', [
-    (4, ['a', 'b', 'c']),      # the Storyboard already reaches the main duration
+    (4, ['a', 'b', 'c']),
     (2, ['a', 'b']),
-    (0.0004, ['a']),           # less than half a millisecond: nothing usable
+    (0.0004, ['a']),
     (2.0004, ['a', 'b']),
-    (2.0006, ['a', 'b']),      # one millisecond would run past a sub-millisecond main duration
+    (2.0006, ['a', 'b']),
 ])
 def test_appending_is_rejected_when_no_positive_time_remains(project, duration, blocks):
     store, pid, session = project
@@ -694,31 +647,25 @@ def test_appending_shares_command_identity_versions_and_locks_with_other_writes(
     store, pid, session = project
     document_id, item_id = create_director_stage(store, pid, session)
     current = stored_stage(store, pid, document_id)
-    # Replaying the same command ID returns the original receipt and adds nothing.
     command_id = uuid4()
     first = append(store, pid, session, current, 'block-a', command_id=command_id)
     assert append(store, pid, session, current, 'block-a', command_id=command_id) == first
     applied = stored_stage(store, pid, document_id)
     assert [s.id for s in applied.data.shots] == ['block-a'] and applied.revision == current.revision + 1
-    # The same command ID with different input is a conflict, never a second append.
     with pytest.raises(ProjectError) as conflict:
         append(store, pid, session, current, 'block-b', command_id=command_id)
     assert conflict.value.code == 'command_conflict'
-    # A stale document version is rejected and nothing is appended.
     stale = append(store, pid, session, current, 'block-b')
     assert (stale.status, stale.issues[0].code) == ('rejected', 'revision_conflict')
-    # The document's current version is mandatory.
     with pytest.raises(ValidationError, match='expectedVersions missing current versions'):
         parse_command(dict(commandId=uuid4(), projectId=pid, type='director.storyboard.append',
                           payload=dict(documentId=document_id, cameraId='camera-1', blockId='block-c')))
-    # A locked canvas item blocks the write like every other Director Stage edit.
     item = next(i for i in store.snapshot(pid).canvasItems if i.id == item_id)
     assert send(store, pid, 'canvas.update', session=session, versions=[ver('canvas_item', item)],
                 itemId=item_id, locked=True).status == 'applied'
     locked = append(store, pid, session, stored_stage(store, pid, document_id), 'block-b')
     assert (locked.status, locked.issues[0].code) == ('rejected', 'role_restricted')
     assert stored_stage(store, pid, document_id) == applied
-    # Only a Director Stage document carries a Storyboard.
     stack = dict(id=uuid4(), projectId=pid, revision=1, kind='stack', inputConnections=[], data=dict(nodeIds=[]))
     create_document(project, stack)
     other = stored_stage(store, pid, stack['id'])
@@ -728,8 +675,6 @@ def test_appending_shares_command_identity_versions_and_locks_with_other_writes(
 
 
 def test_the_service_itself_refuses_an_unnamed_block(project):
-    # The payload contract rejects a blank identity before the service runs. An internal
-    # caller that assembles a command without that validation still cannot append one.
     store, pid, session = project
     document_id, _ = create_director_stage(store, pid, session)
     current = stored_stage(store, pid, document_id)
@@ -753,7 +698,6 @@ def test_an_appended_block_is_one_undo_step_and_redo_restores_it(project):
     undone = edit_document(project, 'history.undo', after, targetCommandId=second.commandId)
     assert undone.status == 'applied', undone
     one = stored_stage(store, pid, document_id)
-    # Exactly the appended block is gone; nothing else in the document moved.
     assert [(s.id, s.start, s.duration) for s in one.data.shots] == [('block-a', 0.0, 2.0)]
     assert one.data.model_dump(mode='json', exclude={'shots'}) == after.data.model_dump(mode='json', exclude={'shots'})
     assert one.revision == after.revision + 1
@@ -761,7 +705,6 @@ def test_an_appended_block_is_one_undo_step_and_redo_restores_it(project):
     redone = edit_document(project, 'history.redo', one, targetCommandId=second.commandId)
     assert redone.status == 'applied', redone
     again = stored_stage(store, pid, document_id)
-    # The same block comes back with the same identity, order and times.
     assert again.data == after.data and again.revision == one.revision + 1
 
 
@@ -781,7 +724,6 @@ def test_the_storyboard_query_reports_stored_blocks_and_the_document_version(pro
     for block in ('block-a', 'block-b', 'block-c'):
         assert append(store, pid, session, current, block).status == 'applied'
         current = stored_stage(store, pid, document_id)
-    # Stored order, the applied durations, the document version, and why no block can follow.
     assert read_storyboard(store, pid, document_id) == dict(
         documentId=str(document_id), version=4, storyboardEnd=5.0, canAppend=False, cannotAppendReason='storyboard_exhausted',
         blocks=[dict(id='block-a', cameraId='camera-1', order=0, start=0.0, duration=2.0),
@@ -800,8 +742,6 @@ def test_the_storyboard_query_reports_stored_blocks_and_the_document_version(pro
 def test_the_storyboard_query_reports_a_stored_discontinuous_track_as_it_is(project, shots, end, reason, blocks):
     store, pid, session = project
     document_id = store_legacy_stage(store, pid, session, shots)
-    # Nothing is sorted, compacted or repaired: the blocks keep their stored times and the
-    # stable reason explains why no block can be appended.
     assert read_storyboard(store, pid, document_id) == dict(
         documentId=str(document_id), version=1, storyboardEnd=end, canAppend=False,
         cannotAppendReason=reason, blocks=blocks)
@@ -833,7 +773,6 @@ def test_storyboard_rejections_reach_the_canvas_in_the_callers_language(project)
              'storyboard_camera_unknown')):
         command = document_command(pid, kind, current, **payload)
         zh = http.post(path, json=command.model_dump(mode='json'), headers={'Accept-Language': 'zh-CN'})
-        # The second post is the idempotent replay of the same command, shown again in English.
         en = http.post(path, json=command.model_dump(mode='json'), headers={'Accept-Language': 'en-US'})
         assert zh.status_code == en.status_code == 200
         assert zh.json()['issues'][0]['code'] == en.json()['issues'][0]['code'] == code
@@ -851,7 +790,6 @@ def test_the_canvas_and_the_agent_reach_the_same_storyboard_state_and_rejection_
                 tuple((change['objectType'], change['id'], change['revision']) for change in receipt['changed']))
 
     async def journey(source):
-        """The same Storyboard edits and reads, sent through one entry point."""
         store = CreationProjects(local)
         pid, session = open_project(store, f'Stage {source}')
         document = director_document(pid, document_id)
@@ -871,7 +809,6 @@ def test_the_canvas_and_the_agent_reach_the_same_storyboard_state_and_rejection_
                                        dict(type='director.storyboard.get', objectId=str(document_id)), [], None)
 
         async def run(kind, payload):
-            # The canvas sends the command over HTTP; the Agent calls its execute_command tool.
             version = [dict(objectType='editor_document', id=str(document_id), revision=(await read())['version'])]
             if source == 'ui':
                 command = parse_command(dict(commandId=uuid4(), projectId=pid, type=kind,
@@ -879,7 +816,6 @@ def test_the_canvas_and_the_agent_reach_the_same_storyboard_state_and_rejection_
                 response = http.post(commands, headers={'Accept-Language': 'en-US'}, json=command.model_dump(mode='json'))
                 assert response.status_code == 200, response.text
                 return response.json()
-            # Each Agent call is its own turn, so every command gets its own identity.
             return await tools.execute(pid, uuid4(), session, 'write', 'execute_command',
                                        dict(type=kind, expectedVersions=version, payload=payload), [], None)
 
@@ -913,8 +849,6 @@ def test_the_canvas_and_the_agent_reach_the_same_storyboard_state_and_rejection_
                               dict(id='block-b', cameraId='camera-1', order=1, start=2.0, duration=2.0),
                               dict(id='block-c', cameraId='camera-1', order=2, start=4.0, duration=1.0)])
     expected = (
-        # Two appends land, three are refused with their codes, a sparse save is refused,
-        # and undo and redo each move the document revision once.
         [('applied', (), ((document[0], document[1], 2),)),
          ('rejected', ('storyboard_block_exists',), ()),
          ('rejected', ('storyboard_camera_unknown',), ()),
@@ -924,16 +858,12 @@ def test_the_canvas_and_the_agent_reach_the_same_storyboard_state_and_rejection_
          ('rejected', ('storyboard_leading_gap',), ()),
          ('applied', (), ((*document, 5),)),
          ('applied', (), ((*document, 6),))],
-        # Read before undo, then after undo and redo: the same blocks come back.
         dict(storyboard, version=4), dict(storyboard, version=6))
-    # The canvas over HTTP and the Agent through execute_command and query agree with each
-    # other, and with the specification: same codes, same changed versions, same blocks.
     assert canvas == agent
     assert canvas == expected
 
 
 def test_storyboard_times_and_verdicts_match_the_typescript_domain_case_for_case():
-    """tests/fixtures/director-storyboard.json drives tests/web/media-tools/canvasStage.test.ts with the same cases."""
     from opendirector.domain.creation.director_storyboard import (
         appended_block, normalize_storyboard_time, storyboard_issue, storyboard_state)
     fixture = json.loads((Path(__file__).parents[2] / 'fixtures' / 'director-storyboard.json').read_text(encoding='utf-8'))
@@ -950,20 +880,17 @@ def test_storyboard_times_and_verdicts_match_the_typescript_domain_case_for_case
             track['end'], track['canAppend'], track['cannotAppendReason']), track['name']
         assert [(b['id'], b['cameraId'], b['order'], b['start'], b['duration']) for b in state['blocks']] == [
             (i, c, order, s, d) for order, (i, c, s, d) in enumerate(track['shots'])], track['name']
-        # The service refuses to append to a track that is not continuous before it places a block.
         if track['issue'] is None:
             assert appended_block(shots, track['duration']) == (
                 None if track['next'] is None else tuple(track['next'])), track['name']
 
 
 def test_storyboard_reorders_match_the_typescript_domain_case_for_case():
-    """tests/fixtures/director-storyboard.json drives tests/web/media-tools/canvasStage.test.ts with the same cases."""
     from opendirector.domain.creation.director_storyboard import pack_storyboard, storyboard_end, storyboard_issue
     fixture = json.loads((Path(__file__).parents[2] / 'fixtures' / 'director-storyboard.json').read_text(encoding='utf-8'))
     for case in fixture['reorders']:
         by_id = {i: shot(i, c, s, d) for i, c, s, d in case['shots']}
         packed = pack_storyboard([by_id[i] for i in case['order']])
-        # Every block keeps its identity, its camera and its length, and starts where the one before it ends.
         assert [(s['id'], s['cameraId'], s['start'], s['duration']) for s in packed] == [
             tuple(x) for x in case['laid']], case['name']
         assert storyboard_issue(packed, case['duration'], {c for _, c, _, _ in case['shots']}) is None, case['name']
@@ -971,11 +898,6 @@ def test_storyboard_reorders_match_the_typescript_domain_case_for_case():
 
 
 def test_a_reorder_stores_each_case_of_the_shared_fixture(project):
-    """What the canvas predicts for a drag is what the shared command stores, case for case.
-
-    Each track is stored the way an older service wrote it, so lengths that were never
-    rounded to milliseconds are kept and are laid out from the values as stored.
-    """
     store, pid, session = project
     fixture = json.loads((Path(__file__).parents[2] / 'fixtures' / 'director-storyboard.json').read_text(encoding='utf-8'))
     for case in fixture['reorders']:
@@ -1380,7 +1302,6 @@ def test_camera_move_commands_preview_replay_delete_and_history(project):
     assert receipt.status == 'applied'
     assert store.execute(command,session=session) == receipt
     assert query('director.cameraMove.get',objectId=document_id)['cameras'][0]['clips'][0]['id'] == 'push-1'
-    # A dedicated edit is also a no-op when the recipe is unchanged.
     current = stored_stage(store,pid,document_id)
     unchanged = put_move(project, current, document_id, camera_move())
     assert unchanged.status == 'noop'
@@ -1499,7 +1420,6 @@ def test_camera_move_honors_command_identity_versions_canvas_locks_and_leases(pr
     applied=store.execute(command,session=session);assert applied.status=='applied'
     changed=command.model_dump(mode='json');changed['payload']['clip']['parameters']['distance']=2
     with pytest.raises(ProjectError):store.execute(parse_command(changed),session=session)
-    # A new operation with the old expected revision cannot overwrite the recipe.
     stale=command.model_copy(update={'commandId':uuid4()})
     rejected=store.execute(stale,session=session)
     assert rejected.status=='rejected' and rejected.issues[0].code=='revision_conflict'
@@ -1727,7 +1647,6 @@ def test_translation_moves_share_discovery_preview_and_durable_commands(project,
     assert receipt.status=='applied'
     saved=query('director.cameraMove.get',objectId=identity)['cameras'][0]['clips'][0]
     assert saved['parameters']==clip['parameters'] and saved['presetId']==preset
-    # Re-open authoritative project state; independent lens/up edits remain valid.
     raw=stored_stage(store,pid,identity).model_dump(mode='json')
     raw['data']['cameras'][0]['channels']['focalLength']=[dict(id='wide',time=0,value=45),dict(id='tight',time=6,value=30)]
     raw['data']['cameras'][0]['channels']['roll']=[dict(id='up',time=0,value=0.0),dict(id='bank',time=6,value=0.19739555984988078)]
@@ -1760,7 +1679,6 @@ def test_translation_policy_joins_holds_and_rejections_are_atomic(project):
     rejected=edit_document(project, 'editor.save', current, document=changed)
     assert rejected.status=='rejected' and rejected.issues[0].code=='camera_move_animation'
     assert store.snapshot(pid)==before
-    # A target crossing is rejected even when the start and end are both separated.
     vertical=dict(position=dict(x=0,y=0,z=0),target=dict(x=0,y=1,z=0),fov=45)
     crossing=camera_move('truck',presetId='rise',startingPose=vertical,parameters=dict(distance=2,viewingPolicy='fixed-target'))
     preview=preview_move(store, pid, identity, crossing)
@@ -1925,7 +1843,6 @@ def test_angular_invalid_geometry_rejects_put_and_generic_save_atomically(projec
     receipt=edit_document(project, 'editor.save', current, document=raw)
     assert receipt.status=='rejected' and receipt.issues[0].code=='camera_move_geometry',receipt
     assert store.snapshot(pid)==before
-    # Cases whose invalid geometry is entirely in the recipe also use the dedicated command.
     if case not in {'interior','animated-zero','huge-position'}:
         receipt=put_move(project, current, identity, clip)
         assert receipt.status=='rejected' and receipt.issues[0].code=='camera_move_geometry',receipt
@@ -1962,7 +1879,6 @@ def test_angular_positive_start_checks_actual_manual_target_before_accepting_uno
     assert store.snapshot(pid)==before
     raw['data']['cameras'][0]['channels']['position'].insert(1,dict(id='start',time=1,value=pose['position']))
     assert edit_document(project, 'editor.save', current, document=raw).status=='applied'
-    # At time zero the recipe defines the opening target; there is no preceding frame.
     current=stored_stage(store,pid,identity);raw=current.model_dump(mode='json')
     raw['data']['cameras'][0]['moveClips'][0]['start']=0
     raw['data']['cameras'][0]['channels']['position'].pop(1)
@@ -2282,7 +2198,6 @@ def test_reviewed_replacement_http_and_agent_share_atomic_draft_and_stale_basis(
         assert accepted['status']=='applied',accepted
         saved=stored_stage(store,pid,identity)
         assert saved.data.objects[0].name=='Unsaved independent edit'
-        # One undo restores both the recipe/manual boundary and companion draft.
         assert send(store,pid,'history.undo',session=session,versions=[ver('editor_document',saved)],targetCommandId=accepted['commandId']).status=='applied'
         assert stored_stage(store,pid,identity).data==current.data
         return review['impact'],saved.data.cameras[0].model_dump(mode='json'),rejected['issues'][0]['code']
@@ -2508,12 +2423,9 @@ def test_camera_move_conversion_preserves_every_supported_output_timestamp(proje
         maxima['fov']=max(maxima['fov'],abs(a['fov']-b['fov']))
         maxima['roll']=max(maxima['roll'],abs(a['roll']-b['roll']))
     assert maxima['position']<3e-5 and maxima['target']<3e-5 and maxima['fov']<3e-5 and maxima['roll']<3e-7,maxima
-    # Independent geometry: the orbit's linear halfway point is on the circle,
-    # not the chord between endpoints; symmetric easing has halfway progress .5.
     if preset=='half-arc':
         mid=effective_pose(camera,.375+2.125/2)['position']
         assert mid['x']==pytest.approx(-10,abs=3e-5) and mid['z']==pytest.approx(0,abs=3e-5)
-    # Save raw fixtures for cross-runtime/renderer validation, outside the repo.
     import os
     if directory:=os.environ.get('CAMERA_CONVERSION_FIXTURES'):
         Path(directory).mkdir(parents=True,exist_ok=True)
@@ -2620,7 +2532,6 @@ def test_conversion_has_version_lock_replay_and_batch_rollback_guards(project):
     assert stored_stage(store,pid,did)==before
     item=next(i for i in store.snapshot(pid).canvasItems if i.id==item_id)
     assert send(store,pid,'canvas.update',session=session,versions=[ver('canvas_item',item)],itemId=item_id,locked=False).status=='applied'
-    # Replaying a rejected operation retains its original receipt too.
     assert store.execute(command,session=session)==receipt
     applied=store.execute(command.model_copy(update={'commandId':uuid4()}),session=session)
     assert applied.status=='applied'
@@ -2660,7 +2571,6 @@ def test_conversion_undo_refuses_later_committed_key_changes_without_partial_res
 
 
 def test_camera_move_lost_response_reconciles_original_receipt_after_later_edit_and_disk_reopen(project):
-    """The accepted operation stays historical evidence, not the latest camera state."""
     store, pid, session = project
     identity = uuid4()
     assert send(store, pid, 'editor.create', session=session,
@@ -2669,7 +2579,6 @@ def test_camera_move_lost_response_reconciles_original_receipt_after_later_edit_
     operation = move_command(pid, initial, identity, camera_move())
     original_receipt = store.execute(operation, session=session)
     accepted = stored_stage(store, pid, identity)
-    # The response is lost, and an Agent has already changed this same logical clip.
     edited = put_move(project, accepted, identity, camera_move(parameters=dict(distance=2)))
     assert edited.status == 'applied'
     latest = store.snapshot(pid)
@@ -2742,8 +2651,6 @@ def test_related_camera_edits_share_atomic_dependencies_and_explicit_duration_co
         assert (await write('director.storyboard.resize',documentId=str(identity),blockId='b',duration=2))['status']=='applied'
         cuts=stored_stage(store,pid,identity)
         assert [c.moveClips for c in cuts.data.cameras]==[c.moveClips for c in original.data.cameras]
-        # Existing Storyboard minimum remains four seconds; the five-second move
-        # must reject rather than extending duration to accommodate itself.
         rejected=await write('director.duration.set',documentId=str(identity),duration=2)
         assert rejected['status']=='rejected'
         assert rejected['issues'][0]['cameraMoveConflicts']==[dict(cameraId='camera-2',clipId='closing')]
@@ -2751,7 +2658,6 @@ def test_related_camera_edits_share_atomic_dependencies_and_explicit_duration_co
             assert ('keep the move' if language=='en-US' else '不得超过') in rejected['issues'][0]['message']
             assert 'camera-2/closing' in rejected['issues'][0]['message']
         assert stored_stage(store,pid,identity)==cuts
-        # Explicit adjustment first, then shortening, is one undoable transaction.
         companion=await write('creation.batch',operations=[
             dict(type='director.cameraMove.retime',payload=dict(documentId=str(identity),cameraId='camera-2',clipId='closing',edge='move',time=3,snapToFrame=False)),
             dict(type='director.duration.set',payload=dict(documentId=str(identity),duration=2))])
@@ -2797,7 +2703,6 @@ def test_duration_rejection_retains_many_long_conflict_identities_in_a_bounded_r
 
 
 def test_ui_camera_move_contract_matches_public_agent_catalog(project):
-    """Generated UI metadata must expose the same choices as agent queries."""
     store, pid, _ = project
     query = stage_query(pid, 'director.cameraMove.presets')
     catalog = CreationCanvas(store).query_snapshot(query)
@@ -2839,8 +2744,6 @@ def test_camera_move_retime_clamps_both_left_boundaries_at_zero(project):
     assert result.status == 'noop'
 
 
-# Recorded through the public preview query before the admission refactor.
-# Keep exact results (including review hashes), not recomputed expectations.
 def _camera_move_admission_characterizations():
     return json.loads((Path(__file__).parents[2] / 'fixtures' / 'camera_move_admission.json').read_text())['cases']
 
@@ -2858,8 +2761,6 @@ def test_camera_move_admission_preserves_recorded_preview_and_review_basis(proje
         clip=case['clip'], applyStartingComposition=case['composition'])
     assert CreationCanvas(store).query_snapshot(query) == case['expected']
     assert store.snapshot(pid) == before
-    # This approval was recorded before extraction. The unchanged document version
-    # must still accept it, or reject with the same first issue without writing.
     current = stored_stage(store, pid, document_id)
     command = move_command(pid, current, document_id, case['clip'],
                            applyStartingComposition=case['composition'],

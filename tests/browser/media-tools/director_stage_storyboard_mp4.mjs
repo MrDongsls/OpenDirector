@@ -1,4 +1,3 @@
-/** Decode the actual Storyboard MP4 and check cut timing and frozen provenance. */
 import assert from "node:assert/strict";
 import { probeMp4 } from "./director_stage_fixture.mjs";
 import { mkdtemp, rm } from "node:fs/promises";

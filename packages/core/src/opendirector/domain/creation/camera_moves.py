@@ -1,4 +1,3 @@
-"""Shared effective-animation admission and reviewed replacement for camera moves."""
 from math import floor, hypot, isfinite, sin, cos, pi, atan2, tan, atan
 from bisect import bisect_right
 from operator import itemgetter
@@ -30,12 +29,10 @@ def controlled_channels(clip):
 
 
 def relative_angular_join(clip, has_previous):
-    """A first zero-time angular recipe joins the absolute static target."""
     return clip['presetId'] in ANGULAR and (has_previous or clip['start'] > 0)
 
 
 def angular_basis(clip):
-    """Rodrigues coefficients a*cos(t)+b*sin(t)+c for the captured sightline."""
     pose=clip['startingPose']
     f=[pose['target'][axis]-pose['position'][axis] for axis in ('x','y','z')]
     horizontal=hypot(f[0],f[2])
@@ -55,7 +52,6 @@ def rotation_dot_maximum(a,b,c,angle):
 
 
 def safe_angular_geometry(camera,clip):
-    """Exact static-up extrema; animated-up convex cone excludes every singularity."""
     parameters=clip['parameters']
     if parameters.get('angle') is None or not .1<=parameters['angle']<=(89 if clip['presetId']=='tilt' else 180) or (clip['presetId']=='tilt' and parameters.get('tiltDirection') not in {'up','down'}):
         return False
@@ -67,7 +63,6 @@ def safe_angular_geometry(camera,clip):
     if maximum>=1-1e-12:
         return False
     keys=camera['channels']['position']
-    # The sampler subtracts endpoints before blending; guard that arithmetic too.
     if any(not isfinite(right['value'][axis]-left['value'][axis]) for left,right in zip(keys,keys[1:]) for axis in ('x','y','z')):
         return False
     positions=[camera['pose']['position']]+[k['value'] for k in keys]
@@ -123,7 +118,6 @@ def valid_geometry(clip):
         if not center:
             return False
         separation=hypot(*(clip["startingPose"]["target"][axis]-clip["startingPose"]["position"][axis] for axis in ("x","y","z")))
-        # Bound the complete circle and leave enough precision to represent its sightline.
         for point in (clip['startingPose']['position'], clip['startingPose']['target']):
             radius=hypot(point['x']-center['x'],point['z']-center['z'])
             end_y=point['y']
@@ -147,22 +141,12 @@ def valid_geometry(clip):
     return hypot(*(a-b*nearest for a,b in zip(toward,delta))) > 1e-6
 
 def safe_orbit_orientation(camera, clip):
-    # The complete up interpolation is in its key-value hull. A common vertical
-    # sign and separated cones prove non-collinearity at every yaw angle.
     pose = clip['startingPose']
     horizontal = hypot(pose['target']['x']-pose['position']['x'], pose['target']['z']-pose['position']['z'])
     vertical = abs(pose['target']['y']-pose['position']['y'])
     return horizontal > 1e-6 and isfinite(horizontal + vertical)
 
 def safe_linear_orientation(camera, clip):
-    """Separate the whole bilinear view/up hull from zero, including endpoint holds.
-
-    A straight recipe's gaze is a segment. Up interpolation stays in its key
-    hull (progress is bounded), so every cross product is a convex combination
-    of the endpoint/key cross products. A separating plane proves the complete
-    path, without checking selected times. For static up the witness is the
-    exact nearest point of the cross-product segment.
-    """
     axes = ('x', 'y', 'z')
     poses = (clip['startingPose'], endpoint(clip))
     gazes = [[pose['target'][a]-pose['position'][a] for a in axes] for pose in poses]
@@ -170,8 +154,6 @@ def safe_linear_orientation(camera, clip):
     lengths = [hypot(*v) for v in gazes + ups]
     if any(not isfinite(n) or n <= 1e-6 for n in lengths):
         return False
-    # Positive scaling preserves the generated cone, while removing magnitude
-    # from orientation tolerances. The raw interpolator is checked separately.
     gazes = [[v/lengths[i] for v in gaze] for i, gaze in enumerate(gazes)]
     ups = [[v/lengths[i+2] for v in up] for i, up in enumerate(ups)]
     def cross(a, b):
@@ -189,11 +171,6 @@ def safe_linear_orientation(camera, clip):
 
 
 def primitive_issue(clip):
-    """Validate every recipe before another recipe can inspect its derived path.
-
-    Cross-clip orientation and seam proofs may read later clips. A malformed
-    later path must yield a business issue rather than an unchecked derived read.
-    """
     preset, parameters = clip['presetId'], clip['parameters']
     if preset not in PRESET_NAMES or clip['algorithmVersion'] != 1:
         return 'camera_move_unsupported'
@@ -266,7 +243,6 @@ def camera_move_issue(stage):
     return None
 
 def normalize_camera_moves(stage):
-    # Nanosecond precision retains fractional frame durations while removing float noise.
     for camera in stage['cameras']:
         for clip in camera.get('moveClips', ()):
             for field in ('start', 'duration'):
@@ -276,8 +252,6 @@ def normalize_camera_moves(stage):
     return stage
 
 def validate_camera_moves(stage, document_id):
-    # Report every affected identity at the shared document write boundary.
-    # The duration command judges the applied (Storyboard-clamped) duration.
     conflicts = [dict(cameraId=camera['id'], clipId=clip['id'])
                  for camera in stage['cameras'] for clip in camera.get('moveClips', ())
                  if not all(isfinite(t) for t in (clip['start'], clip['duration']))
@@ -297,7 +271,6 @@ def validate_camera_moves(stage, document_id):
 
 
 def sample_channel(camera, channel, time):
-    """Manual vector/FOV channel at absolute time, with the shared Bezier timing semantics."""
     keys = camera['channels'][channel]
     if not keys:
         return camera['pose']['fov'] if channel == 'focalLength' else camera['pose'].get(channel, 0)
@@ -330,7 +303,6 @@ def sample_lens(camera, time):
 
 
 def apply_starting_composition(camera, clip):
-    """Explicit static composition edit; never erase animated/manual evidence."""
     if any(other['id'] != clip['id'] and other['start'] <= clip['start']
            for other in camera.get('moveClips', ())):
         return 'camera_move_seam', clip['id']
@@ -343,8 +315,6 @@ def apply_starting_composition(camera, clip):
         equal = (lambda a, b: all(abs(a[axis]-b[axis]) <= 1e-6 for axis in ('x','y','z'))) if channel != 'focalLength' else (lambda a, b: abs(a-b) <= 1e-6)
         if equal(value, sample_channel(camera,channel,clip['start'])) or (old and equal(value, old['startingPose'][field])):
             continue
-        # Lens keys are an independent channel: composing a positional recipe
-        # never changes them. The wizard disables lens edits in this case.
         if channel == 'focalLength' and keys and any(not equal(key['value'], baseline) for key in keys):
             if not equal(value, sample_lens(camera, clip['start'])):
                 return 'camera_move_lens_animation', clip['id']
@@ -387,11 +357,6 @@ def maximum_duration(clip, amplitude):
 
 
 def retime_camera_move(clip, edge, time, fps, snap=True, stage_duration=float('inf')):
-    """Clamp temporal handles at zero and preserve uniform speed while stretching.
-
-    A half-arc retains its complete 180-degree path, so stretching changes its
-    speed within the 0.1–3 multiplier range instead.
-    """
     def normalized(value):return floor(value*1_000_000_000+.5)/1_000_000_000 if isfinite(value*1_000_000_000) else value
     value=normalized(floor(time*fps+.5)/fps if snap and isfinite(time*fps) else time)
     if not isfinite(value):return clip
@@ -425,7 +390,6 @@ def effective_pose(camera,time):
     for channel in ('position','target'):
         owner=next((c for c in clips if channel in controlled_channels(c) and time < manual_resume_time(camera,c,channel)),None)
         if owner:
-            # Endpoint functions are linear-progress samplers with the same captured geometry.
             p=max(0,min(1,(time-owner['start'])/owner['duration']))
             opening=owner['startingPose'];end=endpoint(owner)
             if owner['presetId']=='dolly-zoom':pose[channel]=dolly_pose(owner,p)[channel]
@@ -457,8 +421,6 @@ def dolly_pose(clip,progress):
 
 
 def valid_dolly_geometry(clip):
-    # Constant optical axis, linear depth and monotone FOV: endpoints bound the
-    # complete eased interval, including holds. Never evaluate a singular ratio.
     p=clip['startingPose'];a=clip['parameters'].get('anchor')
     if not a or not all(isfinite(v) for v in a.values()) or not 1<=p['fov']<=179:return False
     if any(abs(a[k]-p['target'][k])>1e-6 for k in ('x','y','z')):return False
@@ -475,10 +437,6 @@ def safe_dolly_orientation(clip):
 
 
 def finite_vector_interpolation(camera):
-    """Finite key values can still overflow the shared right-left interpolation.
-
-    Check all sampled vector channels once, before recipe-specific proofs.
-    """
     return (all(isfinite(right['value'][axis]-left['value'][axis]) for channel in ('position','target') for left,right in zip(camera['channels'][channel],camera['channels'][channel][1:]) for axis in ('x','y','z'))
             and all(isfinite(right['value']-left['value']) for left,right in zip(camera['channels']['roll'],camera['channels']['roll'][1:])))
 
@@ -487,8 +445,6 @@ def values_equal(channel, left, right, tolerance=1e-6):
     return abs(left-right)<=tolerance if channel in {'focalLength','roll'} else all(abs(left[a]-right[a])<=tolerance for a in ('x','y','z'))
 
 
-# Per-component world metres, vertical FOV degrees, normalized-up components.
-# Renderer fixture and scope: docs/guides/camera-moves.md.
 SEAM_TOLERANCE = 1e-6
 
 
@@ -501,12 +457,6 @@ def manual_resume_time(camera, clip, channel):
 
 
 def _manual_anchor_values(camera, clip, channel, resume):
-    """Compare the recipe hold with an unmarked manual resumption.
-
-    Callers supply their actual candidate camera: stored admission/disclosure
-    retain its recipes; replacement impact first substitutes the proposed one.
-    Primitive validation remains the caller's prerequisite.
-    """
     if (not isfinite(resume)
             or any(k['time'] == resume and k.get('manualBoundary') for k in camera['channels'][channel])
             or any(c['start'] > clip['start'] and c['start'] <= resume
@@ -518,7 +468,6 @@ def _manual_anchor_values(camera, clip, channel, resume):
 
 
 def seam_details(camera):
-    """Disclose stored start joins, including relative sightlines and manual anchors."""
     details = []
     clips = sorted(camera.get('moveClips', ()), key=lambda c: c['start'])
     if any(primitive_issue(c) for c in clips): return []
@@ -547,18 +496,12 @@ def seam_details(camera):
             expected, actual = anchor
             if not values_equal(channel, actual, expected):
                 details.append(dict(clipId=clip['id'],time=resume,channel=channel,kind='manual_anchor',actual=actual,expected=expected,tolerance=SEAM_TOLERANCE,alignedClip=None))
-        # Only this recipe is offered. Neighbors and manual curves are never rewritten.
         for detail in details:
             if detail['clipId'] == clip['id'] and detail['kind']=='starting_composition': detail['alignedClip'] = aligned
     return details
 
 
 def animation_impact(camera, clip, duration):
-    """Disclose complete interpolation segments and the move's endpoint hold.
-
-    Channel ranges describe the replaced keys. The overall preview range
-    also covers an incoming segment whose spatial tangent can change.
-    """
     channels=[]; start=clip['start']; reasons=set(); ranges={}
     primitive_valid = None
     candidate_camera = None
@@ -568,8 +511,6 @@ def animation_impact(camera, clip, duration):
         resume = manual_resume_time(camera, clip, channel)
         mismatch = False
         if isfinite(resume) and not any(k['time']==resume and k.get('manualBoundary') for k in camera['channels'][channel]):
-            # Keep primitive checking lazy, before inspecting neighboring recipes.
-            # The candidate and camera do not change during this impact query.
             if primitive_valid is None:
                 primitive_valid = primitive_issue(clip) is None
             if primitive_valid:
@@ -602,7 +543,6 @@ def replacement_basis(camera, clip, duration, composition):
     import json
     impact=animation_impact(camera,clip,duration)
     if impact['channels'] and composition:
-        # Explicit opening-composition edits can also affect static pre-roll.
         impact['affectedRange']['start']=0
         impact['reasons'].append('starting_composition')
         for channel,field in (('position','position'),('target','target'),('focalLength','fov'),('roll','roll')):
@@ -616,11 +556,6 @@ def replacement_basis(camera, clip, duration, composition):
 
 
 def replace_animation(camera, clip, impact):
-    """Remove only disclosed suffixes; preserve the left boundary and earlier keys.
-
-    A new manual anchor at move start records the captured composition. Deleting
-    the recipe later exposes this baseline, never the replaced historical curve.
-    """
     from copy import deepcopy
     from uuid import uuid5, NAMESPACE_URL
     def anchor_id(channel,boundary=False):
@@ -636,7 +571,6 @@ def replace_animation(camera, clip, impact):
         else:
             keys.append(dict(id=anchor_id(channel),time=clip['start'],value=deepcopy(value)))
         camera['channels'][channel]=keys
-    # Legacy aggregate frames are projections and must not resurrect erased keys.
     if impact['channels']:
         camera['keyframes']=[]
 
@@ -660,13 +594,6 @@ def validate_replacement_transition(before, after, approved):
 
 
 def convert_camera_move(camera, identity, duration):
-    """Bake effective owned channels, including their holds, into ordinary keys.
-
-    No sampled shadow or recipe survives. Explicit boundary keys release older
-    holds without interpolating a bridge through the preceding manual segment.
-    Quarter-point adaptive refinement bounds curved/eased interpolation error;
-    a 30 Hz seed prevents missing complete turns and moving-axis roll changes.
-    """
     from copy import deepcopy
     from uuid import uuid4
     clip = next((c for c in camera.get('moveClips', ()) if c['id'] == identity), None)
@@ -689,15 +616,11 @@ def convert_camera_move(camera, identity, duration):
         times={start,end, min(end,start+clip['duration'])}
         times.update(k['time'] for keys in original['channels'].values() for k in keys if start<k['time']<end)
         times.update(t for c in original.get('moveClips',()) for t in (c['start'],c['start']+c['duration']) if start<t<end)
-        # Seeds are bounded independently of scene duration; long static holds
-        # need no dense keys. Dynamic roll can still depend on later view motion.
         for left,right in zip(sorted(times),sorted(times)[1:]):
             count=max(1,int(min(239,(right-left)*30))+1)
             for i in range(count):samples[left+(right-left)*(i/count)]=value(left+(right-left)*(i/count))
         samples.update({t:value(t) for t in times})
         keys=[deepcopy(k) for k in original['channels'][channel] if k['time']<start or k['time']>end]
-        # Preserve first-key backward extrapolation when the recipe was the
-        # first authored channel input; zero is an ordinary baseline anchor.
         if start>0 and not any(k['time']<start for k in keys):
             keys.append(dict(id=str(uuid4()),time=0,value=deepcopy(sample_channel(original,channel,0))))
         probes = {}

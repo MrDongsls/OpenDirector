@@ -24,7 +24,6 @@ test("the mount baseline and each acknowledgment retain their exact references",
   assert.equal(baseline.stage, saved);
   assert.equal(baseline.stills, savedStills);
   assert.equal(baseline.isDirty(saved, savedStills), false);
-  // The owner retains values selected by the caller, without freezing or cloning.
   saved.duration = 15;
   savedStills.push({ id: "later", capture: "later" });
   assert.equal(baseline.stage.duration, 15);

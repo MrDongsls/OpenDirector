@@ -3,7 +3,6 @@ import {
   type LocalStageDocument,
 } from "../../../apps/web/src/features/media-tools/stageDocument.ts";
 
-/** Give each object test its own editable subject. */
 export function stageWithPerson(): LocalStageDocument {
   return {
     ...createLocalStage(),

@@ -1,4 +1,3 @@
-"""The agent tool path walks the whole Director Stage chain with the user's rules."""
 import os
 import shutil
 import subprocess
@@ -47,7 +46,6 @@ def director_document(pid, document_id, *, camera_keyframes=()):
 
 
 def agent_evidence(asset):
-    """What the agent run that wrote an asset recorded about itself."""
     provenance = asset.provenance
     return provenance.agentRunId, provenance.agentRuntime, provenance.modelSnapshot
 
@@ -57,7 +55,6 @@ def asset_reference(asset):
 
 
 def register_video(business, run, projects, work, name):
-    """Publish a real one-second clip from the run's execution directory as an agent-written asset."""
     mp4(work / name)
     registered = call(business, run, f'register-{name}', 'artifact.publish',
                       {'path': name, 'name': name, 'expectedKind': 'video'})
@@ -66,7 +63,6 @@ def register_video(business, run, projects, work, name):
     return next(a for a in projects.snapshot(run.project_id).assets if str(a.id) == asset_id)
 
 
-# The model driving a turn, as the host hands it to the run, and the snapshot recorded for it.
 MODEL = dict(id=str(uuid4()), modelId='director-model', url='http://localhost:1/v1', protocol='openai',
              connectionType='self_hosted')
 MODEL_SNAPSHOT = ModelSnapshot(modelConfigId=UUID(MODEL['id']), kind='agent', modelId=MODEL['modelId'],
@@ -215,7 +211,6 @@ def test_agent_walks_the_director_chain_with_user_rules(chain):
 
 
 def test_publication_keeps_the_model_the_agent_wrote_with(chain):
-    """A turn driven by a model records that model instead of a runtime; both publications keep it."""
     business, native, work, projects = chain
     run = replace(native, config=MODEL)
     pid = run.project_id
@@ -280,7 +275,6 @@ def test_publish_commands_are_agent_catalog_entries():
     assert {'canvas.publishMedia', 'timeline.publishRender'} <= set(enum)
     batchable = COMMANDS['creation.batch'].model_json_schema()['$defs']['BatchPayload']
     kinds = set(batchable['properties']['operations']['items']['discriminator']['mapping'])
-    # Publishing commands commit standalone, like the browser client sends them.
     assert 'canvas.publishMedia' not in kinds and 'timeline.publishRender' not in kinds
     assert 'asset.import' not in set(COMMANDS) and 'canvas.applyEdit' not in set(COMMANDS)
 

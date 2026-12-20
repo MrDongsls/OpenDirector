@@ -9,8 +9,6 @@ const {AclSandbox,workspaceWriteSid}=await import(pathToFileURL(createRequire(en
 const a=join(root,'a'),b=join(root,'b');
 const sandbox=(work,mode='workspace-write')=>new AclSandbox({writableDirs:mode==='read-only'?[]:[work],tempDir:null,mode,
   ...(mode==='read-only'?{}:{writeSid:workspaceWriteSid(work)})});
-// Run the file operations directly under the SDK token. PowerShell probes
-// unrelated host drives at startup and can fail before the first command.
 const probe=fileURLToPath(new URL('./dsh-owner-probe.mjs',import.meta.url));
 const execute=async(mode)=>{
  const box=sandbox(a,mode);

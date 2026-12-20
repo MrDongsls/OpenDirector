@@ -42,9 +42,6 @@ page.setDefaultTimeout(20000);
 const errors = [];
 page.on("pageerror", (error) => errors.push(error.message));
 
-/** What one numeric field shows: its unit, the text its slider role
- * reads, and the number's width against the room between the label and the
- * unit. A null for a field that is not on screen. */
 const readField = (label) =>
   page.evaluate((label) => {
     const row = document.querySelector(`[data-stage-drag-value="${label}"]`);
@@ -62,22 +59,16 @@ const readField = (label) =>
       unit: unit?.textContent ?? null,
       valuetext: row.getAttribute("aria-valuetext"),
       align: row.dataset.valueAlign,
-      // The number starts after the label and ends before the unit.
       clearOfLabel: labelBox.getBoundingClientRect().right <= areaBox.left + 0.5,
       clearOfUnit:
         areaBox.right <= (unit?.getBoundingClientRect().left ?? areaBox.right) + 0.5,
       text: context.measureText(input.value).width,
       room:
         area.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight),
-      // Which end of a number too long for its room is on screen: a number
-      // that starts at its left edge shows its sign and leading digits.
       scrolled: input.scrollLeft !== 0,
     };
   }, label);
 
-/** A field carries its unit and reads it after its value, with the number
- * clear of the label and of the unit. The three-across rows start the number
- * after its axis letter; a row of its own ends it at the unit. */
 const expectUnit = async (label, unit, align = "start") => {
   const field = await readField(label);
   assert.ok(field, `${label} is on screen`);
@@ -93,7 +84,6 @@ const expectUnit = async (label, unit, align = "start") => {
   assert.ok(field.clearOfUnit, `${label}: the number ends before its unit`);
   return field;
 };
-/** A field whose value is a ratio carries no unit. */
 const expectNoUnit = async (label) => {
   const field = await readField(label);
   assert.ok(field, `${label} is on screen`);
@@ -129,9 +119,6 @@ try {
     .locator(".cw-stage-scene canvas:not(.cw-stage-pipcanvas)")
     .waitFor();
 
-  // One subject seated on the ground, with a five-character value and the
-  // longest one the position range allows, so the three-across rows are
-  // measured at their tightest.
   await page
     .locator('input[type="file"][accept^="application/json"]')
     .setInputFiles(
@@ -145,7 +132,6 @@ try {
     );
   await waitForFieldValue(`${L.position} Z`, "-19.99");
 
-  // The subject's transform: metres, degrees, and nothing for a ratio.
   const axes = ["X", "Y", "Z"];
   const right = page.getByTestId("director-stage-right-resizer");
   assert.ok(Math.abs((await railWidth()) - 153) <= 1);
@@ -168,9 +154,6 @@ try {
       `${field.value} is shown whole (${field.text} px of text in ${field.room} px)`,
     );
 
-  // The number is still edited where the pointer lands. The axis letter and
-  // the unit pass the pointer to the row, so a click there puts the caret
-  // in the number and a drag there moves it.
   const positionZ = `${L.position} Z`;
   const row = page.locator(`[data-stage-drag-value="${positionZ}"]`);
   const letter = await row.locator(".cw-stage-drag-value-label").boundingBox();
@@ -201,9 +184,6 @@ try {
   await dragFromBox(-16);
   await waitForFieldValue(positionZ, "-19.99");
 
-  // A camera: position and target in metres, focal length in millimetres and
-  // field of view in degrees. The titles above the rows keep what the rows no
-  // longer repeat.
   await page.locator(".cw-stage-right-tree").getByRole("button", { name: L.cameraRow, exact: true }).click();
   for (const axis of axes) await expectUnit(`${L.camera} ${axis}`, L.metres);
   for (const axis of axes) await expectUnit(`${L.target} ${axis}`, L.metres);
@@ -214,14 +194,12 @@ try {
   await page.getByText(L.focalTitle, { exact: true }).waitFor();
   await page.getByText(L.fovTitle, { exact: true }).waitFor();
 
-  // A light's position, in metres, under the light's own name.
   const scene = await page.locator(".cw-stage-scene").boundingBox();
   assert.ok(scene);
   await page.mouse.click(scene.x + scene.width * 0.15, scene.y + scene.height * 0.5);
   await page.getByText(L.keyLight, { exact: true }).first().click();
   for (const axis of axes) await expectUnit(`${L.lightPosition}${axis}`, L.metres);
 
-  // The tree's row, not the subject's name tag over the viewport.
   await page
     .locator(".cw-stage-right-tree .cw-stage-tree-row")
     .filter({ hasText: L.subject })
@@ -241,7 +219,6 @@ try {
   const wide = await readField(positionZ);
   assert.ok(wide.text <= wide.room, `a wider rail shows the longest value whole (${wide.text} px in ${wide.room} px)`);
 
-  // The timeline: seconds on the duration, a frame rate in FPS.
   await page.getByRole("button", { name: L.dynamic, exact: true }).click();
   const transport = page.locator(".cw-stage-transport");
   await transport.waitFor();
@@ -253,7 +230,6 @@ try {
     return {
       fps: element.querySelector(".cw-stage-transport-meta .cw-stage-unit")?.textContent ?? null,
       seconds: unit?.textContent ?? null,
-      // The unit follows its field and stands level with it.
       afterField: Boolean(
         inputBox && unitBox && unitBox.left >= inputBox.right &&
           unitBox.top < inputBox.bottom && unitBox.bottom > inputBox.top,

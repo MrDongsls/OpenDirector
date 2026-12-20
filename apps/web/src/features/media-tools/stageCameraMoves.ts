@@ -18,7 +18,6 @@ import type {
   StageCameraRig,
 } from "./stageDocument.ts";
 
-/** Resolve catalog defaults against the captured composition, without changing IDs. */
 export function cameraMoveDefaultParameters(
   presetId: CameraMovePresetId,
   startingPose: StageCamera,
@@ -30,7 +29,6 @@ export function cameraMoveDefaultParameters(
       ? structuredClone(startingPose.target)
       : contract.default;
   }
-  // The persisted recipe shape retains distance even for paths that do not use it.
   parameters.distance ??= CAMERA_MOVE_PRESETS.find(p => p.parameters.distance)!.parameters.distance!.default;
   return parameters as CameraMoveClip["parameters"];
 }
@@ -72,8 +70,6 @@ function safeAngularGeometry(camera: StageCameraRig, clip: CameraMoveClip) {
   const positionKeys =
     camera.channels?.position ??
     camera.keyframes.map((key) => ({ ...key, value: key.value.position }));
-  // The existing interpolator subtracts endpoints before blending. Finite
-  // convex bounds alone do not prove those intermediate deltas are representable.
   if (
     positionKeys.some(
       (key, index) =>
@@ -108,7 +104,6 @@ function safeAngularGeometry(camera: StageCameraRig, clip: CameraMoveClip) {
   );
 }
 
-/** Minimum segment separation catches a target crossing even when both endpoints are valid. */
 function validMoveGeometry(clip: CameraMoveClip) {
   const pose = clip.startingPose;
   if (clip.presetId === "dolly-zoom") return validDollyGeometry(clip);
@@ -183,9 +178,6 @@ function validMoveGeometry(clip: CameraMoveClip) {
   );
 }
 
-/** Conservative full-yaw proof. Up interpolation stays in the key-value hull;
- * common vertical sign and this strict cone separation exclude zero/collinear
- * vectors for every angle, progress value, and held endpoint, without sampling. */
 function safeOrbitOrientation(clip: CameraMoveClip) {
   const p = clip.startingPose;
   const horizontal = Math.hypot(
@@ -236,8 +228,6 @@ function primitiveCameraMoveIssue(clip: CameraMoveClip) {
   const preset = CAMERA_MOVE_PRESETS.find(p => p.id === clip.presetId && p.algorithmVersion === clip.algorithmVersion);
   if (!preset) return "cameraMove.unsupported";
   if (!clip.parameters) return "cameraMove.geometry";
-  // Validate active required fields and any optional fields retained in the
-  // persisted shape against the same contract the editor uses.
   const keys = new Set([...Object.keys(preset.parameters), ...Object.keys(clip.parameters)]);
   for (const name of keys) {
     const key = name as keyof CameraMoveClip["parameters"];
@@ -395,8 +385,6 @@ export function cameraMoveIssue(
       Math.abs(p.fov - expected.fov) > 1e-6
     )
       return "cameraMove.seam";
-    // At time zero there is no earlier frame; positive starts must join the
-    // actual manual target, including unowned position interpolation.
     const relative =
       relativeAngularJoin(clip,!!previous);
     if (
@@ -427,8 +415,6 @@ export function cameraMoveIssue(
   return null;
 }
 
-/** Explicit first-composition edit, shared by temporary previews and the UI save
- * adapter. Admission still checks animated channels and subsequent joins. */
 export function stageWithCameraMove(
   stage: import("./stageDocument.ts").LocalStageDocument,
   cameraId: string,
@@ -468,7 +454,6 @@ export function stageWithCameraMove(
       };
       if (keys.some((key) => !same(key.value, baseline))) continue;
       const value = structuredClone(clip.startingPose[field]);
-      // Channels have distinct value types, paired explicitly above.
       (camera.pose as unknown as Record<string, unknown>)[field] = value;
       for (const key of keys)
         (key as { value: unknown }).value = structuredClone(value);
@@ -484,7 +469,6 @@ export function stageWithCameraMove(
   return next;
 }
 
-/** Wizard speed: 3× = 1 m/s, or 30 degrees/s for a stationary camera. */
 export const CAMERA_MOVE_CLEARANCE = 0.1;
 export function cameraMovePathLength(clip: CameraMoveClip): number {
   if (isAngularMove(clip.presetId) || clip.presetId === "roll") return Math.abs(clip.parameters.angle ?? 0);
@@ -544,7 +528,6 @@ export function cameraMoveWithAmplitude(clip: CameraMoveClip, amplitude: number)
 
 export type CameraMoveEdge = "move" | "left" | "right";
 
-/** Shared bounded timing for the wizard, saved lane and Agent retime operation. */
 export function retimeCameraMove(
   clip: CameraMoveClip,
   edge: CameraMoveEdge,
@@ -570,9 +553,6 @@ function safeRollGeometry(clip: CameraMoveClip) {
   return Number.isFinite(clip.parameters.angle);
 }
 
-/** The path is a ray toward the fixed optical-axis anchor. Positive remaining
- * depth and FOV are monotone, so endpoint bounds prove the whole eased interval.
- * A strict 1–179° lens interval avoids singular projection/vanishing precision. */
 function validDollyGeometry(clip: CameraMoveClip) {
   const p=clip.startingPose,a=clip.parameters.anchor;
   if(!a || ![a.x,a.y,a.z].every(Number.isFinite) || p.fov<1 || p.fov>179) return false;
@@ -589,8 +569,6 @@ function safeDollyOrientation(clip:CameraMoveClip) {
   return Math.max(Math.abs(f.x), Math.abs(f.z)) > 1e-6;
 }
 
-/** Shared interpolator computes right-left before blending. Guard that derived
- * subtraction for every independently sampled vector before geometric proofs. */
 function finiteVectorInterpolation(camera:StageCameraRig) {
   return (["position","target"] as const).every(channel=>{
     const keys=camera.channels?.[channel] ?? camera.keyframes.map(k=>({...k,value:k.value[channel]}));
@@ -706,7 +684,6 @@ export function cameraMoveImpact(
   };
 }
 
-/** Temporary preview only. Approval and durable replacement use the server query/command. */
 export function stageWithReplacement(
   stage: import("./stageDocument.ts").LocalStageDocument,
   cameraId: string,
@@ -749,10 +726,6 @@ export function stageWithReplacement(
   return next;
 }
 
-/** Measure only the movement interval covered by the current Storyboard output.
- * Repeated cameras contribute each selected interval once. Earlier blocks own
- * overlaps in legacy drafts, matching stageStoryboardBlockAt; no endpoint hold
- * beyond the Storyboard output is counted. */
 export function cameraMoveStoryboardVisibility(
   clip: Pick<CameraMoveClip, "start" | "duration">,
   cameraId: string,

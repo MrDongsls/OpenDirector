@@ -10,7 +10,6 @@ export interface StageMovementDelivery {
   stage: LocalStageDocument;
   stills: StageStillItem[];
   checkDraft?: () => void;
-  /** Compute only after the committed baseline and draft guard are installed. */
   history: () => StageHistory;
   completion: MovementCompletion;
 }
@@ -22,8 +21,6 @@ interface StageMovementDeliveryEffects {
   notify: (notice: "saved" | "converted") => void;
 }
 
-/** A committed receipt advances the baseline even when a newer draft is retained.
- * A throwing guard prevents history installation and all visible completion. */
 export function completeStageMovementDelivery(
   delivery: StageMovementDelivery,
   effects: StageMovementDeliveryEffects,

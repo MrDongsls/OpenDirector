@@ -239,8 +239,6 @@ test("a definitively refused stored delivery is replanned, never replayed foreve
     document.nodes.find((n) => n.id === item.id)!.data.timeline!,
   );
   timeline.width += 2;
-  // A delivery stored by an older schema: its prepared operations carry a
-  // field the backend now refuses at the HTTP boundary (422 invalid_input).
   saved.set(
     `opendirector.editor.delivery:${client.id}:${item.id}`,
     JSON.stringify({
@@ -271,11 +269,8 @@ test("a definitively refused stored delivery is replanned, never replayed foreve
     return { status: "applied" } as CommandReceipt;
   };
   const session = new CreationEditorSession(client, document, item.id);
-  // The stored refusal replays once, exactly like the stuck editor session.
   await assert.rejects(session.apply({ timeline }), /invalid/i);
   assert.deepEqual(posts, [{ junk: true }]);
-  // The refusal is definitive, so the next attempt must replan with current
-  // code instead of replaying the poisoned operations forever.
   await session.apply({ timeline });
   assert.deepEqual(posts, [{ junk: true }, { junk: false }]);
   assert.equal(saved.size, 0);
@@ -587,7 +582,6 @@ test('a confirmed editor save is retired before a later session restores the sam
     return receipt;
   };
   await session.apply({timeline});
-  // Another acknowledged edit advances the basis and changes the visible draft.
   const external=structuredClone(session.projection.baseline);
   external.nodes.find(node=>node.id===item.id)!.data.timeline!.width+=8;
   client.install({...client.snapshot,eventCursor:client.snapshot.eventCursor+1,editorDocuments:client.snapshot.editorDocuments.map(doc=>doc.id===documentId?{...doc,revision:doc.revision+1}:doc)});

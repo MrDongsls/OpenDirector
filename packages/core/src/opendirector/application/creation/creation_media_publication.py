@@ -95,9 +95,6 @@ def publish_media(service, data, payload, *, staged=frozenset()):
         if payload.directorPlan is not None and payload.directorAcceptedAt is not None:
             accepted = snapshot if payload.directorAcceptedAt == snapshot.eventCursor else next(
                 (record.snapshot for record in history if record.snapshot.eventCursor == payload.directorAcceptedAt), None)
-            # Later creative edits do not rewrite an accepted render. Check the
-            # exact source in recoverable history, while _editable above and the
-            # current binding still enforce current ownership and locks.
             historical = next((d for d in accepted.editorDocuments if d.id == payload.sourceEditorId), None) if accepted else None
             historical_owner = next((i for i in accepted.canvasItems if i.id == owner.id), None) if accepted else None
             if historical is None or historical_owner != owner:
@@ -105,7 +102,6 @@ def publish_media(service, data, payload, *, staged=frozenset()):
             original = historical
         if original.kind != 'director' or original.data != doc.data or payload.source is not None:
             raise ContractError('revision_conflict', 'The preview output does not match the confirmed stage version. 预演输出与已确认的舞台版本不一致。', owner.id)
-        # Videos render the whole preview; images flow the pinned stills.
         allowed, sources = {'video', 'image'}, []
         director_duration = None
         if payload.directorPlan is not None:
@@ -165,13 +161,10 @@ def publish_media(service, data, payload, *, staged=frozenset()):
         service._available(service.assets._reference(snapshot, ref))
     for output in payload.outputs:
         asset = service.assets._reference(snapshot, output.asset)
-        # Uploads come from the browser session; agents register the same
-        # deliverables through artifact.publish. The invariant is freshness.
         if asset.kind not in allowed or asset.provenance.source not in {'upload', 'agent_written'} or asset.id in used:
             raise ContractError('role_restricted', 'The output must be a real, type-matching asset that has not been published yet. 输出必须是尚未发布且类型匹配的真实素材。', asset.id)
         if asset.id not in staged:
             service._available(asset)
-        # Verify the actual render matches the frozen plan before publishing it.
         if doc.kind == 'director' and asset.kind == 'video':
             plan = payload.directorPlan
             if plan is None or director_duration is None:
@@ -186,15 +179,12 @@ def publish_media(service, data, payload, *, staged=frozenset()):
                     '预演视频实际尺寸与执行计划不一致。 The preview video dimensions do not match the execution plan.',
                     asset.id,
                 )
-            # The probe reports average FPS. A shortened final Storyboard frame
-            # keeps the requested cadence but raises the whole-file average.
             expected_fps = plan.frameRate
             fps_tolerance = 0.01
             storyboard = plan.cameraSource == 'storyboard'
             if storyboard:
                 expected_frames = ceil(round(director_duration * 1000) * plan.frameRate / 1000)
                 expected_fps = expected_frames / director_duration
-                # The MP4 track timebase can represent the end to within 10 microseconds.
                 fps_tolerance = max(fps_tolerance, expected_fps * 0.00001 / (director_duration - 0.00001))
                 if asset.metadata.frameCount not in {None, expected_frames}:
                     raise ContractError(
@@ -219,9 +209,6 @@ def publish_media(service, data, payload, *, staged=frozenset()):
                     '预演视频实际时长与执行计划不一致。 The preview video duration does not match the execution plan.',
                     asset.id,
                 )
-        # An image output must be the very bytes of a still this document
-        # pinned; a re-import keeps the asset identity fresh but the
-        # content fingerprint identical.
         if doc.kind == 'director' and asset.kind == 'image' and all(still.fingerprint != asset.fingerprint for still in doc.data.stills):
             raise ContractError('invalid_input', '图片输出必须是舞台已入库的定格。 Image outputs must be a still this stage pinned.', asset.id)
         if doc.kind == 'motion' and (asset.metadata.durationSeconds is None or abs(asset.metadata.durationSeconds - doc.data.duration) > max(.25, 2 / doc.data.fps)):
@@ -229,7 +216,6 @@ def publish_media(service, data, payload, *, staged=frozenset()):
         if any(i['id'] == str(output.itemId) for i in data['canvasItems']):
             raise ContractError('invalid_input', 'The output item identity already exists. 输出节点身份已存在。', output.itemId)
         record = service._get(data, 'asset', asset.id)
-        # The asset changes origin, not history: what the agent run recorded stays with it.
         origin = asset.provenance.model_dump(mode='json')
         record['provenance'] = dict(source='rendered' if doc.kind in {'director', 'motion'} else 'edited', sourceItemId=str(owner.id),
             editorDocumentId=str(doc.id), editorRevision=1, sources=[r.model_dump(mode='json') for r in dict((r.assetId, r) for r in sources).values()],

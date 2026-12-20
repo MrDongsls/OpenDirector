@@ -12,8 +12,6 @@ export interface CameraMovePicture {
   camera: StageCamera;
 }
 
-/** A transient viewport. TransformControls edits only the draft; OrbitControls
- * edits only the director view. Neither writes project content or history. */
 export function StageCameraMoveGeometry({
   image,
   viewCamera,
@@ -117,7 +115,6 @@ export function StageCameraMoveGeometry({
     foot.rotation.x = -Math.PI / 2;
     scene.add(foot);
     const ringRadius = 1.1;
-    // The visible arc is a handle for a complete 360-degree yaw, not a path limit.
     const ring = new THREE.Line(
       new THREE.BufferGeometry().setFromPoints(
         Array.from(
@@ -397,7 +394,6 @@ export function StageCameraMoveGeometry({
       heightLabel.remove();
       runtime.current = null;
     };
-    // The scene view is stable while authoring. A reset deliberately remounts this viewport.
   }, []);
   useEffect(() => runtime.current?.sync(), [pose, mode, disabled]);
   useEffect(() => {

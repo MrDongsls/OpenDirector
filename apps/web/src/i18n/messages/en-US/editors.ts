@@ -228,9 +228,6 @@ export const editors = {
   "editors.stage.error.cameraMissing": "The camera does not exist.",
   "editors.stage.error.exportStoryboardEmpty":
     "Exporting from the storyboard needs at least one shot.",
-  // Why the Storyboard is not continuous or cannot take another block. The stable codes
-  // never change; this is display copy only, worded like the backend storyboard_errors
-  // catalog so a precheck and a server rejection read the same.
   "editors.stage.storyboard.reason.leadingGap":
     "The Storyboard must start at 0; the first block cannot begin later.",
   "editors.stage.storyboard.reason.internalGap":
@@ -639,7 +636,6 @@ export const editors = {
   "editors.stage.ui.source": "Preview source",
   "editors.stage.ui.sourceAria": "Director preview source",
   "editors.stage.ui.storyboardCut": "Storyboard",
-  // The Storyboard track: its `+`, the camera chooser above it, the blocks and the preview.
   "editors.stage.ui.storyboardAdd": "Add camera to Storyboard",
   "editors.stage.ui.storyboardEditing": "Editing the Storyboard…",
   "editors.stage.ui.storyboardAdding": "Adding a Storyboard block…",

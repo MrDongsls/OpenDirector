@@ -1,4 +1,3 @@
-"""A refusal on the two agent-reachable publish paths reads in both languages."""
 import ast
 import re
 from pathlib import Path
@@ -9,12 +8,10 @@ RAISERS = {
     'creation/creation_canvas.py': ('publish_render',),
 }
 CHINESE = re.compile(r'[\u4e00-\u9fff]')
-# An English sentence, not a stray identifier: words separated by single spaces.
 ENGLISH_SENTENCE = re.compile(r'[A-Za-z]+(?: [A-Za-z]+)+')
 
 
 def raised_messages(filename, function):
-    """Every `ContractError(code, message, ...)` raised directly in one function."""
     tree = ast.parse((APPLICATION / filename).read_text(encoding='utf-8'))
     definitions = [node for node in ast.walk(tree)
                    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == function]

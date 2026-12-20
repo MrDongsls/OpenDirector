@@ -22,9 +22,6 @@
 .cw-inspector-section .cw-inspector-section-toggle:focus-visible {
   background: var(--inspector-hover, #252525);
 }
-/* A corner turned into a chevron. Five pixels with a 1.5-pixel stroke keeps
- * it about as tall as the capitals of the title beside it, and legible; the
- * nudge centres the drawn lines, which sit left of the box they are in. */
 .cw-inspector-section-chevron {
   width: 5px;
   height: 5px;

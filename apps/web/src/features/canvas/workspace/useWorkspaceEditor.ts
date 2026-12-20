@@ -206,10 +206,6 @@ export function useWorkspaceEditor(rt: WorkspaceRuntime, readOnly: boolean) {
       if (current.id !== projectId) return;
       node = current.nodes.find((item) => item.id === node.id)!;
       if (!node || lockedNodeIds(current.nodes).has(node.id)) return;
-      // A Director Stage whose stored Storyboard is not continuous cannot be edited.
-      // It is refused here, with the reason, before the editor mounts: the editor
-      // builds its draft while rendering, and the canvas and the rest of the project
-      // stay usable.
       if (node.type === "external" && node.data.localStage) {
         try {
           assertStageStoryboard(node.data.localStage, t);
@@ -280,9 +276,6 @@ export function useWorkspaceEditor(rt: WorkspaceRuntime, readOnly: boolean) {
       publishPresent,
       notify, t,
     }, data);
-  /** Run one shared stage command within the open editor's transaction.
-   * A just-saved draft already flushed the canvas. Flushing again before React
-   * installs that save would compare the previous draft against the new basis. */
   const applyStageEdit = async (
     input: (
       | { type: "append"; cameraId: string; blockId: string }
@@ -308,7 +301,6 @@ export function useWorkspaceEditor(rt: WorkspaceRuntime, readOnly: boolean) {
     const projectId = client.id;
     if (historyRef.current.present.id !== projectId)
       throw new Error(t("canvas.workspace.error.editNotCommitted"));
-    /** The Director Stage document bound to the edited item, at the session's basis. */
     const boundDocument = () => {
       const binding = projection.basis.canvasItems.find(
         (item) => item.id === session.itemId,
@@ -366,8 +358,6 @@ export function useWorkspaceEditor(rt: WorkspaceRuntime, readOnly: boolean) {
           const beforeCanvas=await projection.read(client.snapshot);
           stageBefore=(beforeCanvas.nodes.find(node=>node.id===session.itemId) ?? beforeCanvas.hiddenNodes?.find(node=>node.id===session.itemId))?.data.localStage;
           if(!stageBefore)throw new Error(t("canvas.workspace.error.editorRefreshFailed"));
-          // Explicit review binds this version. A stale approval is never
-          // silently substituted; the server rejects it before any mutation.
           const receipt=await client.command(input.history ? (input.history.direction === "undo" ? "history.undo" : "history.redo") : input.convert ? "director.cameraMove.convert" : "director.cameraMove.put", input.history ? {targetCommandId:input.history.commandId} : input.convert ? {documentId,cameraId:input.cameraId,clipId:input.clip.id} : payload, [
             {
               objectType: "editor_document",
@@ -442,8 +432,7 @@ export function useWorkspaceEditor(rt: WorkspaceRuntime, readOnly: boolean) {
                       payload: { documentId, cameraId: input.cameraId },
                     } as const);
         const receipt = input.draft
-          ? // The gesture was based on locally edited times. Apply that draft and
-            // its Storyboard edit together or leave both uncommitted.
+          ?
             await session.apply(input.draft, operation)
           : await client.command(operation.type, operation.payload, versions);
         if (input.type === "setDuration") {
@@ -460,13 +449,9 @@ export function useWorkspaceEditor(rt: WorkspaceRuntime, readOnly: boolean) {
       );
       if (stored?.kind !== "director")
         throw new Error(t("canvas.workspace.error.editorRefreshFailed"));
-      // A replayed receipt describes its original commit. A later Agent edit
-      // is authoritative current content, never this operation's undo baseline.
       if(movementReceipt?.changed.some(version => version.objectType === "editor_document" && version.id === documentId && version.revision !== stored.revision))
         throw new CreationEditSupersededError();
-      // Follow only the acknowledged version before subsequent editor saves.
       projection.basis = snapshot;
-      // The canvas is re-read from the refreshed snapshot, as after any editor save.
       const workspace = workspaceProjection(projectId);
       let next: CanvasDocument;
       try {

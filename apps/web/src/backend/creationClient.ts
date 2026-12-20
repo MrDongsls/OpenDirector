@@ -89,7 +89,6 @@ export class CreationCommandError extends Error {
   }
 }
 
-/** The server may have committed; callers must reconcile this operation. */
 export class CreationDeliveryUnknownError extends Error {
   readonly commandId: string;
   constructor(commandId: string, cause: unknown) {
@@ -99,7 +98,6 @@ export class CreationDeliveryUnknownError extends Error {
   }
 }
 
-/** The operation is confirmed, but its result is no longer the current content. */
 export class CreationEditSupersededError extends Error {
   constructor() {
     super(tNow("errors.backend.editChangedAfterSave"));
@@ -107,7 +105,6 @@ export class CreationEditSupersededError extends Error {
   }
 }
 
-/** A changed draft must not be reported as submitted while reconciling its predecessor. */
 export class CreationPriorOperationResolvedError extends Error {
   readonly receipt: CommandReceipt;
   constructor(receipt: CommandReceipt) {
@@ -122,8 +119,6 @@ type ReferenceEdgeEvidence = {
   state: "used" | "pending" | "unknown" | "unavailable";
 };
 
-/** These operations must retain their exact transport identity across reloads.
- * Camera history is included because a lost inverse response is still a commit. */
 function recoverableDelivery(type: unknown) {
   return typeof type === "string" && (
     type === "generation.submit" || type === "asset.import" ||
@@ -220,7 +215,6 @@ export class CreationClient {
   constructor(id: string) {
     this.id = id;
     // This is a transport outbox, not a second job store. A page reload must
-    // retain the original command ID when a recoverable operation reply is lost.
     try {
       const pending: [string, Record<string, unknown>][] = JSON.parse(
         sessionStorage.getItem(this.deliveryKey()) ?? "[]",
@@ -504,8 +498,6 @@ export class CreationClient {
   ) {
     const cameraOperation = type.startsWith("director.cameraMove.");
     const movement = payload as { documentId?: string; cameraId?: string; clipId?: string; clip?: { id: string } };
-    // An unresolved movement belongs to its logical clip, even when a user
-    // changes parameters while its reply is unavailable. Reconcile first.
     const intent = cameraOperation
       ? JSON.stringify({type,documentId:movement.documentId,cameraId:movement.cameraId,clipId:movement.clipId ?? movement.clip?.id})
       : type === "generation.submit"

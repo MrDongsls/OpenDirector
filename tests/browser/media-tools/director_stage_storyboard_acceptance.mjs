@@ -1,4 +1,3 @@
-/** Exercise the same Storyboard journey in both languages on the production build. */
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 

@@ -1,8 +1,3 @@
-/** Director Stage gizmo acceptance: preview dragging repositions a
- * keyframe-free subject through base transforms only, and once the subject
- * carries transform keyframes the same drag poses it at the playhead through
- * the keyframe writer the numeric fields use.
- * DIRECTOR_STAGE_LOCALE runs the same flow in another UI language. */
 import { projectToViewport } from "../support/directorStageProjection.mjs";
 import assert from "node:assert/strict";
 import { makeSubjectStageFile } from "./director_stage_fixture.mjs";
@@ -69,9 +64,6 @@ const keyframeCount = (document) =>
     0,
   );
 
-/** Grabs the translate X handle of the placement gizmo. Project the handle
- * from the director camera instead of relying on a fixed screen offset; the
- * latter silently regresses when the director view is not the stage camera. */
 const xHandlePoint = async () => {
   const box = await page
     .locator(".cw-stage-scene")
@@ -93,8 +85,6 @@ const xHandlePoint = async () => {
 
 const positionX = () => page.getByLabel(L.positionX, { exact: true });
 
-/** Lets the current frame paint before a pointer gesture, so the transform
- * handles are drawn where the gesture expects them. */
 const settle = () =>
   page.evaluate(
     () =>
@@ -103,7 +93,6 @@ const settle = () =>
       ),
   );
 
-/** Presses at `from` and drags to `to` without releasing in between. */
 const pressAndDrag = async (from, to) => {
   await page.mouse.move(from.x, from.y);
   await page.mouse.down();
@@ -111,8 +100,6 @@ const pressAndDrag = async (from, to) => {
   await page.mouse.up();
 };
 
-/** Repeats a gesture until the observed value moves. A headless renderer can
- * take longer than a frame, and a press that lands first starts no drag. */
 const dragUntilMoved = async (observed, gesture) => {
   const before = await observed();
   for (let attempt = 0; attempt < 3; attempt++) {
@@ -123,7 +110,6 @@ const dragUntilMoved = async (observed, gesture) => {
   }
 };
 
-/** Drags the X translate handle rightwards along its own screen axis. */
 const dragXHandle = async () =>
   dragUntilMoved(
     () => positionX().inputValue().then(Number),
@@ -136,9 +122,6 @@ const dragXHandle = async () =>
     },
   );
 
-/** Drags the X translate handle of a subject at an arbitrary base position:
- * projects the base position and its +X offset to get the arrow's screen
- * direction at that depth, then pulls along it like dragXHandle does. */
 const dragXHandleAt = async (position) =>
   dragUntilMoved(
     () => fieldNumber(L.positionX),
@@ -165,9 +148,6 @@ const dragXHandleAt = async (position) =>
 const fieldNumber = (label) =>
   page.getByLabel(label, { exact: true }).inputValue().then(Number);
 
-/** Of the pixels within `radius` of `center`, how many are bright. Every pixel
- * is counted: the ground veil washes out what it covers without making the
- * subject's own colour neutral. */
 const brightPixelsNear = (screenshot, center, radius) =>
   countStagePixels(page, screenshot, center, radius, "bright");
 
@@ -192,8 +172,6 @@ try {
   await addStage.click();
   await buttonNamed(page, L.apply).waitFor();
 
-  // Wait for the stage surface before checking the mutually exclusive
-  // transform tool state and starting the first drag.
   await page.locator(".cw-stage-scene canvas:not(.cw-stage-pipcanvas)").waitFor();
   const selectGizmo = page.locator('.cw-stage-gizmo button[data-tool="select"]');
   const moveGizmo = page.locator('.cw-stage-gizmo button[data-tool="translate"]');
@@ -236,10 +214,6 @@ try {
     `the WebGL buffer follows the visible viewport (${JSON.stringify(viewportMetrics)})`,
   );
 
-  // Stages start empty; import a minimal single-subject stage so the gizmo
-  // flow runs against the same origin-seated, keyframe-free subject the
-  // built-in default used to provide. Importing keeps the draft's history
-  // to this one entry, so the later one-undo expectations still hold.
   await page
     .locator('input[type="file"][accept^="application/json"]')
     .setInputFiles(makeSubjectStageFile());
@@ -247,10 +221,6 @@ try {
 
   const positionY = page.getByLabel(L.positionY, { exact: true });
 
-  // How far the selected subject stands above the ground is read from its
-  // lowest rendered point, in DOM over the frame. The seed seats the subject's
-  // origin on the ground, and the built-in person's feet start a little above
-  // that origin: the same few centimetres drop-to-ground takes back.
   const elevationValue = page.locator(".cw-stage-elevation-value");
   const elevationText = () => elevationValue.textContent().then((text) => text.trim());
   const elevationNumber = async () => {
@@ -289,8 +259,6 @@ try {
     L.elevationAria.replace("{height}", seated.toFixed(2)),
   );
 
-  // A value with a physical unit carries it after the number, and its slider
-  // reads the two together; a ratio carries none.
   const numberRow = (label) =>
     page.locator(`[data-stage-drag-value="${label}"]`);
   assert.equal(
@@ -329,7 +297,6 @@ try {
   );
   await positionY.fill("-1");
   await waitForFieldValue(L.positionY, -1);
-  // Below the ground the translucent ground says so; there is no height to read.
   await waitForElevation(false);
   await dropGround.click();
   const groundedY = await page.waitForFunction(
@@ -366,8 +333,6 @@ try {
     Math.abs((await elevationNumber()) - seated) < 0.006,
     "the readout comes back with the lift",
   );
-  // Dropped, the subject reads nothing; lifted by a known amount, it reads that
-  // amount and the feet's height together, which is what another drop takes back.
   await dropGround.click();
   await waitForElevation(false);
   const lift = 1.26;
@@ -391,8 +356,6 @@ try {
   await waitForElevation(true);
   await page.waitForTimeout(150);
 
-  // Camera helpers are scene entities, not tree-only controls. Clicking the
-  // projected camera endpoint must select the camera from the director view.
   const cameraBox = await page.locator(".cw-stage-scene").boundingBox();
   assert.ok(cameraBox, "stage viewport is visible for camera selection");
   const cameraEndpoint = projectToViewport({ x: 5, y: 3.5, z: 7 }, cameraBox);
@@ -412,8 +375,6 @@ try {
     "clicking the camera body selects its camera endpoint",
   );
 
-  // Cameras and viewpoints are independent scene selections. Both expose
-  // only translation, while ordinary subjects keep all three gizmo modes.
   const stageTree = page.locator(".cw-stage-tree");
   await buttonNamed(stageTree, L.camera).click();
   assert.equal(await moveGizmo.getAttribute("aria-pressed"), "true");
@@ -423,9 +384,6 @@ try {
   await buttonNamed(stageTree, L.viewpoint).click();
   assert.equal(await moveGizmo.getAttribute("aria-pressed"), "true");
 
-  // Moving the viewpoint is a stage edit, not a director-view navigation.
-  // The readout belongs to the orbit camera and must remain unchanged while
-  // the camera output's target changes.
   const directorReadout = page.locator(".cw-stage-viewreadout");
   await directorReadout.waitFor();
   const beforeViewpointMove = await directorReadout.textContent();
@@ -442,16 +400,11 @@ try {
 
   await dragXHandle();
   const dragged = Number(await positionX().inputValue());
-  // A miss would orbit the camera instead; the persisted-pose assertions
-  // below would catch that, but fail fast here with the observed value.
   assert.ok(
     dragged > 0.5,
     `gizmo drag moved the subject along X (got ${dragged})`,
   );
 
-  // Placement edits are ordinary history entries: one undo restores the
-  // original position without touching any other subject data. The canvas
-  // toolbar undo carries an aria-label; scope to the modal's plain-text one.
   const modalUndo = buttonNamed(page
     .locator(".cw-stage-console"), L.undo);
   await modalUndo.click();
@@ -466,17 +419,11 @@ try {
   const undone = Number(await positionX().inputValue());
   assert.ok(Math.abs(undone) < 0.01, `undo restored X (got ${undone})`);
 
-  // Undo-and-apply persists the un-dragged pose with only the t=0 anchor the
-  // numeric-field parking authored; the drag itself adds no frame. The camera
-  // carries one frame as well: the viewpoint edit above keyed its target at the
-  // playhead, back where it started.
   await buttonNamed(page, L.apply).click();
   const appliedUndo = await until((snapshot) => {
     const result = director(snapshot, snapshot.canvasItems.find(
       (candidate) => candidate.visible && candidate.kind === "external",
     )?.id);
-    // Wait for the applied draft itself: the freshly created document also
-    // exists before the apply and stages no longer seed a default subject.
     return (
       result.document?.kind === "director" &&
       result.document.data.objects.length === 1 &&
@@ -498,16 +445,9 @@ try {
     "undo apply persisted the original X",
   );
 
-  // Reopen and drag again: the placement persists as a base transform, and a
-  // recorded keyframe then keeps the subject draggable, posing it at the
-  // playhead, with no camera-pose side effects.
   await page.locator(`.react-flow__node[data-id="${undoItemId}"]`).click();
   await buttonNamed(page, L.openStage).click();
   await buttonNamed(page, L.apply).waitFor();
-  // Select the rotate tool explicitly. Its ring turns the subject around the
-  // X axis without touching its position, and the upper-left arc carries no
-  // translate arrows. It runs before the translate drag while the subject
-  // still sits at the world origin, where the gizmo center is fixed.
   await rotateGizmo.click();
   const ringBox = await page.locator(".cw-stage-scene").boundingBox();
   const ringCenter = {
@@ -548,17 +488,12 @@ try {
     `second gizmo drag moved the subject along X (got ${draggedAgain})`,
   );
 
-  // A keyframed subject must stay draggable: with the playhead at 0, record a
-  // frame first, then drag the X handle again. The pose lands in the frame at
-  // the playhead through the same writer as the numeric fields.
   const previewMode = page.getByRole("group", { name: L.previewMode, exact: true });
   await buttonNamed(previewMode, L.dynamicPreview).click();
   await page.getByTestId("director-stage-timeline").waitFor();
   await page.getByRole("slider", { name: L.playhead, exact: true }).press("Home");
   await buttonNamed(page, L.recordKeyframe).click();
   await page.locator(".cw-stage-track-point.is-keyframe").first().waitFor();
-  // Read the base transform fresh after recording and project it to the
-  // moved gizmo; the timeline itself is the source of the keyframe state.
   const posedPosition = {
     x: await fieldNumber(L.positionX),
     y: await fieldNumber(L.positionY),
@@ -570,8 +505,6 @@ try {
     posedDragged > posedPosition.x + 0.1,
     `drag on the keyframed subject moved the pose along X (got ${posedDragged})`,
   );
-  // The pose drag is one history entry: one undo restores the pose the record
-  // button captured, and redo re-applies the dragged pose.
   await modalUndo.click();
   await waitForFieldValue(L.positionX, posedPosition.x);
   await buttonNamed(page
@@ -579,10 +512,6 @@ try {
     .click();
   await waitForFieldValue(L.positionX, posedDragged);
 
-  // Orbiting is a director-view inspection gesture, not a camera edit. The
-  // camera and viewpoint gizmos are the only controls allowed to author the
-  // camera pose. The camera is selected, so its endpoints are on read in the
-  // inspector and its gizmo is in the scene.
   await buttonNamed(stageTree, L.camera).click();
   const beforeOrbitCameraX = await fieldNumber(L.cameraX);
   const beforeOrbitTargetX = await fieldNumber(L.targetX);
@@ -591,8 +520,6 @@ try {
     .textContent();
   const orbitBox = await page.locator(".cw-stage-scene").boundingBox();
   assert.ok(orbitBox, "stage viewport is visible for orbit regression");
-  // An open stretch of the viewport, above the timeline and clear of the view
-  // readout at its foot and of the camera preview in the corner.
   const orbitY = orbitBox.y + orbitBox.height * 0.3;
   await page.mouse.move(orbitBox.x + orbitBox.width * 0.6, orbitY);
   await page.mouse.down();
@@ -609,7 +536,6 @@ try {
     Math.abs((await fieldNumber(L.targetX)) - beforeOrbitTargetX) < 0.01,
     "orbiting leaves the viewpoint endpoint unchanged",
   );
-  // The orbit did move the director's own view: its readout is not what it was.
   assert.notEqual(
     await page.locator(".cw-stage-viewreadout").textContent(),
     beforeOrbitReadout,
@@ -628,9 +554,6 @@ try {
   }, "dragged placement, rotation and pose keyframe persisted after apply");
   const document = director(applied, undoItemId).document;
   const subject = document.data.objects[0];
-  // The drags authored no frames of their own: the recorded frame at 0 is
-  // still the only one, and the pose drag overwrote its value in place while
-  // the base transform carries the same dragged pose.
   assert.equal(subject.keyframes.length, 1);
   assert.ok(
     Math.abs(subject.keyframes[0].time) < 1e-9,
@@ -646,7 +569,6 @@ try {
     "base transform carries the dragged pose",
   );
   const pose = document.data.cameras[0].pose;
-  // The server's camera contract carries roll always, zero included.
   assert.deepEqual(pose, {
     position: { x: 5, y: 3.5, z: 7 },
     target: { x: 0, y: 1, z: 0 },
@@ -659,7 +581,6 @@ try {
     "drags authored no camera keyframes beyond the recorded frame",
   );
 
-  // Apply already closed the editor; the modal is gone from the canvas.
   await buttonNamed(page, L.apply).waitFor({ state: "detached" });
   assert.deepEqual(errors, []);
   console.log(

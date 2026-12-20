@@ -5,7 +5,6 @@ import {
   directorStageViewReducer,
 } from "../../../apps/web/src/features/media-tools/directorStageViewState.ts";
 
-/** What a stage with one camera opens with: that camera. */
 const CAMERA_1 = { kind: "camera", cameraId: "camera-1" } as const;
 
 function reduce(
@@ -111,10 +110,7 @@ test("camera presets arm an exclusive target-object placement mode", () => {
     reduce(armed, { type: "cancelCameraPreset" }).interactionMode,
     { kind: "edit" },
   );
-  // Cancelling what was never armed changes nothing.
   assert.equal(reduce(initial, { type: "cancelCameraPreset" }), initial);
-  // The armed preset is one interaction mode among the others: placing a subject,
-  // the viewfinder and another preset each replace it.
   assert.deepEqual(
     reduce(
       armed,
@@ -131,7 +127,6 @@ test("camera presets arm an exclusive target-object placement mode", () => {
       .interactionMode,
     { kind: "cameraPreset", preset: "sideTrack" },
   );
-  // Pressing the preset that is already armed disarms it.
   assert.deepEqual(
     reduce(armed, { type: "armCameraPreset", preset: "frontMedium" })
       .interactionMode,
@@ -178,7 +173,6 @@ test("view flags, focus, panels, drawer selection, export, and gizmo mode reduce
     clarity: 1280,
     fps: 30,
   });
-  // The frame rate the director chose is remembered with the dialog.
   assert.equal(state.lastExportFps, 30);
 
   const cleared = reduce(state, { type: "clearStillSelection" });
@@ -193,8 +187,6 @@ test("view flags, focus, panels, drawer selection, export, and gizmo mode reduce
       fps: 30,
     },
   );
-  // A closed dialog reopens at the frame rate last exported with, not at the
-  // caller's default; the source and the clarity are the caller's each time.
   const reopened = reduce(
     reduce(cleared, { type: "closeExport" }),
     { type: "openExport", source: { kind: "camera", cameraId: "camera-2" }, clarity: 1920, fps: 60 },
@@ -283,12 +275,10 @@ test("a Storyboard block is selected on its own, apart from the camera it refere
     { type: "selectStoryboardBlock", blockId: "block-a" },
   );
   assert.equal(selected.selectedStoryboardBlockId, "block-a");
-  // Selecting a block is its own decision: it writes no camera, object or preview choice.
   assert.deepEqual(selected.selection, { kind: "camera", cameraId: "camera-1" });
   assert.equal(selected.cameraPreview, initial.cameraPreview);
   assert.equal(selected.previewMode, "static");
 
-  // Moving between cameras, objects and preview modes leaves the selected block alone.
   for (const action of [
     { type: "selectCamera", cameraId: "camera-2" },
     { type: "selectObject", objectId: "person" },
@@ -313,7 +303,6 @@ test("a Storyboard block is selected on its own, apart from the camera it refere
 });
 
 test("a camera is edited through its body or its viewpoint, by translation only", () => {
-  // A subject keeps whichever gizmo mode the director chose.
   const subject = reduce(createDirectorStageViewState("object-1", CAMERA_1), {
     type: "setGizmo",
     gizmo: "rotate",
@@ -331,7 +320,6 @@ test("a camera is edited through its body or its viewpoint, by translation only"
       gizmo,
     );
 
-  // The viewpoint is one end of the same camera, not a third kind of selection.
   const viewpoint = reduce(camera, {
     type: "selectCameraEndpoint",
     cameraId: "camera-1",
@@ -355,7 +343,6 @@ test("a camera is edited through its body or its viewpoint, by translation only"
     "camera",
   );
 
-  // Another camera starts at its body, and so does one chosen by its name alone.
   assert.equal(
     reduce(viewpoint, {
       type: "selectCameraEndpoint",
@@ -375,9 +362,6 @@ test("a camera is edited through its body or its viewpoint, by translation only"
 });
 
 test("selecting a camera or its end leaves the preview source as it was chosen", () => {
-  // Selecting is not choosing what to look at: neither the preview source nor the
-  // selected Storyboard block moves, whether the preview shows a camera or the
-  // Storyboard.
   const storyboard = { kind: "storyboard" } as const;
   const pinned = { kind: "camera", cameraId: "camera-2" } as const;
   for (const source of [storyboard, pinned]) {
@@ -394,7 +378,6 @@ test("selecting a camera or its end leaves the preview source as it was chosen",
     assert.equal(selected.selectedStoryboardBlockId, "block-a");
     assert.equal(selected.cameraPreview, initial.cameraPreview);
   }
-  // The other way round holds too: what the preview shows is no selection of its own.
   const switched = reduce(
     createDirectorStageViewState("person", pinned),
     { type: "setPreviewSource", source: storyboard },
@@ -462,7 +445,6 @@ test("selecting a block leaves the preview source as it was chosen", () => {
   assert.equal(selected.selectedStoryboardBlockId, "block-a");
   assert.deepEqual(selected.selection, { kind: "camera", cameraId: "camera-1" });
   assert.deepEqual(selected.previewSource, pinned);
-  // Choosing the preview source selects and deselects nothing either.
   const switched = reduce(selected, {
     type: "setPreviewSource",
     source: { kind: "storyboard" },
@@ -488,6 +470,5 @@ test("no action of the preview puts a document into the view state", () => {
     "cameraSource",
   ])
     assert.equal(key in state, false, key);
-  // A pinned source names a camera by identity and carries nothing of the camera.
   assert.deepEqual(Object.keys(state.previewSource).sort(), ["cameraId", "kind"]);
 });

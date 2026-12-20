@@ -47,8 +47,6 @@ test("legacy generated default person names follow the current display label", (
   assert.equal(normalized.objects[0]!.name, "默认人物");
   assert.equal(normalized.objects[1]!.name, "人物 1");
   assert.equal(normalizeLegacyDefaultPersonName(stage, "默认人物"), stage);
-  // A subject placed from the generic template carries the template color:
-  // reusing a generated legacy name must not trigger the label migration.
   const placed = {
     ...stage,
     objects: [{ ...stage.objects[0]!, color: "#d0d0d0", name: "Person 1" }],
@@ -220,8 +218,6 @@ test("stage upload titles stay path-free whatever the object is named", () => {
     true,
   );
   assert.equal(stageUploadTitle("长".repeat(300), "gltf").endsWith(".gltf"), true);
-  // The limit cuts code points, never splitting a surrogate pair: a cut
-  // title must round-trip through UTF-8 without replacement characters.
   const emoji = stageUploadTitle("a".repeat(249) + "😀", "glb");
   assert.ok(emoji.includes("😀"));
   assert.equal(Buffer.from(emoji, "utf8").toString("utf8"), emoji);
@@ -275,7 +271,6 @@ test("stage JSON imports flag imported objects the project has not registered", 
     flagged.map((object) => object.id),
     ["foreign-actor", "foreign-thumbnail"],
   );
-  // A pinned asset at an older revision than the registered one still resolves.
   assert.deepEqual(
     unregisteredStageAssets(foreign, () => true),
     [],
@@ -317,12 +312,10 @@ test("stage asset probing distinguishes models, external resources and corruptio
     probeStageAsset(gltf({ asset: { version: "2.0" } })),
     { format: "gltf", external: false },
   );
-  // Valid magic but truncated: the declared length exceeds the bytes present.
   const truncated = new Uint8Array(12);
   truncated.set([0x67, 0x6c, 0x54, 0x46], 0);
   new DataView(truncated.buffer).setUint32(8, 4096, true);
   assert.equal(probeStageAsset(truncated.buffer), undefined);
-  // Valid container, unusable embedded JSON.
   assert.equal(probeStageAsset(glbBuffer("{not json")), "corrupt");
   assert.equal(probeStageAsset(glbBuffer("[1, 2, 3]")), "corrupt");
   assert.equal(probeStageAsset(gltf({ no: "document" })), undefined);
@@ -365,8 +358,6 @@ test("director stage reads keep pinned identity when media bytes are unavailable
   const imported = stage.objects.find((object) => object.kind === "gltf")!;
   assert.equal(imported.asset?.assetId, unavailable);
   assert.equal(imported.source, assetSource(source.project.id, unavailable));
-  // The document stays valid without the preview URL; the editor shows the
-  // unavailable-asset notice instead of failing to reopen.
   assert.deepEqual(
     parseLocalStageValue(JSON.parse(JSON.stringify(stage))).objects.find(
       (object) => object.kind === "gltf",
@@ -375,7 +366,6 @@ test("director stage reads keep pinned identity when media bytes are unavailable
   );
 });
 
-/** The projection's save path for a director node, isolated from canvas state. */
 function directorWrite(node: {
   id: string;
   title?: string;
@@ -391,7 +381,6 @@ function directorWrite(node: {
     return {
       assetId: `imported-${imported.length}`,
       revision: 1,
-      // Distinct per import so fingerprint-based dedupe stays honest.
       fingerprint: `sha256:${String(imported.length).padStart(64, "0")}`,
       kind,
     };
@@ -502,10 +491,6 @@ test("director projection emits director.apply for an existing Director Stage sa
 });
 
 test("the projection refuses a Director Stage write with a discontinuous Storyboard and leaves an untouched one alone", async () => {
-  // Building the editor.create or director.apply command is the frontend write boundary for
-  // a Director Stage: a discontinuous Storyboard is refused before a command exists, and
-  // the backend validates the same rule again. A stage that is merely on the canvas is not
-  // written, so it never blocks a save of something else.
   const { projection, basis, baseline } = await stageProjection(() =>
     parseLocalStageValue({
       ...createLocalStage(),
@@ -519,7 +504,6 @@ test("the projection refuses a Director Stage write with a discontinuous Storybo
   projection.baseline = baseline;
   projection.basis = basis;
 
-  // Another change on the same canvas: the stored stage is not written, so nothing is refused.
   const moved = structuredClone(baseline);
   moved.nodes[0]!.position = { x: 40, y: 0 };
   const plan = await projection.prepare(moved);
@@ -527,7 +511,6 @@ test("the projection refuses a Director Stage write with a discontinuous Storybo
     ["director.apply", "editor.create", "editor.save"].includes(operation.type);
   assert.equal(plan.operations.some(stageWrite), false);
 
-  // Editing that stage produces its write, which is refused with the localized reason.
   const edited = structuredClone(baseline);
   const stage = edited.nodes[0]!.data.localStage as { cameras: { name: string }[] };
   stage.cameras[0]!.name = "Renamed camera";
@@ -603,9 +586,7 @@ test("director saves register unsaved model bytes and captured stills as project
   });
   const { document, walker } = await savedWalker(write);
   assert.equal(walker.asset?.assetId, "imported-1");
-  // Browser-only preview URLs never reach the contract.
   assert.equal(walker.source, undefined);
-  // Captures import in list order so the drawer keeps its sequence.
   assert.deepEqual(
     (document.data.stills as { assetId: string }[]).map(
       (still) => still.assetId,
@@ -636,8 +617,6 @@ test("director saves keep pinned stills and import only fresh captures", async (
     ],
   });
   const document = await write.document;
-  // View-only media URLs stay out of the contract; the pinned identity and
-  // the fresh capture keep their drawer order.
   assert.deepEqual(document.data.stills, [
     still,
     { assetId: "imported-1", revision: 1, fingerprint: `sha256:${"1".padStart(64, "0")}`, kind: "image" },
@@ -657,7 +636,6 @@ test("director saves fail loudly when imported model bytes cannot be read", asyn
         name: "Walker",
         role: "character",
         format: "glb",
-        // A blob URL that died with the page that created it.
         source: "blob:revoked-session",
         animationNames: [],
         hasAnimation: false,
@@ -683,7 +661,6 @@ test("byte-identical captures pin one asset, not duplicates", async () => {
     stills: [
       { asset: still },
       { capture },
-      // A second capture of the same frame produces the same bytes.
       { capture },
     ],
   });

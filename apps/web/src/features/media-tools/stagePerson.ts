@@ -1,7 +1,5 @@
-// Mannequin geometry adapted from Redivesue/OpenDirector PR #719, head 3b61f370.
 import * as THREE from "three";
 
-// Preserve the existing 4.5 cm origin-to-sole offset for saved stage transforms.
 export const STAGE_PERSON_REST_HIPS_Y = 0.945;
 
 export function buildStagePerson(color: string): THREE.Group {

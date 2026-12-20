@@ -577,8 +577,6 @@ DirectorStoryboardOperation = Literal[
     'director.storyboard.delete', 'director.camera.delete', 'director.duration.set',
 ]
 
-# Role-specific command families retain distinct version and mutation semantics.
-# The Storyboard result discriminator remains the contract's source of truth.
 DIRECTOR_STORYBOARD_COMMANDS = get_args(DirectorStoryboardOperation)
 DIRECTOR_CAMERA_MOVE_COMMANDS = (
     'director.cameraMove.put', 'director.cameraMove.retime',
@@ -587,7 +585,6 @@ DIRECTOR_CAMERA_MOVE_COMMANDS = (
 DIRECTOR_STORYBOARD_MUTATION_COMMANDS = tuple(
     kind for kind in DIRECTOR_STORYBOARD_COMMANDS if kind != 'director.duration.set')
 DIRECTOR_DOCUMENT_COMMANDS = DIRECTOR_CAMERA_MOVE_COMMANDS + DIRECTOR_STORYBOARD_COMMANDS
-# Appending requires its standalone command; it is not an atomic batch operation.
 DIRECTOR_BATCH_DOCUMENT_COMMANDS = tuple(
     kind for kind in DIRECTOR_DOCUMENT_COMMANDS if kind != 'director.storyboard.append')
 DIRECTOR_WRITE_COMMANDS = ('director.apply', *DIRECTOR_DOCUMENT_COMMANDS)

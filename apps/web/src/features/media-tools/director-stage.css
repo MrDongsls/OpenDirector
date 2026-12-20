@@ -15,7 +15,6 @@
   unicode-range: U+3000-303F, U+3400-4DBF, U+4E00-9FFF, U+F900-FAFF, U+FF00-FFEF;
 }
 
-/* The director console: a full-bleed 3D base layer with floating panels. */
 .cw-stage-console {
   --stage-left-width: 184px;
   --stage-right-width: 153px;
@@ -94,8 +93,6 @@
 }
 .cw-stage-scene canvas {
   display: block;
-  /* The buffer scales with the device pixel ratio; the CSS box must stay
-   * pinned to the container or a HiDPI display shows a zoomed, blurry crop. */
   width: 100%;
   height: 100%;
 }
@@ -175,8 +172,6 @@
   outline: 2px solid var(--stage-control-focus);
   outline-offset: 2px;
 }
-/* Render status sits outside the disabled panels fieldset so the cancel
- * control stays live while a render is in flight. */
 .cw-stage-console .cw-render-status {
   position: absolute;
   top: calc(var(--stage-topbar-height, 52px) + 6px);
@@ -198,8 +193,6 @@
   background: var(--stage-surface);
   box-shadow: none;
 }
-/* Scale the side rails and their contents together. Compensate their CSS
- * bounds so the scene, wizard and resize handles keep physical-pixel edges. */
 .cw-stage-console .cw-stage-left {
   overflow-y: auto;
   padding: 0 12px 16px;
@@ -383,7 +376,6 @@
   position: absolute;
   pointer-events: none;
 }
-/* Unsaved-changes guard covering the fullscreen stage. */
 .cw-stage-confirm {
   position: fixed;
   z-index: 1200;
@@ -411,8 +403,6 @@
   margin: 0;
   font-size: 15px;
 }
-/* The shot-materials drawer floats over the viewport like the reference
- * console's right-hand capture panel. */
 .cw-stage-drawer {
   position: absolute;
   width: min(280px, 70%);
@@ -561,7 +551,6 @@
   font-size: 12px;
   color: #e7e7f0;
 }
-/* Export dialog: camera source, linked duration, quality and frame rate. */
 .cw-stage-export {
   width: min(460px, 92vw);
   display: flex;
@@ -690,7 +679,6 @@
   gap: 8px;
   flex-wrap: wrap;
 }
-/* Left panel tabs. */
 .cw-stage-tabs {
   display: grid;
   margin: 0 -12px;
@@ -699,7 +687,6 @@
   padding: 0 8px;
   border-bottom: 1px solid var(--stage-border);
 }
-/* Aspect mask: letterbox the shot frame over the free-form preview. */
 .cw-stage-mask {
   position: absolute;
   inset: 0;
@@ -719,9 +706,6 @@
   outline: 9999px solid #050509b8;
   border: 1px solid #6b4fa0;
 }
-/* Frame drawn around the scissored camera-preview pass. It has the shape of what the
- * preview shows: the element carries --stage-pip-aspect, and falls back to the stage's
- * aspect where that is not set. */
 .cw-stage-pipframe {
   position: absolute;
   aspect-ratio: var(--stage-pip-aspect, var(--stage-aspect, 1.7778));
@@ -736,7 +720,6 @@
   pointer-events: none;
   border-radius: 8px;
 }
-/* Compact tool buttons: uniform height, quiet borders, clear pressed state. */
 .cw-stage-console .cw-stage-topbar button,
 .cw-stage-console .cw-stage-left button,
 .cw-stage-console .cw-stage-right button,
@@ -757,7 +740,6 @@
 .cw-stage-console button:disabled {
   opacity: 0.45;
 }
-/* Camera preset and move grids in the Cameras tab. */
 .cw-stage-left h4 {
   margin: 12px 0 6px;
   font-size: 12px;
@@ -772,7 +754,6 @@
 .cw-stage-preset-grid button {
   width: 100%;
 }
-/* Viewfinder FOV bar floating under the top bar. */
 .cw-stage-fovbar {
   position: absolute;
   top: calc(var(--stage-topbar-height, 52px) + 6px);
@@ -793,15 +774,11 @@
 .cw-stage-fovbar input[type="range"] {
   width: 220px;
 }
-/* In the fullscreen console the drawer floats above the panels and sits
- * left of the right inspector so nothing hides its list. */
 .cw-stage-console .cw-stage-drawer {
   z-index: 16;
   right: 318px;
   top: 64px;
 }
-/* Console controls cheat-sheet, opened from the top bar or the first
- * object add. */
 .cw-stage-help {
   width: min(400px, 92vw);
   display: flex;
@@ -1286,7 +1263,6 @@
   color: #ffffff;
   background: #2b2b2b;
 }
-/* Live pitch/yaw/FOV readout over the viewport, with a reset button. */
 .cw-stage-viewinfo {
   position: absolute;
   z-index: 5;
@@ -1312,7 +1288,6 @@
   padding: 2px 8px;
   font-size: 12px;
 }
-/* View-settings popover anchored under the top bar. */
 .cw-stage-viewmenu {
   position: absolute;
   z-index: 12;
@@ -1326,7 +1301,6 @@
   align-items: center;
   gap: 8px;
 }
-/* Object name labels float over the scene at projected positions. */
 .cw-stage-names {
   position: absolute;
   inset: 0;
@@ -1344,9 +1318,6 @@
   font-size: 11px;
   white-space: nowrap;
 }
-/* How far a lifted subject stands above the ground: a line down to where it
- * would land, a ring there and the value between. Like the names it is DOM
- * over the orbit view, never a render. */
 .cw-stage-elevation {
   position: absolute;
   inset: 0;
@@ -1384,7 +1355,6 @@
     0 0 2px #000,
     0 1px 3px #000;
 }
-/* Scene tree: grouped heads collapse, rows select and act. */
 .cw-stage-tree {
   display: flex;
   flex-direction: column;
@@ -1418,7 +1388,6 @@
 .cw-stage-tree-row > button:first-child[aria-selected="true"] {
   border-color: #8e76d1;
 }
-/* Armed-placement hint bar over the scene. */
 .cw-stage-placehint {
   position: absolute;
   left: 50%;
@@ -1431,7 +1400,6 @@
   text-align: center;
   pointer-events: none;
 }
-/* Anchored per-object action bar, projected above the selection. */
 .cw-stage-actionbar {
   position: absolute;
   transform: translate(-50%, -100%);
@@ -1448,8 +1416,6 @@
   font-size: 11px;
 }
 
-/* Console-scoped form chrome keeps the neutral grey system even though
- * the shared domain styles carry a violet tint elsewhere. */
 .cw-stage-console input,
 .cw-stage-console select,
 .cw-stage-console textarea {
@@ -1468,8 +1434,6 @@
   --cw-control-track: #3a3a3a;
   --cw-control-thumb: #e5e5e5;
 }
-/* Higher-specificity neutral overrides for the shared domain form
- * chrome inside the console. */
 .cw-stage-console .cw-domain-field input:not([type="range"]),
 .cw-stage-console .cw-domain-field select,
 .cw-stage-console .cw-domain-field textarea {
@@ -1482,7 +1446,6 @@
   border-color: #6e6e6e;
 }
 
-/* Shared note text stays neutral inside the console. */
 .cw-stage-console .cw-domain-note {
   color: #8a8a8a;
 }
@@ -1510,7 +1473,6 @@
   width: var(--stage-icon-control-size);
   height: var(--stage-icon-control-size);
 }
-/* Keep icon-only controls the same size in the top bar and viewport. */
 .cw-stage-console :is(.cw-stage-toolbar button, .cw-stage-topbar > button, .cw-stage-gizmo button)[data-icon] {
   width: var(--stage-icon-control-size);
   min-width: var(--stage-icon-control-size);
@@ -1577,8 +1539,6 @@
 .cw-stage-console .cw-stage-pipframe {
   --stage-pip-min-x: calc(var(--stage-left-width) + 12px);
   --stage-pip-min-y: calc(var(--stage-topbar-height) + 12px);
-  /* The frame is sized by the aspect of what it shows, so a tall camera stays inside
-   * the viewport's height just as a wide one does. */
   --stage-pip-width: min(
     264px,
     calc(100vw - var(--stage-left-width) - var(--stage-right-width) - 28px),
@@ -1662,15 +1622,9 @@
 .cw-stage-pip-toggle[aria-expanded="false"] span {
   transform: translateY(-0.5px) rotate(225deg);
 }
-/* The preview-source selector sits in the open frame's control bar, beside the handle
- * and before the toggle. It is sized by its options but gives way before it could reach
- * either button, and a long camera name is cut instead of widening the frame. Like the
- * buttons it takes the pointer itself; the frame around it does not. */
 .cw-stage-console .cw-stage-pip-controls select {
   min-width: 0;
   max-width: calc(100% - 22px - 22px - 12px);
-  /* As high as the buttons beside it: the console gives every select a taller
-   * minimum, and a higher bar would move the toggle when the frame collapses. */
   height: 22px;
   min-height: 22px;
   margin-right: auto;
@@ -1698,8 +1652,6 @@
   bottom: calc(var(--stage-bottom-height) + 12px);
 }
 
-/* Shoot/viewfinder mode clears the workbench panels and leaves a camera
- * frame below the persistent top bar, matching the native capture state. */
 .cw-stage-console.is-viewfinder .cw-stage-left,
 .cw-stage-console.is-viewfinder .cw-stage-right,
 .cw-stage-console.is-viewfinder .cw-stage-bottom,
@@ -1830,8 +1782,6 @@
   flex: none;
   color: #a8a8a8;
 }
-/* The tree's and the timeline's chevrons share one geometry: a corner turned
- * to point at what follows, as the inspector's sections do. */
 .cw-stage-tree-chevron::before,
 .cw-stage-track-group-chevron::before {
   width: 4.5px;
@@ -1961,8 +1911,6 @@
   min-height: 32px;
   align-items: center;
   justify-content: space-between;
-  /* No gap between the label and the number's room: a long number starts at
-   * the label's edge, as it did when the input lay over the whole row. */
   gap: 0;
   box-sizing: border-box;
   padding: 0 5px;
@@ -1993,9 +1941,6 @@
   pointer-events: none;
   white-space: nowrap;
 }
-/* The number owns the room between the label and the unit. It starts
- * after the label and never runs under it; a value wider than the room is
- * cut at its end, so it keeps its sign and leading digits. */
 .cw-stage-drag-value-number {
   position: relative;
   z-index: 2;
@@ -2010,7 +1955,6 @@
   inset: -1px;
   width: 100% !important;
   min-width: 0;
-  /* The drag row owns the height; the shared text-input minimum is taller. */
   min-height: 0;
   height: 100%;
   box-sizing: border-box;
@@ -2028,8 +1972,6 @@
   cursor: ew-resize;
   pointer-events: auto;
 }
-/* A unit stands a little closer to its number than the row's edge does, and
-   the row gives up some of its own padding so the number keeps its room. */
 .cw-stage-console .cw-stage-drag-value[data-has-unit] {
   gap: 2px;
   padding: 0 3px;
@@ -2037,13 +1979,10 @@
 .cw-stage-console .cw-stage-drag-value[data-has-unit][data-value-align="end"] input[type="number"] {
   padding: 0 2px 0 0 !important;
 }
-/* The three-across rows start the number after the axis letter, as a column. */
 .cw-stage-console .cw-stage-drag-value[data-value-align="start"] input[type="number"] {
   padding: 0 0 0 3px !important;
   text-align: left;
 }
-/* A unit after its number: plain text, dimmer and a size smaller than the
- * value, so the number stays what the eye reads first. */
 .cw-stage-unit {
   position: relative;
   z-index: 3;
@@ -2073,9 +2012,6 @@
   appearance: textfield;
 }
 
-/* Director Stage timeline: compact neutral hierarchy shared by the ruler,
- * tree rows and grid. Geometry here mirrors the row constants in
- * DirectorStage.tsx; the ruler/grid/playhead all use the same 144px lane. */
 .cw-stage-timeline-shell {
   position: relative;
   flex: 0 0 auto;
@@ -2687,10 +2623,6 @@
   color: #ffffff;
 }
 
-/* Storyboard track: the `+` in its label, the camera chooser above it, and the
- * blocks. The chooser is fixed to the viewport like the transition editor, so the
- * scrolling track surface can neither clip nor scroll it. A block shows its
- * camera's name and stays selectable. */
 .cw-stage-console .cw-stage-bottom .cw-stage-storyboard-add {
   box-sizing: border-box;
   display: inline-grid;
@@ -2743,7 +2675,6 @@
 }
 .cw-stage-storyboard-block-shell {
   position: absolute;
-  /* Leave four pixels of the lane above and below the block. */
   top: 4px;
   height: calc(var(--stage-storyboard-row-height) - 9px);
   min-width: 2px;
@@ -2760,7 +2691,6 @@
   min-height: 0;
   margin: 0;
   padding: 0 5px 0 4px;
-  /* One pixel of the lane between neighbours, so two blocks of one camera stay two blocks. */
   border: 0;
   border-right: 1px solid #161616;
   border-radius: 2px;
@@ -2771,12 +2701,8 @@
   text-align: left;
   appearance: none;
   cursor: pointer;
-  /* What a block shows depends on how wide the block itself is, so its own width is
-   * queried as a container and never follows what it holds. */
   container-type: inline-size;
 }
-/* The picture of the block's camera, in the output frame. The box is there before the
- * picture is and when none could be made, so the block never moves when it arrives. */
 .cw-stage-storyboard-block-thumbnail {
   box-sizing: border-box;
   flex: 0 1 auto;
@@ -2802,8 +2728,6 @@
   color: #ffffff;
   background: #565656;
 }
-/* The selected block: a fill inside its own box. It is shown without a hover and
- * takes no space, so the block's edges stay where the track put them. */
 .cw-stage-console
   .cw-stage-bottom
   .cw-stage-storyboard-block[aria-pressed="true"] {
@@ -2817,9 +2741,6 @@
   .cw-stage-storyboard-block[aria-pressed="true"]:focus-visible:where(:not([data-dragging="true"] *)) {
   background: #6b5bb0;
 }
-/* The block under the playhead: a white ring outside its box. An outline takes no
- * space, and the block is lifted above its neighbours, so the ring is painted over
- * them instead of being covered by the block on its right. */
 .cw-stage-console
   .cw-stage-bottom
   .cw-stage-storyboard-block[aria-current="time"] {
@@ -2827,17 +2748,11 @@
   outline: 2px solid #ffffff;
   outline-offset: 0;
 }
-/* Keyboard focus keeps a ring of its own. The ring above covers the focus outline
- * every stage button has, so focus shows as a shadow under it, one ring further out. */
 .cw-stage-console
   .cw-stage-bottom
   .cw-stage-storyboard-block[aria-current="time"]:focus-visible:where(:not([data-dragging="true"] *)) {
   box-shadow: 0 0 0 4px var(--stage-focus);
 }
-/* Above the grid layer, so a grid line does not run through a block's name; the
- * transparent lane still shows the grid where no block is, and the playhead stays on top.
- * Taller than an ordinary row by the one constant the track surface carries: the
- * label, the lane and the surface's computed height agree on it. */
 .cw-stage-console .cw-stage-track-row[data-track-kind="shots"] {
   z-index: 3;
   min-height: var(--stage-storyboard-row-height);
@@ -2856,16 +2771,11 @@
   display: block;
   flex: 1 1 auto;
   min-width: 0;
-  /* Room for the full glyph box of Latin and Chinese names alike. */
   line-height: 12px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* A block gives up its name before its picture, by the width of the block itself, and
- * keeps its box to the last: a narrow block stays one whole target and names its
- * camera in `title`. The widths are those of the block's content box. The rules
- * follow the name's own, which they otherwise tie with and lose to. */
 @container (max-width: 119px) {
   .cw-stage-storyboard-block-name {
     display: none;
@@ -2948,15 +2858,9 @@
   pointer-events: auto;
   touch-action: none;
 }
-/* The body of a block the user may edit is where a drag to another place begins, and
-   offers an open hand. A block that may not be edited still selects, so it keeps the
-   pointer it has. */
 .cw-stage-storyboard-blocks[data-editable="true"] .cw-stage-storyboard-block {
   cursor: grab;
 }
-/* From the press on, the hand is closed: in the pressed block, and in the surface,
-   which owns the pointer once it moves, wherever the pointer goes. A boundary being
-   resized keeps its own cursor from the surface as well. */
 .cw-stage-storyboard-blocks[data-editable="true"] .cw-stage-storyboard-block:active {
   cursor: grabbing;
 }
@@ -2966,11 +2870,6 @@
 .cw-stage-storyboard-blocks[data-gesture="resize"] {
   cursor: ew-resize;
 }
-/* A block carried to another place is lifted: over every other block, with a shadow
-   under it and a little see-through. The lift is the shell's, around the block, so it
-   neither scales the block nor competes with the ring keyboard focus gives the block
-   under the playhead. The block is moved by a transform: nothing is laid out again
-   while it follows the pointer. */
 .cw-stage-storyboard-block-shell[data-dragging="true"] {
   z-index: 2;
   border-radius: 2px;
@@ -2980,23 +2879,12 @@
 .cw-stage-storyboard-block-shell[data-dragging="true"] .cw-stage-storyboard-block {
   cursor: grabbing;
 }
-/* While it is carried, a block shows how it is carried and nothing of keyboard
-   focus: not the fill focus gives a block, which the rules above leave out under a
-   dragged shell, and not the outline every stage button has. The block under the
-   playhead keeps its own white ring, and the selected block its fill. A keyboard user
-   is never in a drag, so no focus is hidden from anyone; once the block is let go,
-   the ring of keyboard focus is shown again as before. */
 .cw-stage-console
   .cw-stage-bottom
   .cw-stage-storyboard-block-shell[data-dragging="true"]
   .cw-stage-storyboard-block:not([aria-current="time"]) {
   outline: none;
 }
-/* Where a carried block would be let in: a line in that gap, where the blocks lay the
- * time out. Its centre is the place, so half of it is on either side.
- * Over every block, the carried one included, and drawn in the Storyboard row: the row
- * stacks below the playhead lane, so the playhead stays over it. It is a hint: it takes
- * no pointer. */
 .cw-stage-storyboard-insert-marker {
   position: absolute;
   top: 0;
@@ -3013,13 +2901,10 @@
   left: 50%;
   width: 7px;
   height: 7px;
-  /* Two sides of a square: a corner, which once turned is a small chevron. */
   border: 0 solid var(--stage-accent);
   border-width: 0 2px 2px 0;
   content: "";
 }
-/* A chevron at either end of the line, each centred on it and turned to point at the
- * line's centre: down from the top end, up from the bottom one. */
 .cw-stage-storyboard-insert-marker::before {
   top: 0;
   transform: translateX(-50%) rotate(45deg);
@@ -3075,7 +2960,6 @@
   }
 }
 
-/* Shared control states across the Director Stage work area. */
 .cw-stage-console :is(.cw-stage-topbar, .cw-stage-left, .cw-stage-right, .cw-stage-gizmo, .cw-stage-transport) :is(button, input, select):focus-visible {
   outline: 2px solid var(--stage-control-focus);
   outline-offset: -2px;
@@ -3230,7 +3114,6 @@
   overflow-wrap: anywhere;
 }
 
-/* Keep workbench type proportional to the compact control geometry. */
 .cw-stage-console .cw-stage-identity h2 {
   font-size: var(--stage-type-title);
 }
@@ -3267,7 +3150,6 @@
   stroke-linejoin: round;
 }
 
-/* Preserve a visible type hierarchy at each expanded stage control. */
 .cw-stage-console :is(.cw-stage-track-group-label, .cw-stage-export-field) {
   font-size: var(--stage-type-label);
 }
@@ -3304,8 +3186,6 @@
   cursor: grab;
   padding: 0 9px;
 }
-/* Movement clips fill their lane, including the draft lane. Override the
- * footer button minimum so a clip cannot spill into adjacent track rows. */
 .cw-stage-console .cw-stage-bottom .cw-stage-move-lane > button {
   top: 0;
   height: 100%;
@@ -3325,14 +3205,10 @@
 .cw-stage-move-previews .cw-stage-move-geometry img { display: block; width: 100%; height: 100%; }
 .cw-stage-move-geometry canvas:focus-visible { outline: 2px solid #bda0ff; outline-offset: -2px; }
 
-/* Camera-move controls respond to the central viewport, including sidebar drags. */
 .cw-stage-move-backdrop { position: absolute; top: var(--stage-topbar-height); left: var(--stage-left-width); right: var(--stage-right-width); bottom: var(--stage-bottom-height); z-index: 100; background: #080808; container: camera-wizard / inline-size; }
-/* Review floats above the timeline. Its lower anchor is the timeline's
- * lowest allowed position, independent of the timeline's current height. */
 .cw-stage-move-backdrop[data-step="3"] { bottom: var(--stage-timeline-min-height); }
 .cw-stage-console:has(.cw-stage-move-backdrop) .cw-stage-layout-resizer { z-index: 101; }
 .cw-stage-move-editor { position: absolute; inset: 0; display: grid; grid-template-columns: minmax(320px, 1.3fr) minmax(220px, .9fr); grid-template-rows: minmax(0, 1fr); align-items: start; gap: 12px; padding: 12px; overflow: hidden; color: #ddd; }
-/* Match the underlying full-console projection, clipped by the wizard. */
 .cw-stage-move-world { position: absolute; top: calc(0px - var(--stage-topbar-height)); left: calc(0px - var(--stage-left-width)); right: calc(0px - var(--stage-right-width)); bottom: calc(0px - var(--stage-bottom-height)); }
 .cw-stage-move-world .cw-stage-move-geometry { width: 100%; height: 100%; aspect-ratio: auto; }
 .cw-stage-move-geometry > img { display: block; width: 100%; height: 100%; object-fit: fill; }
@@ -3369,7 +3245,6 @@
 .cw-stage-move-axis small { position: absolute; bottom: 10px; left: 50%; transform: translateX(-50%); white-space: nowrap; border-radius: 12px; background: #ffffff08; padding: 3px 7px; font-weight: 600; }
 .cw-stage-move-axis svg { width: 100%; height: 105px; }
 .cw-stage-move-axis svg text { fill: #183131; font-size: 15px; font-weight: 700; }
-/* Keep the review chrome one size smaller and return its space to both pictures. */
 .cw-stage-move-editor[data-step="3"] {
   grid-template-columns: minmax(0, 1fr);
   padding: clamp(12px, 1.1vw, 22px);
@@ -3492,8 +3367,6 @@
 .cw-stage-move-previews figcaption span { color: #aaa; }
 .cw-stage-move-previews img { display: block; width: 100%; height: 100%; min-height: 0; object-fit: contain; }
 .cw-stage-move-previews figure:first-child img { object-fit: fill; }
-/* Fit both the image and its corner marks to the output aspect, including
- * portrait outputs. The director view uses its measured surface aspect. */
 .cw-stage-move-camera-viewport { position: absolute; inset: 34px 12px 12px; container-type: size; display: grid; place-items: center; }
 .cw-stage-move-frame {
   position: relative;
@@ -3539,8 +3412,6 @@
   .cw-stage-move-editor[data-step="3"] .cw-stage-move-header-actions { grid-column: 5; }
 }
 
-/* Narrow the inspector by reclaiming whitespace, keeping its current type
- * and control scale. Compound controls reflow instead of becoming smaller. */
 .cw-stage-console .cw-stage-right .cw-stage-tree-row { padding-left: 10px; }
 .cw-stage-console .cw-stage-right .cw-stage-tree-row-child { padding-left: 20px; }
 .cw-stage-console .cw-stage-right .cw-stage-camera-tree-row-child { margin-left: 8px; }
@@ -3549,8 +3420,6 @@
   .cw-stage-right .cw-stage-clip { grid-template-columns: minmax(0, 1fr); gap: 4px; padding: 6px; }
 }
 
-/* The pre-narrowing workspace is the reference budget: keep its guide width
- * and give the entire reclaimed quarter of the right rail to the monitor. */
 .cw-stage-move-editor:not([data-step="3"]) {
   --setup-surface: #1b1b1b;
   --setup-reclaimed-width: calc(var(--stage-right-width) / 3);
@@ -3564,7 +3433,6 @@
   padding: 18px var(--setup-right-inset) 20px var(--setup-left-inset);
 }
 .cw-stage-move-editor:not([data-step="3"]) .cw-stage-move-panel {
-  /* .162 = the previous .27 share times .6; keep the share on large screens. */
   height: max(100.8px, calc((100vh - var(--stage-topbar-height) - var(--stage-bottom-height)) * .162));
   margin-top: 5px;
   padding: 6px 10px;
@@ -3602,9 +3470,6 @@
 .cw-stage-move-editor:not([data-step="3"]) .cw-stage-move-monitor > p { padding: 12px 16px; }
 .cw-stage-move-editor:not([data-step="3"]) .cw-stage-move-monitor[data-collapsed="true"] { height: 60px; aspect-ratio: auto; }
 
-/* The view-direction HUD retains its half-size geometry. Setup controls
- * use intermediate geometry and share a 10.5px painted type size with the
- * unframed headings and descriptions (14px times .75 for scaled controls). */
 .cw-stage-move-editor:not([data-step="3"]) .cw-stage-move-view-tools {
   transform: scale(.5);
   transform-origin: right bottom;
@@ -3666,7 +3531,6 @@
   font-size: 14px;
 }
 
-/* Keep a short decimal value visible in the narrow English distance field. */
 @container camera-wizard (max-width: 800px) {
   .cw-stage-move-editor:not([data-step="3"]) .cw-stage-move-panel .cw-stage-drag-value[data-has-unit] {
     gap: 0;
@@ -3680,7 +3544,6 @@
   }
 }
 
-/* Keep the selected operation beside the current step title at every width. */
 .cw-stage-move-setup-operation {
   color: #aaa;
   font-weight: 400;
