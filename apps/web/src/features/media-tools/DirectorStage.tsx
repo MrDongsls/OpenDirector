@@ -211,10 +211,6 @@ export interface DirectorStageProps {
 const STAGE_TIMELINE_RULER_HEIGHT = 27;
 const STAGE_TIMELINE_GROUP_ROW_HEIGHT = 22;
 const STAGE_TIMELINE_TRACK_ROW_HEIGHT = 20;
-/** The Storyboard row is taller than an ordinary one, so a block can hold a thumbnail.
- * The track surface receives it as a custom property: the rows the CSS lays out and
- * the height this file computes for the surface are the same number. */
-const STAGE_TIMELINE_STORYBOARD_ROW_HEIGHT = 40;
 const STAGE_TIMELINE_SURFACE_PADDING = 0;
 
 const THUMBNAIL_RENDER_SIZE = { width: 256, height: 192 } as const;
@@ -1225,14 +1221,7 @@ export function DirectorStage({
           height +
           STAGE_TIMELINE_GROUP_ROW_HEIGHT +
           ((expandedTimelineGroups[group.id] ?? true)
-            ? (group.kind === "camera" ? STAGE_TIMELINE_TRACK_ROW_HEIGHT : 0) + group.tracks.reduce(
-                (height, track) =>
-                  height +
-                  (track.kind === "shots"
-                    ? STAGE_TIMELINE_STORYBOARD_ROW_HEIGHT
-                    : STAGE_TIMELINE_TRACK_ROW_HEIGHT),
-                0,
-              )
+            ? (group.kind === "camera" ? STAGE_TIMELINE_TRACK_ROW_HEIGHT : 0) + group.tracks.length * STAGE_TIMELINE_TRACK_ROW_HEIGHT
             : 0),
         STAGE_TIMELINE_RULER_HEIGHT + STAGE_TIMELINE_SURFACE_PADDING,
       ),
@@ -1523,8 +1512,6 @@ export function DirectorStage({
       if (
         !(target instanceof HTMLElement) ||
         !target.closest(".cw-stage-console") ||
-
-        target.closest(".cw-stage-move-editor") ||
         target.matches(
           "input:not([type=range]),textarea,select,[contenteditable=true]",
         )
@@ -3922,13 +3909,10 @@ export function DirectorStage({
             className="cw-stage-track-surface"
             aria-label={t("editors.stage.ui.timelineAria")}
             data-testid="director-stage-timeline"
-            style={
-              {
-                flexBasis: timelineTrackSurfaceHeight,
-                height: timelineTrackSurfaceHeight,
-                "--stage-storyboard-row-height": `${STAGE_TIMELINE_STORYBOARD_ROW_HEIGHT}px`,
-              } as React.CSSProperties
-            }
+            style={{
+              flexBasis: timelineTrackSurfaceHeight,
+              height: timelineTrackSurfaceHeight,
+            }}
             onClick={(event) => {
               if (event.target !== event.currentTarget) return;
               setPlayheadFromTimelineX(event.clientX, event.currentTarget);

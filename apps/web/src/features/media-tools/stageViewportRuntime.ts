@@ -686,7 +686,6 @@ export function mountStageViewportRuntime(
     if (
       !(target instanceof HTMLElement) ||
       !target.closest(".cw-stage-console") ||
-      target.closest(".cw-stage-move-editor") ||
       target.closest(
         "button,input,textarea,select,[contenteditable=true],[role=slider]",
       )

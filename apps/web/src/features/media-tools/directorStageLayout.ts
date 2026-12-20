@@ -91,6 +91,5 @@ export function layoutCssVariables(
       ? { "--stage-right-width": `${layout.rightWidth}px` }
       : {}),
     "--stage-bottom-height": `${layout.timelineHeight}px`,
-    "--stage-timeline-min-height": `${LAYOUT_LIMITS.timeline.min}px`,
   };
 }
