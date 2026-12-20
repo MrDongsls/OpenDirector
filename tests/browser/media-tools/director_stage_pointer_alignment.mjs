@@ -2,6 +2,7 @@ import { groundPointAt, projectToViewport } from "../support/directorStageProjec
 import assert from "node:assert/strict";
 import {
   buttonNamed,
+  countStagePixels,
   base,
   createStageProject,
   launchStageBrowser,
@@ -32,62 +33,8 @@ const settle = () =>
       ),
   );
 
-const coloredPixelsNear = async (screenshot, center, radius) =>
-  page.evaluate(
-    ({ dataUrl, center, radius }) =>
-      new Promise((resolve, reject) => {
-        const image = new Image();
-        image.onload = () => {
-          const canvas = document.createElement("canvas");
-          canvas.width = image.naturalWidth;
-          canvas.height = image.naturalHeight;
-          const context = canvas.getContext("2d");
-          if (!context) return reject(new Error("2D canvas is unavailable"));
-          context.drawImage(image, 0, 0);
-          const pixels = context.getImageData(
-            0,
-            0,
-            canvas.width,
-            canvas.height,
-          ).data;
-          const scale = canvas.width / window.innerWidth;
-          const x = center.x * scale;
-          const y = center.y * scale;
-          const r = radius * scale;
-          let count = 0;
-          for (
-            let py = Math.max(0, Math.floor(y - r));
-            py < Math.min(canvas.height, Math.ceil(y + r));
-            py += 2
-          ) {
-            for (
-              let px = Math.max(0, Math.floor(x - r));
-              px < Math.min(canvas.width, Math.ceil(x + r));
-              px += 2
-            ) {
-              const offset = (py * canvas.width + px) * 4;
-              const red = pixels[offset];
-              const green = pixels[offset + 1];
-              const blue = pixels[offset + 2];
-              if (
-                (red > 180 && green < 80 && blue < 80) ||
-                (green > 180 && red < 80 && blue < 80) ||
-                (blue > 180 && red < 80 && green < 100)
-              )
-                count++;
-            }
-          }
-          resolve(count);
-        };
-        image.onerror = () => reject(new Error("screenshot decode failed"));
-        image.src = dataUrl;
-      }),
-    {
-      dataUrl: `data:image/png;base64,${screenshot.toString("base64")}`,
-      center,
-      radius,
-    },
-  );
+const coloredPixelsNear = (screenshot, center, radius) =>
+  countStagePixels(page, screenshot, center, radius, "colored");
 
 try {
   await page.goto(`${base}/ai-tool/ai-canvas/${projectId}?creation=unified`);

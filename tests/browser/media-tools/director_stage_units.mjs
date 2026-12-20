@@ -1,64 +1,32 @@
 import assert from "node:assert/strict";
 import { makeSubjectStageFile } from "./director_stage_fixture.mjs";
 import {
+  stageLabels,
   base,
   createStageProject,
   launchStageBrowser,
 } from "../support/directorStage.mjs";
 
 const locale = process.env.DIRECTOR_STAGE_LOCALE ?? "en-US";
-const L = {
-  "en-US": {
-    saved: "Saved on this device",
-    addStage: "Add Director Stage",
-    apply: "Apply edits",
-    subject: "Subject",
-    cameraRow: "Camera 1",
-    keyLight: "Key light",
-    dynamic: "Dynamic",
-    position: "Position",
-    rotation: "Rotation",
-    scale: "Scale",
-    camera: "Camera",
-    target: "Target",
-    focal: "Focal length",
-    focalTitle: "Focal length (35mm film, 16:9 equivalent)",
-    fov: "Vertical field of view",
-    fovTitle: "Vertical field of view 45°",
-    // The light's rows are named "<light> position <axis>", with the space.
-    lightPosition: "Key light position ",
-    metres: "m",
-    degrees: "°",
-    millimetres: "mm",
-    seconds: "s",
-    fps: "FPS",
-  },
-  "zh-CN": {
-    saved: "已保存到本机",
-    addStage: "添加导演台",
-    apply: "应用编辑",
-    subject: "主体",
-    cameraRow: "机位 1",
-    keyLight: "主光",
-    dynamic: "动态",
-    position: "位置",
-    rotation: "旋转",
-    scale: "缩放",
-    camera: "机位",
-    target: "目标",
-    focal: "焦距",
-    focalTitle: "焦距（35mm 胶片，16:9 等效）",
-    fov: "垂直视角",
-    fovTitle: "垂直视角 45°",
-    lightPosition: "主光位置",
-    metres: "m",
-    degrees: "°",
-    millimetres: "mm",
-    seconds: "秒",
-    fps: "FPS",
-  },
-}[locale];
-assert.ok(L, `Unsupported DIRECTOR_STAGE_LOCALE: ${locale}`);
+assert.ok(["en-US", "zh-CN"].includes(locale), `Unsupported DIRECTOR_STAGE_LOCALE: ${locale}`);
+const L = stageLabels(locale, {
+  subject: ["Subject", "主体"],
+  cameraRow: ["Camera 1", "机位 1"],
+  rotation: ["Rotation", "旋转"],
+  scale: ["Scale", "缩放"],
+  camera: ["Camera", "机位"],
+  target: ["Target", "目标"],
+  focal: ["Focal length", "焦距"],
+  focalTitle: ["Focal length (35mm film, 16:9 equivalent)", "焦距（35mm 胶片，16:9 等效）"],
+  fov: ["Vertical field of view", "垂直视角"],
+  fovTitle: ["Vertical field of view 45°", "垂直视角 45°"],
+  lightPosition: ["Key light position ", "主光位置"],
+  metres: ["m", "m"],
+  degrees: ["°", "°"],
+  millimetres: ["mm", "mm"],
+  seconds: ["s", "秒"],
+  fps: ["FPS", "FPS"],
+});
 
 const { projectId } = await createStageProject("Director Stage units");
 const browser = await launchStageBrowser();

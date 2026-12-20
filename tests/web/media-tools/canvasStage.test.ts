@@ -900,25 +900,19 @@ test("the production canvas boundary persists the full edited stage and its chan
   if (!unsupported.ok) assert.match(unsupported.error.message, /版本|version/i);
 });
 
+function exportCameras() {
+  return [
+    { id: "camera-1", name: "Camera 1", pose: defaultStageCamera(), keyframes: [] },
+    { id: "b", name: "Camera B", pose: defaultStageCamera(), keyframes: [] },
+  ];
+}
+
 test("Storyboard export uses absolute time for arbitrary cuts and stops at the last block", () => {
   const base = parseLocalStageValue({
     ...createLocalStage(),
     duration: 8,
     activeCameraId: "b",
-    cameras: [
-      {
-        id: "camera-1",
-        name: "Camera 1",
-        pose: defaultStageCamera(),
-        keyframes: [],
-      },
-      {
-        id: "b",
-        name: "Camera B",
-        pose: defaultStageCamera(),
-        keyframes: [],
-      },
-    ],
+    cameras: exportCameras(),
     shots: [
       { id: "first", cameraId: "camera-1", start: 0, duration: 1.667 },
       { id: "middle", cameraId: "b", start: 1.667, duration: 0.418 },
@@ -955,20 +949,7 @@ test("export plans pin one camera for the whole document and validate the source
   const stage = parseLocalStageValue({
     ...createLocalStage(),
     duration: 5,
-    cameras: [
-      {
-        id: "camera-1",
-        name: "Camera 1",
-        pose: defaultStageCamera(),
-        keyframes: [],
-      },
-      {
-        id: "b",
-        name: "Camera B",
-        pose: defaultStageCamera(),
-        keyframes: [],
-      },
-    ],
+    cameras: exportCameras(),
     cameraSource: "storyboard",
     shots: [{ id: "only", cameraId: "b", start: 0, duration: 5 }],
   });

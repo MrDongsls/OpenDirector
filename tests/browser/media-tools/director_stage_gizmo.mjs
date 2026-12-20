@@ -7,7 +7,9 @@ import { projectToViewport } from "../support/directorStageProjection.mjs";
 import assert from "node:assert/strict";
 import { makeSubjectStageFile } from "./director_stage_fixture.mjs";
 import {
+  stageLabels,
   buttonNamed,
+  countStagePixels,
   base,
   createStageProject,
   launchStageBrowser,
@@ -15,69 +17,23 @@ import {
 } from "../support/directorStage.mjs";
 
 const locale = process.env.DIRECTOR_STAGE_LOCALE ?? "en-US";
-const L = {
-  "en-US": {
-    saved: "Saved on this device",
-    addStage: "Add Director Stage",
-    apply: "Apply edits",
-    positionX: "Position X",
-    positionY: "Position Y",
-    positionZ: "Position Z",
-    camera: "Camera 1",
-    viewpoint: "Viewpoint",
-    cameraX: "Camera X",
-    targetX: "Target X",
-    object: "Subject",
-    rotationX: "Rotation X",
-    scaleX: "Scale X",
-    unitMetres: "m",
-    unitDegrees: "°",
-    undo: "Undo",
-    redo: "Redo",
-    previewMode: "Preview mode",
-    dynamicPreview: "Dynamic",
-    selectGizmo: "Select",
-    dropGround: "Drop to ground",
-    elevationUnit: " m",
-    elevationValue: "{height} m",
-    elevationAria: "Height above ground {height} m",
-    playhead: "Stage playhead",
-    recordKeyframe: "Record a keyframe here",
-    openStage: "Open Director Stage",
-  },
-  "zh-CN": {
-    saved: "已保存到本机",
-    addStage: "添加导演台",
-    apply: "应用编辑",
-    positionX: "位置 X",
-    positionY: "位置 Y",
-    positionZ: "位置 Z",
-    // The seed stage is imported as it is written, so its camera keeps the
-    // name the file gives it in either language.
-    camera: "Camera 1",
-    viewpoint: "视点",
-    cameraX: "机位 X",
-    targetX: "目标 X",
-    object: "Subject",
-    rotationX: "旋转 X",
-    scaleX: "缩放 X",
-    unitMetres: "m",
-    unitDegrees: "°",
-    undo: "撤销",
-    redo: "重做",
-    previewMode: "预演模式",
-    dynamicPreview: "动态",
-    selectGizmo: "选择",
-    dropGround: "落到地面",
-    elevationUnit: " 米",
-    elevationValue: "{height} 米",
-    elevationAria: "离地高度 {height} 米",
-    playhead: "舞台播放位置",
-    recordKeyframe: "在此记录关键帧",
-    openStage: "打开导演台",
-  },
-}[locale];
-assert.ok(L, `Unsupported DIRECTOR_STAGE_LOCALE: ${locale}`);
+assert.ok(["en-US", "zh-CN"].includes(locale), `Unsupported DIRECTOR_STAGE_LOCALE: ${locale}`);
+const L = stageLabels(locale, {
+  camera: ["Camera 1", "Camera 1"],
+  viewpoint: ["Viewpoint", "视点"],
+  cameraX: ["Camera X", "机位 X"],
+  targetX: ["Target X", "目标 X"],
+  object: ["Subject", "Subject"],
+  rotationX: ["Rotation X", "旋转 X"],
+  scaleX: ["Scale X", "缩放 X"],
+  unitMetres: ["m", "m"],
+  unitDegrees: ["°", "°"],
+  selectGizmo: ["Select", "选择"],
+  dropGround: ["Drop to ground", "落到地面"],
+  elevationUnit: [" m", " 米"],
+  elevationValue: ["{height} m", "{height} 米"],
+  elevationAria: ["Height above ground {height} m", "离地高度 {height} 米"],
+});
 
 const { projectId, state } = await createStageProject("Director Stage gizmo");
 const browser = await launchStageBrowser();
@@ -212,57 +168,8 @@ const fieldNumber = (label) =>
 /** Of the pixels within `radius` of `center`, how many are bright. Every pixel
  * is counted: the ground veil washes out what it covers without making the
  * subject's own colour neutral. */
-const brightPixelsNear = async (screenshot, center, radius) =>
-  page.evaluate(
-    ({ dataUrl, center, radius }) =>
-      new Promise((resolve, reject) => {
-        const image = new Image();
-        image.onload = () => {
-          const canvas = document.createElement("canvas");
-          canvas.width = image.naturalWidth;
-          canvas.height = image.naturalHeight;
-          const context = canvas.getContext("2d");
-          if (!context) return reject(new Error("2D canvas is unavailable"));
-          context.drawImage(image, 0, 0);
-          const pixels = context.getImageData(
-            0,
-            0,
-            canvas.width,
-            canvas.height,
-          ).data;
-          const scale = canvas.width / window.innerWidth;
-          const x = center.x * scale;
-          const y = center.y * scale;
-          const r = radius * scale;
-          let count = 0;
-          for (
-            let py = Math.max(0, Math.floor(y - r));
-            py < Math.min(canvas.height, Math.ceil(y + r));
-            py += 1
-          ) {
-            for (
-              let px = Math.max(0, Math.floor(x - r));
-              px < Math.min(canvas.width, Math.ceil(x + r));
-              px += 1
-            ) {
-              const offset = (py * canvas.width + px) * 4;
-              const red = pixels[offset];
-              const green = pixels[offset + 1];
-              const blue = pixels[offset + 2];
-              if (Math.max(red, green, blue) > 160) count++;
-            }
-          }
-          resolve(count);
-        };
-        image.onerror = () => reject(new Error("screenshot decode failed"));
-        image.src = dataUrl;
-      }),
-    {
-      dataUrl: `data:image/png;base64,${screenshot.toString("base64")}`,
-      center,
-      radius,
-    },
-  );
+const brightPixelsNear = (screenshot, center, radius) =>
+  countStagePixels(page, screenshot, center, radius, "bright");
 
 const waitForFieldValue = (label, value) =>
   page.waitForFunction(
