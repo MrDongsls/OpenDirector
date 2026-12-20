@@ -227,6 +227,7 @@ export class CreationClient {
   constructor(id: string) {
     this.id = id;
     // This is a transport outbox, not a second job store. A page reload must
+    // retain the original command ID when a paid submission's reply is lost.
     try {
       const pending: [string, Record<string, unknown>][] = JSON.parse(
         sessionStorage.getItem(this.deliveryKey()) ?? "[]",
