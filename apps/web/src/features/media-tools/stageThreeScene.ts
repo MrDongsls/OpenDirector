@@ -3,6 +3,11 @@ import { STAGE_PERSON_REST_HIPS_Y } from "./stagePerson.ts";
 import type { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import type { TransformControls } from "three/addons/controls/TransformControls.js";
 import {
+  sampleStageCameraRigPose,
+  stageCameraEndpointId,
+  stageMotionPath,
+  type StageCamera,
+  type StageCameraEndpointKind,
   stageOutputSize,
   type LocalStageDocument,
   type StagePreviewSource,
@@ -41,15 +46,7 @@ export interface ImportedRuntime {
   materials?: Set<THREE.Material>;
 }
 
-export interface CameraHelperRuntime {
-  root: THREE.Group;
-  camera: THREE.Group;
-  viewpoint: THREE.Group;
-  cameraHitTarget: THREE.Mesh;
-  viewpointHitTarget: THREE.Mesh;
-  sightLine: THREE.LineSegments;
-  frustum: THREE.LineSegments;
-}
+export type CameraHelperRuntime = ReturnType<typeof buildCameraRigHelper>;
 
 export interface StageRuntime {
   renderer: THREE.WebGLRenderer;
@@ -272,7 +269,7 @@ export function displayObjects(runtime: StageRuntime, pose: StageSample) {
 export function disposeObject(object: THREE.Object3D) {
   const materials = new Set<THREE.Material>();
   object.traverse((child) => {
-    if (child instanceof THREE.Mesh || child instanceof THREE.LineSegments) {
+    if (child instanceof THREE.Mesh || child instanceof THREE.Line) {
       child.geometry.dispose();
       (Array.isArray(child.material)
         ? child.material
@@ -281,6 +278,128 @@ export function disposeObject(object: THREE.Object3D) {
     }
   });
   materials.forEach((material) => material.dispose());
+}
+
+export function syncStageMotionGuides(
+  { helpers, root }: Pick<StageRuntime, "helpers" | "root">,
+  { objects, duration }: Pick<LocalStageDocument, "objects" | "duration">,
+) {
+  disposeObject(helpers);
+  helpers.clear();
+  const children = new Map(root.children.map((child) => [child.userData.objectId, child]));
+  const box = new THREE.Box3();
+  const line = (points: THREE.Vector3[], color: number) =>
+    helpers.add(new THREE.Line(
+      new THREE.BufferGeometry().setFromPoints(points),
+      new THREE.LineBasicMaterial({ color }),
+    ));
+  for (const object of objects) {
+    if (!object.visible) continue;
+    const path = stageMotionPath(object, duration);
+    if (path.length) line(path.map(({ x, z }) => new THREE.Vector3(x, 0.02, z)), 0x8e76d1);
+    const child = children.get(object.id);
+    if (!child) continue;
+    box.setFromObject(child);
+    if (box.isEmpty() || box.max.y <= 0.05) continue;
+    const { x, z } = object.position;
+    line([new THREE.Vector3(x, 0, z), new THREE.Vector3(x, box.max.y, z)], 0x535b76);
+  }
+}
+
+const CAMERA_HELPER_DISPLAY_SCALE = 0.25;
+
+function buildCameraRigHelper(cameraId: string) {
+  function endpoint(kind: StageCameraEndpointKind) {
+    const body = kind === "camera";
+    const color = body ? 0x8ea6ff : 0xffc861;
+    const group = new THREE.Group();
+    group.userData.cameraEndpoint = { id: stageCameraEndpointId(cameraId, kind), cameraId, kind };
+    group.scale.setScalar(body ? CAMERA_HELPER_DISPLAY_SCALE : 0.4);
+    const marker = new THREE.Mesh(
+      body ? new THREE.BoxGeometry(0.36, 0.24, 0.44) : new THREE.SphereGeometry(0.12, 16, 12),
+      new THREE.MeshBasicMaterial({ color }),
+    );
+    if (body) marker.position.z = -0.08;
+    group.add(marker);
+    const hitTarget = new THREE.Mesh(
+      new THREE.SphereGeometry(body ? 0.24 : 0.2, 8, 6),
+      new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false }),
+    );
+    hitTarget.userData.cameraEndpoint = group.userData.cameraEndpoint;
+    const guide = new THREE.LineSegments(
+      new THREE.BufferGeometry(),
+      new THREE.LineBasicMaterial({ color }),
+    );
+    function select(selected: boolean) {
+      marker.material.color.set(selected ? 0xffffff : color);
+      guide.material.color.copy(marker.material.color);
+    }
+    return { group, hitTarget, guide, select };
+  }
+
+  const root = new THREE.Group();
+  root.userData.cameraRigId = cameraId;
+  const camera = endpoint("camera");
+  const viewpoint = endpoint("viewpoint");
+  camera.guide.geometry.setIndex([0, 1, 0, 2, 0, 3, 0, 4, 1, 2, 2, 3, 3, 4, 4, 1]);
+  root.add(camera.group, viewpoint.group, camera.hitTarget, viewpoint.hitTarget, viewpoint.guide, camera.guide);
+  return { root, camera, viewpoint };
+}
+
+function updateGuide(line: THREE.LineSegments, points: THREE.Vector3[]) {
+  line.geometry.setFromPoints(points);
+  line.geometry.boundingBox = null;
+  line.geometry.boundingSphere = null;
+}
+
+function positionCameraRig({ camera, viewpoint }: CameraHelperRuntime, pose: StageCamera, ratio: string) {
+  const origin = camera.group.position.copy(pose.position);
+  const target = viewpoint.group.position.copy(pose.target);
+  camera.group.lookAt(target);
+  // Group.lookAt points local +Z forward; its local roll sign is reversed.
+  camera.group.rotateZ(-(pose.roll ?? 0));
+  camera.hitTarget.position.copy(origin);
+  viewpoint.hitTarget.position.copy(target);
+  updateGuide(viewpoint.guide, [origin, target]);
+
+  const distance = Math.max(1.2, origin.distanceTo(target) * 0.35) * CAMERA_HELPER_DISPLAY_SCALE;
+  const [width, height] = ratio.split(":").map(Number);
+  const halfHeight = distance * Math.tan(THREE.MathUtils.degToRad(pose.fov) / 2);
+  const halfWidth = halfHeight * ((width ?? 16) / (height ?? 9));
+  const center = origin.clone().addScaledVector(target.clone().sub(origin).normalize(), distance);
+  const right = new THREE.Vector3(-1, 0, 0).applyQuaternion(camera.group.quaternion);
+  const up = new THREE.Vector3(0, 1, 0).applyQuaternion(camera.group.quaternion);
+  const corner = (x: number, y: number) => center.clone().addScaledVector(right, x).addScaledVector(up, y);
+  updateGuide(camera.guide, [
+    origin,
+    corner(halfWidth, halfHeight),
+    corner(-halfWidth, halfHeight),
+    corner(-halfWidth, -halfHeight),
+    corner(halfWidth, -halfHeight),
+  ]);
+}
+
+export function syncStageCameraRigs(
+  { cameraRigs, cameraHelpers }: Pick<StageRuntime, "cameraRigs" | "cameraHelpers">,
+  { cameras, aspectRatio }: Pick<LocalStageDocument, "cameras" | "aspectRatio">,
+  time: number,
+) {
+  const ids = new Set(cameras.map((rig) => rig.id));
+  for (const [id, helper] of cameraRigs) {
+    if (ids.has(id)) continue;
+    helper.root.removeFromParent();
+    disposeObject(helper.root);
+    cameraRigs.delete(id);
+  }
+  for (const rig of cameras) {
+    let helper = cameraRigs.get(rig.id);
+    if (!helper) {
+      helper = buildCameraRigHelper(rig.id);
+      cameraRigs.set(rig.id, helper);
+      cameraHelpers.add(helper.root);
+    }
+    positionCameraRig(helper, sampleStageCameraRigPose(rig, time), rig.aspectRatio ?? aspectRatio);
+  }
 }
 
 /** The one selected object glows faintly and nothing else does. It is a mark of the
