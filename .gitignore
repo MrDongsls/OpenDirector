@@ -78,4 +78,3 @@ __pycache__/
 /packages/core/src/opendirector/_bundled/
 /apps/desktop/runtime/
 /apps/desktop/build/
-/apps/web/src/contracts/creation.schema.json

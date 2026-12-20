@@ -31,10 +31,6 @@ macOS 使用 README 中的 `python3.12` 环境准备命令，避免误用系统�
 
 前端测试、Python 测试、契约生成检查和构建分别验证不同边界，任意一项不能替代其他相关检查。修改契约时同步更新自动生成文件，再执行一致性检查，不手工维护第二份契约。`scripts/generate_contracts.py` 同时写出 `src/contracts/ruleFacts.generated.ts`。共享的比例、时长、字节上限和菜单推导以 `packages/core/src/opendirector/domain/rule_facts.py` 为准。
 
-完整 JSON 由本地生成，Git 保留 creation.schema.lock、生成的 TypeScript 和其他原有契约产物。修改契约后运行 .venv/bin/python scripts/generate_contracts.py 重新生成，并检查涉及的模型。--check 只读验证，若本地 JSON 存在也会检查。两端的契约测试使用 --check --materialize 在校验通过后补齐缺少的 JSON。切换分支后如有过期缓存，请先移走旧 JSON。Node 测试通过 PYTHON 或项目虚拟环境选择解释器。
-
-Generate the full JSON locally. Keep creation.schema.lock, generated TypeScript and the remaining contract outputs in Git. After intentional contract changes, run .venv/bin/python scripts/generate_contracts.py and review the affected models. Read-only --check also validates an existing local JSON file. The contract tests use --check --materialize to create missing JSON after verification. Move a stale JSON aside after switching branches. Node tests use PYTHON or the project virtual environment.
-
 Consult the [development lessons](lessons.md) when selecting relevant scenarios, and verify against the current code and tests. For model capability or parameter changes, trace representative input from the entry point through backend validation to the provider request, and check that rejected input does not create a job. For imports, references, navigation, or asynchronous tasks, inspect persisted identities and actual execution inputs after conversion or recovery.
 
 ## CI 阶段契约 / CI stage contract
