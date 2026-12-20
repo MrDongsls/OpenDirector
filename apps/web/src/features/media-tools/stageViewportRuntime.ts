@@ -54,8 +54,6 @@ import {
   readTransform,
   stageObjectGroup,
   setStageGroundReveal,
-  STAGE_UNDERGROUND_GROUND_OPACITY,
-  tintStageSelection,
   vector,
   type StageRuntime,
 } from "./stageThreeScene.ts";
@@ -157,7 +155,7 @@ export function mountStageViewportRuntime(
     liveFovRef,
     viewHudRef,
   } = host.bindings;
-  const { readLive, draft, editingSampleNow } = host;
+  const { readLive, draft } = host;
   const {
     t,
     setError,

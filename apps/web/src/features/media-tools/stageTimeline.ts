@@ -9,14 +9,10 @@ import {
   stageFrameToTime,
   stageTimeToFrame,
   type LocalStageDocument,
-  type StageBezierTransition,
-  type StageCamera,
   type StageCameraChannels,
   type StageMotionClip,
-  type StageTransition,
   type Vector3Value,
 } from "./stageConsoleDocument.ts";
-import { cameraMoveControlledChannels } from "./stageCameraMoveSampling.ts";
 import type { StageMotion } from "./stageMotion.ts";
 import { defaultTranslate } from "../assistant/assistantTranslate.ts";
 

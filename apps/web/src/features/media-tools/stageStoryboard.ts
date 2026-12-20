@@ -19,7 +19,6 @@ import {
   sampleStagePreview,
   type StagePreviewSource,
   type LocalStageDocument,
-  type StageShot,
 } from "./stageConsoleDocument.ts";
 
 import {
