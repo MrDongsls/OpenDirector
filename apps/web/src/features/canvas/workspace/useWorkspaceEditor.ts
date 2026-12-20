@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef } from "react";
 
 import { currentAsset, objectVersion } from "../../../backend/creationClient";
-import { creationClient, CreationCommandError, CreationEditSupersededError } from "../../../backend/creationClient.ts";
+import { assertEditorReadback, creationClient, CreationCommandError } from "../../../backend/creationClient.ts";
 import { json, request } from "../../../backend/api.ts";
 import { creationPath } from "../../../backend/creationClient.ts";
 import type {
@@ -332,8 +332,8 @@ export function useWorkspaceEditor(rt: WorkspaceRuntime, readOnly: boolean) {
       const versions = [objectVersion("editor_document", document)];
       let durationChange: StageCutReceipt["durationChange"];
       let stageBefore: LocalStageDocument | undefined;
-      let movementCommandId: string | undefined;
-      let movementReceipt: CommandReceipt | undefined;
+      let receipt: CommandReceipt;
+      let expectedRevision = document.revision;
       if (input.type === "cameraMove") {
         const payload = {
           documentId,
@@ -353,15 +353,14 @@ export function useWorkspaceEditor(rt: WorkspaceRuntime, readOnly: boolean) {
           const beforeCanvas=await projection.read(client.snapshot);
           stageBefore=(beforeCanvas.nodes.find(node=>node.id===session.itemId) ?? beforeCanvas.hiddenNodes?.find(node=>node.id===session.itemId))?.data.localStage;
           if(!stageBefore)throw new Error(t("canvas.workspace.error.editorRefreshFailed"));
-          const receipt=await client.command(input.history ? (input.history.direction === "undo" ? "history.undo" : "history.redo") : input.convert ? "director.cameraMove.convert" : "director.cameraMove.put", input.history ? {targetCommandId:input.history.commandId} : input.convert ? {documentId,cameraId:input.cameraId,clipId:input.clip.id} : payload, [
+          expectedRevision = input.replacementReview?.version ?? document.revision;
+          receipt = await client.command(input.history ? (input.history.direction === "undo" ? "history.undo" : "history.redo") : input.convert ? "director.cameraMove.convert" : "director.cameraMove.put", input.history ? {targetCommandId:input.history.commandId} : input.convert ? {documentId,cameraId:input.cameraId,clipId:input.clip.id} : payload, [
             {
               objectType: "editor_document",
               id: documentId,
-              revision: input.replacementReview?.version ?? document.revision,
+              revision: expectedRevision,
             },
           ]);
-          movementCommandId=receipt.commandId;
-          movementReceipt=receipt;
         } else {
           if(input.history)throw new Error(t("canvas.workspace.error.editNotCommitted"));
           stageBefore = input.stage;
@@ -370,12 +369,10 @@ export function useWorkspaceEditor(rt: WorkspaceRuntime, readOnly: boolean) {
             stageBefore=(beforeCanvas.nodes.find(node=>node.id===session.itemId) ?? beforeCanvas.hiddenNodes?.find(node=>node.id===session.itemId))?.data.localStage;
             if(!stageBefore)throw new Error(t("canvas.workspace.error.editorRefreshFailed"));
           }
-          const receipt=await session.apply(
+          receipt = await session.apply(
             { localStage: input.stage },
             input.convert ? {type:"director.cameraMove.convert",payload:{documentId,cameraId:input.cameraId,clipId:input.clip.id}} : { type: "director.cameraMove.put", payload },
           );
-          movementCommandId=receipt.commandId;
-          movementReceipt=receipt;
         }
       } else {
         const operation =
@@ -407,9 +404,8 @@ export function useWorkspaceEditor(rt: WorkspaceRuntime, readOnly: boolean) {
                       type: "director.camera.delete",
                       payload: { documentId, cameraId: input.cameraId },
                     } as const);
-        const receipt = input.draft
-          ?
-            await session.apply(input.draft, operation)
+        receipt = input.draft
+          ? await session.apply(input.draft, operation)
           : await client.command(operation.type, operation.payload, versions);
         if (input.type === "setDuration") {
           durationChange = receipt.directorDurations?.find(
@@ -425,8 +421,7 @@ export function useWorkspaceEditor(rt: WorkspaceRuntime, readOnly: boolean) {
       );
       if (stored?.kind !== "director")
         throw new Error(t("canvas.workspace.error.editorRefreshFailed"));
-      if(movementReceipt?.changed.some(version => version.objectType === "editor_document" && version.id === documentId && version.revision !== stored.revision))
-        throw new CreationEditSupersededError();
+      assertEditorReadback(stored, receipt, expectedRevision);
       projection.basis = snapshot;
       const workspace = workspaceProjection(projectId);
       let next: CanvasDocument;
@@ -452,7 +447,7 @@ export function useWorkspaceEditor(rt: WorkspaceRuntime, readOnly: boolean) {
         cameraSource: stored.data.cameraSource ?? "camera",
         durationChange,
         stageBefore,
-        movementCommandId,
+        movementCommandId: input.type === "cameraMove" ? receipt.commandId : undefined,
         stage: input.type === "cameraMove" ? (next.nodes.find(node=>node.id===session.itemId) ?? next.hiddenNodes?.find(node=>node.id===session.itemId))?.data.localStage : undefined,
       };
     } finally {
