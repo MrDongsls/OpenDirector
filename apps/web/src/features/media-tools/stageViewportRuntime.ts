@@ -53,6 +53,8 @@ import {
   displayObjects,
   disposeObject,
   previewAspectOf,
+  readTransform,
+  stageObjectGroup,
   setStageGroundReveal,
   STAGE_UNDERGROUND_GROUND_OPACITY,
   tintStageSelection,
@@ -361,31 +363,22 @@ export function mountStageViewportRuntime(
         ((1 - point.y) / 2) * canvasRect.height,
     };
   };
-  const projectNameTags = () => {
-    for (const [id, tag] of nameTags) {
-      const child = root.children.find(
-        (candidate) => candidate.userData.objectId === id,
-      );
-      if (!child?.visible) {
-        tag.style.display = "none";
-        continue;
-      }
-      child.getWorldPosition(nameAnchor);
-      const box = new THREE.Box3().setFromObject(child);
-      nameAnchor.y = (box.isEmpty() ? 1 : box.max.y) + 0.25;
-      nameAnchor.project(camera);
-      const inside =
-        nameAnchor.z > -1 &&
-        nameAnchor.z < 1 &&
-        nameAnchor.x > -1 &&
-        nameAnchor.x < 1 &&
-        nameAnchor.y > -1 &&
-        nameAnchor.y < 1;
-      tag.style.display = inside ? "" : "none";
-      const position = projectToContainer(nameAnchor);
-      tag.style.left = `${position.x}px`;
-      tag.style.top = `${position.y}px`;
+  const positionOverlay = (element: HTMLElement, id: string | null, offset: number) => {
+    const child = stageObjectGroup(root, id);
+    if (!child?.visible) {
+      element.style.display = "none";
+      return;
     }
+    child.getWorldPosition(nameAnchor);
+    const box = new THREE.Box3().setFromObject(child);
+    nameAnchor.y = (box.isEmpty() ? 1 : box.max.y) + offset;
+    nameAnchor.project(camera);
+    const { x, y, z } = nameAnchor;
+    const inside = x > -1 && x < 1 && y > -1 && y < 1 && z > -1 && z < 1;
+    element.style.display = inside ? "" : "none";
+    const position = projectToContainer(nameAnchor);
+    element.style.left = `${position.x}px`;
+    element.style.top = `${position.y}px`;
   };
   // How far a lifted subject stands above the ground: a line down to where it
   // would land, a ring there, and the value between. Like the names it is DOM
@@ -424,7 +417,7 @@ export function mountStageViewportRuntime(
   const updateElevation = () => {
     const selectedId = readLive().selectedId;
     const group = selectedId
-      ? root.children.find((child) => child.userData.objectId === selectedId)
+      ? stageObjectGroup(root, selectedId)
       : undefined;
     if (!group?.visible) return hideElevation();
     // The gizmo owns the transform during a drag, so the rendered subject is
@@ -562,11 +555,7 @@ export function mountStageViewportRuntime(
         (entry) => entry.id === group.userData.objectId,
       );
       if (!item) return;
-      const pose = {
-        position: vector(group.position),
-        rotation: vector(group.rotation),
-        scale: vector(group.scale),
-      };
+      const pose = readTransform(group);
       readLive().commands.edit((current) =>
         item.keyframes.length
           ? editStageObjectAt(current, item.id, readLive().time, pose)
@@ -870,32 +859,11 @@ export function mountStageViewportRuntime(
     indicator.style.display = flags.viewIndicator ? "" : "none";
     if (flags.objectNames) {
       syncNameTags();
-      projectNameTags();
+      for (const [id, tag] of nameTags) positionOverlay(tag, id, 0.25);
       nameLayer.style.display = "";
     } else nameLayer.style.display = "none";
     const bar = actionBarRef.current;
-    if (bar) {
-      const child = root.children.find(
-        (candidate) => candidate.userData.objectId === readLive().selectedId,
-      );
-      if (child?.visible) {
-        child.getWorldPosition(nameAnchor);
-        const box = new THREE.Box3().setFromObject(child);
-        nameAnchor.y = (box.isEmpty() ? 1 : box.max.y) + 0.45;
-        nameAnchor.project(camera);
-        const onscreen =
-          nameAnchor.z > -1 &&
-          nameAnchor.z < 1 &&
-          nameAnchor.x > -1 &&
-          nameAnchor.x < 1 &&
-          nameAnchor.y > -1 &&
-          nameAnchor.y < 1;
-        bar.style.display = onscreen ? "" : "none";
-        const position = projectToContainer(nameAnchor);
-        bar.style.left = `${position.x}px`;
-        bar.style.top = `${position.y}px`;
-      } else bar.style.display = "none";
-    }
+    if (bar) positionOverlay(bar, readLive().selectedId, 0.45);
     renderer.getSize(renderSize);
     const logicalWidth = renderSize.x;
     const logicalHeight = renderSize.y;
