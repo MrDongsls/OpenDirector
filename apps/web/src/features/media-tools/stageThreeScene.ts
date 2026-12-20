@@ -135,6 +135,18 @@ export const vector = (value: THREE.Vector3 | THREE.Euler): Vector3Value => ({
   z: value.z,
 });
 
+export function stageObjectGroup(root: THREE.Object3D | undefined, id: string | null) {
+  return root?.children.find((child) => child.userData.objectId === id);
+}
+
+export function readTransform(group: THREE.Object3D): StageTransform {
+  return {
+    position: vector(group.position),
+    rotation: vector(group.rotation),
+    scale: vector(group.scale),
+  };
+}
+
 export function applyTransform(object: THREE.Object3D, value: StageTransform) {
   object.position.set(value.position.x, value.position.y, value.position.z);
   object.rotation.set(value.rotation.x, value.rotation.y, value.rotation.z);
