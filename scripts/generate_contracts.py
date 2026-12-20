@@ -20,7 +20,7 @@ from opendirector.domain.creation.schema import ALIASES, CreationContracts
 from opendirector.domain.rule_facts import typescript_module
 from generate_camera_move_presets import artifacts as camera_move_artifacts
 
-MODULES = ('base', 'assets', 'models', 'generation', 'character_workshop', 'editors', 'canvas', 'pipeline', 'project', 'commands', 'timeline_packages', 'schema')
+MODULES = ('base', 'assets', 'models', 'generation', 'character_workshop', 'editors', 'canvas', 'pipeline', 'chat', 'project', 'commands', 'timeline_packages', 'schema')
 
 
 def models():
