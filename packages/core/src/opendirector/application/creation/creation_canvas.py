@@ -401,6 +401,8 @@ class CreationCanvas:
         previous_docs = {str(doc.id): doc.model_dump(mode='json') for doc in before.editorDocuments}
         for document in data['editorDocuments']:
             prior = previous_docs.get(str(document['id']))
+            if len(operations) > 1 and prior and document['kind'] == 'director':
+                self._validate_director_locks(prior, document)
             bind_unique_timeline_sources(
                 data, document,
                 new_slot_ids=_timeline_clip_ids(document) - _timeline_clip_ids(prior or {}),
