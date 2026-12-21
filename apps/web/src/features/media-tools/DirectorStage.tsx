@@ -87,7 +87,7 @@ import {
 } from "./stageGrounding.ts";
 import { defaultStageObjectColor, stageObjectDefaults } from "./stageObjectDefaults.ts";
 import { stageErrorMessage } from "./stageErrorMessage.ts";
-import { StageLayoutResizer } from "./StageLayoutResizer.tsx";
+import { StageLayoutResizer, StageTreeResizer } from "./StageLayoutResizer.tsx";
 import { StageDragNumber } from "./StageDragNumber.tsx";
 import type {
   DirectorStageLeftTab,
@@ -3333,6 +3333,7 @@ export function DirectorStage({
         {layoutResizer("left", "editors.stage.ui.leftPanelWidthAria")}
         <aside className="cw-stage-right">
               {sceneTree}
+              <StageTreeResizer label={t("editors.stage.ui.objectTreeTitle")} />
               <section className="cw-stage-inspector">
                 <StagePanelHeading icon={<CanvasIcon name="settings" />}>
                   {t("editors.stage.ui.properties")}

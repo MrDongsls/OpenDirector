@@ -704,6 +704,12 @@
 .cw-stage-layout-resizer:focus-visible::after {
   background: var(--stage-focus);
 }
+.cw-stage-tree-divider {
+  user-select: none;
+  position: relative;
+  flex: none;
+}
+.cw-stage-tree-resizer,
 .cw-stage-timeline-resizer {
   position: absolute;
   top: -6px;
@@ -714,6 +720,7 @@
   cursor: row-resize;
   touch-action: none;
 }
+.cw-stage-tree-resizer::after,
 .cw-stage-timeline-resizer::after {
   position: absolute;
   top: 5px;
@@ -723,6 +730,8 @@
   background: transparent;
   content: "";
 }
+.cw-stage-tree-resizer:hover::after,
+.cw-stage-tree-resizer:focus-visible::after,
 .cw-stage-timeline-resizer:hover::after,
 .cw-stage-timeline-resizer:focus-visible::after {
   background: var(--stage-focus);
@@ -1553,9 +1562,9 @@
 
 .cw-stage-console .cw-stage-right-tree-panel {
   display: flex;
-  flex: 0 1 auto;
-  max-height: 42%;
-  min-height: 0;
+  flex: 0 0 var(--stage-tree-height, auto);
+  max-height: min(var(--stage-tree-height, 42%), max(50%, 100% - 125px));
+  min-height: min(50%, 125px);
   flex-direction: column;
   margin: 0;
   padding: 0 8px 10px;

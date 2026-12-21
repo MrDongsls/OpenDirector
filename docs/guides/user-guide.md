@@ -25,6 +25,8 @@ Import a GLB or self-contained glTF file as a character or scene. The editor con
 
 On the canvas, choose **Add Director Stage**. Add a person or a prop, adjust its transform and set up the camera. Select **Apply edits** to save the scene. Reopen the stage, select **Render preview MP4**, then **Add preview video to canvas**. The silent video is saved as a project asset, and the stage remains editable.
 
+Drag the divider between Objects and Properties up or down to resize both panels. With the divider focused, use ↑ or ↓ for smaller adjustments.
+
 ## Preview the same project in another browser window
 
 Open the project menu and select **Open in new tab** next to the project. The preview uses the same workspace and disables editing controls. You can pan the canvas, inspect media, and play a saved timeline while the editing window stays open. Saved changes appear automatically.
