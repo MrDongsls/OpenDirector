@@ -118,6 +118,8 @@ try {
       name: "StageProp.glb", mimeType: "model/gltf-binary", buffer: makeGlb(),
     });
     await tree.getByRole("button", { name: "StageProp", exact: true }).waitFor();
+    await page.locator('[data-stage-placement-kind="simplePerson"]').first().click();
+    await page.mouse.click(695, 560);
     await tab(en ? "Background" : "背景");
     await field(m.preset).selectOption("moonlit");
     await button(m.light).click();
@@ -139,7 +141,7 @@ try {
     const stage = edited.editorDocuments.find(
       (entry) => entry.id === item.binding.objectRef.id,
     );
-    assert.equal(stage.data.objects.length, 2);
+    assert.deepEqual(stage.data.objects.map((object) => object.kind), ["person", "gltf", "simplePerson"]);
     const model = stage.data.objects[1];
     assert.equal(model.role, "scene");
     assert.equal(model.format, "glb");
@@ -156,6 +158,9 @@ try {
     await open(item.id);
     const busy = await observeStageRender(page);
     await button(m.render).click();
+    const simplify = field(en ? "Replace built-in people with simple figures" : "将内置人物替换为极简人体");
+    assert.equal(await simplify.isChecked(), false);
+    if (en) await simplify.check();
     await button(en ? "Export" : "导出").click();
     await button(m.publish).waitFor();
     assert.equal(await busy.evaluate((state) => state.result), true);

@@ -47,7 +47,7 @@ export function cameraPresetPose(
   const subjectHeight =
     height !== undefined && Number.isFinite(height) && height > 0
       ? height
-      : subject.kind === "person"
+      : subject.kind === "person" || subject.kind === "simplePerson"
         ? DEFAULT_PERSON_HEIGHT
         : 1;
   const center = {

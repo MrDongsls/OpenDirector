@@ -17995,6 +17995,7 @@
             "description": "Business object or media type.",
             "enum": [
               "person",
+              "simplePerson",
               "box",
               "sphere",
               "gltf"
@@ -42161,6 +42162,7 @@
             "description": "Business object or media type.",
             "enum": [
               "person",
+              "simplePerson",
               "box",
               "sphere",
               "gltf"

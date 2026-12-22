@@ -1844,7 +1844,7 @@ export interface StageMotionInput extends ContractInput {
 
 export interface StageObjectInput extends StageTransformInput {
   readonly id: string;
-  readonly kind: "person" | "box" | "sphere" | "gltf";
+  readonly kind: "person" | "simplePerson" | "box" | "sphere" | "gltf";
   readonly name: string;
   readonly color: string;
   readonly visible?: boolean;
@@ -4266,7 +4266,7 @@ export interface StageMotion extends Contract {
 
 export interface StageObject extends StageTransform {
   readonly id: string;
-  readonly kind: "person" | "box" | "sphere" | "gltf";
+  readonly kind: "person" | "simplePerson" | "box" | "sphere" | "gltf";
   readonly name: string;
   readonly color: string;
   readonly visible: boolean;

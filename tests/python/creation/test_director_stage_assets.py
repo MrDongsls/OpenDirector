@@ -106,6 +106,15 @@ CAMERA = dict(position=dict(x=5, y=3.5, z=7), target=dict(x=0, y=1, z=0), fov=50
 TRANSFORM = dict(position=dict(x=0, y=0, z=0), rotation=dict(x=0, y=0, z=0), scale=dict(x=1, y=1, z=1))
 
 
+def test_simple_figure_accepts_transforms_but_has_no_joint_motion():
+    figure = StageObject(id='stand-in', kind='simplePerson', name='Stand-in', color='#ffffff', keyframes=(), **TRANSFORM)
+    data = figure.model_dump()
+    assert StageObject.model_validate(data) == figure
+    data['motionClips'] = [dict(id='clip', start=0, duration=1, motion=dict(preset='walk', speed=1, amount=1))]
+    with pytest.raises(ValueError, match='Simple figures'):
+        StageObject.model_validate(data)
+
+
 def stage_document(project_id, document_id, objects):
     return dict(id=document_id, projectId=project_id, revision=1, kind='director', inputConnections=[], data=dict(
         background='#151923', grid=True, duration=6, aspectRatio='16:9',

@@ -30,7 +30,7 @@ export type StageAssetRole = "character" | "scene";
 export type StageAssetFormat = "glb" | "gltf";
 export interface StageObject extends StageTransform {
   id: string;
-  kind: "person" | "box" | "sphere" | "gltf";
+  kind: "person" | "simplePerson" | "box" | "sphere" | "gltf";
   name: string;
   color: string;
   visible: boolean;
@@ -563,7 +563,7 @@ function parseStageValue(input: unknown, t: Translate, source: "stored" | "impor
       !record(o) ||
       !nonempty(o.id) ||
       ids.has(o.id) ||
-      !["person", "box", "sphere", "gltf"].includes(String(o.kind)) ||
+      !["person", "simplePerson", "box", "sphere", "gltf"].includes(String(o.kind)) ||
       typeof o.name !== "string" ||
       !color(o.color) ||
       (o.visible !== undefined && typeof o.visible !== "boolean") ||

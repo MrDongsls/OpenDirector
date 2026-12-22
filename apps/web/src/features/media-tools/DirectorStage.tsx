@@ -411,12 +411,13 @@ type CameraPresetId = DirectorStageCameraPreset;
 const axes = ["x", "y", "z"] as const;
 const titles: Record<StageObject["kind"], MessageKey> = {
   person: "editors.stage.ui.objectPerson",
+  simplePerson: "editors.stage.ui.objectSimplePerson",
   box: "editors.stage.ui.objectBox",
   sphere: "editors.stage.ui.objectSphere",
   gltf: "editors.stage.ui.objectGltf",
 };
 const BUILTIN_CHARACTER_KINDS = ["person"] as const;
-const BUILTIN_OBJECT_KINDS = ["box", "sphere"] as const;
+const BUILTIN_OBJECT_KINDS = ["simplePerson", "box", "sphere"] as const;
 
 function createStageObjectTemplate(
   kind: StageObject["kind"],
@@ -2303,6 +2304,7 @@ export function DirectorStage({
     source: StagePreviewSource,
     clarity: number,
     fps: number,
+    simplifyPeople: boolean,
   ) => {
     if (!runtime.current) return;
     const previewRuntime = runtime.current;
@@ -2386,7 +2388,7 @@ export function DirectorStage({
       }
       renderer.shadowMap.enabled = true;
       const blob = await encodeStageVideo({
-        renderer, scene, root, renderImported, size, plan, source, fps,
+        renderer, scene, root, renderImported, size, plan, source, fps, simplifyPeople,
         signal: controller.signal, progress: setRenderProgress,
       });
       if (active.current && !controller.signal.aborted && draft.stage === basis) {
@@ -4085,8 +4087,9 @@ export function DirectorStage({
                   fpsField instanceof HTMLSelectElement
                     ? Number(fpsField.value)
                     : exportFps;
+                const simplifyPeople = new FormData(event.currentTarget).has("simplifyPeople");
                 closeExport();
-                void renderVideo(exportSource, exportClarity, selectedFps);
+                void renderVideo(exportSource, exportClarity, selectedFps, simplifyPeople);
               }}
             >
               <header className="cw-stage-export-head">
@@ -4163,6 +4166,12 @@ export function DirectorStage({
                   ))}
                 </select>
               </label>
+              {stage.objects.some((item) => item.kind === "person") && (
+                <label>
+                  <input type="checkbox" name="simplifyPeople" />
+                  {t("editors.stage.ui.simplifyPeople")}
+                </label>
+              )}
               <p className="cw-domain-note">
                 {t("editors.stage.ui.exportNoteCamera", {
                   name: stage.cameras.find((camera) => camera.id === exportSource.cameraId)?.name ?? "",
