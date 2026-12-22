@@ -60,6 +60,7 @@ export interface StageObject extends StageTransform {
   id: string;
   kind:
     | "person"
+    | "simplePerson"
     | "box"
     | "sphere"
     | "gltf"
@@ -740,6 +741,7 @@ function parseStageValue(input: unknown, t: Translate, source: "stored" | "impor
       ids.has(o.id) ||
       ![
             "person",
+            "simplePerson",
             "box",
             "sphere",
             "gltf",

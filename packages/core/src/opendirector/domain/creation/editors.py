@@ -393,7 +393,7 @@ class MotionClip(Contract):
 
 class StageObject(StageTransform):
     id: Identifier = Field(description='Stable object ID.')
-    kind: Literal['person', 'box', 'sphere', 'gltf', 'cylinder', 'cone', 'pyramid', 'torus', 'plane', 'capsule', 'disk', 'arc', 'halfCylinder'] = Field(description='Business object or media type.')
+    kind: Literal['person', 'simplePerson', 'box', 'sphere', 'gltf', 'cylinder', 'cone', 'pyramid', 'torus', 'plane', 'capsule', 'disk', 'arc', 'halfCylinder'] = Field(description='Business object or media type.')
     name: str = Field(max_length=255, description='User-visible name.')
     color: Color = Field(description='Serialized display color.')
     visible: StrictBool = Field(default=True, description='Whether this object is displayed.')
@@ -413,6 +413,8 @@ class StageObject(StageTransform):
         imported_fields = (self.asset, self.role, self.format)
         if self.animationNames and any(not name.strip() for name in self.animationNames):
             raise ValueError('Imported animation names cannot be blank. 导入的动画名称不能为空。')
+        if self.kind == 'simplePerson' and self.motionClips:
+            raise ValueError('Simple figures cannot have motion clips. 极简人体不能携带动作片段。')
         if self.kind == 'gltf':
             if self.asset is None or self.role is None or self.format is None:
                 raise ValueError(

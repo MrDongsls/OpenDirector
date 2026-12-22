@@ -8,7 +8,7 @@ import { buildStagePerson } from "./stagePerson.ts";
 import type { stageExportPlan } from "./stageStoryboard.ts";
 import { poseStagePreviewCamera } from "./stageStoryboardThumbnailRender.ts";
 import {
-  applyImportedAnimation, applyStageOpacity, applyTransform, poseJoints,
+  applyImportedAnimation, applyStageOpacity, applyTransform, disposeObject, poseJoints, stageObjectGroup,
   type ImportedRuntime, type LoadedStageAsset, type RestPose,
 } from "./stageThreeScene.ts";
 
@@ -37,8 +37,8 @@ export async function applyStageBackground(
 }
 
 export function buildObject(value: StageObject): THREE.Group {
-  if (value.kind === "person") {
-    const person = buildStagePerson(value.color);
+  if (value.kind === "person" || value.kind === "simplePerson") {
+    const person = buildStagePerson(value.color, value.kind === "simplePerson");
     person.userData.objectId = value.id;
     person.userData.objectKind = value.kind;
     applyTransform(person, value);
@@ -148,7 +148,7 @@ export function createImportedRuntime(
 }
 
 export function encodeStageVideo({
-  renderer, scene, root, renderImported, size, plan, source, fps, signal, progress,
+  renderer, scene, root, renderImported, size, plan, source, fps, signal, progress, simplifyPeople,
 }: {
   renderer: THREE.WebGLRenderer;
   scene: THREE.Scene;
@@ -158,6 +158,7 @@ export function encodeStageVideo({
   plan: ReturnType<typeof stageExportPlan>;
   source: StagePreviewSource;
   fps: number;
+  simplifyPeople?: boolean;
   signal: AbortSignal;
   progress: (fraction: number) => void;
 }) {
@@ -167,6 +168,17 @@ export function encodeStageVideo({
     0.05,
     1000,
   );
+  const figures: THREE.Group[] = [];
+  if (simplifyPeople) {
+    for (const object of plan.sampleAt(0).objects) {
+      if (object.kind !== "person") continue;
+      const group = stageObjectGroup(root, object.id);
+      if (!group) continue;
+      const figure = buildStagePerson(object.color, true);
+      group.clear().add(figure);
+      figures.push(figure);
+    }
+  }
   return encodeMp4({
     canvas: renderer.domElement,
     duration: plan.duration,
@@ -185,11 +197,11 @@ export function encodeStageVideo({
           applyTransform(child, object);
           child.visible = object.visible;
           applyStageOpacity(child, object.opacity);
-          poseJoints(child, object);
+          if (!simplifyPeople) poseJoints(child, object);
           applyImportedAnimation(renderImported, object);
         }
       }
       renderer.render(scene, camera);
     },
-  });
+  }).finally(() => figures.forEach(disposeObject));
 }

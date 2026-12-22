@@ -275,6 +275,8 @@ export const editors = {
   "editors.media.error.seekEnd": "无法定位媒体尾部以读取实际时长。",
   "editors.media.error.metadata": "无法读取「{title}」的媒体元数据。",
 
+  "editors.stage.ui.objectSimplePerson": "极简人体",
+  "editors.stage.ui.simplifyPeople": "将内置人物替换为极简人体",
   "editors.stage.ui.objectPerson": "人物",
   "editors.stage.ui.objectBox": "方块",
   "editors.stage.ui.objectSphere": "球体",

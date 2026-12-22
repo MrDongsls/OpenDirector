@@ -1,7 +1,7 @@
 import type { StageObject } from "./stageDocument.ts";
 
 export function defaultStageObjectColor(kind: StageObject["kind"]): string {
-  if (kind === "person") return "#d0d0d0";
+  if (kind === "person" || kind === "simplePerson") return "#d0d0d0";
   if (kind === "gltf") return "#b8c5ff";
   return kind === "box" ? "#c4c4c4" : "#b8b8b8";
 }

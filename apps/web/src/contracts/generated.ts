@@ -865,6 +865,7 @@ export interface DirectorDurationResultInput extends ContractInput {
 }
 
 export interface DirectorOutputPlanInput extends ContractInput {
+  readonly simplifyPeople?: boolean;
   readonly cameraSource: "camera" | "storyboard";
   readonly cameraId?: string | null;
   readonly width: number;
@@ -2180,7 +2181,7 @@ export interface StageMotionInput extends ContractInput {
 
 export interface StageObjectInput extends StageTransformInput {
   readonly id: string;
-  readonly kind: "person" | "box" | "sphere" | "gltf" | "cylinder" | "cone" | "pyramid" | "torus" | "plane" | "capsule" | "disk" | "arc" | "halfCylinder";
+  readonly kind: "person" | "simplePerson" | "box" | "sphere" | "gltf" | "cylinder" | "cone" | "pyramid" | "torus" | "plane" | "capsule" | "disk" | "arc" | "halfCylinder";
   readonly name: string;
   readonly color: string;
   readonly visible?: boolean;
@@ -3632,6 +3633,7 @@ export interface DirectorDurationResult extends Contract {
 }
 
 export interface DirectorOutputPlan extends Contract {
+  readonly simplifyPeople?: boolean;
   readonly cameraSource: "camera" | "storyboard";
   readonly cameraId: string | null;
   readonly width: number;
@@ -4946,7 +4948,7 @@ export interface StageMotion extends Contract {
 
 export interface StageObject extends StageTransform {
   readonly id: string;
-  readonly kind: "person" | "box" | "sphere" | "gltf" | "cylinder" | "cone" | "pyramid" | "torus" | "plane" | "capsule" | "disk" | "arc" | "halfCylinder";
+  readonly kind: "person" | "simplePerson" | "box" | "sphere" | "gltf" | "cylinder" | "cone" | "pyramid" | "torus" | "plane" | "capsule" | "disk" | "arc" | "halfCylinder";
   readonly name: string;
   readonly color: string;
   readonly visible: boolean;

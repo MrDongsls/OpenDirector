@@ -2,7 +2,7 @@ import * as THREE from "three";
 
 export const STAGE_PERSON_REST_HIPS_Y = 0.945;
 
-export function buildStagePerson(color: string): THREE.Group {
+export function buildStagePerson(color: string, simple = false): THREE.Group {
   const group = new THREE.Group();
   const body = new THREE.MeshStandardMaterial({
     color,
@@ -29,6 +29,13 @@ export function buildStagePerson(color: string): THREE.Group {
     parent.add(mesh);
     return mesh;
   };
+  if (simple) {
+    part(group, new THREE.BoxGeometry(0.52, 1.45, 0.36), body, [0, 0.77, 0]);
+    part(group, new THREE.SphereGeometry(0.18, 32, 24), body, [0, 1.675, 0]);
+    part(group, new THREE.BoxGeometry(0.22, 0.035, 0.05), joint, [0, 1.705, 0.155]);
+    part(group, new THREE.BoxGeometry(0.1, 0.025, 0.03), joint, [0, 1.61, 0.16]);
+    return group;
+  }
   const ellipsoid = (
     parent: THREE.Object3D,
     at: number[],

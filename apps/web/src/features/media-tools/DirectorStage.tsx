@@ -92,7 +92,7 @@ import {
 } from "./stageGrounding.ts";
 import { defaultStageObjectColor, stageObjectDefaults } from "./stageObjectDefaults.ts";
 import { stageErrorMessage } from "./stageErrorMessage.ts";
-import { StageLayoutResizer } from "./StageLayoutResizer.tsx";
+import { StageLayoutResizer, StageTreeResizer } from "./StageLayoutResizer.tsx";
 import { StageDragNumber } from "./StageDragNumber.tsx";
 import type {
   DirectorStageLeftTab,
@@ -462,6 +462,7 @@ type CameraPresetId = DirectorStageCameraPreset;
 const axes = ["x", "y", "z"] as const;
 const titles: Record<StageObject["kind"], MessageKey> = {
   person: "editors.stage.ui.objectPerson",
+  simplePerson: "editors.stage.ui.objectSimplePerson",
   box: "editors.stage.ui.objectBox",
   sphere: "editors.stage.ui.objectSphere",
   cylinder: "editors.stage.ui.objectCylinder",
@@ -477,6 +478,7 @@ const titles: Record<StageObject["kind"], MessageKey> = {
 };
 const BUILTIN_CHARACTER_KINDS = ["person"] as const;
 const BUILTIN_OBJECT_KINDS = [
+  "simplePerson",
   "box",
   "sphere",
   "cylinder",
@@ -2801,6 +2803,7 @@ export function DirectorStage({
     source: StagePreviewSource,
     clarity: number,
     fps: number,
+    simplifyPeople: boolean,
   ) => {
     if (!runtime.current) return;
     const previewRuntime = runtime.current;
@@ -2841,6 +2844,7 @@ export function DirectorStage({
         height: size.height,
         durationSeconds: plan.duration,
         frameRate: fps,
+        simplifyPeople,
       } satisfies DirectorOutputPlanInput;
       renderPublisher.current = await onPrepareRender(exportStage, stills, directorPlan);
       committedBaseline.recordStills(stills);
@@ -2889,7 +2893,7 @@ export function DirectorStage({
       }
       renderer.shadowMap.enabled = true;
       const blob = await encodeStageVideo({
-        renderer, scene, root, renderImported, size, plan, source, fps,
+        renderer, scene, root, renderImported, size, plan, source, fps, simplifyPeople,
         signal: controller.signal, progress: setRenderProgress,
       });
       if (active.current && !controller.signal.aborted && draft.stage === basis) {
@@ -4005,6 +4009,7 @@ export function DirectorStage({
         {layoutResizer("left", "editors.stage.ui.leftPanelWidthAria")}
         <aside className="cw-stage-right">
               {sceneTree}
+              <StageTreeResizer label={t("editors.stage.ui.objectTreeTitle")} />
               <section className="cw-stage-inspector">
                 <StagePanelHeading icon={<CanvasIcon name="settings" />}>
                   {t("editors.stage.ui.properties")}
@@ -4873,8 +4878,9 @@ export function DirectorStage({
                   fpsField instanceof HTMLSelectElement
                     ? Number(fpsField.value)
                     : exportFps;
+                const simplifyPeople = new FormData(event.currentTarget).has("simplifyPeople");
                 closeExport();
-                void renderVideo(exportSource, exportClarity, selectedFps);
+                void renderVideo(exportSource, exportClarity, selectedFps, simplifyPeople);
               }}
             >
               <header className="cw-stage-export-head">
@@ -4951,6 +4957,12 @@ export function DirectorStage({
                   ))}
                 </select>
               </label>
+              {stage.objects.some((item) => item.kind === "person") && (
+                <label>
+                  <input type="checkbox" name="simplifyPeople" />
+                  {t("editors.stage.ui.simplifyPeople")}
+                </label>
+              )}
               <p className="cw-domain-note">
                 {t("editors.stage.ui.exportNoteCamera", {
                   name: stage.cameras.find((camera) => camera.id === exportSource.cameraId)?.name ?? "",

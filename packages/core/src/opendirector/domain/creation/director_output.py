@@ -7,6 +7,7 @@ from .base import Contract, Identifier, Positive, PositiveInt, Revision
 
 
 class DirectorOutputPlan(Contract):
+    simplifyPeople: bool = Field(default=False, strict=True, exclude_if=lambda value: not value, description="Render built-in people as simple figures.")
     cameraSource: Literal['camera', 'storyboard'] = Field(description='Camera selection strategy fixed for this render.')
     cameraId: Identifier | None = Field(default=None, description='Camera rig fixed for a camera render; omitted for storyboard renders.')
     width: PositiveInt = Field(description='Expected output width in pixels.')
