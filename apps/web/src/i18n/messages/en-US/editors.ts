@@ -313,6 +313,8 @@ export const editors = {
     "Could not seek to the end of the media to read its actual duration.",
   "editors.media.error.metadata": "Could not read metadata for “{title}”.",
 
+  "editors.stage.ui.objectSimplePerson": "Simple figure",
+  "editors.stage.ui.simplifyPeople": "Replace built-in people with simple figures",
   "editors.stage.ui.objectPerson": "Person",
   "editors.stage.ui.objectBox": "Box",
   "editors.stage.ui.objectSphere": "Sphere",
