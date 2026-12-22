@@ -20,7 +20,7 @@ from .creation.creation_media_publication import publish_staged_video
 from .motion.motion_web_render import _ChromePipeSession, find_chrome_binary
 
 
-def _render(workspace, stage, files, output):
+def _render(workspace, stage, files, output, simplify_people):
     bundle = (web_root() / 'assets/director-render.js').read_text(encoding='utf-8')
     page = workspace.write('stage.html', b"""<!doctype html><meta charset="utf-8">
         <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src blob: data:; connect-src blob: data:; worker-src blob:">
@@ -51,7 +51,7 @@ def _render(workspace, stage, files, output):
             send('DOM.setFileInputFiles', nodeId=node, files=files)
         evaluate(bundle + '\nvoid 0')
         data = json.dumps(stage.model_dump(mode='json'))
-        evaluate(f'void DirectorRender.start({data})')
+        evaluate(f'void DirectorRender.start({data}, {json.dumps(simplify_people)})')
         deadline = time.monotonic() + 600
         while not (result := evaluate('DirectorRender.status()')):
             if time.monotonic() >= deadline:
@@ -119,7 +119,7 @@ def _publish(projects, command, session, source, provenance):
             files[asset.id] = str(path)
         output = workspace.path / 'stage.mp4'
         try:
-            plan = _render(workspace, stage, list(files.values()), output)
+            plan = _render(workspace, stage, list(files.values()), output, request.simplifyPeople)
         except (RuntimeError, OSError, ValueError, ProjectError, KeyError) as error:
             logging.getLogger(__name__).exception('Director render failed')
             raise ContractError('director_render_failed', contract_text('director_render_failed'), original.id) from error

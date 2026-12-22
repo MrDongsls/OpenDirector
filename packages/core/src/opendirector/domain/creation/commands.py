@@ -475,6 +475,7 @@ class ResultSelect(Contract):
 
 
 class DirectorRender(Contract):
+    simplifyPeople: bool = Field(default=False, strict=True, exclude_if=lambda value: not value, description="Render built-in people as simple figures.")
     itemId: UUID = Field(description='Saved Director Stage canvas item ID.')
     documentId: UUID = Field(description='Bound Director Stage document ID.')
 

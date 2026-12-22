@@ -333,6 +333,7 @@ def first_video_frame(chain, asset):
 def test_agent_renders_saved_stage_and_replays_publication(chain):
     business, run, _, projects = chain
     payload, expected = saved_stage(chain)
+    payload['simplifyPeople'] = True
     result = call(business, run, 'render', 'director.render', payload, expected)
     assert result.error is None and result.value['status'] == 'applied', result
     assert call(business, run, 'render', 'director.render', payload, expected) == result
@@ -343,6 +344,8 @@ def test_agent_renders_saved_stage_and_replays_publication(chain):
     evidence = asset.provenance.directorRender
     assert str(evidence.sourceEditorId) == payload['documentId'] and evidence.sourceEditorRevision == 1
     assert evidence.plan.cameraId == 'camera-1' and evidence.plan.frameRate == 30
+    assert evidence.plan.simplifyPeople is True
+    assert all(doc.data.objects[0].kind == 'person' for doc in state.editorDocuments)
     assert (asset.metadata.width, asset.metadata.height) == (1280, 720)
     low, high = first_video_frame(chain, asset).convert('L').getextrema()
     assert high - low > 60

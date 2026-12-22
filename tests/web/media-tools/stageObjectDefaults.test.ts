@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { Box3 } from "three";
+import { buildStagePerson } from "../../../apps/web/src/features/media-tools/stagePerson.ts";
 import {
   defaultStageObjectColor,
   stageObjectDefaults,
@@ -42,4 +44,13 @@ test("stage error presentation retains Error messages and each lazy fallback", (
   assert.equal(evaluated, 0);
   assert.equal(stageErrorMessage(null, fallback), "specific fallback");
   assert.equal(evaluated, 1);
+});
+
+test("simple figures keep the mannequin's floor and head height without a joint rig", () => {
+  const full = new Box3().setFromObject(buildStagePerson("#ffffff"));
+  const figure = buildStagePerson(defaultStageObjectColor("simplePerson"), true);
+  const simple = new Box3().setFromObject(figure);
+  assert.ok(Math.abs(full.min.y - simple.min.y) < 1e-6);
+  assert.ok(Math.abs(full.max.y - simple.max.y) < 1e-6);
+  assert.equal(figure.getObjectByName("hips"), undefined);
 });

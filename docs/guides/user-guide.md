@@ -332,6 +332,10 @@ To build a custom path, switch to **Dynamic**, select the camera, and expand **R
 
 Open **Record camera path → Draw path** to edit the top view. Set the time range first. Click to add points, draw continuously or drag a point. Switch between position and target to draw both paths independently. **Apply path** affects only edited tracks in the selected interval. Dragging existing points preserves their timing. Adding or removing points spaces the remaining points evenly in time. Use the timeline to adjust timing and the inspector to adjust height.
 
+Drag the divider between Objects and Properties up or down to resize both panels. With the divider focused, use ↑ or ↓ for smaller adjustments.
+
+Choose **Objects → Simple figure** to place a stand-in. When exporting video, **Replace built-in people with simple figures** changes only the rendered video. The saved people and imported models stay unchanged.
+
 Select an object in the scene tree to **Hide**, **Show** or **Lock** it, or adjust **Opacity**. Hidden objects remain in the project. You can undo an unsaved lock with **Unlock**. For a saved lock, **Unlock and apply edits** saves the draft and closes the editor. Reopen the stage before making changes to the unlocked object.
 
 In **Objects** or **Characters**, import an OBJ or FBX mesh as a static model. Apply edits to store the converted GLB in your project. Package textures with the FBX or use self-contained GLTF. OBJ sidecar materials and FBX animation clips are not imported. OBJ coordinates are in metres. FBX scale follows the file units.

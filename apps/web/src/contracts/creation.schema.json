@@ -8460,6 +8460,12 @@
       "DirectorOutputPlan": {
         "additionalProperties": false,
         "properties": {
+          "simplifyPeople": {
+            "default": false,
+            "description": "Render built-in people as simple figures.",
+            "title": "Simplifypeople",
+            "type": "boolean"
+          },
           "cameraSource": {
             "description": "Camera selection strategy fixed for this render.",
             "enum": [
@@ -8523,6 +8529,12 @@
       "DirectorRender": {
         "additionalProperties": false,
         "properties": {
+          "simplifyPeople": {
+            "default": false,
+            "description": "Render built-in people as simple figures.",
+            "title": "Simplifypeople",
+            "type": "boolean"
+          },
           "itemId": {
             "description": "Saved Director Stage canvas item ID.",
             "format": "uuid",
@@ -20850,6 +20862,7 @@
             "description": "Business object or media type.",
             "enum": [
               "person",
+              "simplePerson",
               "box",
               "sphere",
               "gltf",
@@ -35314,6 +35327,12 @@
       "DirectorOutputPlan": {
         "additionalProperties": false,
         "properties": {
+          "simplifyPeople": {
+            "default": false,
+            "description": "Render built-in people as simple figures.",
+            "title": "Simplifypeople",
+            "type": "boolean"
+          },
           "cameraSource": {
             "description": "Camera selection strategy fixed for this render.",
             "enum": [
@@ -35378,6 +35397,12 @@
       "DirectorRender": {
         "additionalProperties": false,
         "properties": {
+          "simplifyPeople": {
+            "default": false,
+            "description": "Render built-in people as simple figures.",
+            "title": "Simplifypeople",
+            "type": "boolean"
+          },
           "itemId": {
             "description": "Saved Director Stage canvas item ID.",
             "format": "uuid",
@@ -48100,6 +48125,7 @@
             "description": "Business object or media type.",
             "enum": [
               "person",
+              "simplePerson",
               "box",
               "sphere",
               "gltf",

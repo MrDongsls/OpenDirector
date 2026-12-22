@@ -10,7 +10,7 @@ import {
   applyStageBackground, buildObject, cloneImportedAsset, createImportedRuntime, encodeStageVideo,
 } from "./stageVideo.ts";
 
-async function render(data: DirectorData, sources: Record<string, string>) {
+async function render(data: DirectorData, sources: Record<string, string>, simplifyPeople: boolean) {
   const stage = parseLocalStageValue({ format: "opendirector-local-stage", version: 2, ...data });
   const source = storedStagePreviewSource(stage);
   const size = stageOutputSize(stage.aspectRatio);
@@ -44,7 +44,7 @@ async function render(data: DirectorData, sources: Record<string, string>) {
       renderImported.set(item.id, createImportedRuntime(group, model.animations));
     }
     const video = await encodeStageVideo({
-      renderer, scene, root, renderImported, size, plan, source, fps: stage.fps,
+      renderer, scene, root, renderImported, size, plan, source, fps: stage.fps, simplifyPeople,
       signal: new AbortController().signal, progress: () => {},
     });
     return {
@@ -52,7 +52,7 @@ async function render(data: DirectorData, sources: Record<string, string>) {
       plan: {
         ...size, cameraSource: source.kind,
         cameraId: source.kind === "camera" ? source.cameraId : null,
-        durationSeconds: plan.duration, frameRate: stage.fps,
+        durationSeconds: plan.duration, frameRate: stage.fps, simplifyPeople,
       },
     };
   } finally {
@@ -64,10 +64,10 @@ async function render(data: DirectorData, sources: Record<string, string>) {
 let result: Awaited<ReturnType<typeof render>> | undefined;
 let failure: string | undefined;
 
-export async function start(data: DirectorData) {
+export async function start(data: DirectorData, simplifyPeople = false) {
   try {
     const files = Array.from(document.querySelector("input")!.files!);
-    result = await render(data, Object.fromEntries(files.map(file => [file.name, URL.createObjectURL(file)])));
+    result = await render(data, Object.fromEntries(files.map(file => [file.name, URL.createObjectURL(file)])), simplifyPeople);
   } catch (error) {
     failure = String(error);
   }

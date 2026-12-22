@@ -310,6 +310,29 @@ try {
         );
         await page.mouse.up();
       }
+      const split = page.getByTestId("director-stage-tree-resizer");
+      const tree = page.locator(".cw-stage-right-tree-panel");
+      const inspector = page.locator(".cw-stage-inspector");
+      const top = await tree.boundingBox();
+      const bottom = await inspector.boundingBox();
+      const handle = await split.boundingBox({ timeout: 2000 });
+      const x = handle.x + handle.width / 2;
+      const y = handle.y + handle.height / 2;
+      await page.mouse.move(x, y);
+      await page.mouse.down();
+      await page.mouse.move(x, y + 80, { steps: 8 });
+      await page.mouse.up();
+      assert.ok(Math.abs((await tree.boundingBox()).height - top.height - 80) < 2);
+      assert.ok(Math.abs((await inspector.boundingBox()).height - bottom.height + 80) < 2);
+      await split.press("ArrowUp");
+      assert.ok((await tree.boundingBox()).height < top.height + 78);
+      await page.mouse.move(x, y + 72);
+      await page.mouse.down();
+      await page.mouse.move(x, 0);
+      assert.ok(Math.abs((await tree.boundingBox()).height - 110) < 2);
+      await page.mouse.move(x, height);
+      await page.mouse.up();
+      assert.ok(Math.abs((await inspector.boundingBox()).height - 110) < 2);
       assert.deepEqual(errors, []);
       await page.close();
     }
