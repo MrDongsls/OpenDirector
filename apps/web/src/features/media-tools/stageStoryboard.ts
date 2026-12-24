@@ -97,6 +97,7 @@ export function stageExportPlan(
     throw new Error(t("editors.stage.error.cameraMissing"));
   }
   return {
+    stage: frozen,
     duration: storyboard ? readStageStoryboard(frozen).end : frozen.duration,
     sampleAt: (at: number) => sampleStagePreview(frozen, source, at, t),
   };

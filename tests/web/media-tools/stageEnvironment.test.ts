@@ -1,3 +1,5 @@
+import * as THREE from "three";
+import { applyStageEnvironment } from "../../../apps/web/src/features/media-tools/stageThreeScene.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createLocalStage } from "../../../apps/web/src/features/media-tools/stageDocument.ts";
@@ -63,4 +65,19 @@ test("projection copies vector data instead of retaining persisted references", 
   const descriptor = projectStageEnvironment(stage);
   stage.lights[0]!.position.x = 99;
   assert.equal(descriptor.lights.hemisphere.position.x, 0);
+});
+
+test("lighting edits keep a loaded background but a different revision cannot reuse it", () => {
+  const scene = new THREE.Scene();
+  const texture = new THREE.Texture();
+  const stage = createLocalStage();
+  const asset = { assetId: "image", kind: "image" as const, fingerprint: "sha256:" + "a".repeat(64), revision: 1 };
+  texture.userData.stageBackground = asset;
+  scene.background = texture;
+  stage.environment.backgroundAsset = { ...asset };
+  applyStageEnvironment(scene, projectStageEnvironment(stage));
+  assert.equal(scene.background, texture);
+  stage.environment.backgroundAsset = { ...asset, revision: 2 };
+  applyStageEnvironment(scene, projectStageEnvironment(stage));
+  assert.notEqual(scene.background, texture);
 });

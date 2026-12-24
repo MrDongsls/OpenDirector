@@ -13,10 +13,7 @@ export interface StageMotion {
   speed: number;
   amount: number;
 }
-export const STAGE_ANIMATION_HINTS: Record<
-  StageMotion["preset"],
-  readonly string[]
-> = {
+export const STAGE_ANIMATION_HINTS: Record<StageMotion["preset"], readonly string[]> = {
   idle: ["idle", "rest", "stand", "default"],
   walk: ["walk", "walking"],
   run: ["run", "running"],
@@ -28,12 +25,10 @@ export function selectStageAnimation<T extends { name: string }>(
 ): T | undefined {
   const hints = STAGE_ANIMATION_HINTS[preset];
   return (
-    clips.find((clip) =>
-      hints.some((hint) => clip.name.toLowerCase().includes(hint)),
-    ) ?? clips[0]
+    clips.find((clip) => hints.some((hint) => clip.name.toLowerCase().includes(hint))) ?? clips[0]
   );
 }
-export interface JointPose {
+interface JointPose {
   hipsY: number;
   leftHip: number;
   rightHip: number;
@@ -61,27 +56,15 @@ export function parseStageMotion(value: unknown): StageMotion {
     raw.amount > 1
   )
     throw new Error(tNow("errors.stage.invalidMotionValue"));
-  return {
-    preset: raw.preset as StageMotion["preset"],
-    speed: raw.speed,
-    amount: raw.amount,
-  };
+  return { preset: raw.preset as StageMotion["preset"], speed: raw.speed, amount: raw.amount };
 }
 export function sampleJointPose(
   motion: StageMotion | undefined,
   time: number,
 ): JointPose {
   const pose: JointPose = {
-    hipsY: 0,
-    leftHip: 0,
-    rightHip: 0,
-    leftKnee: 0,
-    rightKnee: 0,
-    leftShoulderX: 0,
-    rightShoulderX: 0,
-    rightShoulderZ: 0,
-    leftElbow: 0,
-    rightElbow: 0,
+    hipsY: 0, leftHip: 0, rightHip: 0, leftKnee: 0, rightKnee: 0,
+    leftShoulderX: 0, rightShoulderX: 0, rightShoulderZ: 0, leftElbow: 0, rightElbow: 0,
   };
   if (!motion || motion.preset === "idle") return pose;
   const phase = time * motion.speed * Math.PI * 2,

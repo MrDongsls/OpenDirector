@@ -25,7 +25,7 @@ import {
   type Vector3Value,
 } from "./stageDocument.ts";
 export {
-  STAGE_RATIOS, probeStageAsset, STAGE_ASSET_MAX_BYTES, defaultStageCamera,
+  sameAsset as sameStageAsset, STAGE_RATIOS, probeStageAsset, STAGE_ASSET_MAX_BYTES, defaultStageCamera,
   type StageAssetFormat, type StageAssetRole, type StageEnvironment,
   type StageEnvironmentPreset, type StageLight, type StageLightId,
   type StageMotionClip, type StageShot, type StageTransform, type Vector3Value,
@@ -701,6 +701,14 @@ export function editStageObjectAt(
     t,
   );
 }
+export function transformStageObject(stage: LocalStageDocument, id: string, time: number, pose: StageTransform) {
+  const item = stage.objects.find(object => object.id === id);
+  if (!item || item.locked) return stage;
+  return item.keyframes.length
+    ? editStageObjectAt(stage, id, time, pose)
+    : editStageObjectPlacement(stage, id, pose);
+}
+
 export function editStageObjectPlacement(
   stage: LocalStageDocument,
   id: string,

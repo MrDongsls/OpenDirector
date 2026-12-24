@@ -3,24 +3,11 @@ import { STAGE_PERSON_REST_HIPS_Y } from "./stagePerson.ts";
 import type { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import type { TransformControls } from "three/addons/controls/TransformControls.js";
 import {
-  sampleStageCameraRigPose,
-  stageCameraEndpointId,
-  stageMotionPath,
-  type StageCamera,
-  type StageCameraEndpointKind,
-  stageOutputSize,
-  type LocalStageDocument,
-  type StagePreviewSource,
-  type StageSample,
-  type StageSampleObject,
-  type StageTransform,
-  type Vector3Value,
+  sameStageAsset, sampleStageCameraRigPose, stageCameraEndpointId, stageMotionPath, stageOutputSize,
+  type StageCamera, type StageCameraEndpointKind, type LocalStageDocument, type StagePreviewSource,
+  type StageSample, type StageSampleObject, type StageTransform, type Vector3Value,
 } from "./stageConsoleDocument.ts";
-import {
-  STAGE_GROUND_NAME,
-  STAGE_LIGHT_NAMES,
-  type StageEnvironmentDescriptor,
-} from "./stageEnvironment.ts";
+import { STAGE_GROUND_NAME, STAGE_LIGHT_NAMES, type StageEnvironmentDescriptor } from "./stageEnvironment.ts";
 import { updateStageGroundFade } from "./stageGroundFade.ts";
 import type { StageInfiniteGrid } from "./stageInfiniteGrid.ts";
 import { sampleJointPose, selectStageAnimation } from "./stageMotion.ts";
@@ -63,6 +50,7 @@ export interface StageRuntime {
   cameraRigs: Map<string, CameraHelperRuntime>;
   imported: Map<string, ImportedRuntime>;
   assetCache: Map<string, Promise<LoadedStageAsset>>;
+  previewFov: number | null;
 }
 
 export const STAGE_UNDERGROUND_GROUND_OPACITY = 0.45;
@@ -85,13 +73,45 @@ export function setStageGroundReveal(ground: THREE.Mesh, reveal: boolean) {
   material.needsUpdate = true;
 }
 
+export function addStageEnvironment(scene: THREE.Scene) {
+  const ground = new THREE.Mesh(
+    new THREE.PlaneGeometry(200, 200),
+    new THREE.MeshStandardMaterial({ color: 0x202737, roughness: 1 }),
+  );
+  ground.name = STAGE_GROUND_NAME;
+  ground.rotation.x = -Math.PI / 2;
+  ground.position.y = -0.01;
+  ground.receiveShadow = true;
+  scene.add(ground);
+  const hemisphere = new THREE.HemisphereLight(0xffffff, 0x2a2a2a, 2.4);
+  hemisphere.name = STAGE_LIGHT_NAMES.hemisphere;
+  scene.add(hemisphere);
+  const light = new THREE.DirectionalLight(0xffffff, 3.5);
+  light.name = STAGE_LIGHT_NAMES.key;
+  light.position.set(5, 10, 6);
+  light.castShadow = true;
+  light.shadow.mapSize.set(2048, 2048);
+  scene.add(light);
+  const fill = new THREE.DirectionalLight(0xffffff, 1.6);
+  fill.name = STAGE_LIGHT_NAMES.fill;
+  fill.position.set(-6, 5, -5);
+  scene.add(fill);
+  return { ground, light };
+}
+
+export function hasStageBackground(scene: THREE.Scene, asset: StageEnvironmentDescriptor["backgroundAsset"]) {
+  const texture = scene.background;
+  return !!asset && texture instanceof THREE.Texture && sameStageAsset(texture.userData.stageBackground, asset);
+}
+
 export function applyStageEnvironment(
   scene: THREE.Scene,
   descriptor: StageEnvironmentDescriptor,
   groundVisible = descriptor.ground.visible,
   renderer?: THREE.WebGLRenderer,
 ) {
-  scene.background = new THREE.Color(descriptor.backgroundColor);
+  if (!hasStageBackground(scene, descriptor.backgroundAsset))
+    scene.background = new THREE.Color(descriptor.backgroundColor);
   if (renderer) {
     renderer.toneMapping = THREE.LinearToneMapping;
     renderer.toneMappingExposure = descriptor.exposure;
@@ -102,11 +122,7 @@ export function applyStageEnvironment(
     ground.material instanceof THREE.MeshStandardMaterial
   ) {
     ground.material.color.set(descriptor.ground.color);
-    updateStageGroundFade(
-      ground.material,
-      descriptor.backgroundColor,
-      descriptor.backgroundAsset === null,
-    );
+    updateStageGroundFade(ground.material, descriptor.backgroundColor, descriptor.backgroundAsset === null);
     ground.visible = groundVisible;
   }
   for (const light of Object.values(descriptor.lights)) {
@@ -130,11 +146,7 @@ export function stageObjectGroup(root: THREE.Object3D | undefined, id: string | 
 }
 
 export function readTransform(group: THREE.Object3D): StageTransform {
-  return {
-    position: vector(group.position),
-    rotation: vector(group.rotation),
-    scale: vector(group.scale),
-  };
+  return { position: vector(group.position), rotation: vector(group.rotation), scale: vector(group.scale) };
 }
 
 export function applyTransform(object: THREE.Object3D, value: StageTransform) {
@@ -143,7 +155,7 @@ export function applyTransform(object: THREE.Object3D, value: StageTransform) {
   object.scale.set(value.scale.x, value.scale.y, value.scale.z);
 }
 
-export function applyImportedAnimation(
+function applyImportedAnimation(
   imported: Map<string, ImportedRuntime>,
   value: StageSampleObject,
 ) {
@@ -164,9 +176,7 @@ export function applyImportedAnimation(
       }
     binding.activeClip = clip;
   }
-  binding.mixer.setTime(
-    clip && value.motion ? value.motionTime * value.motion.speed : 0,
-  );
+  binding.mixer.setTime(clip && value.motion ? value.motionTime * value.motion.speed : 0);
 }
 
 export function poseJoints(group: THREE.Object3D, value: StageSampleObject) {
@@ -182,11 +192,7 @@ export function poseJoints(group: THREE.Object3D, value: StageSampleObject) {
     if (hip) hip.rotation.x = pose[`${side}Hip`];
     if (knee) knee.rotation.x = pose[`${side}Knee`];
     if (shoulder)
-      shoulder.rotation.set(
-        pose[`${side}ShoulderX`],
-        0,
-        side === "right" ? pose.rightShoulderZ : 0,
-      );
+      shoulder.rotation.set(pose[`${side}ShoulderX`], 0, side === "right" ? pose.rightShoulderZ : 0);
     if (elbow) elbow.rotation.x = pose[`${side}Elbow`];
   }
 }
@@ -239,23 +245,24 @@ export function missingStageModel(stage: LocalStageDocument, runtime: Pick<Stage
   });
 }
 
+export function isStageTransforming(runtime: Pick<StageRuntime, "translate" | "rotate" | "scale"> | null) {
+  return !!runtime && (runtime.translate.dragging || runtime.rotate.dragging || runtime.scale.dragging);
+}
+
 export function displayObjects(runtime: StageRuntime, pose: StageSample) {
-  if (
-    runtime.translate.dragging ||
-    runtime.rotate.dragging ||
-    runtime.scale.dragging
-  )
-    return;
-  for (const child of runtime.root.children) {
-    const data = pose.objects.find(
-      (item) => item.id === child.userData.objectId,
-    );
+  if (isStageTransforming(runtime)) return;
+  applyStageSample(runtime.root, runtime.imported, pose);
+}
+
+export function applyStageSample(root: THREE.Group, imported: Map<string, ImportedRuntime>, pose: StageSample) {
+  for (const child of root.children) {
+    const data = pose.objects.find((item) => item.id === child.userData.objectId);
     if (data) {
       applyTransform(child, data);
       child.visible = data.visible;
       applyStageOpacity(child, data.opacity);
       poseJoints(child, data);
-      applyImportedAnimation(runtime.imported, data);
+      applyImportedAnimation(imported, data);
     }
   }
 }
@@ -320,10 +327,7 @@ function buildCameraRigHelper(cameraId: string) {
       new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false }),
     );
     hitTarget.userData.cameraEndpoint = group.userData.cameraEndpoint;
-    const guide = new THREE.LineSegments(
-      new THREE.BufferGeometry(),
-      new THREE.LineBasicMaterial({ color }),
-    );
+    const guide = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color }));
     function select(selected: boolean) {
       marker.material.color.set(selected ? 0xffffff : color);
       guide.material.color.copy(marker.material.color);
@@ -423,3 +427,9 @@ export function previewAspectOf(
       : undefined;
   return aspectOf(stageOutputSize(rig?.aspectRatio ?? stage.aspectRatio));
 }
+
+export const directorView = (viewport: Pick<StageRuntime, "camera" | "controls">): StageCamera => ({
+  position: { x: viewport.camera.position.x, y: viewport.camera.position.y, z: viewport.camera.position.z },
+  target: { x: viewport.controls.target.x, y: viewport.controls.target.y, z: viewport.controls.target.z },
+  fov: viewport.camera.fov,
+});

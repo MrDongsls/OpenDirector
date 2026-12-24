@@ -1,4 +1,3 @@
-import type { DirectorStageCameraPreset } from "./directorStageViewState.ts";
 import type { StageCamera, Vector3Value } from "./stageConsoleDocument.ts";
 
 interface CameraPresetSpec {
@@ -10,10 +9,7 @@ interface CameraPresetSpec {
 
 const radians = (degrees: number) => (degrees * Math.PI) / 180;
 
-export const STAGE_CAMERA_PRESETS: Record<
-  DirectorStageCameraPreset,
-  CameraPresetSpec
-> = {
+export const STAGE_CAMERA_PRESETS = {
   frontMedium: { position: { x: 0, y: 0.08, z: 3 }, target: { x: 0, y: 0.08, z: 0 }, fov: 35 },
   frontClose: { position: { x: 0, y: 0.32, z: 1.15 }, target: { x: 0, y: 0.32, z: 0 }, fov: 28 },
   frontWide: { position: { x: 0, y: 0, z: 4 }, target: { x: 0, y: 0, z: 0 }, fov: 42 },
@@ -27,13 +23,12 @@ export const STAGE_CAMERA_PRESETS: Record<
   overShoulder: { position: { x: 0.18, y: 0.32, z: -0.2 }, target: { x: 0, y: 0.32, z: 0 }, fov: 34 },
   bird: { position: { x: 0, y: 4, z: 0.01 }, target: { x: 0, y: 0, z: 0 }, fov: 52 },
   dutch: { position: { x: 0, y: 0.08, z: 3 }, target: { x: 0, y: 0.08, z: 0 }, fov: 36, roll: radians(15) },
-};
+} satisfies Record<string, CameraPresetSpec>;
 
-export const STAGE_CAMERA_PRESET_IDS = Object.keys(
-  STAGE_CAMERA_PRESETS,
-) as DirectorStageCameraPreset[];
+export type DirectorStageCameraPreset = keyof typeof STAGE_CAMERA_PRESETS;
+export const STAGE_CAMERA_PRESET_IDS = Object.keys(STAGE_CAMERA_PRESETS) as DirectorStageCameraPreset[];
 
-export const DEFAULT_PERSON_HEIGHT = 1.9;
+const DEFAULT_PERSON_HEIGHT = 1.9;
 
 export function cameraPresetPose(
   preset: DirectorStageCameraPreset,
@@ -50,23 +45,14 @@ export function cameraPresetPose(
       : subject.kind === "person" || subject.kind === "simplePerson"
         ? DEFAULT_PERSON_HEIGHT
         : 1;
-  const center = {
-    x: subject.position.x,
-    y: subject.position.y + subjectHeight / 2,
-    z: subject.position.z,
-  };
+  const center = { x: subject.position.x, y: subject.position.y + subjectHeight / 2, z: subject.position.z };
   const cos = Math.cos(subject.rotation.y);
   const sin = Math.sin(subject.rotation.y);
-  const spec = STAGE_CAMERA_PRESETS[preset];
+  const spec: CameraPresetSpec = STAGE_CAMERA_PRESETS[preset];
   const place = (offset: Vector3Value): Vector3Value => ({
     x: center.x + subjectHeight * (offset.x * cos + offset.z * sin),
     y: center.y + subjectHeight * offset.y,
     z: center.z + subjectHeight * (-offset.x * sin + offset.z * cos),
   });
-  return {
-    position: place(spec.position),
-    target: place(spec.target),
-    fov: spec.fov,
-    roll: spec.roll ?? 0,
-  };
+  return { position: place(spec.position), target: place(spec.target), fov: spec.fov, roll: spec.roll ?? 0 };
 }

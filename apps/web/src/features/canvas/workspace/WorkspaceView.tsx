@@ -3557,7 +3557,6 @@ export function WorkspaceView({ rt, editingState, editSession }: {
               );
               return async (result) => addLinkedOutputs(origin, [result]);
             }}
-            onRender={(result) => editorOutputs([result])}
             node={editing}
             onApply={(localStage, screenshot) =>
               commitEditorData({

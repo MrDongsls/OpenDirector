@@ -532,7 +532,7 @@ export function editStageObjectClipAt(
   stage: LocalStageDocument,
   objectId: string,
   clipId: string,
-  patch: { start?: number; duration?: number },
+  patch: { start?: number; duration?: number; motion?: Partial<StageMotion> },
 ): LocalStageDocument {
   const object = stage.objects.find((item) => item.id === objectId);
   const clip = object?.motionClips.find((item) => item.id === clipId);
@@ -551,7 +551,7 @@ export function editStageObjectClipAt(
     objects: stage.objects.map((item) => item.id !== objectId ? item : {
       ...item,
       motionClips: item.motionClips.map((candidate) => candidate.id === clipId
-        ? { ...clip, start, duration }
+        ? { ...clip, start, duration, motion: { ...clip.motion, ...patch.motion } }
         : candidate),
     }),
   });
