@@ -1,22 +1,19 @@
 import {
   CAMERA_MOVE_PRESETS, cameraMoveControlledChannels, isAngularMove, angularBasis,
-  isTranslationMove, isOrbitMove, sampleCameraMove, CAMERA_MOVE_SEAM_TOLERANCE,
-  cameraMoveResumeTime, seamValueEqual,
+  isTranslationMove, isOrbitMove, sampleCameraMove,
+  cameraMoveResumeTime, seamValueEqual, type CameraMoveClip,
 } from "./stageCameraMoveSampling.ts";
-import type { CameraMoveClip } from "./stageCameraMoveSampling.ts";
 export {
   CAMERA_MOVE_PRESETS, cameraMoveControlledChannels, isAngularMove, isTranslationMove,
   isOrbitMove, sampleCameraMove, CAMERA_MOVE_SEAM_TOLERANCE, cameraMoveResumeTime,
   sampleCameraMoveRoll,
 } from "./stageCameraMoveSampling.ts";
+
 export type { CameraMoveClip, CameraMoveParameterContract } from "./stageCameraMoveSampling.ts";
 import type { CameraMovePresetId } from "../../contracts/cameraMovePresetIds.ts";
 import { normalizeStoryboardTime, storyboardBlockEnd } from "./stageStoryboardRules.ts";
 import { sampleStageCameraRigPose, spatialImpactStart } from "./stageCameraSampling.ts";
-import type {
-  StageCamera,
-  StageCameraRig,
-} from "./stageDocument.ts";
+import type { StageCamera, StageCameraRig, StageCameraChannels, LocalStageDocument } from "./stageDocument.ts";
 
 export function cameraMoveDefaultParameters(
   presetId: CameraMovePresetId,
@@ -32,8 +29,8 @@ export function cameraMoveDefaultParameters(
   parameters.distance ??= CAMERA_MOVE_PRESETS.find(p => p.parameters.distance)!.parameters.distance!.default;
   return parameters as CameraMoveClip["parameters"];
 }
-export type StageCameraChannel = "position" | "target" | "roll" | "focalLength";
-export const stageChannelValue = (
+type StageCameraChannel = keyof StageCameraChannels;
+const stageChannelValue = (
   pose: StageCamera,
   channel: StageCameraChannel,
 ): number | StageCamera["position"] =>
@@ -42,7 +39,7 @@ export const stageChannelValue = (
     : channel === "roll"
       ? (pose.roll ?? 0)
       : pose[channel];
-export const stageChannelField = (channel: StageCameraChannel) =>
+const stageChannelField = (channel: StageCameraChannel) =>
   channel === "focalLength" ? "fov" : channel;
 function rotationDotMaximum(a: number, b: number, c: number, angle: number) {
   const candidates = [0, angle],
@@ -51,21 +48,14 @@ function rotationDotMaximum(a: number, b: number, c: number, angle: number) {
     const t = critical + k * Math.PI;
     if (t >= Math.min(0, angle) && t <= Math.max(0, angle)) candidates.push(t);
   }
-  return Math.max(
-    ...candidates.map((t) => Math.abs(a * Math.cos(t) + b * Math.sin(t) + c)),
-  );
+  return Math.max(...candidates.map((t) => Math.abs(a * Math.cos(t) + b * Math.sin(t) + c)));
 }
 function safeAngularGeometry(camera: StageCameraRig, clip: CameraMoveClip) {
   const { a, b, c, angle, length, horizontal } = angularBasis(clip);
   if (!Number.isFinite(length) || length <= 1e-6 || horizontal <= 1e-6)
     return false;
   const dot = (v: typeof a) => v.y;
-  const maxDot = rotationDotMaximum(
-    dot(a) / length,
-    dot(b) / length,
-    dot(c) / length,
-    angle,
-  );
+  const maxDot = rotationDotMaximum(dot(a) / length, dot(b) / length, dot(c) / length, angle);
   if (maxDot >= 1 - 1e-12) return false;
   const positionKeys =
     camera.channels?.position ??
@@ -76,9 +66,7 @@ function safeAngularGeometry(camera: StageCameraRig, clip: CameraMoveClip) {
         index > 0 &&
         (["x", "y", "z"] as const).some(
           (axis) =>
-            !Number.isFinite(
-              key.value[axis] - positionKeys[index - 1]!.value[axis],
-            ),
+            !Number.isFinite(key.value[axis] - positionKeys[index - 1]!.value[axis]),
         ),
     )
   )
@@ -122,9 +110,7 @@ function validMoveGeometry(clip: CameraMoveClip) {
         Math.abs(center.x) + radius,
         Math.abs(center.z) + radius,
         Math.abs(point.y),
-        Math.abs(
-          point.y,
-        ),
+        Math.abs(point.y),
       );
       return (
         separation > 1e-6 + 64 * Number.EPSILON * scale &&
@@ -180,10 +166,7 @@ function validMoveGeometry(clip: CameraMoveClip) {
 
 function safeOrbitOrientation(clip: CameraMoveClip) {
   const p = clip.startingPose;
-  const horizontal = Math.hypot(
-    p.target.x - p.position.x,
-    p.target.z - p.position.z,
-  );
+  const horizontal = Math.hypot(p.target.x - p.position.x, p.target.z - p.position.z);
   const vertical = Math.abs(p.target.y - p.position.y);
   const gazeLength = Math.hypot(horizontal, vertical);
   return Number.isFinite(gazeLength) && gazeLength > 1e-6 && horizontal > 1e-6;
@@ -208,23 +191,17 @@ function safeLinearOrientation(clip: CameraMoveClip) {
   const delta = last.map((v, i) => v - first[i]!);
   const squared = delta.reduce((n, v) => n + v * v, 0);
   const nearest = squared
-    ? Math.max(
-        0,
-        Math.min(1, -first.reduce((n, v, i) => n + v * delta[i]!, 0) / squared),
-      )
+    ? Math.max(0, Math.min(1, -first.reduce((n, v, i) => n + v * delta[i]!, 0) / squared))
     : 0;
   let witness = first.map((v, i) => v + nearest * delta[i]!);
   const norm = Math.hypot(...witness);
   if (norm <= 1e-6) return false;
   witness = witness.map((v) => v / norm);
-  return gazes.every((g) =>
-    ups.every(
-      (u) => cross(g, u).reduce((n, v, i) => n + v * witness[i]!, 0) > 1e-6,
-    ),
-  );
+  return gazes.every((g) => ups.every((u) => cross(g, u).reduce((n, v, i) => n + v * witness[i]!, 0) > 1e-6));
 }
 
 function primitiveCameraMoveIssue(clip: CameraMoveClip) {
+  if (!clip) return "cameraMove.unsupported";
   const preset = CAMERA_MOVE_PRESETS.find(p => p.id === clip.presetId && p.algorithmVersion === clip.algorithmVersion);
   if (!preset) return "cameraMove.unsupported";
   if (!clip.parameters) return "cameraMove.geometry";
@@ -260,39 +237,62 @@ function primitiveCameraMoveIssue(clip: CameraMoveClip) {
   return null;
 }
 
-function relativeAngularJoin(clip: CameraMoveClip, hasPrevious: boolean) {
-  return isAngularMove(clip.presetId) && (hasPrevious || clip.start > 0);
+function resumeSeam(camera: StageCameraRig, clip: CameraMoveClip, channel: StageCameraChannel) {
+  const time = cameraMoveResumeTime(camera, clip, channel);
+  if (!Number.isFinite(time)) return;
+  const keys = camera.channels?.[channel];
+  if (keys?.some(key => key.time === time && key.manualBoundary)) return;
+  if (camera.moveClips?.some(other => other.start > clip.start && other.start <= time &&
+      cameraMoveControlledChannels(other).includes(channel))) return;
+  const held = { ...camera, channels: { ...camera.channels!, [channel]: [] } };
+  const expected = stageChannelValue(sampleStageCameraRigPose(held, time), channel);
+  const actual = keys?.find(key => key.time === time)?.value;
+  if (!seamValueEqual(actual, expected)) return { channel, time, actual, expected };
+}
+
+function clipSeams(camera: StageCameraRig, clip: CameraMoveClip, hasPrevious: boolean) {
+  const clips = camera.moveClips ?? [];
+  const before = { ...camera, moveClips: clips.filter(other => other.start < clip.start) };
+  const pose = sampleStageCameraRigPose(before, clip.start);
+  const channels = cameraMoveControlledChannels(clip);
+  const relative = isAngularMove(clip.presetId) && (hasPrevious || clip.start > 0);
+  const start = clip.startingPose;
+  const aligned = { ...start };
+  const issues: { channel: StageCameraChannel; actual: unknown; expected: unknown }[] = [];
+  for (const channel of channels) {
+    const actual = stageChannelValue(start, channel);
+    const expected = channel === "target" && relative ? {
+      x: start.position.x + pose.target.x - pose.position.x,
+      y: start.position.y + pose.target.y - pose.position.y,
+      z: start.position.z + pose.target.z - pose.position.z,
+    } : stageChannelValue(pose, channel);
+    Object.assign(aligned, { [stageChannelField(channel)]: expected });
+    const matches = channel === "target" && relative
+      ? (["x", "y", "z"] as const).every(axis => seamValueEqual(
+          start.target[axis] - start.position[axis], pose.target[axis] - pose.position[axis],
+        ))
+      : seamValueEqual(actual, expected);
+    if (!matches) issues.push({ channel, actual, expected });
+  }
+  const alignedClip = {
+    ...clip, startingPose: aligned,
+    parameters: clip.presetId === "dolly-zoom" ? { ...clip.parameters, anchor: aligned.target } : clip.parameters,
+  };
+  const identity = { clipId: clip.id, name: clip.name || clip.id };
+  const details = issues.map(issue => ({
+    ...issue, ...identity, time: clip.start, alignedClip: alignedClip as CameraMoveClip | null,
+  }));
+  for (const channel of channels) {
+    const seam = resumeSeam(camera, clip, channel);
+    if (seam) details.push({ ...identity, ...seam, alignedClip: null });
+  }
+  return details;
 }
 
 export function cameraMoveSeams(camera: StageCameraRig) {
-  const details: {clipId:string;time:number;channel:string;actual:unknown;expected:unknown;tolerance:number;alignedClip:CameraMoveClip | null}[] = [];
-  if (camera.moveClips?.some(c=>primitiveCameraMoveIssue(c))) return details;
-  const clips=[...(camera.moveClips ?? [])].sort((a,b)=>a.start-b.start);
-  for (const [index,clip] of clips.entries()) {
-    const before = {...camera,moveClips:camera.moveClips?.filter(c=>c.start<clip.start)};
-    const pose = sampleStageCameraRigPose(before,clip.start);
-    const alignedClip = structuredClone(clip);
-    const entries: Omit<(typeof details)[number],'alignedClip'>[] = [];
-    for (const channel of cameraMoveControlledChannels(clip)) {
-      const actual = stageChannelValue(clip.startingPose, channel);
-      let expected = stageChannelValue(pose, channel);
-      if (channel==='target' && relativeAngularJoin(clip,index>0)) expected = Object.fromEntries((['x','y','z'] as const).map(axis=>[axis,clip.startingPose.position[axis]+pose.target[axis]-pose.position[axis]])) as unknown as StageCamera['target'];
-      if (!seamValueEqual(actual,expected)) entries.push({clipId:clip.id,time:clip.start,channel,actual,expected,tolerance:CAMERA_MOVE_SEAM_TOLERANCE});
-      (alignedClip.startingPose as unknown as Record<string, unknown>)[stageChannelField(channel)] = expected;
-    }
-    if (clip.presetId==='dolly-zoom') alignedClip.parameters.anchor = structuredClone(alignedClip.startingPose.target);
-    details.push(...entries.map(entry=>({...entry,alignedClip})));
-    for (const channel of cameraMoveControlledChannels(clip)) {
-      const resume=cameraMoveResumeTime(camera,clip,channel);
-      if (!Number.isFinite(resume) || camera.channels?.[channel]?.some(k=>k.time===resume && k.manualBoundary) || camera.moveClips?.some(c=>c.start>clip.start && c.start<=resume && cameraMoveControlledChannels(c).includes(channel))) continue;
-      const held={...camera,channels:{...camera.channels!,[channel]:[]}};
-      const expected=stageChannelValue(sampleStageCameraRigPose(held,resume),channel);
-      const actual=camera.channels?.[channel]?.find(k=>k.time===resume)?.value;
-      if (!seamValueEqual(actual,expected)) details.push({clipId:clip.id,time:resume,channel,actual,expected,tolerance:CAMERA_MOVE_SEAM_TOLERANCE,alignedClip:null});
-    }
-
-  }
-  return details;
+  const clips = [...(camera.moveClips ?? [])];
+  if (clips.some(primitiveCameraMoveIssue)) return [];
+  return clips.sort((a, b) => a.start - b.start).flatMap((clip, index) => clipSeams(camera, clip, index > 0));
 }
 
 export function cameraMoveIssue(
@@ -300,29 +300,16 @@ export function cameraMoveIssue(
   duration: number,
   fps: number,
 ) {
-  const clips = [...(camera.moveClips ?? [])].sort((a, b) => a.start - b.start);
+  const clips = [...(camera.moveClips ?? [])];
   const ids = new Set<string>();
   let previous: CameraMoveClip | undefined;
-  if (clips.length && !finiteVectorInterpolation(camera))
-    return "cameraMove.geometry";
+  if (clips.length && !finiteVectorInterpolation(camera)) return "cameraMove.geometry";
   for (const clip of clips) {
-    if (
-      !clip ||
-      !CAMERA_MOVE_PRESETS.some((p) => p.id === clip.presetId && p.algorithmVersion === clip.algorithmVersion)
-    )
-      return "cameraMove.unsupported";
     const issue = primitiveCameraMoveIssue(clip);
     if (issue) return issue;
   }
-
-  for (const clip of clips) {
-    if (
-      !clip ||
-      !clip.id?.trim() ||
-      ids.has(clip.id) ||
-      !CAMERA_MOVE_PRESETS.some((preset) => preset.id === clip.presetId && preset.algorithmVersion === clip.algorithmVersion)
-    )
-      return "cameraMove.unsupported";
+  for (const clip of clips.sort((a, b) => a.start - b.start)) {
+    if (!clip.id?.trim() || ids.has(clip.id)) return "cameraMove.unsupported";
     ids.add(clip.id);
     if (
       ![clip.start, clip.duration].every(Number.isFinite) ||
@@ -353,81 +340,32 @@ export function cameraMoveIssue(
       ((isTranslationMove(clip.presetId) || clip.presetId === "push-in" || clip.presetId === "pull-out") && !safeLinearOrientation(clip))
     )
       return "cameraMove.geometry";
-    if (cameraMoveControlledChannels(clip).some(ch=>camera.channels?.[ch]?.some(k=>(k.manualBoundary || k.holdIncoming) && k.time>clip.start && k.time<clip.start+clip.duration))) return "cameraMove.animation";
-    if (cameraMoveImpact(camera, clip, duration).channels.length)
-      return "cameraMove.animation";
-    for (const channel of cameraMoveControlledChannels(clip)) {
-      const resume = cameraMoveResumeTime(camera,clip,channel);
-      if (Number.isFinite(resume) && !camera.channels?.[channel]?.some(k=>k.time===resume && k.manualBoundary) && !clips.some(c=>c.start>clip.start && c.start<=resume && cameraMoveControlledChannels(c).includes(channel))) {
-        const heldCamera = {...camera,channels:{...camera.channels!,[channel]:[]}};
-        const held = stageChannelValue(sampleStageCameraRigPose(heldCamera,resume),channel);
-        const key = camera.channels?.[channel]?.find(k=>k.time===resume);
-        if (!seamValueEqual(held,key?.value)) return 'cameraMove.seam';
-      }
-    }
-    if (
-      clip.presetId === "roll" &&
-      !seamValueEqual(
-        clip.startingPose.roll ?? 0,
-        sampleStageCameraRigPose(
-          { ...camera, moveClips: clips.filter((c) => c.start < clip.start) },
-          clip.start,
-        ).roll ?? 0,
-      )
-    )
-      return "cameraMove.seam";
-    const expected = sampleStageCameraRigPose(
-      { ...camera, moveClips: clips.filter((c) => c.start < clip.start) },
-      clip.start,
-    );
-    if (
-      cameraMoveControlledChannels(clip).includes("focalLength") &&
-      Math.abs(p.fov - expected.fov) > 1e-6
-    )
-      return "cameraMove.seam";
-    const relative =
-      relativeAngularJoin(clip,!!previous);
-    if (
-      cameraMoveControlledChannels(clip)
-        .filter(
-          (name): name is "position" | "target" =>
-            name === "position" || name === "target",
-        )
-        .some((name) =>
-          ["x", "y", "z"].some(
-            (axis) =>
-              Math.abs(
-                p[name][axis as "x"] -
-                  (relative && name === "target"
-                    ? p.position[axis as "x"]
-                    : 0) -
-                  (expected[name][axis as "x"] -
-                    (relative && name === "target"
-                      ? expected.position[axis as "x"]
-                      : 0)),
-              ) > 1e-6,
-          ),
-        )
-    )
-      return "cameraMove.seam";
+    const crossesBoundary = cameraMoveControlledChannels(clip).some(channel =>
+      camera.channels?.[channel]?.some(key => (key.manualBoundary || key.holdIncoming) &&
+        key.time > clip.start && key.time < clip.start + clip.duration));
+    if (crossesBoundary || cameraMoveImpact(camera, clip, duration).channels.length) return "cameraMove.animation";
+    if (clipSeams({ ...camera, moveClips: clips }, clip, !!previous).length) return "cameraMove.seam";
     previous = clip;
   }
   return null;
 }
 
 export function stageWithCameraMove(
-  stage: import("./stageDocument.ts").LocalStageDocument,
+  stage: LocalStageDocument,
   cameraId: string,
   clip: CameraMoveClip,
   applyStartingComposition = false,
-): import("./stageDocument.ts").LocalStageDocument {
+  neighbors: readonly CameraMoveClip[] = [],
+): LocalStageDocument {
   const next = structuredClone(stage);
-  const camera = next.cameras.find((camera) => camera.id === cameraId)!;
+  const camera = next.cameras.find(camera => camera.id === cameraId)!;
+  const clips = camera.moveClips ?? [];
+  const old = clips.find(other => other.id === clip.id);
+  const others = clips.filter(other => other.id !== clip.id)
+    .map(other => neighbors.find(aligned => aligned.id === other.id) ?? other);
   if (
     applyStartingComposition &&
-    !(camera.moveClips ?? []).some(
-      (other) => other.id !== clip.id && other.start <= clip.start,
-    )
+    !others.some(other => other.start <= clip.start)
   ) {
     for (const [channel, field] of [
       ["position", "position"],
@@ -436,40 +374,19 @@ export function stageWithCameraMove(
     ] as const) {
       const keys = camera.channels?.[channel] ?? [];
       const baseline = keys[0]?.value ?? camera.pose[field];
-      const old = camera.moveClips?.find((old) => old.id === clip.id);
-      if (
-        old &&
-        JSON.stringify(old.startingPose[field]) ===
-          JSON.stringify(clip.startingPose[field])
-      )
-        continue;
-      const same = (a: unknown, b: unknown) => {
-        if (typeof a === "number" && typeof b === "number")
-          return Math.abs(a - b) <= 1e-6;
-        const left = a as { x: number; y: number; z: number };
-        const right = b as typeof left;
-        return (["x", "y", "z"] as const).every(
-          (axis) => Math.abs(left[axis] - right[axis]) <= 1e-6,
-        );
-      };
-      if (keys.some((key) => !same(key.value, baseline))) continue;
+      if (old && JSON.stringify(old.startingPose[field]) === JSON.stringify(clip.startingPose[field])) continue;
+      if (keys.some(key => !seamValueEqual(key.value, baseline))) continue;
       const value = structuredClone(clip.startingPose[field]);
-      (camera.pose as unknown as Record<string, unknown>)[field] = value;
-      for (const key of keys)
-        (key as { value: unknown }).value = structuredClone(value);
-      for (const key of camera.keyframes)
-        (key.value as unknown as Record<string, unknown>)[field] =
-          structuredClone(value);
+      Object.assign(camera.pose, { [field]: value });
+      for (const key of keys) key.value = structuredClone(value);
+      for (const key of camera.keyframes) Object.assign(key.value, { [field]: structuredClone(value) });
     }
   }
-  camera.moveClips = [
-    ...(camera.moveClips ?? []).filter((old) => old.id !== clip.id),
-    structuredClone(clip),
-  ];
+  camera.moveClips = [...others, structuredClone(clip)];
   return next;
 }
 
-export const CAMERA_MOVE_CLEARANCE = 0.1;
+const CAMERA_MOVE_CLEARANCE = 0.1;
 export function cameraMovePathLength(clip: CameraMoveClip): number {
   if (isAngularMove(clip.presetId) || clip.presetId === "roll") return Math.abs(clip.parameters.angle ?? 0);
   if (isOrbitMove(clip.presetId)) {
@@ -579,7 +496,7 @@ export interface CameraMoveReview {
   version: number;
   basis: string;
 }
-export interface CameraMoveImpact {
+interface CameraMoveImpact {
   cameraId: string;
   cameraName: string;
   channels: string[];
@@ -605,7 +522,7 @@ export type CameraMoveRequest = {
   clip: CameraMoveClip;
   applyStartingComposition: boolean;
   replacementReview?: CameraMoveReview;
-  stage: import("./stageDocument.ts").LocalStageDocument;
+  stage: LocalStageDocument;
 };
 
 export function cameraMoveImpact(
@@ -616,6 +533,10 @@ export function cameraMoveImpact(
   let start = clip.start;
   const channels: string[] = [];
   const channelRanges: CameraMoveImpact["channelRanges"] = {};
+  const candidate = {
+    ...camera, moveClips: [...(camera.moveClips ?? []).filter(other => other.id !== clip.id), clip],
+  };
+  const valid = !primitiveCameraMoveIssue(clip);
   for (const channel of cameraMoveControlledChannels(clip)) {
     const keys: {
       time: number;
@@ -628,32 +549,20 @@ export function cameraMoveImpact(
         ? a !== b
         : typeof a !== "number" &&
           typeof b !== "number" &&
-          (["x", "y", "z"] as const).some(
-            (axis) => a[axis] !== b[axis],
-          );
-    const resume = cameraMoveResumeTime(camera,clip,channel);
-    let mismatch = false;
-    if (Number.isFinite(resume) && !camera.channels?.[channel]?.some(k=>k.time===resume && k.manualBoundary) && !primitiveCameraMoveIssue(clip) && !camera.moveClips?.some(c=>c.id!==clip.id && c.start>clip.start && c.start<=resume && cameraMoveControlledChannels(c).includes(channel))) {
-      const held={...camera,moveClips:[...(camera.moveClips ?? []).filter(c=>c.id!==clip.id),clip],channels:{...camera.channels!,[channel]:[]}};
-      const expected=stageChannelValue(sampleStageCameraRigPose(held,resume),channel);
-      mismatch=!seamValueEqual(expected,keys.find(k=>k.time===resume)?.value);
-    }
-    const affected = keys
-      .slice(1)
+          (["x", "y", "z"] as const).some((axis) => a[axis] !== b[axis]);
+    const mismatch = valid ? resumeSeam(candidate, clip, channel) : undefined;
+    const affected = keys.slice(1)
       .flatMap((right, i) =>
         !right.holdIncoming && right.time > clip.start &&
         keys[i]!.time < duration &&
-        (keys[i]!.time < clip.start + clip.duration || mismatch && keys[i]!.time >= resume) &&
+        (keys[i]!.time < clip.start + clip.duration || mismatch && keys[i]!.time >= mismatch.time) &&
         (differs(keys[i]!.value, right.value))
           ? [keys[i]!]
           : [],
       );
     if (affected.length) {
       channels.push(channel);
-      let boundary = Math.max(
-        0,
-        Math.min(clip.start, ...affected.map((k) => k.time)),
-      );
+      let boundary = Math.max(0, Math.min(clip.start, ...affected.map((k) => k.time)));
       const manual = { ...camera, moveClips: [] },
         pose = sampleStageCameraRigPose(manual, clip.start);
       const desired = stageChannelValue(clip.startingPose, channel as StageCameraChannel);
@@ -685,7 +594,7 @@ export function cameraMoveImpact(
 }
 
 export function stageWithReplacement(
-  stage: import("./stageDocument.ts").LocalStageDocument,
+  stage: LocalStageDocument,
   cameraId: string,
   clip: CameraMoveClip,
   composition = false,
@@ -715,11 +624,7 @@ export function stageWithReplacement(
     if (keys[keys.length - 1]!.time === clip.start)
       keys[keys.length - 1]!.value = structuredClone(value);
     else
-      keys.push({
-        id: `replacement-${clip.id}-${channel}`,
-        time: clip.start,
-        value: structuredClone(value),
-      });
+      keys.push({ id: `replacement-${clip.id}-${channel}`, time: clip.start, value: structuredClone(value) });
     (camera.channels as unknown as Record<string, unknown>)[channel] = keys;
   }
   if (impact.channels.length) camera.keyframes = [];

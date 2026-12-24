@@ -1,33 +1,16 @@
-import { type CSSProperties, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
 import { useI18n } from "../../i18n/I18nProvider.tsx";
 import { StageDragNumber } from "./StageDragNumber.tsx";
-import {
-  StageCameraMoveGeometry,
-  type CameraMovePicture,
-} from "./StageCameraMoveGeometry.tsx";
+import { StageCameraMoveGeometry, type CameraMovePicture } from "./StageCameraMoveGeometry.tsx";
 import { StageCameraMoveTrack } from "./StageCameraMoveTrack.tsx";
 import {
-  stageWithReplacement,
-  stageWithCameraMove,
-  cameraMoveIssue,
-  cameraMoveSeams,
-  cameraMoveAmplitude,
-  cameraMoveMinimumDuration,
-  cameraMoveMaximumDuration,
-  cameraMoveWithAmplitude,
-  cameraMovePathLength,
-  retimeCameraMove,
-  isOrbitMove,
-  type CameraMoveClip,
-  type CameraMoveReview,
-  type CameraMovePreflight,
+  stageWithReplacement, stageWithCameraMove, cameraMoveIssue, cameraMoveSeams,
+  cameraMoveAmplitude, cameraMoveMinimumDuration, cameraMoveMaximumDuration, cameraMoveWithAmplitude,
+  cameraMovePathLength, retimeCameraMove, isOrbitMove, type CameraMoveClip,
+  type CameraMoveReview, type CameraMovePreflight,
 } from "./stageCameraMoves.ts";
-import {
-  type LocalStageDocument,
-  type StageCamera,
-  type Vector3Value,
-} from "./stageDocument.ts";
+import type { LocalStageDocument, StageCamera, Vector3Value } from "./stageDocument.ts";
 
 function CameraMoveAxes({ view }: { view: StageCamera | undefined }) {
   const { t } = useI18n();
@@ -55,20 +38,9 @@ function CameraMoveAxes({ view }: { view: StageCamera | undefined }) {
       <svg viewBox="0 0 124 105">
         {points.map((point) => (
           <g key={point.axis}>
-            <line
-              x1="62"
-              y1="54"
-              x2={point.x}
-              y2={point.y}
-              stroke={point.color}
-            />
+            <line x1="62" y1="54" x2={point.x} y2={point.y} stroke={point.color} />
             <circle cx={point.x} cy={point.y} r="12" fill={point.color} />
-            <text
-              x={point.x}
-              y={point.y}
-              dominantBaseline="central"
-              textAnchor="middle"
-            >
+            <text x={point.x} y={point.y} dominantBaseline="central" textAnchor="middle">
               {point.axis.toUpperCase()}
             </text>
           </g>
@@ -82,22 +54,8 @@ function CameraMoveAxes({ view }: { view: StageCamera | undefined }) {
 }
 
 export function StageCameraMoveEditor({
-  stage,
-  cameraId,
-  clip,
-  mainTime,
-  initialSceneCamera,
-  sceneRevision,
-  timelineContainer,
-  seek,
-  onPreview,
-  isNew = false,
-  onApply,
-  onClose,
-  capture,
-  onDelete,
-  onConvert,
-  onReview,
+  stage, cameraId, clip, mainTime, initialSceneCamera, sceneRevision, timelineContainer,
+  seek, onTimelineTime, isNew = false, onApply, onClose, capture, onDelete, onConvert, onReview,
 }: {
   stage: LocalStageDocument;
   cameraId: string;
@@ -107,7 +65,7 @@ export function StageCameraMoveEditor({
   sceneRevision: number;
   timelineContainer: HTMLElement | null;
   seek: { time: number } | null;
-  onPreview: (preview: { time: number; step: number }) => void;
+  onTimelineTime: (time: number | null) => void;
   isNew?: boolean;
   onApply: (
     clip: CameraMoveClip,
@@ -133,6 +91,12 @@ export function StageCameraMoveEditor({
   ) => CameraMovePicture;
 }) {
   const { t } = useI18n();
+  const channelLabel = (channel: string) => {
+    if (channel === "roll") return t("editors.stage.ui.trackRoll");
+    if (channel === "position" || channel === "target" || channel === "focalLength" || channel === "up")
+      return t(`cameraMove.channel.${channel}`);
+    return channel;
+  };
   const [draft, setDraft] = useState(() => structuredClone(clip));
   const [step, setStep] = useState(0);
   const [placed, setPlaced] = useState(!isNew);
@@ -142,9 +106,7 @@ export function StageCameraMoveEditor({
   const [error, setError] = useState("");
   const [previewError, setPreviewError] = useState("");
   const [alignmentOnly, setAlignmentOnly] = useState(false);
-  const [alignedNeighbors, setAlignedNeighbors] = useState<CameraMoveClip[]>(
-    [],
-  );
+  const [alignedNeighbors, setAlignedNeighbors] = useState<CameraMoveClip[]>([]);
   const [review, setReview] = useState<{
     key: string;
     result: CameraMovePreflight;
@@ -176,21 +138,14 @@ export function StageCameraMoveEditor({
     return () => observer.disconnect();
   }, [step]);
   const busy = useRef(false);
-  const [pictures, setPictures] = useState({
-    scene: "",
-    camera: "",
-    at: clip.start,
-  });
+  const [pictures, setPictures] = useState({ scene: "", camera: "", at: clip.start });
   const [previewPending, setPreviewPending] = useState(true);
   const compositionChanged =
     isNew ||
     (!alignmentOnly &&
       JSON.stringify(draft.startingPose) !== JSON.stringify(clip.startingPose));
   const reviewKey = useMemo(() => JSON.stringify({
-    draft,
-    stage,
-    alignmentOnly,
-    alignedNeighbors,
+    draft, stage, alignmentOnly, alignedNeighbors,
   }), [draft, stage, alignmentOnly, alignedNeighbors]);
   const currentReviewKey = useRef(reviewKey);
   currentReviewKey.current = reviewKey;
@@ -204,59 +159,29 @@ export function StageCameraMoveEditor({
   const validReview = review?.key === reviewKey ? review.result : null;
   const replacementApproved =
     !!validReview && approved && validReview.replacement.canApply;
-  const candidate = useMemo(
-    () =>
-      stageWithCameraMove(
-        replacementApproved
-          ? stageWithReplacement(stage, cameraId, draft, compositionChanged)
-          : {
-              ...stage,
-              cameras: stage.cameras.map((c) =>
-                c.id === cameraId
-                  ? {
-                      ...c,
-                      moveClips: c.moveClips?.map(
-                        (m) => alignedNeighbors.find((a) => a.id === m.id) ?? m,
-                      ),
-                    }
-                  : c,
-              ),
-            },
-        cameraId,
-        draft,
-        compositionChanged,
-      ),
-    [
-      stage,
-      cameraId,
-      draft,
-      compositionChanged,
-      replacementApproved,
-      alignedNeighbors,
-    ],
-  );
+  const candidate = useMemo(() => {
+    const source = replacementApproved ? stageWithReplacement(stage, cameraId, draft, compositionChanged) : stage;
+    return stageWithCameraMove(source, cameraId, draft, compositionChanged, replacementApproved ? [] : alignedNeighbors);
+  }, [stage, cameraId, draft, compositionChanged, replacementApproved, alignedNeighbors]);
   const camera = candidate.cameras.find((c) => c.id === cameraId)!;
-  const physicalIssue = cameraMoveIssue(camera, stage.duration, stage.fps);
-  const amplitudeValue = cameraMoveAmplitude(draft);
+  const physicalIssue = useMemo(() => cameraMoveIssue(camera, stage.duration, stage.fps),
+    [camera, stage.duration, stage.fps]);
+  const amplitude = cameraMoveAmplitude(draft);
   const issue =
     physicalIssue ??
-    (amplitudeValue < 0.1 - 1e-8 || amplitudeValue > 3 + 1e-8
+    (amplitude < 0.1 - 1e-8 || amplitude > 3 + 1e-8
       ? "cameraMove.speed"
-      : draft.duration > cameraMoveMaximumDuration(draft) + 1e-8
+      : draft.duration > cameraMoveMaximumDuration(draft, amplitude) + 1e-8
         ? "cameraMove.timing"
         : null);
-  const seams = cameraMoveSeams(camera);
+  const seams = useMemo(() => cameraMoveSeams(camera), [camera]);
   const feedbackIssue = placing ? null : issue;
-  const amplitude = cameraMoveAmplitude(draft);
   const distance = Math.hypot(
     draft.startingPose.position.x - draft.startingPose.target.x,
     draft.startingPose.position.y - draft.startingPose.target.y,
     draft.startingPose.position.z - draft.startingPose.target.z,
   );
-  const maximumDuration = Math.min(
-    stage.duration - draft.start,
-    cameraMoveMaximumDuration(draft),
-  );
+  const maximumDuration = Math.min(stage.duration - draft.start, cameraMoveMaximumDuration(draft, amplitude));
   const presetName = t(`cameraMove.${draft.presetId}`);
   const update = (next: CameraMoveClip, released = false) => {
     deferPreview(released);
@@ -283,12 +208,7 @@ export function StageCameraMoveEditor({
       y: p.target.y + (p.position.y - p.target.y) * ratio,
       z: p.target.z + (p.position.z - p.target.z) * ratio,
     };
-    update(
-      cameraMoveWithAmplitude(
-        { ...draft, startingPose: { ...p, position } },
-        amplitude,
-      ),
-    );
+    update(cameraMoveWithAmplitude({ ...draft, startingPose: { ...p, position } }, amplitude));
   };
   const editEndpoint = (field: "position" | "target", value: Vector3Value) => {
     setDraft((current) => {
@@ -323,16 +243,11 @@ export function StageCameraMoveEditor({
     };
   }, []);
   useEffect(() => {
-    onPreview({ time: pictures.at, step });
-  }, [pictures.at, step, onPreview]);
+    onTimelineTime(step === 2 ? pictures.at : null);
+  }, [pictures.at, step, onTimelineTime]);
   useEffect(() => {
     if (seek)
-      setAt(
-        Math.max(
-          draft.start,
-          Math.min(draft.start + draft.duration, seek.time),
-        ),
-      );
+      setAt(Math.max(draft.start, Math.min(draft.start + draft.duration, seek.time)));
   }, [seek]);
   useEffect(() => {
     if (step !== 2 || saving || issue) return;
@@ -345,50 +260,34 @@ export function StageCameraMoveEditor({
         frame = requestAnimationFrame(tick);
         return;
       }
-      setAt(
-        (time) =>
-          draft.start +
-          ((Math.max(0, time - draft.start) + elapsed) % draft.duration),
-      );
+      setAt((time) => draft.start + ((Math.max(0, time - draft.start) + elapsed) % draft.duration));
       frame = requestAnimationFrame(tick);
     };
     frame = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frame);
   }, [step, saving, issue, draft.start, draft.duration]);
-  const request = useRef({
-    candidate,
-    stage,
-    cameraId,
-    at,
-    capture,
-    issue,
-    placed,
-    sceneSize,
-  });
-  request.current = {
-    candidate,
-    stage,
-    cameraId,
-    at,
-    capture,
-    issue,
-    placed,
-    sceneSize,
-  };
+  const source = useMemo(() => issue ? {
+    ...stage,
+    cameras: stage.cameras.map(c => c.id === cameraId ? { ...c, pose: camera.pose, moveClips: [] } : c),
+  } : candidate, [stage, cameraId, camera, candidate, issue]);
+  const frameRequest = { source, cameraId, at, capture, placed, sceneSize };
+  const request = useRef(frameRequest);
+  request.current = frameRequest;
   const frames = useRef<[number, number]>([0, 0]);
   const previewResume = useRef(0);
   const timingEdit = useRef(false);
-  const previewTimer = useRef<ReturnType<typeof setTimeout> | undefined>(
-    undefined,
-  );
-  const deferPreview = (released = false) => {
-    if (step !== 2) return;
-    timingEdit.current = true;
-    previewResume.current = performance.now() + (released ? 0 : 60);
+  const previewTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const cancelPreview = () => {
     frames.current.forEach(cancelAnimationFrame);
     frames.current = [0, 0];
     clearTimeout(previewTimer.current);
     previewTimer.current = undefined;
+  };
+  const deferPreview = (released = false) => {
+    if (step !== 2) return;
+    timingEdit.current = true;
+    previewResume.current = performance.now() + (released ? 0 : 60);
+    cancelPreview();
     setViewRevision((v) => v + 1);
   };
   useEffect(() => {
@@ -401,41 +300,11 @@ export function StageCameraMoveEditor({
         frames.current[0] = 0;
         frames.current[1] = requestAnimationFrame(() => {
           frames.current[1] = 0;
-          const r = request.current;
+          const { source, cameraId, at, capture, placed, sceneSize } = request.current;
           try {
-            const source = r.issue
-              ? {
-                  ...r.stage,
-                  cameras: r.stage.cameras.map((c) =>
-                    c.id === r.cameraId
-                      ? {
-                          ...c,
-                          pose: r.candidate.cameras.find(
-                            (c) => c.id === r.cameraId,
-                          )!.pose,
-                          moveClips: [],
-                        }
-                      : c,
-                  ),
-                }
-              : r.candidate;
-            const scene = r.capture(
-              source,
-              r.cameraId,
-              r.at,
-              "scene",
-              sceneCamera.current,
-              r.placed,
-              r.sceneSize,
-            );
+            const scene = capture(source, cameraId, at, "scene", sceneCamera.current, placed, sceneSize);
             sceneCamera.current ??= scene.camera;
-            setPictures({
-              scene: scene.image,
-              camera: r.placed
-                ? r.capture(source, r.cameraId, r.at, "camera").image
-                : "",
-              at: r.at,
-            });
+            setPictures({ scene: scene.image, camera: placed ? capture(source, cameraId, at, "camera").image : "", at });
             setPreviewError("");
           } catch {
             setPreviewError(t("editors.stage.ui.rendererNotReady"));
@@ -453,28 +322,8 @@ export function StageCameraMoveEditor({
       step === 2 ? Math.max(0, previewResume.current - performance.now()) : 0;
     if (delay) previewTimer.current = setTimeout(captureNext, delay);
     else captureNext();
-  }, [
-    candidate,
-    stage,
-    cameraId,
-    at,
-    sceneRevision,
-    issue,
-    placed,
-    viewRevision,
-    viewVersion,
-    sceneSize,
-    t,
-  ]);
-  useEffect(
-    () => () => {
-      clearTimeout(previewTimer.current);
-      previewTimer.current = undefined;
-      frames.current.forEach(cancelAnimationFrame);
-      frames.current = [0, 0];
-    },
-    [],
-  );
+  }, [candidate, stage, cameraId, at, sceneRevision, issue, placed, viewRevision, viewVersion, sceneSize, t]);
+  useEffect(() => cancelPreview, []);
   const perform = async (action: () => Promise<void>) => {
     if (busy.current) return;
     busy.current = true;
@@ -538,17 +387,11 @@ export function StageCameraMoveEditor({
   );
   const targetHeight = placed ? (
     <output className="cw-stage-move-target-height">
-      {t("cameraMove.targetHeightCompact", {
-        height: draft.startingPose.target.y.toFixed(2),
-      })}
+      {t("cameraMove.targetHeightCompact", { height: draft.startingPose.target.y.toFixed(2) })}
     </output>
   ) : null;
   return (
-    <div
-      className="cw-stage-move-backdrop"
-      data-step={step + 1}
-      onPointerDown={(e) => e.stopPropagation()}
-    >
+    <div className="cw-stage-move-backdrop" data-step={step + 1} onPointerDown={(e) => e.stopPropagation()}>
       <div
         ref={root}
         className="cw-stage-move-editor"
@@ -668,16 +511,10 @@ export function StageCameraMoveEditor({
               </div>
               <div className="cw-stage-move-target-row">
                 <StageDragNumber
-                  label={t("cameraMove.cameraDistance")}
-                  ariaLabel={t("cameraMove.cameraDistance")}
-                  value={distance}
-                  min={0.2}
-                  max={10000}
-                  step={0.01}
-                  unit={t("cameraMove.unit.m")}
-                  valueAlign="start"
-                  formatValue={(v) => v.toFixed(2)}
-                  onCommit={changeDistance}
+                  label={t("cameraMove.cameraDistance")} ariaLabel={t("cameraMove.cameraDistance")}
+                  value={distance} min={0.2} max={10000}
+                  step={0.01} unit={t("cameraMove.unit.m")} valueAlign="start"
+                  formatValue={(v) => v.toFixed(2)} onCommit={changeDistance}
                 />
               </div>
               <footer>
@@ -692,24 +529,15 @@ export function StageCameraMoveEditor({
                 <div>
                   <label>
                     {t("cameraMove.start")}
-                    <button
-                      className="cw-stage-move-use-current"
-                      onClick={() => timing("start", mainTime)}
-                    >
+                    <button className="cw-stage-move-use-current" onClick={() => timing("start", mainTime)}>
                       ◷　{t("cameraMove.useCurrent")}
                     </button>
                   </label>
                   <StageDragNumber
-                    label=""
-                    ariaLabel={t("cameraMove.start")}
-                    value={draft.start}
-                    min={0}
-                    max={Math.max(0, stage.duration - draft.duration)}
-                    step={0.01}
-                    unit={t("cameraMove.unit.s")}
-                    valueAlign="start"
-                    formatValue={(v) => String(Number(v.toFixed(3)))}
-                    onCommit={(v) => timing("start", v)}
+                    label="" ariaLabel={t("cameraMove.start")} value={draft.start}
+                    min={0} max={Math.max(0, stage.duration - draft.duration)} step={0.01}
+                    unit={t("cameraMove.unit.s")} valueAlign="start"
+                    formatValue={(v) => String(Number(v.toFixed(3)))} onCommit={(v) => timing("start", v)}
                   />
                 </div>
                 <div>
@@ -721,10 +549,7 @@ export function StageCameraMoveEditor({
                     min={cameraMoveMinimumDuration(draft, stage.fps)}
                     max={
                       draft.presetId === "half-arc"
-                        ? Math.min(
-                            stage.duration - draft.start,
-                            cameraMovePathLength(draft) * 30,
-                          )
+                        ? Math.min(stage.duration - draft.start, cameraMovePathLength(draft) * 30)
                         : maximumDuration
                     }
                     step={0.01}
@@ -748,12 +573,7 @@ export function StageCameraMoveEditor({
                       step={0.1}
                       value={amplitude}
                       onChange={(event) =>
-                        update(
-                          cameraMoveWithAmplitude(
-                            draft,
-                            Number(event.target.value),
-                          ),
-                        )
+                        update(cameraMoveWithAmplitude(draft, Number(event.target.value)))
                       }
                     />
                   </div>
@@ -761,17 +581,14 @@ export function StageCameraMoveEditor({
                 </div>
               </div>
               <div
-                className="cw-stage-move-previews"
-                data-preview-time={pictures.at}
+                className="cw-stage-move-previews" data-preview-time={pictures.at}
                 aria-busy={previewPending}
               >
                 <figure>
                   <figcaption>{t("cameraMove.directorView")}</figcaption>
                   {pictures.scene && (
                     <img
-                      data-move-view="scene"
-                      src={pictures.scene}
-                      draggable={false}
+                      data-move-view="scene" src={pictures.scene} draggable={false}
                       alt={t("cameraMove.scene")}
                     />
                   )}
@@ -790,9 +607,7 @@ export function StageCameraMoveEditor({
                     >
                       {pictures.camera && (
                         <img
-                          data-move-view="camera"
-                          src={pictures.camera}
-                          draggable={false}
+                          data-move-view="camera" src={pictures.camera} draggable={false}
                           alt={t("cameraMove.camera")}
                         />
                       )}
@@ -822,10 +637,8 @@ export function StageCameraMoveEditor({
         </section>
         {step < 2 && (
           <aside
-            className="cw-stage-move-monitor"
-            data-collapsed={collapsed}
-            data-empty={!placed || !pictures.camera}
-            aria-busy={previewPending}
+            className="cw-stage-move-monitor" data-collapsed={collapsed}
+            data-empty={!placed || !pictures.camera} aria-busy={previewPending}
           >
             <header>
               <span>
@@ -833,8 +646,7 @@ export function StageCameraMoveEditor({
                 {t("cameraMove.monitor")}
               </span>
               <button
-                aria-label={t("cameraMove.togglePreview")}
-                aria-expanded={!collapsed}
+                aria-label={t("cameraMove.togglePreview")} aria-expanded={!collapsed}
                 onClick={() => setCollapsed((v) => !v)}
               >
                 {collapsed ? "⌄" : "⌃"}
@@ -843,9 +655,7 @@ export function StageCameraMoveEditor({
             {!collapsed &&
               (placed && pictures.camera ? (
                 <img
-                  data-move-view="camera"
-                  src={pictures.camera}
-                  draggable={false}
+                  data-move-view="camera" src={pictures.camera} draggable={false}
                   alt={t("cameraMove.camera")}
                 />
               ) : (
@@ -858,14 +668,12 @@ export function StageCameraMoveEditor({
             <section aria-label={t("cameraMove.seams")}>
               <p>{t("cameraMove.alignDisclosure")}</p>
               {seams.map((seam) => (
-                <div key={`${seam.clipId}:${seam.channel}`}>
+                <div key={`${seam.clipId}:${seam.time}:${seam.channel}`}>
                   <p>
                     {t("cameraMove.seamDetail", {
-                      clip:
-                        camera.moveClips?.find((c) => c.id === seam.clipId)
-                          ?.name || seam.clipId,
+                      clip: seam.name,
                       time: seam.time.toFixed(9),
-                      channel: t(`cameraMove.channel.${seam.channel}` as never),
+                      channel: channelLabel(seam.channel),
                       actual: JSON.stringify(seam.actual),
                       expected: JSON.stringify(seam.expected),
                     })}
@@ -887,9 +695,7 @@ export function StageCameraMoveEditor({
                       }}
                     >
                       {t("cameraMove.align", {
-                        clip:
-                          camera.moveClips?.find((c) => c.id === seam.clipId)
-                            ?.name || seam.clipId,
+                        clip: seam.name,
                       })}
                     </button>
                   )}
@@ -912,12 +718,7 @@ export function StageCameraMoveEditor({
             <button
               disabled={reviewing || saving}
               onClick={async () => {
-                const key = JSON.stringify({
-                  draft,
-                  stage,
-                  alignmentOnly,
-                  alignedNeighbors: [],
-                });
+                const key = JSON.stringify({ draft, stage, alignmentOnly, alignedNeighbors: [] });
                 setAlignedNeighbors([]);
                 currentReviewKey.current = key;
                 setReviewing(true);
@@ -930,9 +731,7 @@ export function StageCameraMoveEditor({
                     setStaleReview(false);
                   }
                 } catch (error) {
-                  setError(
-                    error instanceof Error ? error.message : String(error),
-                  );
+                  setError(error instanceof Error ? error.message : String(error));
                 } finally {
                   setReviewing(false);
                 }
@@ -950,11 +749,7 @@ export function StageCameraMoveEditor({
                 {t("cameraMove.impact", {
                   camera: validReview.impact.cameraName,
                   version: validReview.version,
-                  channels: validReview.impact.channels
-                    .map((channel) =>
-                      t(`cameraMove.channel.${channel}` as never),
-                    )
-                    .join(", "),
+                  channels: validReview.impact.channels.map(channelLabel).join(", "),
                   start: validReview.impact.affectedRange.start,
                   end: validReview.impact.affectedRange.end,
                 })}
@@ -978,8 +773,7 @@ export function StageCameraMoveEditor({
               </button>
               <label>
                 <input
-                  type="checkbox"
-                  checked={replacementApproved}
+                  type="checkbox" checked={replacementApproved}
                   disabled={!validReview.replacement.canApply}
                   onChange={(event) => setApproved(event.target.checked)}
                 />
@@ -995,26 +789,18 @@ export function StageCameraMoveEditor({
           {error && <p role="alert">{error}</p>}
           {placed && maximumDuration + 1e-8 < draft.duration && (
             <p role="alert">
-              {t("cameraMove.maximumDuration", {
-                duration: maximumDuration.toFixed(2),
-              })}
+              {t("cameraMove.maximumDuration", { duration: maximumDuration.toFixed(2) })}
             </p>
           )}
           {step === 2 && (onDelete || onConvert) && (
             <div>
               {onConvert && (
-                <button
-                  disabled={saving}
-                  onClick={() => void perform(onConvert)}
-                >
+                <button disabled={saving} onClick={() => void perform(onConvert)}>
                   {t("cameraMove.convert")}
                 </button>
               )}
               {onDelete && (
-                <button
-                  disabled={saving}
-                  onClick={() => void perform(onDelete)}
-                >
+                <button disabled={saving} onClick={() => void perform(onDelete)}>
                   {t("cameraMove.delete")}
                 </button>
               )}

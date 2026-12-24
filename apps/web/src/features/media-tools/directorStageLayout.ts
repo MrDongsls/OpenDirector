@@ -15,13 +15,8 @@ export const LAYOUT_LIMITS: Record<
   timeline: { min: 140, max: 460, fallback: 176 },
 };
 
-export const LAYOUT_KEYS: Record<
-  DirectorStageResizeTarget,
-  keyof DirectorStageLayout
-> = {
-  left: "leftWidth",
-  right: "rightWidth",
-  timeline: "timelineHeight",
+export const LAYOUT_KEYS: Record<DirectorStageResizeTarget, keyof DirectorStageLayout> = {
+  left: "leftWidth", right: "rightWidth", timeline: "timelineHeight",
 };
 
 export function clampLayoutSize(
@@ -41,10 +36,7 @@ export function maximumSidePanelWidth(
 ): number {
   if (!viewportWidth) return LAYOUT_LIMITS[target].max;
   const other = target === "left" ? layout.rightWidth : layout.leftWidth;
-  const minimumCenter = Math.min(
-    700,
-    viewportWidth - LAYOUT_LIMITS.left.min - LAYOUT_LIMITS.right.min,
-  );
+  const minimumCenter = Math.min(700, viewportWidth - LAYOUT_LIMITS.left.min - LAYOUT_LIMITS.right.min);
   return Math.max(
     LAYOUT_LIMITS[target].min,
     Math.min(LAYOUT_LIMITS[target].max, viewportWidth - other - minimumCenter),

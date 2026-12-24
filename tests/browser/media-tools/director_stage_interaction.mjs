@@ -266,6 +266,25 @@ try {
     "the no-selection inspector updates stage lights",
   );
   await tree.getByRole("group").filter({ hasText: "Characters (1)" }).waitFor();
+  const checkVectorCommit = async () => {
+    const row = page.locator(".cw-stage-inspector .cw-stage-vector [role=slider]").first();
+    const label = row.locator(".cw-stage-drag-value-label");
+    await label.scrollIntoViewIfNeeded();
+    const start = await row.getAttribute("aria-valuenow");
+    const box = await label.boundingBox();
+    await page.mouse.move(box.x + 2, box.y + 2);
+    await page.mouse.down();
+    await page.mouse.move(box.x + 34, box.y + 2, { steps: 3 });
+    await page.mouse.up();
+    const committed = await row.getAttribute("aria-valuenow");
+    assert.notEqual(committed, start);
+    await page.mouse.click(box.x + 2, box.y + 2);
+    assert.equal(await row.getAttribute("aria-valuenow"), committed, "a cancelled gesture preserves the last drag");
+    await buttonNamed(page.locator(".cw-stage-console"), "Undo").click();
+    assert.equal(await row.getAttribute("aria-valuenow"), start, "one undo restores the entire drag");
+  };
+  await tree.locator(".cw-stage-camera-tree-row button").first().click();
+  await checkVectorCommit();
   await tree
     .getByRole("treeitem", { name: "Person 1", exact: false })
     .getByRole("button")
@@ -276,6 +295,7 @@ try {
     0,
     "selecting an object restores object properties",
   );
+  await checkVectorCommit();
   await buttonNamed(tree
     .getByRole("treeitem", { name: "Person 1", exact: false }), "Focus Person 1")
     .click();
@@ -360,6 +380,7 @@ console.log(
       "object selection restores object properties",
       "tree focus selects without dirtying the camera",
       "the anchored action bar duplicates and deletes",
+      "camera and object vector drags survive cancellation and undo once",
       "view settings toggle the indicator and name labels",
       "WASD/QE move the default viewport camera without a roam toggle",
       "no page errors",

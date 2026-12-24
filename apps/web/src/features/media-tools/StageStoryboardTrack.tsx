@@ -3,28 +3,19 @@ import { CanvasIcon } from "../canvas/CanvasIcon.tsx";
 import { useI18n } from "../../i18n/I18nProvider.tsx";
 import type { LocalStageDocument, StageShot } from "./stageDocument.ts";
 import {
-  StageStoryboardThumbnailCache,
-  prepareStageStoryboardThumbnailKeys,
-  stageStoryboardThumbnailSize,
+  type StageStoryboardThumbnailShot,
+  StageStoryboardThumbnailCache, prepareStageStoryboardThumbnailKeys, stageStoryboardThumbnailSize,
 } from "./stageStoryboardThumbnail.ts";
 import {
-  normalizeStoryboardTime,
-  packStageStoryboard,
-  stageStoryboardIssue,
-  type StageStoryboardEdit,
+  normalizeStoryboardTime, packStageStoryboard, stageStoryboardIssue, type StageStoryboardEdit,
 } from "./stageStoryboard.ts";
 import type { StageTimelineStoryboardInterval } from "./stageTimeline.ts";
-
-export type StageStoryboardThumbnailShot =
-  | { kind: "image"; image: string }
-  | { kind: "failed" }
-  | { kind: "wait" };
 
 const IDLE_TIMEOUT_MS = 500;
 const GESTURE_POLL_MS = 150;
 const MARKER_INSET = 4;
 
-export interface StageStoryboardTrackProps {
+interface StageStoryboardTrackProps {
   stage: LocalStageDocument;
   sceneRevision: number;
   blocks: readonly StageTimelineStoryboardInterval[];
@@ -42,28 +33,14 @@ export interface StageStoryboardTrackProps {
 }
 
 export function StageStoryboardTrack({
-  stage,
-  sceneRevision,
-  blocks,
-  duration,
-  selectedBlockId,
-  activeBlockId,
-  thumbnail,
-  thumbnailReady,
-  onSelect,
-  displayedShots,
-  editable,
-  onDraggingChange,
-  onPreview,
-  onCommit,
+  stage, sceneRevision, blocks, duration, selectedBlockId,
+  activeBlockId, thumbnail, thumbnailReady, onSelect, displayedShots,
+  editable, onDraggingChange, onPreview, onCommit,
 }: StageStoryboardTrackProps) {
   const { t } = useI18n();
   const cache = useState(() => new StageStoryboardThumbnailCache())[0];
   const [, setArrived] = useState(0);
-  const size = useMemo(
-    () => stageStoryboardThumbnailSize(stage.aspectRatio),
-    [stage.aspectRatio],
-  );
+  const size = useMemo(() => stageStoryboardThumbnailSize(stage.aspectRatio), [stage.aspectRatio]);
   const wanted = useMemo(() => {
     if (!blocks.length) return [];
     const keyFor = prepareStageStoryboardThumbnailKeys(stage, sceneRevision);
@@ -94,9 +71,7 @@ export function StageStoryboardTrack({
   shoot.current = thumbnail;
 
   useEffect(() => {
-    cache.retain(
-      wanted.flatMap(({ block, key }) => (key === null ? [] : [block.id])),
-    );
+    cache.retain(wanted.flatMap(({ block, key }) => (key === null ? [] : [block.id])));
     if (!thumbnailReady) return;
     let stopped = false;
     let idle: number | null = null;
@@ -123,11 +98,7 @@ export function StageStoryboardTrack({
         timer = window.setTimeout(run, GESTURE_POLL_MS);
         return;
       }
-      cache.store(
-        next.blockId,
-        next.key,
-        shot.kind === "failed" ? null : shot.image,
-      );
+      cache.store(next.blockId, next.key, shot.kind === "failed" ? null : shot.image);
       setArrived((count) => count + 1);
       if (cache.pending().length) later(run);
     };
@@ -296,16 +267,10 @@ export function StageStoryboardTrack({
             mode: "reorder",
             carried: {
               blockId: current.block.id,
-              offset: Math.min(
-                Math.max(clientX - current.x, current.limits.min),
-                current.limits.max,
-              ),
+              offset: Math.min(Math.max(clientX - current.x, current.limits.min), current.limits.max),
               insertAt: result?.insertAt === undefined
                 ? null
-                : Math.min(
-                    (result.insertAt / duration) * current.width,
-                    current.width - MARKER_INSET,
-                  ),
+                : Math.min((result.insertAt / duration) * current.width, current.width - MARKER_INSET),
             },
           });
           if (reportedDrag.current || dragReportQueued.current) return;
@@ -324,8 +289,7 @@ export function StageStoryboardTrack({
       {shownGesture?.carried?.insertAt != null && (
         <div
           className="cw-stage-storyboard-insert-marker"
-          data-testid="director-stage-storyboard-insert-marker"
-          aria-hidden="true"
+          data-testid="director-stage-storyboard-insert-marker" aria-hidden="true"
           style={{ left: shownGesture.carried.insertAt }}
         />
       )}
@@ -381,12 +345,9 @@ export function StageStoryboardTrack({
               <span className="cw-stage-storyboard-block-name">{name}</span>
               {editable && (index === 0 ? ["right"] : ["left", "right"]).map((edge) => (
                 <span
-                  aria-hidden="true"
-                  className={`cw-stage-storyboard-resize-handle is-${edge}`}
-                  data-testid="director-stage-storyboard-resize-handle"
-                  data-edge={edge}
-                  data-boundary-owner={edge === "left" ? layout[index - 1].id : block.id}
-                  key={edge}
+                  aria-hidden="true" className={`cw-stage-storyboard-resize-handle is-${edge}`}
+                  data-testid="director-stage-storyboard-resize-handle" data-edge={edge}
+                  data-boundary-owner={edge === "left" ? layout[index - 1].id : block.id} key={edge}
                 />
               ))}
             </button>

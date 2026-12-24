@@ -1098,6 +1098,13 @@ try {
       await until((s) => !doc(s).data.cameras[0].moveClips?.length),
     );
     assert.ok(converted.data.cameras[0].channels.position.length > 2);
+    const toolbar = page.locator(".cw-stage-toolbar");
+    await toolbar.getByRole("button", { name: L.undo, exact: true }).click();
+    const undone = await until(s => doc(s).data.cameras[0].moveClips?.[0]?.id === convertClip.id);
+    assert.deepEqual(doc(undone).data, preconvert.data);
+    await toolbar.getByRole("button", { name: L.redo, exact: true }).click();
+    const redone = await until(s => !doc(s).data.cameras[0].moveClips?.length);
+    assert.deepEqual(doc(redone).data, converted.data);
     await apply();
     await page.reload();
     await open();

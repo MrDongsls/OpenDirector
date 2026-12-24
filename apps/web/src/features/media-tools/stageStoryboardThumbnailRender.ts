@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import type { StageCamera, StageSample } from "./stageDocument.ts";
 
-export interface StageStoryboardThumbnailViewport {
+interface StageStoryboardThumbnailViewport {
   renderer: THREE.WebGLRenderer;
   scene: THREE.Scene;
   hideViewport: () => () => void;

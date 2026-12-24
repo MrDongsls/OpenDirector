@@ -16,10 +16,10 @@ import {
   sampleStagePreview,
   sampleStageEditingViewport,
   sampleStageCamera,
-  sampleStageCameraEndpoint,
   stageCameraEndpointId,
   editStageObjectAt,
   editStageObjectPlacement,
+  transformStageObject,
   editStageCameraAt,
   editStageCameraEndpointAt,
   stageWithCamera,
@@ -64,7 +64,7 @@ import {
   navigateStageHistory,
 } from "../../../apps/web/src/features/media-tools/stageHistory.ts";
 import {
-  groundObject,
+  stageGroundOffset,
   groundedPositionY,
 } from "../../../apps/web/src/features/media-tools/stageGrounding.ts";
 import * as THREE from "three";
@@ -102,14 +102,14 @@ test("grounding uses the rendered object's bottom instead of its origin", () => 
   assert.ok(Math.abs(groundedPositionY(object, 0) + 0.1) < 1e-6);
 
   object.position.y = groundedPositionY(object, 0);
-  groundObject(object, 0);
+  object.position.y += stageGroundOffset(object)!;
   const bounds = new THREE.Box3().setFromObject(object);
   assert.ok(Math.abs(bounds.min.y) < 1e-6);
 
   object.position.y = 0;
   object.scale.y = 2;
   assert.ok(Math.abs(groundedPositionY(object, 0) + 0.2) < 1e-6);
-  groundObject(object, 0);
+  object.position.y += stageGroundOffset(object)!;
   const scaledBounds = new THREE.Box3().setFromObject(object);
   assert.ok(Math.abs(scaledBounds.min.y) < 1e-6);
 
@@ -193,7 +193,7 @@ test("object state defaults, migrates, round-trips, and locked objects stay unch
   assert.equal(sameLocalStage(stage, explicit), false);
   assert.deepEqual(sampleStage(stage, 3).objects[0]!.position, sampleStage(explicit, 3).objects[0]!.position);
   assert.deepEqual(editStageObjectAt(explicit, explicit.objects[0]!.id, 2, { name: "blocked" }), explicit);
-  assert.deepEqual(editStageObjectPlacement(explicit, explicit.objects[0]!.id, {
+  assert.deepEqual(transformStageObject(explicit, explicit.objects[0]!.id, 2, {
     position: { x: 5, y: 0, z: 0 },
     rotation: { x: 0, y: 0, z: 0 },
     scale: { x: 1, y: 1, z: 1 },
@@ -276,23 +276,9 @@ test("camera channels round-trip independently and a position edit does not touc
 
 test("camera and viewpoint endpoints have stable identities and independent edits", () => {
   const stage = createLocalStage();
-  const camera = sampleStageCameraEndpoint(stage, "camera-1", "camera", 0);
-  const viewpoint = sampleStageCameraEndpoint(stage, "camera-1", "viewpoint", 0);
+  const initial = sampleStageCamera(stage, "camera-1", 0);
   assert.equal(stageCameraEndpointId("camera-1", "camera"), "camera-1:camera");
   assert.equal(stageCameraEndpointId("camera-1", "viewpoint"), "camera-1:viewpoint");
-  assert.deepEqual(camera, {
-    id: "camera-1:camera",
-    cameraId: "camera-1",
-    kind: "camera",
-    position: stage.cameras[0]!.pose.position,
-  });
-  assert.deepEqual(viewpoint, {
-    id: "camera-1:viewpoint",
-    cameraId: "camera-1",
-    kind: "viewpoint",
-    position: stage.cameras[0]!.pose.target,
-  });
-
   const movedCamera = editStageCameraEndpointAt(
     stage,
     "camera-1",
@@ -304,11 +290,6 @@ test("camera and viewpoint endpoints have stable identities and independent edit
     ...stage.cameras[0]!.pose,
     position: { x: 8, y: 4, z: 6 },
   });
-  assert.deepEqual(
-    sampleStageCameraEndpoint(movedCamera, "camera-1", "viewpoint", 0).position,
-    viewpoint.position,
-  );
-
   const movedViewpoint = editStageCameraEndpointAt(
     stage,
     "camera-1",
@@ -320,10 +301,6 @@ test("camera and viewpoint endpoints have stable identities and independent edit
     ...stage.cameras[0]!.pose,
     target: { x: 1, y: 2, z: 0 },
   });
-  assert.deepEqual(
-    sampleStageCameraEndpoint(movedViewpoint, "camera-1", "camera", 0).position,
-    camera.position,
-  );
   assert.throws(
     () =>
       editStageCameraEndpointAt(
@@ -331,7 +308,7 @@ test("camera and viewpoint endpoints have stable identities and independent edit
         "camera-1",
         "viewpoint",
         0,
-        camera.position,
+        initial.position,
       ),
     /摄像机|camera/i,
   );
@@ -492,7 +469,7 @@ test("an orbit end within renderer float noise commits no camera edit", () => {
 test("placement dragging rewrites the base transform without authoring keyframes", () => {
   const stage = stageWithPerson(),
     id = stage.objects[0]!.id;
-  const placed = editStageObjectPlacement(stage, id, {
+  const placed = transformStageObject(stage, id, 2, {
     position: { x: 3, y: 1, z: -2 },
     rotation: { x: 0, y: 1.2, z: 0 },
     scale: { x: 2, y: 2, z: 2 },
@@ -543,6 +520,10 @@ test("placement on keyframed subjects changes only their base transform", () => 
     motionClips: [],
   });
   const parsed = parseLocalStageValue(stage);
+  const keyed = transformStageObject(parsed, "person", 3, {
+    ...parsed.objects[0]!, position: { x: 7, y: 1, z: 2 },
+  });
+  assert.deepEqual(sampleStage(keyed, 3).objects[0]!.position, { x: 7, y: 1, z: 2 });
   const placed = editStageObjectPlacement(parsed, "person", {
     position: { x: 9, y: 1, z: 2 },
     rotation: { x: 0, y: 0, z: 0 },
@@ -1021,43 +1002,28 @@ test("the stored stage parser keeps sparse shots exactly as they were stored", (
   assert.equal(stageStoryboardIssue(sparse), "storyboard_leading_gap");
 });
 
-test("the storyboard read model lists stored blocks, the end and why no block can follow", () => {
+test("the storyboard reports its end and why no block can follow", () => {
   const two = [block("block-a", 0, 2), block("block-b", 2, 2)];
   assert.deepEqual(readStageStoryboard(stageOf([])), {
-    blocks: [],
     end: 0,
     canAppend: true,
     cannotAppendReason: null,
   });
   assert.deepEqual(readStageStoryboard(stageOf(two, 5)), {
-    blocks: [
-      { id: "block-a", cameraId: CAMERA, order: 0, start: 0, duration: 2 },
-      { id: "block-b", cameraId: CAMERA, order: 1, start: 2, duration: 2 },
-    ],
     end: 4,
     canAppend: true,
     cannotAppendReason: null,
   });
   assert.deepEqual(readStageStoryboard(stageOf([...two, block("block-c", 4, 1)], 5)), {
-    blocks: [
-      { id: "block-a", cameraId: CAMERA, order: 0, start: 0, duration: 2 },
-      { id: "block-b", cameraId: CAMERA, order: 1, start: 2, duration: 2 },
-      { id: "block-c", cameraId: CAMERA, order: 2, start: 4, duration: 1 },
-    ],
     end: 5,
     canAppend: false,
     cannotAppendReason: "storyboard_exhausted",
   });
   assert.deepEqual(readStageStoryboard(stageOf([block("a", 1, 1), block("b", 4, 0.000412)])), {
-    blocks: [
-      { id: "a", cameraId: CAMERA, order: 0, start: 1, duration: 1 },
-      { id: "b", cameraId: CAMERA, order: 1, start: 4, duration: 0.000412 },
-    ],
     end: 4,
     canAppend: false,
     cannotAppendReason: "storyboard_leading_gap",
   });
-  assert.doesNotThrow(() => readStageStoryboard(stageOf(two)));
 });
 
 test("the strict storyboard validator names the violation and explains it through the catalog", () => {
@@ -1224,13 +1190,6 @@ test("storyboard times and verdicts match the Python service case for case", () 
     );
     assert.equal(stageStoryboardIssue(stage), track.issue, track.name);
     assert.deepEqual(readStageStoryboard(stage), {
-      blocks: track.shots.map(([id, cameraId, start, duration], order) => ({
-        id,
-        cameraId,
-        order,
-        start,
-        duration,
-      })),
       end: track.end,
       canAppend: track.canAppend,
       cannotAppendReason: track.cannotAppendReason,

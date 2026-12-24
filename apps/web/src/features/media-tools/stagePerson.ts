@@ -4,15 +4,8 @@ export const STAGE_PERSON_REST_HIPS_Y = 0.945;
 
 export function buildStagePerson(color: string, simple = false): THREE.Group {
   const group = new THREE.Group();
-  const body = new THREE.MeshStandardMaterial({
-    color,
-    roughness: 0.72,
-    metalness: 0.12,
-  });
-  const joint = new THREE.MeshStandardMaterial({
-    color: "#303631",
-    roughness: 0.8,
-  });
+  const body = new THREE.MeshStandardMaterial({ color, roughness: 0.72, metalness: 0.12 });
+  const joint = new THREE.MeshStandardMaterial({ color: "#303631", roughness: 0.8 });
   const part = (
     parent: THREE.Object3D,
     geometry: THREE.BufferGeometry,
@@ -70,19 +63,11 @@ export function buildStagePerson(color: string, simple = false): THREE.Group {
   );
   part(hips, chest, body, [0, 0, 0], [1, 1, 0.6]);
   ellipsoid(hips, [0, 0.28, 0.09], [0.125, 0.09, 0.04]);
-  part(
-    hips,
-    new THREE.CylinderGeometry(0.055, 0.065, 0.12, 16),
-    joint,
-    [0, 0.59, 0],
-  );
+  part(hips, new THREE.CylinderGeometry(0.055, 0.065, 0.12, 16), joint, [0, 0.59, 0]);
   ellipsoid(hips, [0, 0.75, 0], [0.115, 0.16, 0.115]);
   ellipsoid(hips, [0, 0.735, 0.089], [0.078, 0.101, 0.044]);
   ellipsoid(hips, [0, 0.74, 0.126], [0.026, 0.037, 0.025]);
-  for (const [side, sign] of [
-    ["left", -1],
-    ["right", 1],
-  ] as const) {
+  for (const [side, sign] of [["left", -1], ["right", 1]] as const) {
     const hip = bone(hips, `${side}Hip`, sign * 0.115, 0);
     ellipsoid(hip, [0, -0.025, 0], [0.105, 0.1, 0.1], joint);
     ellipsoid(hip, [0, -0.2, 0], [0.107, 0.225, 0.1]);

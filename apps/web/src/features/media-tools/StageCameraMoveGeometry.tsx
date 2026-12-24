@@ -1,3 +1,4 @@
+import { disposeObject } from "./stageThreeScene.ts";
 import { useEffect, useRef, useState } from "react";
 import * as THREE from "three";
 import { TransformControls } from "three/addons/controls/TransformControls.js";
@@ -13,15 +14,8 @@ export interface CameraMovePicture {
 }
 
 export function StageCameraMoveGeometry({
-  image,
-  viewCamera,
-  pose,
-  mode,
-  disabled,
-  onEdit,
-  onPlace,
-  onDragChange,
-  onView,
+  image, viewCamera, pose, mode, disabled,
+  onEdit, onPlace, onDragChange, onView,
 }: {
   image: string;
   viewCamera: StageCamera;
@@ -35,23 +29,10 @@ export function StageCameraMoveGeometry({
 }) {
   const { t } = useI18n();
   const host = useRef<HTMLDivElement>(null);
-  const latest = useRef({
-    pose,
-    mode,
-    disabled,
-    onEdit,
-    onPlace,
-    onDragChange,
-    onView,
-  });
+  const latest = useRef({ pose, mode, disabled, onEdit, onPlace, onDragChange, onView });
   latest.current = {
-    pose,
-    mode,
-    disabled,
-    onEdit,
-    onPlace,
-    onDragChange,
-    onView,
+    pose, mode, disabled, onEdit, onPlace,
+    onDragChange, onView,
   };
   const runtime = useRef<{ sync: () => void; cancel: () => void } | null>(null);
   const [failed, setFailed] = useState(false);
@@ -64,11 +45,7 @@ export function StageCameraMoveGeometry({
       0.05,
       10000,
     );
-    poseStagePreviewCamera(
-      camera,
-      viewCamera,
-      container.clientWidth / Math.max(1, container.clientHeight),
-    );
+    poseStagePreviewCamera(camera, viewCamera, container.clientWidth / Math.max(1, container.clientHeight));
     let renderer: THREE.WebGLRenderer;
     try {
       renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true });
@@ -84,11 +61,7 @@ export function StageCameraMoveGeometry({
     canvas.setAttribute("aria-label", t("cameraMove.geometryControls"));
     container.append(canvas);
     const orbit = new OrbitControls(camera, canvas);
-    orbit.target.set(
-      viewCamera.target.x,
-      viewCamera.target.y,
-      viewCamera.target.z,
-    );
+    orbit.target.set(viewCamera.target.x, viewCamera.target.y, viewCamera.target.z);
     orbit.enableDamping = false;
     orbit.update();
     const target = new THREE.Mesh(
@@ -97,20 +70,13 @@ export function StageCameraMoveGeometry({
     );
     scene.add(target);
     const stem = new THREE.Line(
-      new THREE.BufferGeometry().setFromPoints([
-        new THREE.Vector3(),
-        new THREE.Vector3(),
-      ]),
+      new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]),
       new THREE.LineBasicMaterial({ color: 0xdddddd, depthTest: false }),
     );
     scene.add(stem);
     const foot = new THREE.Mesh(
       new THREE.RingGeometry(0.09, 0.12, 32),
-      new THREE.MeshBasicMaterial({
-        color: 0xdddddd,
-        side: THREE.DoubleSide,
-        depthTest: false,
-      }),
+      new THREE.MeshBasicMaterial({ color: 0xdddddd, side: THREE.DoubleSide, depthTest: false }),
     );
     foot.rotation.x = -Math.PI / 2;
     scene.add(foot);
@@ -132,11 +98,7 @@ export function StageCameraMoveGeometry({
     scene.add(ring);
     const bearingHandle = new THREE.Mesh(
       new THREE.PlaneGeometry(0.19, 0.19),
-      new THREE.MeshBasicMaterial({
-        color: 0x7ced48,
-        depthTest: false,
-        side: THREE.DoubleSide,
-      }),
+      new THREE.MeshBasicMaterial({ color: 0x7ced48, depthTest: false, side: THREE.DoubleSide }),
     );
     bearingHandle.renderOrder = 10;
     scene.add(bearingHandle);
@@ -177,10 +139,7 @@ export function StageCameraMoveGeometry({
       points.needsUpdate = true;
       ring.visible = p.mode === "bearing";
       ring.position.copy(p.pose.target);
-      const yaw = Math.atan2(
-        p.pose.position.x - p.pose.target.x,
-        p.pose.position.z - p.pose.target.z,
-      );
+      const yaw = Math.atan2(p.pose.position.x - p.pose.target.x, p.pose.position.z - p.pose.target.z);
       ring.rotation.y = yaw;
       bearingHandle.visible = ring.visible;
       bearingHandle.position.set(
@@ -340,11 +299,7 @@ export function StageCameraMoveGeometry({
     const view = () => {
       if (placement || bearing || control.dragging) return;
       latest.current.onView({
-        position: {
-          x: camera.position.x,
-          y: camera.position.y,
-          z: camera.position.z,
-        },
+        position: { x: camera.position.x, y: camera.position.y, z: camera.position.z },
         target: { x: orbit.target.x, y: orbit.target.y, z: orbit.target.z },
         fov: camera.fov,
       });
@@ -379,15 +334,7 @@ export function StageCameraMoveGeometry({
       resize.disconnect();
       control.dispose();
       orbit.dispose();
-      scene.traverse((object) => {
-        if (object instanceof THREE.Mesh || object instanceof THREE.Line) {
-          object.geometry.dispose();
-          const materials = Array.isArray(object.material)
-            ? object.material
-            : [object.material];
-          materials.forEach((material) => material.dispose());
-        }
-      });
+      disposeObject(scene);
       renderer.dispose();
       renderer.forceContextLoss();
       canvas.remove();
@@ -397,9 +344,7 @@ export function StageCameraMoveGeometry({
   }, []);
   useEffect(() => runtime.current?.sync(), [pose, mode, disabled]);
   useEffect(() => {
-    host.current
-      ?.querySelector("canvas")
-      ?.setAttribute("aria-label", t("cameraMove.geometryControls"));
+    host.current?.querySelector("canvas")?.setAttribute("aria-label", t("cameraMove.geometryControls"));
   }, [t]);
   return (
     <div
@@ -433,12 +378,7 @@ export function StageCameraMoveGeometry({
         });
       }}
     >
-      <img
-        data-move-view="scene"
-        src={image}
-        alt={t("cameraMove.scene")}
-        draggable={false}
-      />
+      <img data-move-view="scene" src={image} alt={t("cameraMove.scene")} draggable={false} />
       {failed && <p role="alert">{t("editors.stage.ui.rendererNotReady")}</p>}
     </div>
   );
