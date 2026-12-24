@@ -2,20 +2,19 @@ import { useRef, useState, type PointerEvent } from "react";
 import { useT } from "../../i18n/I18nProvider.tsx";
 import { CanvasIcon } from "../canvas/CanvasIcon.tsx";
 import { cameraChannelsOf } from "./stageCameraSampling.ts";
-import { sampleStageCamera, snapStageTime, type LocalStageDocument, type StageCameraRig, type Vector3Value } from "./stageDocument.ts";
-import { applyStageCameraPath } from "./stageTimeline.ts";
+import { sampleStageCameraRigPose, snapStageTime, type LocalStageDocument, type StageCameraRig, type Vector3Value } from "./stageDocument.ts";
 
 type Track = "position" | "target";
 type Paths = Record<Track, Vector3Value[]>;
 const tracks = ["position", "target"] as const;
 
-export function StagePathEditor({ stage, camera, time, disabled, edit, record }: {
-  stage: LocalStageDocument;
+export function StagePathEditor({ stage, camera, time, disabled, applyPath, record }: {
+  stage: Pick<LocalStageDocument, "duration" | "fps">;
   camera: StageCameraRig;
   time: number;
   disabled: boolean;
   record: (mode: Track | "both") => void;
-  edit: (operation: (stage: LocalStageDocument) => LocalStageDocument) => void;
+  applyPath: (start: number, end: number, paths: Partial<Paths>) => void;
 }) {
   const t = useT();
   const [draft, setDraft] = useState<{ paths: Paths; extent: number; source: StageCameraRig }>();
@@ -26,7 +25,7 @@ export function StagePathEditor({ stage, camera, time, disabled, edit, record }:
   const drag = useRef<number | null>(null);
   const open = (from: number, span: number) => {
     const at = snapStageTime(stage, from);
-    const pose = sampleStageCamera(stage, camera.id, at);
+    const pose = sampleStageCameraRigPose(camera, at);
     const channels = cameraChannelsOf(camera);
     const read = (key: Track) => {
       const values = channels[key].filter(k => k.time >= at && k.time <= snapStageTime(stage, from + span)).map(k => k.value);
@@ -110,7 +109,7 @@ export function StagePathEditor({ stage, camera, time, disabled, edit, record }:
     <div className="cw-stage-path-pair">
       <button type="button" onClick={() => setDraft(undefined)}>{t("cameraMove.cancel")}</button>
       <button type="button" className="cw-stage-apply-path" disabled={!dirty} onClick={() =>
-        edit(current => applyStageCameraPath(current, camera.id, start, start + duration, changed))}>
+        applyPath(start, start + duration, changed)}>
         {t("editors.stage.ui.pathApply")}
       </button>
     </div>

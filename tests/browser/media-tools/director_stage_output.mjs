@@ -242,7 +242,7 @@ try {
     await secondDialog.getByRole("option", { name: "Storyboard" }).count(),
     0,
   );
-  await secondDialog.getByLabel("Frame rate").selectOption("25");
+  assert.equal(await secondDialog.getByLabel("Frame rate").inputValue(), "25");
   await buttonNamed(secondDialog, "Export").click();
   await page
     .getByText("Preview MP4 complete · 1280×720 · 25 fps", { exact: true })

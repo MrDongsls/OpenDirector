@@ -17,21 +17,7 @@ export function storyboardBlockEnd(shot: Pick<StageShot, "start" | "duration">):
   );
 }
 
-export const STAGE_STORYBOARD_ISSUES = [
-  "storyboard_leading_gap",
-  "storyboard_internal_gap",
-  "storyboard_overlap",
-  "storyboard_exceeds_duration",
-  "storyboard_duration_invalid",
-  "storyboard_camera_unknown",
-  "storyboard_block_invalid",
-  "storyboard_block_exists",
-  "storyboard_exhausted",
-  "storyboard_order_invalid",
-  "storyboard_block_unknown",
-] as const;
-
-export type StageStoryboardIssue = (typeof STAGE_STORYBOARD_ISSUES)[number];
+export type StageStoryboardIssue = Extract<ContractIssue["code"], `storyboard_${string}`>;
 
 export interface StageStoryboardSource {
   readonly duration: number;
@@ -39,15 +25,16 @@ export interface StageStoryboardSource {
   readonly cameras: readonly { readonly id: string }[];
 }
 
-type BackendStoryboardIssue = Extract<ContractIssue["code"], `storyboard_${string}`>;
-export type StoryboardIssuesMatchTheBackend = [
-  Exclude<BackendStoryboardIssue, StageStoryboardIssue>,
-  Exclude<StageStoryboardIssue, BackendStoryboardIssue>,
-] extends [never, never]
-  ? true
-  : never;
-
-export const STORYBOARD_ISSUES_MATCH_BACKEND: StoryboardIssuesMatchTheBackend = true;
+export function sameStageStoryboard(
+  left: readonly StageShot[],
+  right: readonly StageShot[],
+): boolean {
+  return left.length === right.length && left.every((shot, index) => {
+    const other = right[index];
+    return shot.id === other.id && shot.cameraId === other.cameraId &&
+      shot.start === other.start && shot.duration === other.duration;
+  });
+}
 
 export function stageStoryboardIssue(
   stage: StageStoryboardSource,
@@ -87,6 +74,8 @@ const ISSUE_MESSAGE_KEYS = {
   storyboard_block_unknown: "editors.stage.storyboard.reason.blockUnknown",
   storyboard_exhausted: "editors.stage.storyboard.reason.exhausted",
 } as const satisfies Record<StageStoryboardIssue, MessageKey>;
+
+export const STAGE_STORYBOARD_ISSUES = Object.keys(ISSUE_MESSAGE_KEYS) as StageStoryboardIssue[];
 
 export function stageStoryboardIssueMessageKey(
   issue: StageStoryboardIssue,

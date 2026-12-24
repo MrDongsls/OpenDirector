@@ -5,7 +5,7 @@ import type { LocalStageDocument, StagePreviewSource } from "./stageDocument.ts"
 const STAGE_PREVIEW_STORYBOARD = "storyboard";
 const cameraOptionValue = (id: string) => `camera:${id}`;
 
-export interface StagePreviewSourceSelectProps {
+interface StagePreviewSourceSelectProps {
   value: StagePreviewSource;
   cameras: LocalStageDocument["cameras"];
   storyboardReason: string | null;

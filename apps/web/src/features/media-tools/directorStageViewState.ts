@@ -1,48 +1,21 @@
-import { LAYOUT_LIMITS, LAYOUT_KEYS, clampLayoutSize } from "./directorStageLayout.ts";
-import type { DirectorStageLayout, DirectorStageResizeTarget } from "./directorStageLayout.ts";
+import {
+  LAYOUT_LIMITS, LAYOUT_KEYS, clampLayoutSize, type DirectorStageLayout,
+  type DirectorStageResizeTarget,
+} from "./directorStageLayout.ts";
 export { LAYOUT_LIMITS } from "./directorStageLayout.ts";
-export type { DirectorStageLayout, DirectorStageResizeTarget } from "./directorStageLayout.ts";
 
+export type { DirectorStageLayout, DirectorStageResizeTarget } from "./directorStageLayout.ts";
 import type {
-  StageAssetRole,
-  StageCameraEndpointKind,
-  StageObject,
+  LocalStageDocument, StageCameraEndpointKind, StageObject,
   StagePreviewSource,
 } from "./stageDocument.ts";
+import type { DirectorStageCameraPreset } from "./stageCameraPresets.ts";
 
-export type DirectorStageLeftTab =
-  | "characters"
-  | "objects"
-  | "cameras"
-  | "background";
-
+export type { DirectorStageCameraPreset };
 export type DirectorStageTreeGroup = "characters" | "objects" | "cameras";
-
-export type DirectorStageViewFlag =
-  | "ground"
-  | "grid"
-  | "motionPaths"
-  | "objectNames"
-  | "heightGuides"
-  | "aspectMask"
-  | "viewIndicator";
-
+export type DirectorStageLeftTab = DirectorStageTreeGroup | "background";
+export type DirectorStageViewFlag = keyof DirectorStageViewFlags;
 export type DirectorStageGizmo = "select" | "translate" | "rotate" | "scale";
-
-export type DirectorStageCameraPreset =
-  | "frontMedium"
-  | "frontClose"
-  | "frontWide"
-  | "sideTrack"
-  | "sideClose"
-  | "backMedium"
-  | "overheadWide"
-  | "highAngle"
-  | "lowAngle"
-  | "lowWide"
-  | "overShoulder"
-  | "bird"
-  | "dutch";
 
 export type DirectorStageSelection =
   | { kind: "object"; objectId: string }
@@ -50,16 +23,6 @@ export type DirectorStageSelection =
   | null;
 
 export type DirectorStagePreviewMode = "static" | "dynamic";
-
-export type DirectorStageFocusedSurface =
-  | "console"
-  | "viewport"
-  | "library"
-  | "tree"
-  | "inspector"
-  | "timeline"
-  | "drawer"
-  | "dialog";
 
 export type DirectorStageInteractionMode =
   | { kind: "edit" }
@@ -71,160 +34,46 @@ export type DirectorStageInteractionMode =
     }
   | { kind: "cameraPreset"; preset: DirectorStageCameraPreset };
 
-export interface DirectorStageViewFlags {
-  ground: boolean;
-  grid: boolean;
-  motionPaths: boolean;
-  objectNames: boolean;
-  heightGuides: boolean;
-  aspectMask: boolean;
-  viewIndicator: boolean;
-}
-
-export type DirectorStageExportDialog =
-  | {
-      kind: "closed";
-      source: StagePreviewSource;
-      clarity: number;
-      fps: number;
-    }
-  | {
-      kind: "open";
-      source: StagePreviewSource;
-      clarity: number;
-      fps: number;
-    };
-
-export interface DirectorStageViewState {
+export type DirectorStageViewFlags = typeof DEFAULT_VIEW_FLAGS;
+interface View {
   selection: DirectorStageSelection;
   selectedStoryboardBlockId: string | null;
   previewSource: StagePreviewSource;
   cameraEndpoint: StageCameraEndpointKind;
-  focusedSurface: DirectorStageFocusedSurface;
   interactionMode: DirectorStageInteractionMode;
   cameraPreview: boolean;
   previewMode: DirectorStagePreviewMode;
   viewFlags: DirectorStageViewFlags;
   viewMenuOpen: boolean;
   leftTab: DirectorStageLeftTab;
-  assetRole: StageAssetRole;
   treeGroups: Record<DirectorStageTreeGroup, boolean>;
   helpOpen: boolean;
-  drawerOpen: boolean;
-  selectedStillIds: ReadonlySet<string>;
-  previewStillId: string | null;
-  lastExportFps: number | null;
-  exportDialog: DirectorStageExportDialog;
   activeGizmo: DirectorStageGizmo;
   layout: DirectorStageLayout;
 }
 
-export type DirectorStageViewAction =
-  | { type: "selectObject"; objectId: string | null }
-  | { type: "selectCamera"; cameraId: string | null }
-  | { type: "selectStoryboardBlock"; blockId: string | null }
-  | { type: "setPreviewSource"; source: StagePreviewSource }
-  | {
-      type: "selectCameraEndpoint";
-      cameraId: string;
-      endpoint: StageCameraEndpointKind;
-    }
-  | { type: "focusSurface"; surface: DirectorStageFocusedSurface }
-  | { type: "toggleCameraPreview" }
-  | { type: "setCameraPreview"; enabled: boolean }
-  | { type: "setPreviewMode"; mode: DirectorStagePreviewMode }
-  | { type: "toggleViewfinder" }
-  | {
-      type: "armPlacement";
-      objectKind: StageObject["kind"];
-      sourceObjectId: string | null;
-    }
-  | { type: "cancelPlacement" }
-  | { type: "armCameraPreset"; preset: DirectorStageCameraPreset }
-  | { type: "cancelCameraPreset" }
-  | { type: "toggleViewFlag"; flag: DirectorStageViewFlag }
-  | {
-      type: "setViewFlag";
-      flag: DirectorStageViewFlag;
-      enabled: boolean;
-    }
-  | { type: "toggleViewMenu" }
-  | { type: "setViewMenu"; open: boolean }
-  | { type: "setLeftTab"; tab: DirectorStageLeftTab }
-  | { type: "setAssetRole"; role: StageAssetRole }
-  | { type: "toggleTreeGroup"; group: DirectorStageTreeGroup }
-  | {
-      type: "setTreeGroup";
-      group: DirectorStageTreeGroup;
-      expanded: boolean;
-    }
-  | { type: "toggleHelp" }
-  | { type: "setHelp"; open: boolean }
-  | { type: "toggleDrawer" }
-  | { type: "setDrawer"; open: boolean }
-  | { type: "toggleStillSelection"; stillId: string }
-  | { type: "setStillSelection"; stillIds: readonly string[] }
-  | { type: "clearStillSelection" }
-  | { type: "setPreviewStill"; stillId: string | null }
-  | {
-      type: "openExport";
-      source: StagePreviewSource;
-      clarity: number;
-      fps: number;
-    }
-  | { type: "closeExport" }
-  | { type: "setExportSource"; source: StagePreviewSource }
-  | { type: "setExportClarity"; clarity: number }
-  | { type: "setExportFps"; fps: number }
-  | { type: "setGizmo"; gizmo: DirectorStageGizmo }
-  | {
-      type: "setLayoutSize";
-      target: DirectorStageResizeTarget;
-      value: number;
-    };
-
-const DEFAULT_VIEW_FLAGS: DirectorStageViewFlags = {
-  ground: true,
-  grid: true,
-  motionPaths: false,
-  objectNames: true,
-  heightGuides: false,
-  aspectMask: false,
-  viewIndicator: true,
-};
-
-const DEFAULT_TREE_GROUPS: Record<DirectorStageTreeGroup, boolean> = {
-  characters: true,
-  objects: true,
-  cameras: true,
+const DEFAULT_VIEW_FLAGS = {
+  ground: true, grid: true, motionPaths: false, objectNames: true, heightGuides: false,
+  aspectMask: false, viewIndicator: true,
 };
 
 export function createDirectorStageViewState(
   selectedObjectId: string | null,
   previewSource: StagePreviewSource,
-): DirectorStageViewState {
+): View {
   return {
-    selection: selectedObjectId
-      ? { kind: "object", objectId: selectedObjectId }
-      : null,
+    selection: selectedObjectId ? { kind: "object", objectId: selectedObjectId } : null,
     selectedStoryboardBlockId: null,
     previewSource,
     cameraEndpoint: "camera",
-    focusedSurface: "console",
     interactionMode: { kind: "edit" },
     cameraPreview: true,
     previewMode: "static",
     viewFlags: { ...DEFAULT_VIEW_FLAGS },
     viewMenuOpen: false,
     leftTab: "characters",
-    assetRole: "character",
-    treeGroups: { ...DEFAULT_TREE_GROUPS },
+    treeGroups: { characters: true, objects: true, cameras: true },
     helpOpen: false,
-    drawerOpen: false,
-    selectedStillIds: new Set<string>(),
-    previewStillId: null,
-    lastExportFps: null,
-    exportDialog: { kind: "closed", source: previewSource, clarity: 1280, fps: 30 },
     activeGizmo: "translate",
     layout: {
       leftWidth: LAYOUT_LIMITS.left.fallback,
@@ -234,200 +83,85 @@ export function createDirectorStageViewState(
   };
 }
 
-export function directorStageViewReducer(
-  state: DirectorStageViewState,
-  action: DirectorStageViewAction,
-): DirectorStageViewState {
-  switch (action.type) {
-    case "selectObject":
-      return {
+
+function cameraSelection(
+  cameraId: string | null,
+  cameraEndpoint: StageCameraEndpointKind = "camera",
+): Partial<View> {
+  return { selection: cameraId ? { kind: "camera", cameraId } : null, cameraEndpoint, activeGizmo: "translate" };
+}
+
+export function stageViewActions(update: (change: (state: View) => View) => void) {
+  const set = (patch: Partial<View>) => update((state) => ({ ...state, ...patch }));
+  const toggle = (key: "cameraPreview" | "helpOpen" | "viewMenuOpen") => () =>
+    update((state) => ({ ...state, [key]: !state[key] }));
+  const cancel = (kind: "placement" | "cameraPreset") =>
+    update((state) =>
+      state.interactionMode.kind === kind ? { ...state, interactionMode: { kind: "edit" } } : state,
+    );
+  return {
+    setSelected: (objectId: string | null) => set({ selection: objectId ? { kind: "object", objectId } : null }),
+    setSelectedCamera: (id: string | null) => set(cameraSelection(id)),
+    selectCameraEndpoint: (id: string, endpoint: StageCameraEndpointKind) => set(cameraSelection(id, endpoint)),
+    selectStoryboardBlock: (selectedStoryboardBlockId: string, cameraId: string) =>
+      set({ selectedStoryboardBlockId, ...cameraSelection(cameraId) }),
+    setPreviewSourceView: (previewSource: StagePreviewSource) => set({ previewSource }),
+    restoreSelection: ({ shots, cameras }: Pick<LocalStageDocument, "shots" | "cameras">) =>
+      update((state) => {
+        const { selection, selectedStoryboardBlockId } = state;
+        const next =
+          selectedStoryboardBlockId !== null && !shots.some((shot) => shot.id === selectedStoryboardBlockId)
+            ? { ...state, selectedStoryboardBlockId: null }
+            : state;
+        if (selection?.kind !== "camera" || cameras.some((camera) => camera.id === selection.cameraId)) return next;
+        return { ...next, ...cameraSelection(cameras[0]?.id ?? null) };
+      }),
+    setPreviewMode: (previewMode: DirectorStagePreviewMode) => set({ previewMode }),
+    setPendingKind: (objectKind: StageObject["kind"] | null, sourceObjectId: string | null = null) =>
+      objectKind
+        ? set({ interactionMode: { kind: "placement", objectKind, sourceObjectId } })
+        : cancel("placement"),
+    setPendingCameraPreset: (preset: DirectorStageCameraPreset | null) => {
+      if (!preset) return cancel("cameraPreset");
+      update((state) => {
+        const mode = state.interactionMode;
+        const armed = mode.kind === "cameraPreset" && mode.preset === preset;
+        return { ...state, interactionMode: armed ? { kind: "edit" } : { kind: "cameraPreset", preset } };
+      });
+    },
+    toggleViewfinder: () =>
+      update((state) =>
+        state.interactionMode.kind === "viewfinder"
+          ? { ...state, interactionMode: { kind: "edit" } }
+          : {
+              ...state,
+              interactionMode: { kind: "viewfinder" },
+              viewFlags: { ...state.viewFlags, aspectMask: true },
+            },
+      ),
+    setGizmo: (gizmo: DirectorStageGizmo) =>
+      update((state) => ({
         ...state,
-        selection: action.objectId
-          ? { kind: "object", objectId: action.objectId }
-          : null,
-      };
-    case "selectCamera":
-      return {
+        activeGizmo: state.selection?.kind === "camera" ? "translate" : gizmo,
+      })),
+    setLeftTab: (leftTab: DirectorStageLeftTab) =>
+      set(leftTab === "background" ? { leftTab, selection: null } : { leftTab }),
+    setViewMenu: (viewMenuOpen: boolean) => set({ viewMenuOpen }),
+    setHelpOpen: (helpOpen: boolean) => set({ helpOpen }),
+    toggleCameraPreview: toggle("cameraPreview"),
+    toggleViewMenu: toggle("viewMenuOpen"),
+    toggleHelp: toggle("helpOpen"),
+    setViewFlag: (key: DirectorStageViewFlag, value?: boolean) =>
+      update((state) => ({
         ...state,
-        selection: action.cameraId
-          ? { kind: "camera", cameraId: action.cameraId }
-          : null,
-        cameraEndpoint: "camera",
-        activeGizmo: "translate",
-      };
-    case "selectCameraEndpoint":
-      return {
+        viewFlags: { ...state.viewFlags, [key]: value ?? !state.viewFlags[key] },
+      })),
+    toggleTreeGroup: (key: DirectorStageTreeGroup) =>
+      update((state) => ({ ...state, treeGroups: { ...state.treeGroups, [key]: !state.treeGroups[key] } })),
+    setLayoutSizeView: (target: DirectorStageResizeTarget, value: number) =>
+      update((state) => ({
         ...state,
-        selection: { kind: "camera", cameraId: action.cameraId },
-        cameraEndpoint: action.endpoint,
-        activeGizmo: "translate",
-      };
-    case "selectStoryboardBlock":
-      return { ...state, selectedStoryboardBlockId: action.blockId };
-    case "setPreviewSource":
-      return { ...state, previewSource: action.source };
-    case "focusSurface":
-      return { ...state, focusedSurface: action.surface };
-    case "toggleCameraPreview":
-      return { ...state, cameraPreview: !state.cameraPreview };
-    case "setCameraPreview":
-      return { ...state, cameraPreview: action.enabled };
-    case "setPreviewMode":
-      return { ...state, previewMode: action.mode };
-    case "toggleViewfinder":
-      if (state.interactionMode.kind === "viewfinder") {
-        return {
-          ...state,
-          interactionMode: { kind: "edit" },
-        };
-      }
-      return {
-        ...state,
-        interactionMode: { kind: "viewfinder" },
-        viewFlags: { ...state.viewFlags, aspectMask: true },
-      };
-    case "armPlacement":
-      return {
-        ...state,
-        interactionMode: {
-          kind: "placement",
-          objectKind: action.objectKind,
-          sourceObjectId: action.sourceObjectId,
-        },
-      };
-    case "cancelPlacement":
-      if (state.interactionMode.kind !== "placement") return state;
-      return { ...state, interactionMode: { kind: "edit" } };
-    case "armCameraPreset":
-      if (
-        state.interactionMode.kind === "cameraPreset" &&
-        state.interactionMode.preset === action.preset
-      )
-        return { ...state, interactionMode: { kind: "edit" } };
-      return {
-        ...state,
-        interactionMode: { kind: "cameraPreset", preset: action.preset },
-      };
-    case "cancelCameraPreset":
-      if (state.interactionMode.kind !== "cameraPreset") return state;
-      return { ...state, interactionMode: { kind: "edit" } };
-    case "toggleViewFlag":
-      return {
-        ...state,
-        viewFlags: {
-          ...state.viewFlags,
-          [action.flag]: !state.viewFlags[action.flag],
-        },
-      };
-    case "setViewFlag":
-      return {
-        ...state,
-        viewFlags: { ...state.viewFlags, [action.flag]: action.enabled },
-      };
-    case "toggleViewMenu":
-      return { ...state, viewMenuOpen: !state.viewMenuOpen };
-    case "setViewMenu":
-      return { ...state, viewMenuOpen: action.open };
-    case "setLeftTab":
-      return { ...state, leftTab: action.tab };
-    case "setAssetRole":
-      return { ...state, assetRole: action.role };
-    case "toggleTreeGroup":
-      return {
-        ...state,
-        treeGroups: {
-          ...state.treeGroups,
-          [action.group]: !state.treeGroups[action.group],
-        },
-      };
-    case "setTreeGroup":
-      return {
-        ...state,
-        treeGroups: { ...state.treeGroups, [action.group]: action.expanded },
-      };
-    case "toggleHelp":
-      return { ...state, helpOpen: !state.helpOpen };
-    case "setHelp":
-      return { ...state, helpOpen: action.open };
-    case "toggleDrawer":
-      return { ...state, drawerOpen: !state.drawerOpen };
-    case "setDrawer":
-      return { ...state, drawerOpen: action.open };
-    case "toggleStillSelection": {
-      const selectedStillIds = new Set(state.selectedStillIds);
-      if (selectedStillIds.has(action.stillId))
-        selectedStillIds.delete(action.stillId);
-      else selectedStillIds.add(action.stillId);
-      return { ...state, selectedStillIds };
-    }
-    case "setStillSelection":
-      return { ...state, selectedStillIds: new Set(action.stillIds) };
-    case "clearStillSelection":
-      return {
-        ...state,
-        selectedStillIds: new Set<string>(),
-        previewStillId:
-          state.previewStillId && state.selectedStillIds.has(state.previewStillId)
-            ? null
-            : state.previewStillId,
-      };
-    case "setPreviewStill":
-      return { ...state, previewStillId: action.stillId };
-    case "openExport": {
-      const fps = state.lastExportFps ?? action.fps;
-      return {
-        ...state,
-        lastExportFps: fps,
-        exportDialog: {
-          kind: "open",
-          source: action.source,
-          clarity: action.clarity,
-          fps,
-        },
-      };
-    }
-    case "closeExport":
-      if (state.exportDialog.kind === "closed") return state;
-      return {
-        ...state,
-        exportDialog: { ...state.exportDialog, kind: "closed" },
-      };
-    case "setExportSource":
-      if (state.exportDialog.kind === "closed") return state;
-      return {
-        ...state,
-        exportDialog: { ...state.exportDialog, source: action.source },
-      };
-    case "setExportClarity":
-      if (state.exportDialog.kind === "closed") return state;
-      return {
-        ...state,
-        exportDialog: { ...state.exportDialog, clarity: action.clarity },
-      };
-    case "setExportFps":
-      if (state.exportDialog.kind === "closed") return state;
-      return {
-        ...state,
-        lastExportFps: action.fps,
-        exportDialog: { ...state.exportDialog, fps: action.fps },
-      };
-    case "setGizmo":
-      if (state.selection?.kind === "camera" && action.gizmo !== "translate")
-        return { ...state, activeGizmo: "translate" };
-      return { ...state, activeGizmo: action.gizmo };
-    case "setLayoutSize": {
-      const key = LAYOUT_KEYS[action.target];
-      return {
-        ...state,
-        layout: {
-          ...state.layout,
-          [key]: clampLayoutSize(action.target, action.value),
-        },
-      };
-    }
-    default: {
-      const exhaustive: never = action;
-      return exhaustive;
-    }
-  }
+        layout: { ...state.layout, [LAYOUT_KEYS[target]]: clampLayoutSize(target, value) },
+      })),
+  };
 }

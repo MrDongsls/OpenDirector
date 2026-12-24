@@ -18,7 +18,6 @@ import {
   applyStageCameraPath,
   editStageObjectClipAt,
   editStageObjectMotionAt,
-  groupStageTimelineTracks,
   projectStageTimeline,
   removeStageTimelineKeyframe,
   snapStageTimelineTime,
@@ -78,7 +77,7 @@ test("projects shots, independent camera channels, and object transform/motion t
   const value = stage();
   const projection = projectStageTimeline(value);
   assert.deepEqual(projection.tracks[0]!.points.map((item) => item.time), [0, 2, 2, 6]);
-  assert.deepEqual(projection.tracks[0]!.label, { kind: "shots" });
+  assert.equal(projection.tracks[0]!.kind, "shots");
   assert.deepEqual(
     projection.tracks.find((track) => track.id === "camera:camera-1:position")!.points.map((item) => item.time),
     [0, 2],
@@ -130,13 +129,11 @@ test("orders storyboard intervals by their timeline position", () => {
 test("groups timeline tracks by the sources currently present in the stage", () => {
   const value = stage();
   const projection = projectStageTimeline(value);
-  const groups = groupStageTimelineTracks(projection);
+  const groups = projection.groups;
 
   assert.deepEqual(groups.map((group) => group.kind), ["shots", "camera", "object"]);
-  assert.equal(groups[1]!.label.kind, "source");
-  assert.equal(groups[1]!.label.name, value.cameras[0]!.name);
-  assert.equal(groups[2]!.label.kind, "source");
-  assert.equal(groups[2]!.label.name, value.objects[0]!.name);
+  assert.deepEqual(groups.flatMap(group => group.kind === "shots" ? [] : [group.name]),
+    [value.cameras[0]!.name, value.objects[0]!.name]);
   assert.deepEqual(
     groups[2]!.tracks.map((track) => track.channel),
     ["position", "rotation", "scale", "motion"],
@@ -144,7 +141,7 @@ test("groups timeline tracks by the sources currently present in the stage", () 
 
   const withoutObject = projectStageTimeline({ ...value, objects: [] });
   assert.equal(
-    groupStageTimelineTracks(withoutObject).some((group) => group.kind === "object"),
+    withoutObject.groups.some((group) => group.kind === "object"),
     false,
   );
 });
@@ -256,7 +253,6 @@ test("snaps to frames, keyframes, and shot boundaries without leaving the stage"
   assert.equal(snapStageTimelineTime(value, 3.999), 4);
   assert.equal(snapStageTimelineTime(value, -4), 0);
   assert.equal(snapStageTimelineTime(value, 6.1), 6);
-  assert.equal(snapStageTimelineTime(value, 1.99, { includeShotBoundaries: false }), 2);
 });
 
 test("empty tracks remain explicit and empty documents still snap to frames", () => {
@@ -447,9 +443,10 @@ test("motion insertion with less than one frame of room refuses with a specific 
 test("clip edits start on the frame grid and keep the end on it with a one-frame floor", () => {
   const value = stageWithClips(24);
   const objectId = value.objects[0]!.id;
-  const moved = editStageObjectClipAt(value, objectId, "first", { start: 1.317 });
+  const moved = editStageObjectClipAt(value, objectId, "first", { start: 1.317, motion: { speed: 1.5 } });
   const placed = moved.objects[0]!.motionClips.find((clip) => clip.id === "first")!;
   assert.equal(placed.start, 32 / 24);
+  assert.deepEqual(placed.motion, { ...clipMotion("walk"), speed: 1.5 });
   assert.equal(placed.duration, 1);
   assert.ok(Math.abs(placed.start + placed.duration - 56 / 24) < 1e-9);
 
@@ -540,18 +537,16 @@ test("timeline coordinate conversion leaves clamping and snapping to the caller"
 });
 
 test("timeline target policy accepts only editable camera and object channels", () => {
-  const track = { id: "lane", sourceId: "source", label: { kind: "shots" }, points: [] } as const;
-  const channels = ["position", "target", "roll", "focalLength", "rotation", "scale", "motion"] as const;
-  for (const kind of ["camera-channel", "object-channel", "shots"] as const) {
-    for (const channel of channels) {
-      const target = stageTimelineKeyframeTarget({ ...track, kind, channel });
-      const allowed = kind === "camera-channel" ? ["position", "target", "roll", "focalLength"].includes(channel)
-        : kind === "object-channel" && ["position", "rotation", "scale"].includes(channel);
-      assert.deepEqual(target, allowed ? { kind: kind === "camera-channel" ? "camera" : "object", sourceId: "source", channel } : undefined);
-    }
-  }
-  assert.equal(stageTimelineKeyframeTarget({ ...track, kind: "camera-channel", channel: "position", sourceId: "" }), undefined);
-  assert.equal(stageTimelineKeyframeTarget({ ...track, kind: "camera-channel" }), undefined);
+  const value = stage();
+  const targets = projectStageTimeline(value).tracks.map(stageTimelineKeyframeTarget);
+  assert.deepEqual(targets, [
+    undefined,
+    ...["position", "target", "roll", "focalLength"].map(channel =>
+      ({ kind: "camera", sourceId: value.cameras[0]!.id, channel })),
+    ...["position", "rotation", "scale"].map(channel =>
+      ({ kind: "object", sourceId: value.objects[0]!.id, channel })),
+    undefined,
+  ]);
 });
 
 test("each transform channel gets its own baseline and empty frames disappear", () => {

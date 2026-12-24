@@ -1,10 +1,4 @@
-import {
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type RefObject,
-} from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { useI18n } from "../../i18n/I18nProvider.tsx";
 import type { LocalStageDocument } from "./stageDocument.ts";
 
@@ -12,7 +6,7 @@ const ANCHOR_GAP = 6;
 const MAX_HEIGHT = 260;
 const VIEWPORT_MARGIN = 8;
 
-export interface StageStoryboardChooserProps {
+interface StageStoryboardChooserProps {
   id: string;
   anchor: RefObject<HTMLElement | null>;
   cameras: LocalStageDocument["cameras"];
@@ -27,11 +21,7 @@ interface Placement {
 }
 
 export function StageStoryboardChooser({
-  id,
-  anchor,
-  cameras,
-  onSelect,
-  onClose,
+  id, anchor, cameras, onSelect, onClose,
 }: StageStoryboardChooserProps) {
   const { t } = useI18n();
   const root = useRef<HTMLDivElement>(null);
@@ -48,10 +38,7 @@ export function StageStoryboardChooser({
       setPlacement({
         left: bounds.left,
         bottom: window.innerHeight - bounds.top + ANCHOR_GAP,
-        maxHeight: Math.min(
-          MAX_HEIGHT,
-          Math.max(ANCHOR_GAP, bounds.top - ANCHOR_GAP - VIEWPORT_MARGIN),
-        ),
+        maxHeight: Math.min(MAX_HEIGHT, Math.max(ANCHOR_GAP, bounds.top - ANCHOR_GAP - VIEWPORT_MARGIN)),
       });
     };
     measure();
@@ -86,9 +73,7 @@ export function StageStoryboardChooser({
   }, [anchor]);
 
   const needle = query.trim().toLocaleLowerCase();
-  const visible = cameras.filter(
-    (camera) => !needle || camera.name.toLocaleLowerCase().includes(needle),
-  );
+  const visible = cameras.filter((camera) => !needle || camera.name.toLocaleLowerCase().includes(needle));
   return (
     <div
       ref={root}
@@ -98,11 +83,7 @@ export function StageStoryboardChooser({
       aria-label={t("editors.stage.ui.storyboardChooser")}
       style={
         placement
-          ? {
-              left: placement.left,
-              bottom: placement.bottom,
-              maxHeight: placement.maxHeight,
-            }
+          ? { left: placement.left, bottom: placement.bottom, maxHeight: placement.maxHeight }
           : { visibility: "hidden" }
       }
       onKeyDown={(event) => {
@@ -113,21 +94,15 @@ export function StageStoryboardChooser({
       }}
     >
       <input
-        ref={search}
-        className="cw-stage-storyboard-search"
-        type="text"
-        role="searchbox"
-        aria-label={t("editors.stage.ui.storyboardSearch")}
-        placeholder={t("editors.stage.ui.storyboardSearch")}
-        value={query}
+        ref={search} className="cw-stage-storyboard-search" type="text"
+        role="searchbox" aria-label={t("editors.stage.ui.storyboardSearch")}
+        placeholder={t("editors.stage.ui.storyboardSearch")} value={query}
         onChange={(event) => setQuery(event.target.value)}
       />
       <div className="cw-stage-storyboard-options">
         {visible.map((camera) => (
           <button
-            key={camera.id}
-            className="cw-stage-storyboard-option"
-            type="button"
+            key={camera.id} className="cw-stage-storyboard-option" type="button"
             onClick={() => onSelect(camera.id)}
           >
             {camera.name}

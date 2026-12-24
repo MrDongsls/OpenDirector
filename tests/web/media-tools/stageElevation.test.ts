@@ -12,7 +12,7 @@ import {
   STAGE_ELEVATION_RING_DIAMETER,
 } from "../../../apps/web/src/features/media-tools/stageElevation.ts";
 import {
-  groundObject,
+  stageGroundOffset,
   groundedPositionY,
 } from "../../../apps/web/src/features/media-tools/stageGrounding.ts";
 
@@ -49,7 +49,7 @@ test("the readout agrees with drop-to-ground on what counts as lifted", () => {
   object.updateMatrixWorld(true);
   const turned = new THREE.Box3().setFromObject(object);
   assert.notEqual(stageElevationHeight(turned.min.y), null);
-  groundObject(object);
+  object.position.y += stageGroundOffset(object)!;
   const dropped = new THREE.Box3().setFromObject(object);
   assert.equal(stageElevationHeight(dropped.min.y), null);
 

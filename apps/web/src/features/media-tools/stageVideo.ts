@@ -2,38 +2,21 @@ import * as THREE from "three";
 import { clone as cloneSkinnedObject } from "three/addons/utils/SkeletonUtils.js";
 import type { AssetRef } from "../../contracts/generated.ts";
 import { encodeMp4 } from "../timeline/mp4Export.ts";
-import type { StageObject, StagePreviewSource } from "./stageDocument.ts";
-import type { StageEnvironmentDescriptor } from "./stageEnvironment.ts";
+import type { StageObject } from "./stageDocument.ts";
+import { projectStageEnvironment } from "./stageEnvironment.ts";
 import { buildStagePerson } from "./stagePerson.ts";
 import type { stageExportPlan } from "./stageStoryboard.ts";
 import { poseStagePreviewCamera } from "./stageStoryboardThumbnailRender.ts";
 import {
-  applyImportedAnimation, applyStageOpacity, applyTransform, disposeObject, poseJoints, stageObjectGroup,
+  addStageEnvironment, applyStageEnvironment, applyStageSample, applyTransform, disposeObject, isolateStageMaterials,
   type ImportedRuntime, type LoadedStageAsset, type RestPose,
 } from "./stageThreeScene.ts";
 
-export async function applyStageBackground(
-  scene: THREE.Scene,
-  descriptor: StageEnvironmentDescriptor,
-  resolveAssetUrl: (asset: AssetRef) => Promise<string>,
-  isCurrent: () => boolean = () => true,
-) {
-  scene.background = new THREE.Color(descriptor.backgroundColor);
-  if (!descriptor.backgroundAsset) return false;
-  try {
-    const url = await resolveAssetUrl(descriptor.backgroundAsset);
-    const texture = await new THREE.TextureLoader().loadAsync(url);
-    if (!isCurrent()) {
-      texture.dispose();
-      return false;
-    }
-    texture.colorSpace = THREE.SRGBColorSpace;
-    texture.userData.stageBackgroundAssetId = descriptor.backgroundAsset.assetId;
-    scene.background = texture;
-    return true;
-  } catch {
-    return false;
-  }
+export async function loadStageBackground(asset: AssetRef, url: string) {
+  const texture = await new THREE.TextureLoader().loadAsync(url);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.userData.stageBackground = { ...asset };
+  return texture;
 }
 
 export function buildObject(value: StageObject): THREE.Group {
@@ -51,11 +34,7 @@ export function buildObject(value: StageObject): THREE.Group {
     group.userData.assetSource = value.source;
     group.userData.placeholder = true;
   }
-  const material = new THREE.MeshStandardMaterial({
-    color: value.color,
-    roughness: 0.58,
-    metalness: 0.08,
-  });
+  const material = new THREE.MeshStandardMaterial({ color: value.color, roughness: 0.58, metalness: 0.08 });
   const add = (
     geometry: THREE.BufferGeometry,
     x: number,
@@ -92,12 +71,7 @@ export function buildObject(value: StageObject): THREE.Group {
   else if (value.kind === "arc")
     add(new THREE.TorusGeometry(0.7, 0.16, 16, 40, Math.PI), 0, 0.16, 0);
   else if (value.kind === "halfCylinder")
-    add(
-      new THREE.CylinderGeometry(0.6, 0.6, 1.2, 32, 1, false, 0, Math.PI),
-      0,
-      0.6,
-      0,
-    );
+    add(new THREE.CylinderGeometry(0.6, 0.6, 1.2, 32, 1, false, 0, Math.PI), 0, 0.6, 0);
   else if (value.kind === "gltf") {
     material.transparent = true;
     material.opacity = 0.35;
@@ -125,10 +99,9 @@ export function cloneImportedAsset(
   });
   return group;
 }
-export function createImportedRuntime(
-  group: THREE.Group,
-  clips: THREE.AnimationClip[],
-): ImportedRuntime {
+export function createImportedRuntime(item: StageObject, model: LoadedStageAsset): ImportedRuntime {
+  const group = cloneImportedAsset(item, model);
+  const clips = model.animations;
   const restPose: RestPose[] = [];
   for (const child of group.children)
     child.traverse((object) => {
@@ -141,67 +114,75 @@ export function createImportedRuntime(
     });
   return {
     root: group,
+    materials: isolateStageMaterials(group),
     clips,
     mixer: clips.length ? new THREE.AnimationMixer(group) : undefined,
     restPose,
   };
 }
 
-export function encodeStageVideo({
-  renderer, scene, root, renderImported, size, plan, source, fps, signal, progress, simplifyPeople,
+export async function encodeStageVideo({
+  plan, size, fps, simplifyPeople, background, loadModel, signal, progress,
 }: {
-  renderer: THREE.WebGLRenderer;
-  scene: THREE.Scene;
-  root: THREE.Object3D;
-  renderImported: Map<string, ImportedRuntime>;
-  size: { width: number; height: number };
   plan: ReturnType<typeof stageExportPlan>;
-  source: StagePreviewSource;
+  size: { width: number; height: number };
   fps: number;
   simplifyPeople?: boolean;
+  background: THREE.Scene["background"];
+  loadModel: (item: StageObject) => Promise<LoadedStageAsset | undefined>;
   signal: AbortSignal;
   progress: (fraction: number) => void;
 }) {
-  const camera = new THREE.PerspectiveCamera(
-    45,
-    size.width / size.height,
-    0.05,
-    1000,
-  );
-  const figures: THREE.Group[] = [];
-  if (simplifyPeople) {
-    for (const object of plan.sampleAt(0).objects) {
-      if (object.kind !== "person") continue;
-      const group = stageObjectGroup(root, object.id);
-      if (!group) continue;
-      const figure = buildStagePerson(object.color, true);
-      group.clear().add(figure);
-      figures.push(figure);
-    }
-  }
-  return encodeMp4({
-    canvas: renderer.domElement,
-    duration: plan.duration,
-    fps,
-    millisecondEndpoint: source.kind === "storyboard",
-    signal,
-    progress,
-    draw: (at) => {
-      const pose = plan.sampleAt(at);
-      poseStagePreviewCamera(camera, pose.camera, size.width / size.height);
-      for (const child of root.children) {
-        const object = pose.objects.find(
-          (item) => item.id === child.userData.objectId,
-        );
-        if (object) {
-          applyTransform(child, object);
-          child.visible = object.visible;
-          applyStageOpacity(child, object.opacity);
-          if (!simplifyPeople) poseJoints(child, object);
-          applyImportedAnimation(renderImported, object);
-        }
+  const renderer = new THREE.WebGLRenderer({ antialias: true });
+  const scene = new THREE.Scene();
+  const root = new THREE.Group();
+  const imported = new Map<string, ImportedRuntime>();
+  try {
+    renderer.setSize(size.width, size.height);
+    renderer.shadowMap.enabled = true;
+    addStageEnvironment(scene);
+    applyStageEnvironment(scene, projectStageEnvironment(plan.stage), undefined, renderer);
+    if (plan.stage.environment.backgroundAsset) scene.background = background;
+    scene.add(root);
+    for (const item of plan.stage.objects) {
+      if (item.kind !== "gltf") {
+        const simple = simplifyPeople && item.kind === "person";
+        root.add(buildObject(simple ? { ...item, kind: "simplePerson" } : item));
+        continue;
       }
-      renderer.render(scene, camera);
-    },
-  }).finally(() => figures.forEach(disposeObject));
+      const model = await loadModel(item);
+      if (!model) continue;
+      signal.throwIfAborted();
+      const binding = createImportedRuntime(item, model);
+      root.add(binding.root);
+      imported.set(item.id, binding);
+    }
+    const aspect = size.width / size.height;
+    const camera = new THREE.PerspectiveCamera(45, aspect, 0.05, 1000);
+    return await encodeMp4({
+      canvas: renderer.domElement,
+      duration: plan.duration,
+      fps,
+      millisecondEndpoint: plan.source.kind === "storyboard",
+      signal,
+      progress,
+      draw: (at) => {
+        const pose = plan.sampleAt(at);
+        poseStagePreviewCamera(camera, pose.camera, aspect);
+        applyStageSample(root, imported, pose);
+        renderer.render(scene, camera);
+      },
+    });
+  } finally {
+    for (const binding of imported.values()) {
+      binding.root.removeFromParent();
+      binding.materials?.forEach(material => material.dispose());
+    }
+    scene.traverse(child => {
+      if (child instanceof THREE.DirectionalLight) child.shadow.dispose();
+    });
+    disposeObject(scene);
+    renderer.forceContextLoss();
+    renderer.dispose();
+  }
 }

@@ -1,15 +1,13 @@
 import {
   sampleCameraMove, cameraMoveControlledChannels, cameraMoveResumeTime, sampleCameraMoveRoll,
+  type CameraMoveClip,
 } from "./stageCameraMoveSampling.ts";
-import type { CameraMoveClip } from "./stageCameraMoveSampling.ts";
 import type {
   StageCamera, StageCameraRig, StageCameraChannels, StageBezierTransition,
   StageTransition, Vector3Value,
 } from "./stageDocument.ts";
 
-export const LINEAR_TRANSITION: StageTransition = { kind: "linear" };
-
-const cameraFocalLength = (camera: StageCamera) => camera.fov;
+const LINEAR_TRANSITION: StageTransition = { kind: "linear" };
 
 export function cameraChannelsFromKeyframes(
   keyframes: { id: string; time: number; value: StageCamera }[],
@@ -18,7 +16,7 @@ export function cameraChannelsFromKeyframes(
     position: keyframes.map(({ id, time, value }) => ({ id, time, value: { ...value.position } })),
     target: keyframes.map(({ id, time, value }) => ({ id, time, value: { ...value.target } })),
     roll: keyframes.map(({ id, time, value }) => ({ id, time, value: value.roll ?? 0 })),
-    focalLength: keyframes.map(({ id, time, value }) => ({ id, time, value: cameraFocalLength(value) })),
+    focalLength: keyframes.map(({ id, time, value }) => ({ id, time, value: value.fov })),
   };
 }
 
@@ -26,7 +24,7 @@ export function cameraChannelsOf(camera: StageCameraRig): StageCameraChannels {
   return camera.channels ?? cameraChannelsFromKeyframes(camera.keyframes);
 }
 
-export type ChannelFrame<T> = {
+type ChannelFrame<T> = {
   time: number;
   value: T;
   transition?: StageBezierTransition;
@@ -67,7 +65,7 @@ export function channelAt<T>(base: T, frames: readonly ChannelFrame<T>[], time: 
   return mix(left.value, right.value, amount);
 }
 
-export const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
+const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 
 export const fovToFocal = (fov: number) => 12 / Math.tan((fov * Math.PI) / 360);
 
@@ -109,11 +107,7 @@ export const mixVector = (
   a: Vector3Value,
   b: Vector3Value,
   t: number,
-): Vector3Value => ({
-  x: lerp(a.x, b.x, t),
-  y: lerp(a.y, b.y, t),
-  z: lerp(a.z, b.z, t),
-});
+): Vector3Value => ({ x: lerp(a.x, b.x, t), y: lerp(a.y, b.y, t), z: lerp(a.z, b.z, t) });
 
 const offsetBy = (value: Vector3Value, base: Vector3Value): Vector3Value => ({
   x: value.x - base.x,
@@ -160,16 +154,8 @@ const spatialHandles = (
   return {
     from,
     to,
-    out: {
-      x: from.x + leaving.x / 6,
-      y: from.y + leaving.y / 6,
-      z: from.z + leaving.z / 6,
-    },
-    into: {
-      x: to.x + entering.x / 6,
-      y: to.y + entering.y / 6,
-      z: to.z + entering.z / 6,
-    },
+    out: { x: from.x + leaving.x / 6, y: from.y + leaving.y / 6, z: from.z + leaving.z / 6 },
+    into: { x: to.x + entering.x / 6, y: to.y + entering.y / 6, z: to.z + entering.z / 6 },
   };
 };
 
@@ -195,13 +181,7 @@ const spatialParameter = (
   let total = 0;
   let previous = shape.from;
   for (let index = 1; index <= SPATIAL_STEPS; index += 1) {
-    const point = spatialPoint(
-      shape.from,
-      shape.out,
-      shape.into,
-      shape.to,
-      index / SPATIAL_STEPS,
-    );
+    const point = spatialPoint(shape.from, shape.out, shape.into, shape.to, index / SPATIAL_STEPS);
     total += measure(offsetBy(point, previous));
     steps.push(total);
     previous = point;
@@ -256,20 +236,13 @@ export function sampleStageSpatialChannel(
     chordDistance(shape.from, shape.to, shape.into),
   );
   if (bend <= 1e-9 * Math.max(1, span)) return linear();
-  const value = spatialPoint(
-    shape.from,
-    shape.out,
-    shape.into,
-    shape.to,
-    spatialParameter(shape, amount),
-  );
+  const value = spatialPoint(shape.from, shape.out, shape.into, shape.to, spatialParameter(shape, amount));
   return finiteVector(value) ? value : linear();
 }
 
 export function sampleStageCameraRigPose(c: StageCameraRig,time: number): StageCamera {
   const channels = cameraChannelsOf(c);
-  const clips = [...(c.moveClips ?? [])]
-    .sort((a, b) => b.start - a.start)
+  const clips = [...(c.moveClips ?? [])].sort((a, b) => b.start - a.start)
     .filter((clip) => clip.start <= time);
   const evaluate = (clip: CameraMoveClip, position?: StageCamera["position"]) =>
     sampleCameraMove(clip, Math.max(0, Math.min(1, (time - clip.start) / clip.duration)), position);
