@@ -1,21 +1,9 @@
 import { cameraChannelsOf } from "./stageCameraSampling.ts";
 import {
-  clampTime,
-  explicitTransformFrames,
-  parseLocalStageValue,
-  putStageFrame,
-  sampleStage,
-  sampleStageCamera,
-  snapStageTime,
-  stageFrameToTime,
-  stageTimeToFrame,
-  type LocalStageDocument,
-  type StageBezierTransition,
-  type StageCamera,
-  type StageCameraChannels,
-  type StageMotionClip,
-  type StageTransition,
-  type Vector3Value,
+  clampTime, explicitTransformFrames, parseLocalStageValue, putStageFrame,
+  sampleStage, sampleStageCamera, snapStageTime, stageFrameToTime,
+  stageTimeToFrame, type LocalStageDocument, type StageBezierTransition, type StageCamera,
+  type StageCameraChannels, type StageMotionClip, type StageTransition, type Vector3Value,
 } from "./stageDocument.ts";
 import { cameraMoveControlledChannels } from "./stageCameraMoveSampling.ts";
 import type { StageMotion } from "./stageMotion.ts";
@@ -23,44 +11,24 @@ import { defaultTranslate } from "../assistant/assistantTranslate.ts";
 
 export { stageFrameToTime, stageTimeToFrame } from "./stageDocument.ts";
 
-export type StageTimelineTrackKind =
-  | "shots"
-  | "camera-channel"
-  | "object-channel";
-export type StageTimelineChannel =
-  | keyof StageCameraChannels
-  | "position"
-  | "rotation"
-  | "scale"
-  | "motion";
-export type StageTimelinePointKind = "boundary" | "keyframe";
-
-export type StageTimelineTrackLabel =
-  | { readonly kind: "shots" }
-  | {
-      readonly kind: "source";
-      readonly name: string;
-      readonly channel: StageTimelineChannel;
-    };
-
-export interface StageTimelinePoint {
+interface StageTimelinePoint {
   readonly id: string;
   readonly time: number;
-  readonly kind: StageTimelinePointKind;
-  readonly value?: unknown;
+  readonly kind: "boundary" | "keyframe";
 }
 
-export interface StageTimelineTrack {
+export type StageTimelineTrack = {
   readonly id: string;
-  readonly kind: StageTimelineTrackKind;
-  readonly label: StageTimelineTrackLabel;
-  readonly sourceId?: string;
-  readonly channel?: StageTimelineChannel;
   readonly points: readonly StageTimelinePoint[];
-  readonly intervals?: readonly StageTimelineStoryboardInterval[];
-}
+} & (
+  | { kind: "shots"; intervals: readonly StageTimelineStoryboardInterval[]; sourceId?: never; channel?: never }
+  | { kind: "camera-channel"; sourceId: string; name: string; channel: keyof StageCameraChannels }
+  | { kind: "object-channel"; sourceId: string; name: string; channel: "position" | "rotation" | "scale" | "motion" }
+);
 
-export interface StageTimelineInterval {
+export type StageTimelineChannel = NonNullable<StageTimelineTrack["channel"]>;
+
+interface StageTimelineInterval {
   readonly id: string;
   readonly start: StageTimelinePoint;
   readonly end: StageTimelinePoint;
@@ -73,96 +41,32 @@ export interface StageTimelineStoryboardInterval extends StageTimelineInterval {
   readonly duration: number;
 }
 
-export interface StageTimelineProjection {
-  readonly duration: number;
-  readonly fps: LocalStageDocument["fps"];
-  readonly tracks: readonly StageTimelineTrack[];
-}
-
-export type StageTimelineRulerTickKind = "major" | "minor";
-
-export interface StageTimelineRulerTick {
+interface StageTimelineRulerTick {
   readonly time: number;
-  readonly kind: StageTimelineRulerTickKind;
+  readonly kind: "major" | "minor";
 }
 
-export interface StageTimelineRuler {
+interface StageTimelineRuler {
   readonly majorStep: number;
   readonly minorStep: number;
   readonly ticks: readonly StageTimelineRulerTick[];
 }
 
-export type StageTimelineTrackGroup =
-  | {
-      readonly id: "shots";
-      readonly kind: "shots";
-      readonly label: { readonly kind: "shots" };
-      readonly tracks: readonly StageTimelineTrack[];
-    }
-  | {
-      readonly id: string;
-      readonly kind: "camera" | "object";
-      readonly label: {
-        readonly kind: "source";
-        readonly sourceId: string;
-        readonly name: string;
-      };
-      readonly sourceId: string;
-      readonly tracks: readonly StageTimelineTrack[];
-    };
+type StageTimelineTrackGroup =
+  | { id: "shots"; kind: "shots"; tracks: StageTimelineTrack[] }
+  | { id: string; kind: "camera" | "object"; name: string; sourceId: string; tracks: StageTimelineTrack[] };
 
-export interface StageTimelineSnapOptions {
-  readonly tolerance?: number;
-  readonly includeFrames?: boolean;
-  readonly includeKeyframes?: boolean;
-  readonly includeShotBoundaries?: boolean;
-}
-
-export type StageTimelineKeyframeTarget =
-  | {
-      readonly kind: "camera";
-      readonly sourceId: string;
-      readonly channel: keyof StageCameraChannels;
-      readonly pointId: string;
-    }
-  | {
-      readonly kind: "object";
-      readonly sourceId: string;
-      readonly channel: "position" | "rotation" | "scale";
-      readonly pointId: string;
-    };
-
-export type StageTimelineIntervalTarget =
-  | {
-      readonly kind: "camera";
-      readonly sourceId: string;
-      readonly channel: keyof StageCameraChannels;
-      readonly startPointId: string;
-      readonly endPointId: string;
-    }
-  | {
-      readonly kind: "object";
-      readonly sourceId: string;
-      readonly channel: "position" | "rotation" | "scale";
-      readonly startPointId: string;
-      readonly endPointId: string;
-    };
+type StageTimelineKeyframeTarget = StageTimelineKeyframeAddTarget & { readonly pointId: string };
+export type StageTimelineIntervalTarget = StageTimelineKeyframeAddTarget & {
+  readonly startPointId: string;
+  readonly endPointId: string;
+};
 
 const clone = <T>(value: T): T => structuredClone(value);
 const sameVector = (left: Vector3Value, right: Vector3Value) =>
   left.x === right.x && left.y === right.y && left.z === right.z;
 
-const point = (
-  id: string,
-  time: number,
-  kind: StageTimelinePointKind,
-  value?: unknown,
-): StageTimelinePoint => ({
-  id,
-  time,
-  kind,
-  ...(value === undefined ? {} : { value: clone(value) }),
-});
+const boundary = (id: string, time: number): StageTimelinePoint => ({ id, time, kind: "boundary" });
 
 function ordered(points: StageTimelinePoint[]): readonly StageTimelinePoint[] {
   return points.sort((a, b) => a.time - b.time || a.id.localeCompare(b.id));
@@ -185,134 +89,56 @@ export function stageTimelineTimeAtX(clientX: number, bounds: { left: number; wi
 }
 
 export function stageTimelineKeyframeTarget(track: StageTimelineTrack): StageTimelineKeyframeAddTarget | undefined {
-  if (!track.sourceId || !track.channel) return undefined;
-  if (track.kind === "camera-channel") {
-    if (track.channel !== "position" && track.channel !== "target" && track.channel !== "roll" && track.channel !== "focalLength") return undefined;
-    return { kind: "camera", sourceId: track.sourceId, channel: track.channel };
-  }
-  if (track.kind === "object-channel" && (track.channel === "position" || track.channel === "rotation" || track.channel === "scale")) {
-    return { kind: "object", sourceId: track.sourceId, channel: track.channel };
-  }
-  return undefined;
+  if (track.kind === "shots" || track.channel === "motion") return undefined;
+  const { sourceId } = track;
+  return track.kind === "camera-channel"
+    ? { kind: "camera", sourceId, channel: track.channel }
+    : { kind: "object", sourceId, channel: track.channel };
 }
 
-function framePoints(
-  frames: readonly { id: string; time: number; value: unknown }[],
-): StageTimelinePoint[] {
-  return frames.map((frame) => point(frame.id, frame.time, "keyframe", frame.value));
+function framePoints(frames: readonly { id: string; time: number }[]) {
+  return ordered(frames.map(({ id, time }) => ({ id, time, kind: "keyframe" })));
 }
 
-function cameraTracks(stage: LocalStageDocument): StageTimelineTrack[] {
-  return stage.cameras.flatMap((camera) => {
-    const channels = cameraChannelsOf(camera);
-    return (Object.keys(channels) as (keyof StageCameraChannels)[]).map((channel) => ({
-      id: `camera:${camera.id}:${channel}`,
-      kind: "camera-channel" as const,
-      label: { kind: "source" as const, name: camera.name, channel },
-      sourceId: camera.id,
-      channel,
-      points: ordered(framePoints(channels[channel] as readonly { id: string; time: number; value: unknown }[])),
-    }));
+function cameraTracks(camera: LocalStageDocument["cameras"][number]): StageTimelineTrack[] {
+  const channels = cameraChannelsOf(camera);
+  return (Object.keys(channels) as (keyof StageCameraChannels)[]).map(channel => ({
+    id: `camera:${camera.id}:${channel}`,
+    kind: "camera-channel", name: camera.name, sourceId: camera.id, channel,
+    points: framePoints(channels[channel]),
+  }));
+}
+
+function objectTracks(object: LocalStageDocument["objects"][number]): StageTimelineTrack[] {
+  const explicit = object.keyframes.some(frame => frame.keyedChannels);
+  const tracks: StageTimelineTrack[] = (["position", "rotation", "scale"] as const).map(channel => {
+    const frames = explicit ? object.keyframes.filter(frame => frame.keyedChannels?.includes(channel)) : object.keyframes;
+    const animated = explicit || frames.some(frame => !sameVector(frame.value[channel], object[channel]));
+    return {
+      id: `object:${object.id}:${channel}`,
+      kind: "object-channel", name: object.name, sourceId: object.id, channel,
+      points: animated ? framePoints(frames) : [],
+    };
   });
-}
-
-function objectTracks(stage: LocalStageDocument): StageTimelineTrack[] {
-  return stage.objects.flatMap((object) => {
-    const transformChannels = (["position", "rotation", "scale"] as const).map((channel) => {
-      const explicitChannels = object.keyframes.some((frame) => frame.keyedChannels);
-      const frames = object.keyframes
-        .filter((frame) => explicitChannels ? frame.keyedChannels?.includes(channel) : true)
-        .map((frame) => ({ id: frame.id, time: frame.time, value: frame.value[channel] }));
-      return {
-        id: `object:${object.id}:${channel}`,
-        kind: "object-channel" as const,
-        label: { kind: "source" as const, name: object.name, channel },
-        sourceId: object.id,
-        channel,
-        points: ordered(framePoints(
-          explicitChannels || frames.some((frame) => !sameVector(frame.value, object[channel]))
-            ? frames
-            : [],
-        )),
-      };
-    });
-    const motionPoints = object.motionClips.flatMap((clip) => [
-      point(`${clip.id}:start`, clip.start, "boundary", clip.motion),
-      point(`${clip.id}:end`, clip.start + clip.duration, "boundary"),
-    ]);
-    return [...transformChannels, {
-      id: `object:${object.id}:motion`,
-      kind: "object-channel" as const,
-      label: { kind: "source" as const, name: object.name, channel: "motion" as const },
-      sourceId: object.id,
-      channel: "motion" as const,
-      points: ordered(motionPoints),
-    }];
+  tracks.push({
+    id: `object:${object.id}:motion`,
+    kind: "object-channel", name: object.name, sourceId: object.id, channel: "motion",
+    points: ordered(object.motionClips.flatMap(clip => [
+      boundary(`${clip.id}:start`, clip.start),
+      boundary(`${clip.id}:end`, clip.start + clip.duration),
+    ])),
   });
-}
-
-export function groupStageTimelineTracks(
-  projection: StageTimelineProjection,
-): readonly StageTimelineTrackGroup[] {
-  const groups: StageTimelineTrackGroup[] = [];
-  const sourceTracks = new Map<string, StageTimelineTrack[]>();
-  const sourceMeta = new Map<
-    string,
-    { kind: "camera" | "object"; sourceId: string; name: string }
-  >();
-
-  for (const track of projection.tracks) {
-    if (track.kind === "shots") {
-      if (!groups.some((group) => group.kind === "shots")) {
-        groups.push({
-          id: "shots",
-          kind: "shots",
-          label: { kind: "shots" },
-          tracks: [track],
-        });
-      }
-      continue;
-    }
-    if (!track.sourceId || track.label.kind === "shots") continue;
-    const sourceId = track.sourceId;
-    const key = `${track.kind}:${sourceId}`;
-    const tracks = sourceTracks.get(key) ?? [];
-    tracks.push(track);
-    sourceTracks.set(key, tracks);
-    sourceMeta.set(key, {
-      kind: track.kind === "camera-channel" ? "camera" : "object",
-      sourceId,
-      name: track.label.name,
-    });
-  }
-
-  for (const [key, tracks] of sourceTracks) {
-    const meta = sourceMeta.get(key);
-    if (!meta) continue;
-    groups.push({
-      id: `${meta.kind}:${meta.sourceId}`,
-      kind: meta.kind,
-      label: {
-        kind: "source",
-        sourceId: meta.sourceId,
-        name: meta.name,
-      },
-      sourceId: meta.sourceId,
-      tracks,
-    });
-  }
-  return groups;
+  return tracks;
 }
 
 export function stageTimelineIntervals(
   track: StageTimelineTrack,
 ): readonly StageTimelineInterval[] {
-  if (track.kind === "shots") return track.intervals ?? [];
-  const keyframes = track.points.filter((point) => point.kind === "keyframe");
-  const adjacent = keyframes.length >= 2;
-  const points = adjacent ? keyframes : track.points.filter((point) => point.kind === "boundary");
+  if (track.kind === "shots") return track.intervals;
+  const { points } = track;
+  const step = track.channel === "motion" ? 2 : 1;
   const intervals: StageTimelineInterval[] = [];
-  for (let i = 0; i + 1 < points.length; i += adjacent ? 1 : 2) {
+  for (let i = 0; i + 1 < points.length; i += step) {
     const start = points[i]!;
     const end = points[i + 1]!;
     intervals.push({ id: `${track.id}:interval:${start.id}:${end.id}`, start, end });
@@ -323,10 +149,7 @@ export function stageTimelineIntervals(
 const RULER_MAJOR_STEPS = [0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 30, 60] as const;
 
 export function stageTimelineRuler(duration: number): StageTimelineRuler {
-  const boundedDuration = Math.max(
-    0,
-    Number.isFinite(duration) ? duration : 0,
-  );
+  const boundedDuration = Math.max(0, Number.isFinite(duration) ? duration : 0);
   const targetMajorStep = boundedDuration / 24;
   const majorStep =
     RULER_MAJOR_STEPS.find((step) => step >= targetMajorStep) ??
@@ -336,92 +159,75 @@ export function stageTimelineRuler(duration: number): StageTimelineRuler {
   const ticks: StageTimelineRulerTick[] = [];
 
   for (let index = 0; index <= tickCount; index += 1) {
-    const time = Number(
-      Math.min(index * minorStep, boundedDuration).toFixed(6),
-    );
+    const time = Number(Math.min(index * minorStep, boundedDuration).toFixed(6));
     if (ticks.at(-1)?.time === time) continue;
     const isMajor =
       Math.abs(time / majorStep - Math.round(time / majorStep)) < 0.000001;
-    ticks.push({
-      time,
-      kind: isMajor || time === boundedDuration ? "major" : "minor",
-    });
+    ticks.push({ time, kind: isMajor || time === boundedDuration ? "major" : "minor" });
   }
 
   return { majorStep, minorStep, ticks };
 }
 
-export function projectStageTimeline(stage: LocalStageDocument): StageTimelineProjection {
+export function projectStageTimeline(stage: LocalStageDocument) {
   const shotIntervals = [...stage.shots]
     .sort((left, right) => left.start - right.start || left.id.localeCompare(right.id))
     .map((shot) => ({
       id: shot.id,
       cameraId: shot.cameraId,
       duration: shot.duration,
-      start: point(`${shot.id}:start`, shot.start, "boundary", shot.id),
-      end: point(
-        `${shot.id}:end`,
-        shot.start + shot.duration,
-        "boundary",
-        shot.id,
-      ),
+      start: boundary(`${shot.id}:start`, shot.start),
+      end: boundary(`${shot.id}:end`, shot.start + shot.duration),
     }));
-  const shotPoints = shotIntervals.flatMap((interval) => [
-    interval.start,
-    interval.end,
-  ]);
-  return {
-    duration: stage.duration,
-    fps: stage.fps,
-    tracks: [
-      {
-        id: "shots",
-        kind: "shots",
-        label: { kind: "shots" },
-        points: ordered(shotPoints),
-        intervals: shotIntervals,
-      },
-      ...cameraTracks(stage),
-      ...objectTracks(stage),
-    ],
-  };
+  const shotPoints = shotIntervals.flatMap((interval) => [interval.start, interval.end]);
+  const groups: StageTimelineTrackGroup[] = [{
+    id: "shots", kind: "shots",
+    tracks: [{ id: "shots", kind: "shots", points: ordered(shotPoints), intervals: shotIntervals }],
+  }];
+  for (const camera of stage.cameras) {
+    groups.push({
+      id: `camera:${camera.id}`, kind: "camera", sourceId: camera.id,
+      name: camera.name, tracks: cameraTracks(camera),
+    });
+  }
+  for (const object of stage.objects) {
+    groups.push({
+      id: `object:${object.id}`, kind: "object", sourceId: object.id,
+      name: object.name, tracks: objectTracks(object),
+    });
+  }
+  return { groups, tracks: groups.flatMap(group => group.tracks) };
 }
 
-export function snapStageTimelineTime(
-  stage: LocalStageDocument,
-  time: number,
-  options: StageTimelineSnapOptions = {},
-): number {
+export function snapStageTimelineTime(stage: LocalStageDocument, time: number): number {
   const at = clampTime(stage, time);
-  const candidates: number[] = [];
-  if (options.includeFrames !== false) candidates.push(stageFrameToTime(stage, stageTimeToFrame(stage, at)));
-  if (options.includeKeyframes !== false || options.includeShotBoundaries !== false) {
-    if (options.includeShotBoundaries !== false) {
-      candidates.push(...stage.shots.flatMap((shot) => [shot.start, shot.start + shot.duration]));
+  let nearest: number | undefined;
+  let distance = 0.5 / stage.fps;
+  const consider = (candidate: number) => {
+    const delta = Math.abs(candidate - at);
+    if (delta < distance || (delta === distance && (nearest === undefined || candidate < nearest))) {
+      nearest = candidate;
+      distance = delta;
     }
-    if (options.includeKeyframes !== false) {
-      for (const camera of stage.cameras) {
-        const channels = cameraChannelsOf(camera);
-        const channelFrames = [
-          channels.position,
-          channels.target,
-          channels.roll,
-          channels.focalLength,
-        ];
-        candidates.push(...channelFrames.flatMap((frames) => frames.map((frame) => frame.time)));
-      }
-      for (const object of stage.objects) {
-        candidates.push(...object.keyframes.map((frame) => frame.time));
-        candidates.push(...object.motionClips.flatMap((clip) => [clip.start, clip.start + clip.duration]));
-      }
+  };
+  consider(stageFrameToTime(stage, stageTimeToFrame(stage, at)));
+  for (const shot of stage.shots) {
+    consider(shot.start);
+    consider(shot.start + shot.duration);
+  }
+  for (const camera of stage.cameras) {
+    const channels = cameraChannelsOf(camera);
+    for (const frames of [channels.position, channels.target, channels.roll, channels.focalLength])
+      for (const frame of frames) consider(frame.time);
+  }
+  for (const object of stage.objects) {
+    for (const frame of object.keyframes) consider(frame.time);
+    for (const clip of object.motionClips) {
+      consider(clip.start);
+      consider(clip.start + clip.duration);
     }
   }
-  const tolerance = options.tolerance ?? 0.5 / stage.fps;
-  const nearest = candidates
-    .map((candidate) => ({ candidate, distance: Math.abs(candidate - at) }))
-    .filter((item) => item.distance <= tolerance)
-    .sort((a, b) => a.distance - b.distance || a.candidate - b.candidate)[0];
-  return nearest?.candidate ?? at;
+  return nearest ?? at;
 }
 
 const linearTransition = (): StageTransition => ({ kind: "linear" });
@@ -463,21 +269,12 @@ export function setStageTimelineIntervalTransition(
     return stage;
   const transition: StageBezierTransition | undefined = value.kind === "bezier" ? clone(value) : undefined;
   if (target.kind === "camera") {
-    return parseLocalStageValue({
-      ...stage,
-      cameras: stage.cameras.map((camera) => {
-        if (camera.id !== target.sourceId) return camera;
-        const channels = cameraChannelsOf(camera);
-        return {
-          ...camera,
-          channels: {
-            ...channels,
-            [target.channel]: channels[target.channel].map((frame) =>
-              frame.id === target.startPointId ? { ...frame, transition } : frame,
-            ),
-          },
-        };
-      }),
+    const camera = stage.cameras.find(item => item.id === target.sourceId);
+    if (!camera) return stage;
+    const channels = cameraChannelsOf(camera);
+    return withCameraChannels(stage, camera.id, {
+      ...channels,
+      [target.channel]: channels[target.channel].map(frame => frame.id === target.startPointId ? { ...frame, transition } : frame),
     });
   }
   return parseLocalStageValue({
@@ -585,9 +382,7 @@ export function editStageObjectMotionAt(
   if (existing) throw new Error(defaultTranslate("editors.stage.error.intervalOverlap", {
     label: defaultTranslate("editors.stage.label.motionClip"),
   }));
-  const nextStart = object.motionClips
-    .filter((clip) => clip.start > at)
-    .map((clip) => clip.start)
+  const nextStart = object.motionClips.filter((clip) => clip.start > at).map((clip) => clip.start)
     .sort((a, b) => a - b)[0];
   const frame = 1 / stage.fps;
   const room = nextStart === undefined ? 2 : nextStart - at;
@@ -609,7 +404,7 @@ export function editStageObjectClipAt(
   stage: LocalStageDocument,
   objectId: string,
   clipId: string,
-  patch: { start?: number; duration?: number },
+  patch: { start?: number; duration?: number; motion?: Partial<StageMotion> },
 ): LocalStageDocument {
   const object = stage.objects.find((item) => item.id === objectId);
   const clip = object?.motionClips.find((item) => item.id === clipId);
@@ -628,7 +423,7 @@ export function editStageObjectClipAt(
     objects: stage.objects.map((item) => item.id !== objectId ? item : {
       ...item,
       motionClips: item.motionClips.map((candidate) => candidate.id === clipId
-        ? { ...clip, start, duration }
+        ? { ...clip, start, duration, motion: { ...clip.motion, ...patch.motion } }
         : candidate),
     }),
   });
@@ -639,21 +434,12 @@ export function removeStageTimelineKeyframe(
   target: StageTimelineKeyframeTarget,
 ): LocalStageDocument {
   if (target.kind === "camera") {
-    return parseLocalStageValue({
-      ...stage,
-      cameras: stage.cameras.map((camera) => {
-        if (camera.id !== target.sourceId) return camera;
-        const channels = cameraChannelsOf(camera);
-        return {
-          ...camera,
-          channels: {
-            ...channels,
-            [target.channel]: channels[target.channel].filter(
-              (frame) => frame.id !== target.pointId,
-            ),
-          },
-        };
-      }),
+    const camera = stage.cameras.find(item => item.id === target.sourceId);
+    if (!camera) return stage;
+    const channels = cameraChannelsOf(camera);
+    return withCameraChannels(stage, camera.id, {
+      ...channels,
+      [target.channel]: channels[target.channel].filter(frame => frame.id !== target.pointId),
     });
   }
   return parseLocalStageValue({

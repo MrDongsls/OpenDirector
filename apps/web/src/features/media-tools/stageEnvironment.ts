@@ -1,3 +1,4 @@
+import type { StageValueEdits } from "./stageEditorTypes.ts";
 import type {
   LocalStageDocument,
   StageLight,
@@ -15,13 +16,13 @@ export const STAGE_LIGHT_NAMES: Readonly<Record<StageLightId, string>> = {
   fill: "stage-light-fill",
 };
 
-export interface StageEnvironmentPresetValues {
+interface StageEnvironmentPresetValues {
   readonly preset: StageEnvironmentPreset;
   readonly background: string;
   readonly groundColor: string;
   readonly groundVisible: boolean;
   readonly exposure: number;
-  readonly lights: Readonly<Record<StageLightId, Omit<StageEnvironmentLightDescriptor, "id">>>;
+  readonly lights: Readonly<Record<StageLightId, Omit<StageLight, "id">>>;
 }
 
 export const STAGE_ENVIRONMENT_PRESETS: readonly StageEnvironmentPresetValues[] = [
@@ -51,14 +52,6 @@ export const STAGE_ENVIRONMENT_PRESETS: readonly StageEnvironmentPresetValues[] 
   },
 ];
 
-export interface StageEnvironmentLightDescriptor {
-  readonly id: StageLightId;
-  readonly color: string;
-  readonly intensity: number;
-  readonly position: Vector3Value;
-  readonly castShadow: boolean;
-}
-
 export interface StageEnvironmentDescriptor {
   readonly backgroundColor: string;
   readonly backgroundAsset: AssetRef | null;
@@ -67,7 +60,7 @@ export interface StageEnvironmentDescriptor {
     readonly color: string;
     readonly visible: boolean;
   };
-  readonly lights: Readonly<Record<StageLightId, StageEnvironmentLightDescriptor>>;
+  readonly lights: Readonly<Record<StageLightId, Readonly<StageLight>>>;
 }
 
 export function projectStageEnvironment(
@@ -82,9 +75,9 @@ export function projectStageEnvironment(
       visible: stage.environment.groundVisible,
     },
     lights: {
-      hemisphere: projectLight(findLight(stage.lights, "hemisphere")),
-      key: projectLight(findLight(stage.lights, "key")),
-      fill: projectLight(findLight(stage.lights, "fill")),
+      hemisphere: findLight(stage.lights, "hemisphere"),
+      key: findLight(stage.lights, "key"),
+      fill: findLight(stage.lights, "fill"),
     },
   };
 }
@@ -92,15 +85,52 @@ export function projectStageEnvironment(
 function findLight(lights: readonly StageLight[], id: StageLightId): StageLight {
   const light = lights.find((candidate) => candidate.id === id);
   if (!light) throw new Error(`Missing stage light role: ${id}`);
-  return light;
+  return { ...light, position: { ...light.position } };
 }
 
-function projectLight(light: StageLight): StageEnvironmentLightDescriptor {
+export function stageEnvironmentActions({ edit, bindValue }: StageValueEdits) {
+  const applyEnvironmentPreset = (presetId: (typeof STAGE_ENVIRONMENT_PRESETS)[number]["preset"]) => {
+    const preset = STAGE_ENVIRONMENT_PRESETS.find((candidate) => candidate.preset === presetId);
+    if (!preset) return;
+    edit((current) => ({
+      ...current,
+      background: preset.background,
+      environment: {
+        ...current.environment,
+        preset: preset.preset,
+        groundColor: preset.groundColor,
+        groundVisible: preset.groundVisible,
+        exposure: preset.exposure,
+        backgroundAsset: current.environment.backgroundAsset,
+      },
+      lights: current.lights.map((light) => ({ ...light, ...preset.lights[light.id] })),
+    }));
+  };
+  const patchEnvironment = (current: LocalStageDocument, patch: Partial<LocalStageDocument["environment"]>) => ({
+    ...current,
+    environment: { ...current.environment, ...patch },
+  });
+  const forLight = (id: StageLightId) => {
+    const patchLight = (current: LocalStageDocument, patch: Partial<StageLight>) => ({
+      ...current,
+      lights: current.lights.map((light) => light.id === id ? { ...light, ...patch } : light),
+    });
+    return {
+      color: (color: string) => edit((current) => patchLight(current, { color })),
+      shadow: (castShadow: boolean) => edit((current) => patchLight(current, { castShadow })),
+      intensity: bindValue<number>((current, intensity) => patchLight(current, { intensity })),
+      position: (axis: keyof Vector3Value) => bindValue<number>((current, value) =>
+        patchLight(current, { position: { ...findLight(current.lights, id).position, [axis]: value } })),
+    };
+  };
   return {
-    id: light.id,
-    color: light.color,
-    intensity: light.intensity,
-    position: { ...light.position },
-    castShadow: light.castShadow,
+    applyEnvironmentPreset,
+    forLight,
+    exposure: bindValue<number>((current, exposure) => patchEnvironment(current, { exposure })),
+    groundColor: (groundColor: string) => edit((current) => patchEnvironment(current, { groundColor })),
+    groundVisible: (groundVisible: boolean) => edit((current) => patchEnvironment(current, { groundVisible })),
+    chooseBackground: (backgroundAsset: AssetRef | null) => edit((current) => patchEnvironment(current, { backgroundAsset })),
+    background: (background: string) => edit((current) => ({ ...current, background })),
+    grid: (grid: boolean) => edit((current) => ({ ...current, grid })),
   };
 }

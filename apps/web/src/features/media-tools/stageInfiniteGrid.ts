@@ -1,12 +1,12 @@
 import * as THREE from "three";
 import { STAGE_GROUND_LEVEL } from "./stageGrounding.ts";
 
-export const STAGE_GRID_MINOR_SPACING = 1;
+const STAGE_GRID_MINOR_SPACING = 1;
 export const STAGE_GRID_MAJOR_SPACING = 5;
 export const STAGE_GRID_FADE_START = 24;
 export const STAGE_GRID_FADE_END = 72;
 export const STAGE_GRID_FOCUS_MIN_RADIUS = 8;
-export const STAGE_GRID_FOCUS_MAX_RADIUS = 48;
+const STAGE_GRID_FOCUS_MAX_RADIUS = 48;
 export const STAGE_GRID_FOCUS_FEATHER = 20;
 
 const STAGE_GRID_EXTENT = 180;
@@ -28,10 +28,7 @@ interface StageInfiniteGridState {
   readonly focusSize: THREE.Vector3;
 }
 
-export type StageInfiniteGrid = THREE.Mesh<
-  THREE.PlaneGeometry,
-  THREE.ShaderMaterial
->;
+export type StageInfiniteGrid = THREE.Mesh<THREE.PlaneGeometry, THREE.ShaderMaterial>;
 
 const gridStates = new WeakMap<StageInfiniteGrid, StageInfiniteGridState>();
 
@@ -199,10 +196,7 @@ export function updateStageInfiniteGrid(
   const state = gridStates.get(grid);
   if (!state) throw new Error("Unknown Director Stage infinite grid");
   camera.getWorldPosition(state.cameraPosition.value);
-  state.focusCenter.value.set(
-    state.cameraPosition.value.x,
-    state.cameraPosition.value.z,
-  );
+  state.focusCenter.value.set(state.cameraPosition.value.x, state.cameraPosition.value.z);
   state.focusRange.value.set(
     STAGE_GRID_FOCUS_MIN_RADIUS,
     STAGE_GRID_FOCUS_MIN_RADIUS + STAGE_GRID_FOCUS_FEATHER,
@@ -210,10 +204,7 @@ export function updateStageInfiniteGrid(
 
   if (state.objectBoundsReady) {
     camera.updateWorldMatrix(true, false);
-    state.viewProjection.multiplyMatrices(
-      camera.projectionMatrix,
-      camera.matrixWorldInverse,
-    );
+    state.viewProjection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     state.frustum.setFromProjectionMatrix(state.viewProjection);
     camera.getWorldDirection(state.viewDirection);
     const groundDistance =
@@ -227,9 +218,7 @@ export function updateStageInfiniteGrid(
       0,
       STAGE_GRID_FOCUS_MAX_DISTANCE,
     );
-    state.viewFocus
-      .copy(state.cameraPosition.value)
-      .addScaledVector(state.viewDirection, focusDistance);
+    state.viewFocus.copy(state.cameraPosition.value).addScaledVector(state.viewDirection, focusDistance);
     state.viewFocus.y = STAGE_GROUND_LEVEL;
     state.focusBounds.makeEmpty();
     state.focusBounds.expandByPoint(state.viewFocus);
@@ -245,10 +234,7 @@ export function updateStageInfiniteGrid(
       STAGE_GRID_FOCUS_MIN_RADIUS,
       STAGE_GRID_FOCUS_MAX_RADIUS,
     );
-    state.focusRange.value.set(
-      focusRadius,
-      focusRadius + STAGE_GRID_FOCUS_FEATHER,
-    );
+    state.focusRange.value.set(focusRadius, focusRadius + STAGE_GRID_FOCUS_FEATHER);
   }
 
   const carrierX =

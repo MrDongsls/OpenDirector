@@ -2,16 +2,20 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   createDirectorStageViewState,
-  directorStageViewReducer,
+  stageViewActions,
 } from "../../../apps/web/src/features/media-tools/directorStageViewState.ts";
 
 const CAMERA_1 = { kind: "camera", cameraId: "camera-1" } as const;
 
-function reduce(
+function applyView(
   state: ReturnType<typeof createDirectorStageViewState>,
-  ...actions: Parameters<typeof directorStageViewReducer>[1][]
+  ...steps: ((view: ReturnType<typeof stageViewActions>) => void)[]
 ) {
-  return actions.reduce(directorStageViewReducer, state);
+  const view = stageViewActions((change) => {
+    state = change(state);
+  });
+  for (const step of steps) step(view);
+  return state;
 }
 
 test("initial view state contains only ephemeral stage-session concerns", () => {
@@ -22,16 +26,7 @@ test("initial view state contains only ephemeral stage-session concerns", () => 
   assert.equal(state.cameraPreview, true);
   assert.equal(state.cameraEndpoint, "camera");
   assert.equal(state.previewMode, "static");
-  assert.equal(state.drawerOpen, false);
   assert.equal(state.helpOpen, false);
-  assert.deepEqual(state.selectedStillIds, new Set<string>());
-  assert.equal(state.lastExportFps, null);
-  assert.deepEqual(state.exportDialog, {
-    kind: "closed",
-    source: CAMERA_1,
-    clarity: 1280,
-    fps: 30,
-  });
   assert.deepEqual(state.layout, {
     leftWidth: 184,
     rightWidth: 153,
@@ -44,50 +39,45 @@ test("initial view state contains only ephemeral stage-session concerns", () => 
 
 test("viewfinder remains an exclusive interaction mode", () => {
   const initial = createDirectorStageViewState(null, CAMERA_1);
-  const viewfinder = reduce(initial, { type: "toggleViewfinder" });
+  const viewfinder = applyView(initial, (view) => view.toggleViewfinder());
 
   assert.deepEqual(viewfinder.interactionMode, { kind: "viewfinder" });
   assert.equal(viewfinder.cameraPreview, true);
-  const collapsed = reduce(initial, { type: "toggleCameraPreview" });
+  const collapsed = applyView(initial, (view) => view.toggleCameraPreview());
   assert.equal(collapsed.cameraPreview, false);
   assert.equal(
-    reduce(collapsed, { type: "toggleViewfinder" }, { type: "toggleViewfinder" }).cameraPreview,
+    applyView(
+      collapsed,
+      (view) => view.toggleViewfinder(),
+      (view) => view.toggleViewfinder(),
+    ).cameraPreview,
     false,
   );
   assert.equal(viewfinder.viewFlags.aspectMask, true);
-  assert.deepEqual(
-    reduce(viewfinder, { type: "toggleViewfinder" }).interactionMode,
-    { kind: "edit" },
-  );
+  assert.deepEqual(applyView(viewfinder, (view) => view.toggleViewfinder()).interactionMode, { kind: "edit" });
 });
 
 test("placement is a cancellable two-step interaction mode", () => {
   const initial = createDirectorStageViewState(null, CAMERA_1);
-  const armed = reduce(initial, {
-    type: "armPlacement",
-    objectKind: "person",
-    sourceObjectId: null,
-  });
+  const armed = applyView(initial, (view) => view.setPendingKind("person", null));
 
   assert.deepEqual(armed.interactionMode, {
     kind: "placement",
     objectKind: "person",
     sourceObjectId: null,
   });
-  const cancelled = reduce(armed, { type: "cancelPlacement" });
+  const cancelled = applyView(armed, (view) => view.setPendingKind(null));
   assert.deepEqual(cancelled.interactionMode, { kind: "edit" });
   assert.deepEqual(
-    reduce(initial, { type: "cancelPlacement" }),
+    applyView(initial, (view) => view.setPendingKind(null)),
     initial,
   );
 });
 
 test("placement can retain the preview object's source identity", () => {
-  const armed = reduce(createDirectorStageViewState(null, CAMERA_1), {
-    type: "armPlacement",
-    objectKind: "gltf",
-    sourceObjectId: "imported-character",
-  });
+  const armed = applyView(createDirectorStageViewState(null, CAMERA_1), (view) =>
+    view.setPendingKind("gltf", "imported-character"),
+  );
 
   assert.deepEqual(armed.interactionMode, {
     kind: "placement",
@@ -97,138 +87,70 @@ test("placement can retain the preview object's source identity", () => {
 });
 test("camera presets arm an exclusive target-object placement mode", () => {
   const initial = createDirectorStageViewState(null, CAMERA_1);
-  const armed = reduce(initial, {
-    type: "armCameraPreset",
-    preset: "frontMedium",
-  });
+  const armed = applyView(initial, (view) => view.setPendingCameraPreset("frontMedium"));
 
   assert.deepEqual(armed.interactionMode, {
     kind: "cameraPreset",
     preset: "frontMedium",
   });
-  assert.deepEqual(
-    reduce(armed, { type: "cancelCameraPreset" }).interactionMode,
-    { kind: "edit" },
+  assert.deepEqual(applyView(armed, (view) => view.setPendingCameraPreset(null)).interactionMode, { kind: "edit" });
+  assert.equal(
+    applyView(initial, (view) => view.setPendingCameraPreset(null)),
+    initial,
   );
-  assert.equal(reduce(initial, { type: "cancelCameraPreset" }), initial);
-  assert.deepEqual(
-    reduce(
-      armed,
-      { type: "armPlacement", objectKind: "person", sourceObjectId: null },
-    ).interactionMode,
-    { kind: "placement", objectKind: "person", sourceObjectId: null },
-  );
-  assert.deepEqual(
-    reduce(armed, { type: "toggleViewfinder" }).interactionMode,
-    { kind: "viewfinder" },
-  );
-  assert.deepEqual(
-    reduce(armed, { type: "armCameraPreset", preset: "sideTrack" })
-      .interactionMode,
-    { kind: "cameraPreset", preset: "sideTrack" },
-  );
-  assert.deepEqual(
-    reduce(armed, { type: "armCameraPreset", preset: "frontMedium" })
-      .interactionMode,
-    { kind: "edit" },
-  );
+  assert.deepEqual(applyView(armed, (view) => view.setPendingKind("person", null)).interactionMode, {
+    kind: "placement",
+    objectKind: "person",
+    sourceObjectId: null,
+  });
+  assert.deepEqual(applyView(armed, (view) => view.toggleViewfinder()).interactionMode, { kind: "viewfinder" });
+  assert.deepEqual(applyView(armed, (view) => view.setPendingCameraPreset("sideTrack")).interactionMode, {
+    kind: "cameraPreset",
+    preset: "sideTrack",
+  });
+  assert.deepEqual(applyView(armed, (view) => view.setPendingCameraPreset("frontMedium")).interactionMode, {
+    kind: "edit",
+  });
 });
-test("view flags, focus, panels, drawer selection, export, and gizmo mode reduce explicitly", () => {
-  const state = reduce(
+test("view flags, panels and gizmo mode update independently", () => {
+  const state = applyView(
     createDirectorStageViewState(null, CAMERA_1),
-    { type: "focusSurface", surface: "drawer" },
-    { type: "toggleViewFlag", flag: "motionPaths" },
-    { type: "setViewFlag", flag: "ground", enabled: false },
-    { type: "toggleViewMenu" },
-    { type: "setLeftTab", tab: "cameras" },
-    { type: "setAssetRole", role: "scene" },
-    { type: "toggleTreeGroup", group: "characters" },
-    { type: "toggleHelp" },
-    { type: "toggleDrawer" },
-    { type: "toggleStillSelection", stillId: "still-1" },
-    { type: "toggleStillSelection", stillId: "still-2" },
-    { type: "setPreviewStill", stillId: "still-1" },
-    { type: "setGizmo", gizmo: "select" },
-    { type: "openExport", source: { kind: "camera", cameraId: "camera-1" }, clarity: 1920, fps: 60 },
-    { type: "setExportSource", source: { kind: "storyboard" } },
-    { type: "setExportClarity", clarity: 1280 },
-    { type: "setExportFps", fps: 30 },
+    (view) => view.setViewFlag("motionPaths"),
+    (view) => view.setViewFlag("ground", false),
+    (view) => view.toggleViewMenu(),
+    (view) => view.setLeftTab("cameras"),
+    (view) => view.toggleTreeGroup("characters"),
+    (view) => view.toggleHelp(),
+    (view) => view.setGizmo("select"),
   );
 
-  assert.equal(state.focusedSurface, "drawer");
   assert.equal(state.viewFlags.motionPaths, true);
   assert.equal(state.viewFlags.ground, false);
   assert.equal(state.viewMenuOpen, true);
   assert.equal(state.leftTab, "cameras");
-  assert.equal(state.assetRole, "scene");
   assert.equal(state.treeGroups.characters, false);
   assert.equal(state.helpOpen, true);
-  assert.equal(state.drawerOpen, true);
-  assert.deepEqual(state.selectedStillIds, new Set(["still-1", "still-2"]));
-  assert.equal(state.previewStillId, "still-1");
   assert.equal(state.activeGizmo, "select");
-  assert.deepEqual(state.exportDialog, {
-    kind: "open",
-    source: { kind: "storyboard" },
-    clarity: 1280,
-    fps: 30,
-  });
-  assert.equal(state.lastExportFps, 30);
-
-  const cleared = reduce(state, { type: "clearStillSelection" });
-  assert.deepEqual(cleared.selectedStillIds, new Set<string>());
-  assert.equal(cleared.previewStillId, null);
-  assert.deepEqual(
-    reduce(cleared, { type: "closeExport" }).exportDialog,
-    {
-      kind: "closed",
-      source: { kind: "storyboard" },
-      clarity: 1280,
-      fps: 30,
-    },
-  );
-  const reopened = reduce(
-    reduce(cleared, { type: "closeExport" }),
-    { type: "openExport", source: { kind: "camera", cameraId: "camera-2" }, clarity: 1920, fps: 60 },
-  );
-  assert.deepEqual(reopened.exportDialog, {
-    kind: "open",
-    source: { kind: "camera", cameraId: "camera-2" },
-    clarity: 1920,
-    fps: 30,
-  });
-  assert.equal(reopened.lastExportFps, 30);
 });
 
-test("explicit setters cover the remaining session boundaries", () => {
-  const state = reduce(
+test("opening panels keeps the current object selected", () => {
+  const state = applyView(
     createDirectorStageViewState(null, CAMERA_1),
-    { type: "selectObject", objectId: "object-1" },
-    { type: "focusSurface", surface: "inspector" },
-    { type: "setCameraPreview", enabled: true },
-    { type: "setViewMenu", open: true },
-    { type: "setTreeGroup", group: "objects", expanded: false },
-    { type: "setHelp", open: true },
-    { type: "setDrawer", open: true },
-    { type: "setPreviewStill", stillId: "still-1" },
+    (view) => view.setSelected("object-1"),
+    (view) => view.setViewMenu(true),
+    (view) => view.setHelpOpen(true),
   );
 
   assert.deepEqual(state.selection, { kind: "object", objectId: "object-1" });
-  assert.equal(state.focusedSurface, "inspector");
   assert.equal(state.cameraPreview, true);
   assert.equal(state.viewMenuOpen, true);
-  assert.equal(state.treeGroups.objects, false);
+
   assert.equal(state.helpOpen, true);
-  assert.equal(state.drawerOpen, true);
-  assert.equal(state.previewStillId, "still-1");
 });
 
 test("preview mode is ephemeral and preserves the current selection", () => {
   const initial = createDirectorStageViewState("object-1", CAMERA_1);
-  const dynamic = directorStageViewReducer(initial, {
-    type: "setPreviewMode",
-    mode: "dynamic",
-  });
+  const dynamic = applyView(initial, (view) => view.setPreviewMode("dynamic"));
 
   assert.equal(dynamic.previewMode, "dynamic");
   assert.deepEqual(dynamic.selection, { kind: "object", objectId: "object-1" });
@@ -236,43 +158,24 @@ test("preview mode is ephemeral and preserves the current selection", () => {
 
 test("object and camera selection are mutually exclusive", () => {
   const initial = createDirectorStageViewState("object-1", CAMERA_1);
-  const camera = directorStageViewReducer(initial, {
-    type: "selectCamera",
-    cameraId: "camera-1",
-  });
+  const camera = applyView(initial, (view) => view.setSelectedCamera("camera-1"));
 
   assert.deepEqual(camera.selection, { kind: "camera", cameraId: "camera-1" });
-  assert.deepEqual(
-    directorStageViewReducer(camera, {
-      type: "setGizmo",
-      gizmo: "rotate",
-    }).selection,
-    camera.selection,
-  );
-  assert.deepEqual(
-    directorStageViewReducer(camera, {
-      type: "selectObject",
-      objectId: "object-2",
-    }).selection,
-    { kind: "object", objectId: "object-2" },
-  );
-  assert.equal(
-    directorStageViewReducer(camera, {
-      type: "selectCamera",
-      cameraId: null,
-    }).selection,
-    null,
-  );
+  assert.deepEqual(applyView(camera, (view) => view.setGizmo("rotate")).selection, camera.selection);
+  assert.deepEqual(applyView(camera, (view) => view.setSelected("object-2")).selection, {
+    kind: "object",
+    objectId: "object-2",
+  });
+  assert.equal(applyView(camera, (view) => view.setSelectedCamera(null)).selection, null);
 });
 
 test("a Storyboard block is selected on its own, apart from the camera it references", () => {
   const initial = createDirectorStageViewState(null, CAMERA_1);
   assert.equal(initial.selectedStoryboardBlockId, null);
 
-  const selected = reduce(
+  const selected = applyView(
     initial,
-    { type: "selectCamera", cameraId: "camera-1" },
-    { type: "selectStoryboardBlock", blockId: "block-a" },
+    (view) => view.selectStoryboardBlock("block-a", "camera-1"),
   );
   assert.equal(selected.selectedStoryboardBlockId, "block-a");
   assert.deepEqual(selected.selection, { kind: "camera", cameraId: "camera-1" });
@@ -280,85 +183,48 @@ test("a Storyboard block is selected on its own, apart from the camera it refere
   assert.equal(selected.previewMode, "static");
 
   for (const action of [
-    { type: "selectCamera", cameraId: "camera-2" },
-    { type: "selectObject", objectId: "person" },
-    { type: "setPreviewMode", mode: "dynamic" },
-  ] as const) {
-    assert.equal(
-      reduce(selected, action).selectedStoryboardBlockId,
-      "block-a",
-      action.type,
-    );
+    (view) => view.setSelectedCamera("camera-2"),
+    (view) => view.setSelected("person"),
+    (view) => view.setPreviewMode("dynamic"),
+  ] satisfies Parameters<typeof applyView>[1][]) {
+    assert.equal(applyView(selected, action).selectedStoryboardBlockId, "block-a");
   }
   assert.equal(
-    reduce(selected, { type: "selectStoryboardBlock", blockId: "block-b" })
-      .selectedStoryboardBlockId,
+    applyView(selected, (view) => view.selectStoryboardBlock("block-b", "camera-1")).selectedStoryboardBlockId,
     "block-b",
   );
-  assert.equal(
-    reduce(selected, { type: "selectStoryboardBlock", blockId: null })
-      .selectedStoryboardBlockId,
-    null,
-  );
+  const restored = applyView(selected, view => view.restoreSelection({ shots: [], cameras: [] }));
+  assert.equal(restored.selectedStoryboardBlockId, null);
 });
 
 test("a camera is edited through its body or its viewpoint, by translation only", () => {
-  const subject = reduce(createDirectorStageViewState("object-1", CAMERA_1), {
-    type: "setGizmo",
-    gizmo: "rotate",
-  });
+  const subject = applyView(createDirectorStageViewState("object-1", CAMERA_1), (view) => view.setGizmo("rotate"));
   assert.equal(subject.activeGizmo, "rotate");
 
-  const camera = reduce(subject, { type: "selectCamera", cameraId: "camera-1" });
+  const camera = applyView(subject, (view) => view.setSelectedCamera("camera-1"));
   assert.deepEqual(camera.selection, { kind: "camera", cameraId: "camera-1" });
   assert.equal(camera.cameraEndpoint, "camera");
   assert.equal(camera.activeGizmo, "translate");
   for (const gizmo of ["select", "rotate", "scale"] as const)
-    assert.equal(
-      reduce(camera, { type: "setGizmo", gizmo }).activeGizmo,
-      "translate",
-      gizmo,
-    );
+    assert.equal(applyView(camera, (view) => view.setGizmo(gizmo)).activeGizmo, "translate", gizmo);
 
-  const viewpoint = reduce(camera, {
-    type: "selectCameraEndpoint",
-    cameraId: "camera-1",
-    endpoint: "viewpoint",
-  });
+  const viewpoint = applyView(camera, (view) => view.selectCameraEndpoint("camera-1", "viewpoint"));
   assert.deepEqual(viewpoint.selection, { kind: "camera", cameraId: "camera-1" });
   assert.equal(viewpoint.cameraEndpoint, "viewpoint");
   assert.equal(viewpoint.activeGizmo, "translate");
   for (const gizmo of ["select", "rotate", "scale"] as const)
-    assert.equal(
-      reduce(viewpoint, { type: "setGizmo", gizmo }).activeGizmo,
-      "translate",
-      gizmo,
-    );
+    assert.equal(applyView(viewpoint, (view) => view.setGizmo(gizmo)).activeGizmo, "translate", gizmo);
   assert.equal(
-    reduce(viewpoint, {
-      type: "selectCameraEndpoint",
-      cameraId: "camera-1",
-      endpoint: "camera",
-    }).cameraEndpoint,
+    applyView(viewpoint, (view) => view.selectCameraEndpoint("camera-1", "camera")).cameraEndpoint,
     "camera",
   );
 
   assert.equal(
-    reduce(viewpoint, {
-      type: "selectCameraEndpoint",
-      cameraId: "camera-2",
-      endpoint: "viewpoint",
-    }).cameraEndpoint,
+    applyView(viewpoint, (view) => view.selectCameraEndpoint("camera-2", "viewpoint")).cameraEndpoint,
     "viewpoint",
   );
-  assert.equal(
-    reduce(viewpoint, { type: "selectCamera", cameraId: "camera-2" }).cameraEndpoint,
-    "camera",
-  );
-  assert.equal(
-    reduce(viewpoint, { type: "selectCamera", cameraId: "camera-1" }).cameraEndpoint,
-    "camera",
-  );
+  assert.equal(applyView(viewpoint, (view) => view.setSelectedCamera("camera-2")).cameraEndpoint, "camera");
+  assert.equal(applyView(viewpoint, (view) => view.setSelectedCamera("camera-1")).cameraEndpoint, "camera");
 });
 
 test("selecting a camera or its end leaves the preview source as it was chosen", () => {
@@ -366,11 +232,11 @@ test("selecting a camera or its end leaves the preview source as it was chosen",
   const pinned = { kind: "camera", cameraId: "camera-2" } as const;
   for (const source of [storyboard, pinned]) {
     const initial = createDirectorStageViewState("person", source);
-    const before = reduce(initial, { type: "selectStoryboardBlock", blockId: "block-a" });
-    const selected = reduce(
+    const before = applyView(initial, (view) => view.selectStoryboardBlock("block-a", "camera-1"));
+    const selected = applyView(
       before,
-      { type: "selectCamera", cameraId: "camera-1" },
-      { type: "selectCameraEndpoint", cameraId: "camera-1", endpoint: "viewpoint" },
+      (view) => view.setSelectedCamera("camera-1"),
+      (view) => view.selectCameraEndpoint("camera-1", "viewpoint"),
     );
     assert.deepEqual(selected.selection, { kind: "camera", cameraId: "camera-1" });
     assert.equal(selected.cameraEndpoint, "viewpoint");
@@ -378,9 +244,8 @@ test("selecting a camera or its end leaves the preview source as it was chosen",
     assert.equal(selected.selectedStoryboardBlockId, "block-a");
     assert.equal(selected.cameraPreview, initial.cameraPreview);
   }
-  const switched = reduce(
-    createDirectorStageViewState("person", pinned),
-    { type: "setPreviewSource", source: storyboard },
+  const switched = applyView(createDirectorStageViewState("person", pinned), (view) =>
+    view.setPreviewSourceView(storyboard),
   );
   assert.deepEqual(switched.selection, { kind: "object", objectId: "person" });
   assert.equal(switched.cameraEndpoint, "camera");
@@ -389,10 +254,7 @@ test("selecting a camera or its end leaves the preview source as it was chosen",
 
 test("the preview source is independent from the main selection", () => {
   const initial = createDirectorStageViewState("object-1", CAMERA_1);
-  const preview = directorStageViewReducer(initial, {
-    type: "setPreviewSource",
-    source: { kind: "camera", cameraId: "camera-2" },
-  });
+  const preview = applyView(initial, (view) => view.setPreviewSourceView({ kind: "camera", cameraId: "camera-2" }));
 
   assert.deepEqual(preview.previewSource, { kind: "camera", cameraId: "camera-2" });
   assert.deepEqual(preview.selection, { kind: "object", objectId: "object-1" });
@@ -401,11 +263,11 @@ test("the preview source is independent from the main selection", () => {
 
 test("layout resizing clamps each surface without changing the others", () => {
   const initial = createDirectorStageViewState(null, CAMERA_1);
-  const resized = reduce(
+  const resized = applyView(
     initial,
-    { type: "setLayoutSize", target: "left", value: 999 },
-    { type: "setLayoutSize", target: "right", value: 1 },
-    { type: "setLayoutSize", target: "timeline", value: Number.NaN },
+    (view) => view.setLayoutSizeView("left", 999),
+    (view) => view.setLayoutSizeView("right", 1),
+    (view) => view.setLayoutSizeView("timeline", Number.NaN),
   );
 
   assert.deepEqual(resized.layout, {
@@ -425,10 +287,7 @@ test("the preview source is view state: choosing one changes that field and noth
   const initial = createDirectorStageViewState("person", pinned);
   assert.deepEqual(initial.previewSource, pinned);
 
-  const storyboard = directorStageViewReducer(initial, {
-    type: "setPreviewSource",
-    source: { kind: "storyboard" },
-  });
+  const storyboard = applyView(initial, (view) => view.setPreviewSourceView({ kind: "storyboard" }));
   assert.deepEqual(storyboard.previewSource, { kind: "storyboard" });
   const { previewSource, ...rest } = storyboard;
   const { previewSource: before, ...beforeRest } = initial;
@@ -437,38 +296,26 @@ test("the preview source is view state: choosing one changes that field and noth
 
 test("selecting a block leaves the preview source as it was chosen", () => {
   const pinned = { kind: "camera", cameraId: "camera-2" } as const;
-  const selected = reduce(
+  const selected = applyView(
     createDirectorStageViewState("person", pinned),
-    { type: "selectStoryboardBlock", blockId: "block-a" },
-    { type: "selectCamera", cameraId: "camera-1" },
+    (view) => view.selectStoryboardBlock("block-a", "camera-1"),
   );
   assert.equal(selected.selectedStoryboardBlockId, "block-a");
   assert.deepEqual(selected.selection, { kind: "camera", cameraId: "camera-1" });
   assert.deepEqual(selected.previewSource, pinned);
-  const switched = reduce(selected, {
-    type: "setPreviewSource",
-    source: { kind: "storyboard" },
-  });
+  const switched = applyView(selected, (view) => view.setPreviewSourceView({ kind: "storyboard" }));
   assert.deepEqual(switched.selection, { kind: "camera", cameraId: "camera-1" });
   assert.equal(switched.selectedStoryboardBlockId, "block-a");
 });
 
 test("no action of the preview puts a document into the view state", () => {
-  const state = reduce(
+  const state = applyView(
     createDirectorStageViewState(null, CAMERA_1),
-    { type: "setPreviewSource", source: { kind: "storyboard" } },
-    { type: "selectStoryboardBlock", blockId: "block-a" },
-    { type: "selectCamera", cameraId: "camera-1" },
-    { type: "setPreviewSource", source: { kind: "camera", cameraId: "camera-2" } },
+    (view) => view.setPreviewSourceView({ kind: "storyboard" }),
+    (view) => view.selectStoryboardBlock("block-a", "camera-1"),
+    (view) => view.setPreviewSourceView({ kind: "camera", cameraId: "camera-2" }),
   );
-  for (const key of [
-    "objects",
-    "cameras",
-    "shots",
-    "duration",
-    "activeCameraId",
-    "cameraSource",
-  ])
+  for (const key of ["objects", "cameras", "shots", "duration", "activeCameraId", "cameraSource"])
     assert.equal(key in state, false, key);
   assert.deepEqual(Object.keys(state.previewSource).sort(), ["cameraId", "kind"]);
 });

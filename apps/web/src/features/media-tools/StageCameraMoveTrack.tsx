@@ -1,29 +1,14 @@
-import {
-  useEffect,
-  useRef,
-  useState,
-  type PointerEvent as ReactPointerEvent,
-} from "react";
+import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { useI18n } from "../../i18n/I18nProvider.tsx";
 import type { StageCameraRig, StageShot } from "./stageDocument.ts";
 import {
-  cameraMoveIssue,
-  cameraMoveStoryboardVisibility,
-  retimeCameraMove,
-  type CameraMoveClip,
+  cameraMoveIssue, cameraMoveStoryboardVisibility, retimeCameraMove, type CameraMoveClip,
   type CameraMoveEdge,
 } from "./stageCameraMoves.ts";
 
 export function StageCameraMoveTrack({
-  camera,
-  shots,
-  duration,
-  fps,
-  editable,
-  onEdit,
-  onCommit,
-  onError,
-  onPreview,
+  camera, shots, duration, fps, editable,
+  onEdit, onCommit, onError, onPreview,
 }: {
   camera: StageCameraRig;
   shots: readonly StageShot[];
@@ -142,18 +127,11 @@ export function StageCameraMoveTrack({
     event.preventDefault();
     event.stopPropagation();
   };
-  const issue = shown
-    ? cameraMoveIssue(
-        {
-          ...camera,
-          moveClips: (camera.moveClips ?? []).map((clip) =>
-            clip.id === shown.id ? shown : clip,
-          ),
-        },
-        duration,
-        fps,
-      )
-    : null;
+  const checkMove = (next: CameraMoveClip) => cameraMoveIssue({
+    ...camera,
+    moveClips: camera.moveClips?.map(clip => clip.id === next.id ? next : clip),
+  }, duration, fps);
+  const issue = shown ? checkMove(shown) : null;
   return (
     <div
       ref={surface}
@@ -184,16 +162,7 @@ export function StageCameraMoveTrack({
             next.duration === current.clip.duration)
         )
           return;
-        const rejection = cameraMoveIssue(
-          {
-            ...camera,
-            moveClips: (camera.moveClips ?? []).map((clip) =>
-              clip.id === next.id ? next : clip,
-            ),
-          },
-          duration,
-          fps,
-        );
+        const rejection = checkMove(next);
         if (rejection) {
           onError(t(rejection));
           return;
@@ -241,19 +210,11 @@ export function StageCameraMoveTrack({
               if (event.detail === 0) onEdit(stored);
             }}
           >
-            <span
-              aria-hidden="true"
-              className="cw-stage-move-handle is-left"
-              data-move-edge="left"
-            />
+            <span aria-hidden="true" className="cw-stage-move-handle is-left" data-move-edge="left" />
             {clip.name || t(`cameraMove.${clip.presetId}`)} ·{" "}
             {clip.start.toFixed(2)}–{(clip.start + clip.duration).toFixed(2)}
             {onPreview ? "" : ` · ${visibility}`}
-            <span
-              aria-hidden="true"
-              className="cw-stage-move-handle is-right"
-              data-move-edge="right"
-            />
+            <span aria-hidden="true" className="cw-stage-move-handle is-right" data-move-edge="right" />
           </button>
         );
       })}

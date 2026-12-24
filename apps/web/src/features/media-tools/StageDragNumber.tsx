@@ -82,10 +82,7 @@ export function StageDragNumber({
     if (event.button !== 0) return;
     event.preventDefault();
     dragRef.current = {
-      pointerId: event.pointerId,
-      startX: event.clientX,
-      startValue: draftRef.current,
-      changed: false,
+      pointerId: event.pointerId, startX: event.clientX, startValue: draftRef.current, changed: false,
     };
     event.currentTarget.setPointerCapture(event.pointerId);
     onDragStart?.();
@@ -96,9 +93,7 @@ export function StageDragNumber({
   const handlePointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
     const drag = dragRef.current;
     if (!drag || drag.pointerId !== event.pointerId) return;
-    const next = snap(
-      drag.startValue + ((event.clientX - drag.startX) * step) / 8,
-    );
+    const next = snap(drag.startValue + ((event.clientX - drag.startX) * step) / 8);
     if (next === draftRef.current) return;
     event.preventDefault();
     drag.changed = true;
@@ -133,40 +128,23 @@ export function StageDragNumber({
 
   return (
     <div
-      className="cw-stage-drag-value"
-      data-stage-drag-value={ariaLabel}
-      data-value-align={valueAlign}
-      {...(unit ? { "data-has-unit": "" } : {})}
-      draggable={false}
-      role="slider"
-      tabIndex={0}
-      aria-label={t("editors.stage.ui.sliderAria", { name: ariaLabel })}
-      aria-valuenow={draft}
-      aria-valuemin={min}
-      aria-valuemax={max}
-      aria-valuetext={stageValueWithUnit(formatValue(draft), unit)}
-      onPointerDown={handlePointerDown}
-      onPointerMove={handlePointerMove}
+      className="cw-stage-drag-value" data-stage-drag-value={ariaLabel} data-value-align={valueAlign}
+      {...(unit ? { "data-has-unit": "" } : {})} draggable={false} role="slider"
+      tabIndex={0} aria-label={t("editors.stage.ui.sliderAria", { name: ariaLabel })} aria-valuenow={draft}
+      aria-valuemin={min} aria-valuemax={max} aria-valuetext={stageValueWithUnit(formatValue(draft), unit)}
+      onPointerDown={handlePointerDown} onPointerMove={handlePointerMove}
       onPointerUp={(event) => finishDrag(event, true)}
-      onPointerCancel={(event) => finishDrag(event, false)}
-      onKeyDown={handleKeyDown}
+      onPointerCancel={(event) => finishDrag(event, false)} onKeyDown={handleKeyDown}
     >
       <span className="cw-stage-drag-value-label" title={ariaLabel}>
         {label}
       </span>
       <span className="cw-stage-drag-value-number">
         <input
-          ref={inputRef}
-          aria-label={ariaLabel}
-          type="number"
-          inputMode="decimal"
-          draggable={false}
-          step={step}
-          min={min}
-          max={max}
-          value={formatValue(draft)}
-          onChange={handleInputChange}
-          onDragStart={(event) => event.preventDefault()}
+          ref={inputRef} aria-label={ariaLabel} type="number"
+          inputMode="decimal" draggable={false} step={step}
+          min={min} max={max} value={formatValue(draft)}
+          onChange={handleInputChange} onDragStart={(event) => event.preventDefault()}
         />
       </span>
       {unit ? (

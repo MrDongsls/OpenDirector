@@ -9,15 +9,15 @@ const LABEL_PADDING = 3;
 const LABEL_MIN_LINE = 12;
 const LABEL_SIDE_GAP = 6;
 
-export interface StageElevationPoint {
+interface StageElevationPoint {
   x: number;
   y: number;
 }
-export interface StageElevationSize {
+interface StageElevationSize {
   width: number;
   height: number;
 }
-export interface StageElevationLayout {
+interface StageElevationLayout {
   segments: readonly (readonly [StageElevationPoint, StageElevationPoint])[];
   label: StageElevationPoint;
 }
@@ -57,20 +57,14 @@ export function layoutStageElevation(
         [foot, { x: middle.x - ux * half, y: middle.y - uy * half }],
         [{ x: middle.x + ux * half, y: middle.y + uy * half }, bottom],
       ],
-      label: {
-        x: middle.x - label.width / 2,
-        y: middle.y - label.height / 2,
-      },
+      label: { x: middle.x - label.width / 2, y: middle.y - label.height / 2 },
     };
   }
   const right = middle.x + LABEL_SIDE_GAP;
   const left = middle.x - LABEL_SIDE_GAP - label.width;
   const labelX =
     right + label.width <= viewport.width || left < 0 ? right : left;
-  return {
-    segments: [[foot, bottom]],
-    label: { x: labelX, y: middle.y - label.height / 2 },
-  };
+  return { segments: [[foot, bottom]], label: { x: labelX, y: middle.y - label.height / 2 } };
 }
 
 export function stageElevationRingRadius(
@@ -94,11 +88,7 @@ export function stageElevationRingPath(
   for (let step = 0; step < RING_SEGMENTS; step += 1) {
     const angle = (Math.PI * 2 * step) / RING_SEGMENTS;
     const screen = project(
-      ringScratch.set(
-        center.x + Math.cos(angle) * radius,
-        center.y,
-        center.z + Math.sin(angle) * radius,
-      ),
+      ringScratch.set(center.x + Math.cos(angle) * radius, center.y, center.z + Math.sin(angle) * radius),
     );
     if (!screen) return "";
     path += `${step === 0 ? "M" : "L"}${screen.x.toFixed(1)} ${screen.y.toFixed(1)}`;
@@ -106,7 +96,7 @@ export function stageElevationRingPath(
   return path + "Z";
 }
 
-export interface StageElevationScreenPoint extends StageElevationPoint {
+interface StageElevationScreenPoint extends StageElevationPoint {
   depth: number;
 }
 

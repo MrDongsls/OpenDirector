@@ -1,22 +1,15 @@
+import type { StageDraftController, StageDraftEffects } from "./stageDraftController.ts";
+import type { StageStillItem } from "../providers/model.ts";
 import type { Translate } from "../../i18n/I18nProvider.tsx";
 import type { DirectorDurationResult } from "../../contracts/generated.ts";
 import { defaultTranslate } from "../assistant/assistantTranslate.ts";
 import {
-  parseLocalStageValue,
-  sampleStagePreview,
-  type StagePreviewSource,
-  type LocalStageDocument,
+  parseLocalStageValue, sampleStagePreview, type StagePreviewSource, type LocalStageDocument,
   type StageShot,
 } from "./stageDocument.ts";
-
 import {
-  assertStageStoryboard,
-  normalizeStoryboardTime,
-  stageStoryboardIssue,
-  storyboardBlockEnd,
-  STORYBOARD_TIME_TOLERANCE,
-  type StageStoryboardIssue,
-  type StageStoryboardSource,
+  assertStageStoryboard, normalizeStoryboardTime, sameStageStoryboard, stageStoryboardIssue, storyboardBlockEnd,
+  STORYBOARD_TIME_TOLERANCE, type StageStoryboardIssue, type StageStoryboardSource,
 } from "./stageStoryboardRules.ts";
 
 export type StageStoryboardEdit =
@@ -47,39 +40,14 @@ export function packStageStoryboard(
   });
 }
 
-export function sameStageStoryboard(
-  left: readonly StageShot[],
-  right: readonly StageShot[],
-): boolean {
-  return left.length === right.length && left.every((shot, index) => {
-    const other = right[index];
-    return shot.id === other.id && shot.cameraId === other.cameraId &&
-      shot.start === other.start && shot.duration === other.duration;
-  });
-}
-
 const DEFAULT_BLOCK_SECONDS = 2;
 
 export {
   normalizeStoryboardTime, stageStoryboardIssue, stageStoryboardIssueMessageKey,
-  assertStageStoryboard, STAGE_STORYBOARD_ISSUES,
+  assertStageStoryboard, STAGE_STORYBOARD_ISSUES, sameStageStoryboard,
 } from "./stageStoryboardRules.ts";
+
 export type { StageStoryboardIssue } from "./stageStoryboardRules.ts";
-
-export interface StageStoryboardBlock {
-  readonly id: string;
-  readonly cameraId: string;
-  readonly order: number;
-  readonly start: number;
-  readonly duration: number;
-}
-
-export interface StageStoryboardView {
-  readonly blocks: readonly StageStoryboardBlock[];
-  readonly end: number;
-  readonly canAppend: boolean;
-  readonly cannotAppendReason: StageStoryboardIssue | null;
-}
 
 function hasUsableTime(stage: StageStoryboardSource, start: number): boolean {
   const remaining = stage.duration - start;
@@ -92,20 +60,13 @@ function hasUsableTime(stage: StageStoryboardSource, start: number): boolean {
 
 export function readStageStoryboard(
   stage: StageStoryboardSource,
-): StageStoryboardView {
+) {
   const issue = stageStoryboardIssue(stage);
   const last = stage.shots.at(-1);
   const end = last ? storyboardBlockEnd(last) : 0;
   const cannotAppendReason =
     issue ?? (hasUsableTime(stage, end) ? null : "storyboard_exhausted");
   return {
-    blocks: stage.shots.map((shot, order) => ({
-      id: shot.id,
-      cameraId: shot.cameraId,
-      order,
-      start: shot.start,
-      duration: shot.duration,
-    })),
     end,
     canAppend: cannotAppendReason === null,
     cannotAppendReason,
@@ -138,7 +99,45 @@ export function stageExportPlan(
     throw new Error(t("editors.stage.error.cameraMissing"));
   }
   return {
-    duration: storyboard ? readStageStoryboard(frozen).end : frozen.duration,
+    stage: frozen,
+    source,
+    duration: storyboard ? storyboardBlockEnd(frozen.shots.at(-1)!) : frozen.duration,
     sampleAt: (at: number) => sampleStagePreview(frozen, source, at, t),
   };
+}
+
+type StoryboardDraft = Pick<StageDraftController, "stage" | "commit" | "committed">;
+
+export function appendStoryboardBlock(draft: StoryboardDraft, block: StageShot, t: Translate, effects: StageDraftEffects) {
+  const next = mergeStageStoryboardBlock(draft.stage, block, t);
+  draft.commit(next, effects);
+  draft.committed.acknowledge(mergeStageStoryboardBlock(draft.committed.stage, block, t));
+}
+
+export function prepareStoryboardEdit(draft: StoryboardDraft, operation: StageCutEdit, dirty: boolean) {
+  const saved = draft.committed.stage;
+  const starting = draft.stage;
+  const deleting = operation.type === "deleteCamera" || operation.type === "delete";
+  const needsDraft = deleting || operation.type === "setDuration"
+    ? dirty
+    : starting.duration !== saved.duration || !sameStageStoryboard(starting.shots, saved.shots);
+  const basis = needsDraft ? starting : saved;
+  const cameraId = operation.type === "deleteCamera" ? operation.cameraId : null;
+  const accept = (receipt: StageCutReceipt, stills: StageStillItem[], effects: StageDraftEffects) => {
+    const applyReceipt = (value: LocalStageDocument): LocalStageDocument => ({
+      ...value,
+      shots: receipt.shots,
+      duration: receipt.durationChange?.appliedDuration ?? value.duration,
+      ...(cameraId ? { cameras: value.cameras.filter(camera => camera.id !== cameraId) } : {}),
+      activeCameraId: value.activeCameraId === basis.activeCameraId || value.activeCameraId === cameraId
+        ? receipt.activeCameraId : value.activeCameraId,
+      cameraSource: value.cameraSource === basis.cameraSource || !receipt.shots.length
+        ? receipt.cameraSource : value.cameraSource,
+    });
+    draft.committed.acknowledge(applyReceipt(basis), needsDraft ? stills : undefined);
+    if (!sameStageStoryboard(draft.stage.shots, starting.shots)) return false;
+    draft.commit(applyReceipt(draft.stage), effects, { deleted: deleting });
+    return true;
+  };
+  return { submitted: needsDraft ? starting : undefined, accept };
 }

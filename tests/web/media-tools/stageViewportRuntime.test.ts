@@ -1,3 +1,4 @@
+import type { StageViewportLiveInputs } from "../../../apps/web/src/features/media-tools/stageEditorTypes.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import * as THREE from "three";
@@ -12,8 +13,7 @@ import { projectStageEnvironment } from "../../../apps/web/src/features/media-to
 import { mountStageViewportRuntime } from "../../../apps/web/src/features/media-tools/stageViewportRuntime.ts";
 import type {
   StageViewportRuntimeHost,
-  StageViewportLiveInputs,
-} from "../../../apps/web/src/features/media-tools/stageViewportRuntimeTypes.ts";
+} from "../../../apps/web/src/features/media-tools/stageViewportRuntime.ts";
 
 function fixture() {
   const calls: string[] = [];
@@ -160,19 +160,19 @@ function fixture() {
     position: { x: 2, y: 1, z: 3 },
   });
   let live: StageViewportLiveInputs = {
-    movementPreviewOpen: false,
+    suspended: false,
     selectedId: null,
-    pendingPlacement: null,
+    placing: false,
     flags: createDirectorStageViewState(null, { kind: "storyboard" }).viewFlags,
     translate: defaultTranslate,
-    renderProgress: null,
+    rendering: false,
     cameraPreview: false,
     viewfinder: false,
     time: 0,
     previewStage: stage,
     editingSample: sampleStageEditingViewport(stage, { kind: "storyboard" }, 0),
     environment: projectStageEnvironment(stage),
-    commands: { edit() {}, place() {}, placeCamera() {} },
+    commands: { edit: () => true, place() {}, placeCamera() {} },
   };
   const ref = <T>(current: T) => ({ current });
   const container = new Element();
@@ -185,20 +185,16 @@ function fixture() {
     bindings: {
       active: ref(false),
       runtime: ref(null),
-      exporting: ref(null),
       ownedAssetUrls: ref(new Set()),
       pendingCameraPresetRef: ref(null),
-      liveFovRef: ref(null),
-      storyboardThumbnail: ref(null),
-      viewHudRef: ref(null),
     },
     readLive: () => live,
     draft: { stage, previewSource: { kind: "storyboard" } },
     editingSampleNow: () => live.editingSample,
     effects: {
-      t: defaultTranslate,
       setError: () => calls.push("error"),
-      setPlaying: () => calls.push("playing"),
+      pause: () => calls.push("playing"),
+      cancelExport: () => calls.push("cancelExport"),
       setReady: (value) => calls.push(`ready:${value}`),
       setSelected() {},
       selectCameraEndpoint() {},
@@ -242,18 +238,14 @@ test("mount publishes resources before the first draw and owns exactly one recur
   try {
     f.onRender = () => {
       assert.ok(f.host.bindings.runtime.current);
-      assert.ok(f.host.bindings.viewHudRef.current);
-      assert.equal(
-        typeof f.host.bindings.storyboardThumbnail.current,
-        "function",
-      );
+      assert.equal(typeof f.host.bindings.runtime.current.photograph, "function");
     };
     const stop = mountStageViewportRuntime(f.host, () => f.renderer)!;
     assert.equal(f.frames.size, 2);
     assert.equal(f.calls.at(-1), "ready:true");
     assert.equal(f.host.bindings.active.current, true);
     const count = f.calls.filter((x) => x === "render").length;
-    f.live = { ...f.live, movementPreviewOpen: true };
+    f.live = { ...f.live, suspended: true };
     f.frame();
     assert.equal(f.calls.filter((x) => x === "render").length, count);
     assert.equal(f.frames.size, 2);
@@ -262,8 +254,6 @@ test("mount publishes resources before the first draw and owns exactly one recur
     assert.equal(f.host.bindings.active.current, false);
     assert.ok(f.calls.indexOf("ready:false") < f.calls.indexOf("cancel"));
     assert.equal(f.host.bindings.runtime.current, null);
-    assert.equal(f.host.bindings.storyboardThumbnail.current, null);
-    assert.equal(f.host.bindings.viewHudRef.current, null);
     assert.equal(f.calls.includes("error"), false);
     assert.ok(f.calls.indexOf("disconnect") < f.calls.indexOf("lose"));
     assert.ok(f.calls.indexOf("lose") < f.calls.indexOf("dispose"));
@@ -326,15 +316,15 @@ test("renderer retry preserves options and reports failure without ready publica
       stop();
       const failedOptions: THREE.WebGLRendererParameters[] = [];
       f.calls.length = 0;
-      assert.equal(
-        mountStageViewportRuntime(f.host, (value) => {
-          failedOptions.push(value);
-          throw Error("both");
-        }),
-        undefined,
-      );
+      const stopFailed = mountStageViewportRuntime(f.host, (value) => {
+        failedOptions.push(value);
+        throw Error("both");
+      });
       assert.equal(failedOptions.length, 2);
       assert.deepEqual(f.calls, ["error"]);
+      stopFailed();
+      assert.equal(f.host.bindings.active.current, false);
+      assert.ok(f.calls.includes("cancelExport"));
       assert.equal(f.host.bindings.runtime.current, null);
     } finally {
       console.debug = debug;
@@ -365,7 +355,7 @@ test("thumbnail borrows the renderer, restores object pose, and adds no animatio
     const before = f.frames.size;
     const camera = f.host.draft.stage.cameras[0].id;
     assert.equal(
-      f.host.bindings.storyboardThumbnail.current!(camera, 0).kind,
+      current.photograph(camera, 0).kind,
       "image",
     );
     assert.equal(f.frames.size, before);
@@ -375,12 +365,12 @@ test("thumbnail borrows the renderer, restores object pose, and adds no animatio
     );
     assert.deepEqual(drawnPoses.at(-1), [7, 4, 6]);
     current.translate.dragging = true;
-    assert.deepEqual(f.host.bindings.storyboardThumbnail.current!(camera, 0), {
+    assert.deepEqual(current.photograph(camera, 0), {
       kind: "wait",
     });
     current.translate.dragging = false;
     assert.deepEqual(
-      f.host.bindings.storyboardThumbnail.current!("missing", 0),
+      current.photograph("missing", 0),
       { kind: "failed" },
     );
     stop();
@@ -395,12 +385,12 @@ test("context loss pauses playback, while teardown aborts the current export and
   const urls: string[] = [];
   URL.revokeObjectURL = (url) => urls.push(url);
   try {
+    const abort = new AbortController();
+    f.host.effects.cancelExport = () => abort.abort();
     const stop = mountStageViewportRuntime(f.host, () => f.renderer)!;
     f.canvas.dispatchEvent(new Event("webglcontextlost", { cancelable: true }));
     assert.ok(f.calls.includes("playing"));
     assert.ok(f.calls.includes("error"));
-    const abort = new AbortController();
-    f.host.bindings.exporting.current = abort;
     const owned = new Set(["blob:current"]);
     f.host.bindings.ownedAssetUrls.current = owned;
     const errors = f.calls.filter((x) => x === "error").length;
@@ -419,16 +409,15 @@ test("missing mount sets active before returning without GPU construction", () =
   const f = fixture();
   try {
     f.host.surfaces.mount.current = null;
-    assert.equal(
-      mountStageViewportRuntime(f.host, () => {
-        throw Error("unexpected renderer");
-      }),
-      undefined,
-    );
+    const stop = mountStageViewportRuntime(f.host, () => {
+      throw Error("unexpected renderer");
+    });
     assert.equal(f.host.bindings.active.current, true);
     assert.equal(f.host.bindings.runtime.current, null);
     assert.deepEqual(f.calls, []);
     assert.equal(f.frames.size, 0);
+    stop();
+    assert.equal(f.host.bindings.active.current, false);
   } finally {
     f.restore();
   }

@@ -1,18 +1,15 @@
 import {
-  normalizeStoryboardTime,
-  type LocalStageDocument,
-  type StageObject,
-  type StageShot,
+  normalizeStoryboardTime, type LocalStageDocument, type StageObject, type StageShot,
 } from "./stageDocument.ts";
 
+export type StageStoryboardThumbnailShot =
+  | { kind: "image"; image: string }
+  | { kind: "failed" }
+  | { kind: "wait" };
+
 const picturedSubject = ({
-  name: _name,
-  locked: _locked,
-  thumbnailCapture: _capture,
-  thumbnailSource: _thumbnailSource,
-  thumbnailAsset: _thumbnailAsset,
-  source: _source,
-  ...pictured
+  name: _name, locked: _locked, thumbnailCapture: _capture, thumbnailSource: _thumbnailSource,
+  thumbnailAsset: _thumbnailAsset, source: _source, ...pictured
 }: StageObject) => pictured;
 
 export function prepareStageStoryboardThumbnailKeys(
@@ -37,7 +34,7 @@ export function prepareStageStoryboardThumbnailKeys(
   };
 }
 
-export type StageStoryboardThumbnailState = "pending" | "ready" | "failed";
+type StageStoryboardThumbnailState = "pending" | "ready" | "failed";
 
 const THUMBNAIL_HEIGHT = 72;
 
@@ -45,10 +42,7 @@ export function stageStoryboardThumbnailSize(
   aspectRatio: LocalStageDocument["aspectRatio"],
 ): { width: number; height: number } {
   const [wide, tall] = aspectRatio.split(":").map(Number) as [number, number];
-  return {
-    width: Math.round((THUMBNAIL_HEIGHT * wide) / tall),
-    height: THUMBNAIL_HEIGHT,
-  };
+  return { width: Math.round((THUMBNAIL_HEIGHT * wide) / tall), height: THUMBNAIL_HEIGHT };
 }
 
 export class StageStoryboardThumbnailCache {
@@ -85,8 +79,7 @@ export class StageStoryboardThumbnailCache {
   }
 
   pending(): { blockId: string; key: string }[] {
-    return [...this.wanted]
-      .filter(([blockId, key]) => this.entries.get(blockId)?.key !== key)
+    return [...this.wanted].filter(([blockId, key]) => this.entries.get(blockId)?.key !== key)
       .map(([blockId, key]) => ({ blockId, key }));
   }
 }

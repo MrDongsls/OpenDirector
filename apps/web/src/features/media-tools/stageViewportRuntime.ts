@@ -1,70 +1,65 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { TransformControls } from "three/addons/controls/TransformControls.js";
-import type {
-  LocalStageDocument,
-  StageCamera,
-  StageCameraEndpointKind,
-  StagePreviewSource,
-  StageSample,
+import {
+  defaultStageCamera, editStageCameraEndpointAt, transformStageObject,
+  sampleStageCamera, sampleStagePreview, stageOutputSize, stagePreviewCameraId,
+  stagePreviewFrameTime, type LocalStageDocument, type StageCamera, type StageCameraEndpointKind,
+  type StagePreviewSource, type StageSample,
 } from "./stageDocument.ts";
 import {
-  defaultStageCamera,
-  editStageCameraEndpointAt,
-  editStageObjectAt,
-  editStageObjectPlacement,
-  sampleStageCamera,
-  sampleStagePreview,
-  stageOutputSize,
-  stagePreviewCameraId,
-  stagePreviewFrameTime,
-} from "./stageDocument.ts";
-import {
-  formatStageElevation,
-  layoutStageElevation,
-  stageElevationHeight,
-  stageElevationRingPath,
-  stageElevationRingRadius,
-  stageElevationScreenPoint,
+  formatStageElevation, layoutStageElevation, stageElevationHeight, stageElevationRingPath,
+  stageElevationRingRadius, stageElevationScreenPoint,
 } from "./stageElevation.ts";
-import {
-  projectStageEnvironment,
-  STAGE_GRID_NAME,
-  STAGE_GROUND_NAME,
-  STAGE_LIGHT_NAMES,
-} from "./stageEnvironment.ts";
+import { STAGE_GRID_NAME } from "./stageEnvironment.ts";
+import { hideDirectorOnlyLayers } from "./stageCaptureLayers.ts";
 import { stageErrorMessage } from "./stageErrorMessage.ts";
 import { removeStageCenterHandle } from "./stageGeometryControls.ts";
 import { STAGE_GROUND_LEVEL } from "./stageGrounding.ts";
 import {
-  createStageInfiniteGrid,
-  updateStageInfiniteGrid,
-  updateStageInfiniteGridObjects,
+  createStageInfiniteGrid, updateStageInfiniteGrid, updateStageInfiniteGridObjects,
 } from "./stageInfiniteGrid.ts";
-import { stageStoryboardThumbnailSize } from "./stageStoryboardThumbnail.ts";
+import { stageStoryboardThumbnailSize, type StageStoryboardThumbnailShot } from "./stageStoryboardThumbnail.ts";
 import {
-  captureStageStoryboardThumbnail,
-  copyStageViewportPixels,
-  poseStagePreviewCamera,
+  captureStageStoryboardThumbnail, copyStageViewportPixels, poseStagePreviewCamera,
 } from "./stageStoryboardThumbnailRender.ts";
 import {
-  applyStageEnvironment,
-  aspectOf,
-  displayObjects,
-  disposeObject,
-  previewAspectOf,
-  readTransform,
-  stageObjectGroup,
-  setStageGroundReveal,
-  STAGE_UNDERGROUND_GROUND_OPACITY,
-  tintStageSelection,
-  vector,
+  addStageEnvironment, applyStageEnvironment, aspectOf, displayObjects, disposeObject,
+  isStageTransforming, previewAspectOf, readTransform, stageObjectGroup,
+  setStageGroundReveal, STAGE_UNDERGROUND_GROUND_OPACITY, tintStageSelection, vector,
   type StageRuntime,
 } from "./stageThreeScene.ts";
-import type {
-  StageViewportRendererFactory,
-  StageViewportRuntimeHost,
-} from "./stageViewportRuntimeTypes.ts";
+import type { DirectorStageCameraPreset } from "./directorStageViewState.ts";
+import type { StageDraftController } from "./stageDraftController.ts";
+import type { StageViewportLiveInputs } from "./stageEditorTypes.ts";
+
+export interface StageViewportRuntimeHost {
+  surfaces: {
+    mount: React.RefObject<HTMLDivElement | null>;
+    pipFrameRef: React.RefObject<HTMLDivElement | null>;
+    actionBarRef: React.RefObject<HTMLDivElement | null>;
+  };
+  bindings: {
+    active: React.RefObject<boolean>;
+    runtime: React.RefObject<StageRuntime | null>;
+    ownedAssetUrls: React.RefObject<Set<string>>;
+    pendingCameraPresetRef: React.RefObject<DirectorStageCameraPreset | null>;
+  };
+  readLive: () => StageViewportLiveInputs;
+  draft: Pick<StageDraftController, "stage" | "previewSource">;
+  editingSampleNow: () => StageSample;
+  effects: {
+    setError: (value: string) => void;
+    pause: () => void;
+    cancelExport: () => void;
+    setReady: (value: boolean) => void;
+    setSelected: (objectId: string | null) => void;
+    selectCameraEndpoint: (
+      cameraId: string,
+      endpoint: StageCameraEndpointKind,
+    ) => void;
+  };
+}
 
 const DEFAULT_DIRECTOR_VIEW: StageCamera = {
   position: { x: 8, y: 6, z: 10 },
@@ -99,11 +94,7 @@ function cameraEndpointOf(
 }
 
 function setDirectorView(runtime: StageRuntime, value: StageCamera) {
-  runtime.camera.position.set(
-    value.position.x,
-    value.position.y,
-    value.position.z,
-  );
+  runtime.camera.position.set(value.position.x, value.position.y, value.position.z);
   runtime.camera.fov = value.fov;
   runtime.camera.updateProjectionMatrix();
   runtime.controls.target.set(value.target.x, value.target.y, value.target.z);
@@ -116,82 +107,36 @@ function applyRoll(camera: THREE.PerspectiveCamera, value: StageCamera) {
   camera.rotateZ(value.roll ?? 0);
 }
 
-export function addStageEnvironment(scene: THREE.Scene) {
-  const ground = new THREE.Mesh(
-    new THREE.PlaneGeometry(200, 200),
-    new THREE.MeshStandardMaterial({ color: 0x202737, roughness: 1 }),
-  );
-  ground.name = STAGE_GROUND_NAME;
-  ground.rotation.x = -Math.PI / 2;
-  ground.position.y = -0.01;
-  ground.receiveShadow = true;
-  scene.add(ground);
-  const hemisphere = new THREE.HemisphereLight(0xffffff, 0x2a2a2a, 2.4);
-  hemisphere.name = STAGE_LIGHT_NAMES.hemisphere;
-  scene.add(hemisphere);
-  const light = new THREE.DirectionalLight(0xffffff, 3.5);
-  light.name = STAGE_LIGHT_NAMES.key;
-  light.position.set(5, 10, 6);
-  light.castShadow = true;
-  light.shadow.mapSize.set(2048, 2048);
-  scene.add(light);
-  const fill = new THREE.DirectionalLight(0xffffff, 1.6);
-  fill.name = STAGE_LIGHT_NAMES.fill;
-  fill.position.set(-6, 5, -5);
-  scene.add(fill);
-  return { ground, light };
-}
-
 export function mountStageViewportRuntime(
   host: StageViewportRuntimeHost,
-  createRenderer: StageViewportRendererFactory = (options) =>
-    new THREE.WebGLRenderer(options),
-): (() => void) | undefined {
+  createRenderer = (options: THREE.WebGLRendererParameters) => new THREE.WebGLRenderer(options),
+): () => void {
   const { mount, pipFrameRef, actionBarRef } = host.surfaces;
-  const {
-    active,
-    runtime,
-    exporting,
-    ownedAssetUrls,
-    pendingCameraPresetRef,
-    liveFovRef,
-    storyboardThumbnail,
-    viewHudRef,
-  } = host.bindings;
+  const { active, runtime, ownedAssetUrls, pendingCameraPresetRef } = host.bindings;
   const { readLive, draft, editingSampleNow } = host;
-  const {
-    t,
-    setError,
-    setPlaying,
-    setReady,
-    setSelected,
-    selectCameraEndpoint,
-  } = host.effects;
+  const { setError, pause, cancelExport, setReady, setSelected, selectCameraEndpoint } = host.effects;
 
+  const releaseSession = () => {
+    active.current = false;
+    cancelExport();
+    for (const url of ownedAssetUrls.current) URL.revokeObjectURL(url);
+    ownedAssetUrls.current.clear();
+  };
   active.current = true;
+  let t = readLive().translate;
   const container = mount.current;
-  if (!container) return;
+  if (!container) return releaseSession;
   let renderer: THREE.WebGLRenderer;
   try {
     try {
-      renderer = createRenderer({
-        antialias: true,
-        preserveDrawingBuffer: true,
-      });
+      renderer = createRenderer({ antialias: true, preserveDrawingBuffer: true });
     } catch (first) {
       console.debug("stage renderer retry without antialias", first);
-      renderer = createRenderer({
-        antialias: false,
-        preserveDrawingBuffer: true,
-      });
+      renderer = createRenderer({ antialias: false, preserveDrawingBuffer: true });
     }
   } catch (reason) {
-    setError(
-      t("editors.stage.ui.webglInit", {
-        reason: stageErrorMessage(reason, () => String(reason)),
-      }),
-    );
-    return;
+    setError(t("editors.stage.ui.webglInit", { reason: stageErrorMessage(reason, () => String(reason)) }));
+    return releaseSession;
   }
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
   renderer.shadowMap.enabled = true;
@@ -237,20 +182,13 @@ export function mountStageViewportRuntime(
   cameraHelpers.name = "stage-camera-helpers";
   scene.add(cameraHelpers);
   const current: StageRuntime = {
-    renderer,
-    scene,
-    camera,
-    controls,
-    translate,
-    rotate,
-    scale,
-    root,
-    grid,
-    helpers,
-    cameraHelpers,
+    renderer, scene, camera, controls, root, grid, helpers, cameraHelpers,
+    translate, rotate, scale,
     cameraRigs: new Map(),
     imported: new Map(),
     assetCache: new Map(),
+    previewFov: null,
+    photograph,
   };
   runtime.current = current;
   applyStageEnvironment(scene, readLive().environment, undefined, renderer);
@@ -280,21 +218,20 @@ export function mountStageViewportRuntime(
   const renderSize = new THREE.Vector2();
   const objectBounds = new THREE.Box3();
   window.addEventListener("resize", resize);
-  const home = {
-    position: camera.position.clone(),
-    target: controls.target.clone(),
-    fov: camera.fov,
-  };
+  const home = { position: camera.position.clone(), target: controls.target.clone(), fov: camera.fov };
   const indicator = document.createElement("div");
   indicator.className = "cw-stage-viewinfo";
   const mode = document.createElement("strong");
   mode.className = "cw-stage-viewmode";
-  mode.textContent = t("editors.stage.ui.directorView");
   const readout = document.createElement("span");
   readout.className = "cw-stage-viewreadout";
   const resetView = document.createElement("button");
   resetView.type = "button";
-  resetView.textContent = t("editors.stage.ui.resetView");
+  const updateLabels = () => {
+    mode.textContent = t("editors.stage.ui.directorView");
+    resetView.textContent = t("editors.stage.ui.resetView");
+  };
+  updateLabels();
   resetView.addEventListener("click", () => {
     camera.position.copy(home.position);
     controls.target.copy(home.target);
@@ -304,7 +241,6 @@ export function mountStageViewportRuntime(
   });
   indicator.append(mode, readout, resetView);
   container.append(indicator);
-  viewHudRef.current = { mode, reset: resetView };
   const nameLayer = document.createElement("div");
   nameLayer.className = "cw-stage-names";
   container.append(nameLayer);
@@ -405,9 +341,7 @@ export function mountStageViewportRuntime(
     }
     const translate = readLive().translate;
     const value = formatStageElevation(height);
-    const text = translate("editors.stage.ui.elevationValue", {
-      height: value,
-    });
+    const text = translate("editors.stage.ui.elevationValue", { height: value });
     if (
       text.length !== elevationText.length ||
       translate !== elevationTranslate
@@ -462,33 +396,25 @@ export function mountStageViewportRuntime(
     elevationLabel.style.display = inside ? "" : "none";
     elevationLabel.style.left = `${x.toFixed(1)}px`;
     elevationLabel.style.top = `${y.toFixed(1)}px`;
-    const aria = translate("editors.stage.ui.elevationAria", {
-      height: value,
-    });
+    const aria = translate("editors.stage.ui.elevationAria", { height: value });
     if (aria !== elevationAria) {
       elevationAria = aria;
       elevationLabel.setAttribute("aria-label", aria);
     }
   };
   let lastReadout = "";
-  const orbitStart = () => {
-    setPlaying(false);
-  };
-  controls.addEventListener("start", orbitStart);
+  controls.addEventListener("start", pause);
   let dragTarget: THREE.Object3D | null = null;
-  const dragChanged =
-    (gizmo: TransformControls, siblings: TransformControls[]) =>
-    (event: { value: unknown }) => {
+  const gizmos = [translate, rotate, scale];
+  const unbindDrags = gizmos.map(gizmo => {
+    const dragChanged = (event: { value: unknown }) => {
+      controls.enabled = !event.value;
+      for (const other of gizmos) if (other !== gizmo) other.enabled = !event.value;
       if (event.value) {
         dragTarget = gizmo.object;
-        setPlaying(false);
-
-        controls.enabled = false;
-        for (const sibling of siblings) sibling.enabled = false;
+        pause();
         return;
       }
-      controls.enabled = true;
-      for (const sibling of siblings) sibling.enabled = true;
       const group = dragTarget;
       dragTarget = null;
       if (!group || gizmo.object !== group) return;
@@ -505,23 +431,12 @@ export function mountStageViewportRuntime(
         );
         return;
       }
-      const item = draft.stage.objects.find(
-        (entry) => entry.id === group.userData.objectId,
-      );
-      if (!item) return;
-      const pose = readTransform(group);
-      readLive().commands.edit((current) =>
-        item.keyframes.length
-          ? editStageObjectAt(current, item.id, readLive().time, pose)
-          : editStageObjectPlacement(current, item.id, pose),
-      );
+      const { commands, time } = readLive();
+      commands.edit(current => transformStageObject(current, group.userData.objectId, time, readTransform(group)));
     };
-  const translateDragChanged = dragChanged(translate, [rotate, scale]);
-  const rotateDragChanged = dragChanged(rotate, [translate, scale]);
-  const scaleDragChanged = dragChanged(scale, [translate, rotate]);
-  translate.addEventListener("dragging-changed", translateDragChanged);
-  rotate.addEventListener("dragging-changed", rotateDragChanged);
-  scale.addEventListener("dragging-changed", scaleDragChanged);
+    gizmo.addEventListener("dragging-changed", dragChanged);
+    return () => gizmo.removeEventListener("dragging-changed", dragChanged);
+  });
   const raycaster = new THREE.Raycaster(),
     pointer = new THREE.Vector2();
   let start: { x: number; y: number; pointerId: number } | null = null;
@@ -533,7 +448,7 @@ export function mountStageViewportRuntime(
         ? { x: event.clientX, y: event.clientY, pointerId: event.pointerId }
         : null;
     if (start)
-      gizmoPointerDown = Boolean(translate.axis || rotate.axis || scale.axis);
+      gizmoPointerDown = gizmos.some(gizmo => gizmo.axis);
   };
   const pointerUp = (event: PointerEvent) => {
     const down = start;
@@ -574,7 +489,7 @@ export function mountStageViewportRuntime(
       }
       return;
     }
-    if (readLive().pendingPlacement && !readLive().viewfinder) {
+    if (readLive().placing && !readLive().viewfinder) {
       const hit = raycaster.ray.intersectPlane(
         new THREE.Plane(new THREE.Vector3(0, 1, 0), 0),
         new THREE.Vector3(),
@@ -584,21 +499,14 @@ export function mountStageViewportRuntime(
     }
     let found: THREE.Object3D | undefined;
     const source = draft.previewSource;
-    const at = stagePreviewFrameTime(
-      readLive().previewStage,
-      source,
-      readLive().time,
-    );
+    const at = stagePreviewFrameTime(readLive().previewStage, source, readLive().time);
     if (readLive().viewfinder) {
       const throughPreview = () => {
         root.updateMatrixWorld(true);
-        raycaster.setFromCamera(
-          pointer,
-          poseCameraFor(source, at, stageAspectNow()),
-        );
+        raycaster.setFromCamera(pointer, poseCameraFor(source, at, stageAspectNow()));
         return pick(root.children);
       };
-      if (at < readLive().time && !gizmoOwnsObjects())
+      if (at < readLive().time && !isStageTransforming(current))
         found = withHeldObjects(source, at, throughPreview);
       else found = throughPreview();
       root.updateMatrixWorld(true);
@@ -627,11 +535,10 @@ export function mountStageViewportRuntime(
     if (
       !(target instanceof HTMLElement) ||
       !target.closest(".cw-stage-console") ||
-      readLive().movementPreviewOpen ||
+      readLive().rendering || readLive().suspended ||
+      target.closest(".cw-stage-lightbox,.cw-stage-confirm") ||
       target.closest(".cw-stage-move-editor") ||
-      target.closest(
-        "button,input,textarea,select,[contenteditable=true],[role=slider]",
-      )
+      target.closest("button,input,textarea,select,[contenteditable=true],[role=slider]")
     )
       return;
     const key = event.key.toLowerCase();
@@ -649,7 +556,7 @@ export function mountStageViewportRuntime(
   window.addEventListener("blur", clearCameraKeys);
   const contextLost = (event: Event) => {
     event.preventDefault();
-    setPlaying(false);
+    pause();
     setError(t("editors.stage.ui.webglLost"));
   };
   renderer.domElement.addEventListener("webglcontextlost", contextLost);
@@ -670,15 +577,13 @@ export function mountStageViewportRuntime(
       pipCamera,
       pose,
       aspect ?? previewAspectOf(stage, source),
-      liveFovRef.current ?? pose.fov,
+      current.previewFov ?? pose.fov,
     );
     return pipCamera;
   };
   let held:
     | { stage: LocalStageDocument; time: number; sample: StageSample }
     | undefined;
-  const gizmoOwnsObjects = () =>
-    translate.dragging || rotate.dragging || scale.dragging;
   const withHeldObjects = <T>(
     source: StagePreviewSource,
     at: number,
@@ -686,11 +591,7 @@ export function mountStageViewportRuntime(
   ): T => {
     const stage = readLive().previewStage;
     if (!held || held.stage !== stage || held.time !== at)
-      held = {
-        stage,
-        time: at,
-        sample: sampleStagePreview(stage, source, at, t),
-      };
+      held = { stage, time: at, sample: sampleStagePreview(stage, source, at, t) };
     displayObjects(current, held.sample);
     try {
       return run();
@@ -699,35 +600,25 @@ export function mountStageViewportRuntime(
     }
   };
   const renderPreview = (source: StagePreviewSource, aspect?: number) => {
-    const at = stagePreviewFrameTime(
-      readLive().previewStage,
-      source,
-      readLive().time,
-    );
+    const at = stagePreviewFrameTime(readLive().previewStage, source, readLive().time);
     const previewCamera = poseCameraFor(source, at, aspect);
     updateStageInfiniteGrid(grid, previewCamera);
     const renderFrame = () => renderer.render(scene, previewCamera);
-    const hidden = [
-      cameraHelpers,
-      translate.getHelper(),
-      rotate.getHelper(),
-      scale.getHelper(),
-    ];
-    const visibility = hidden.map((layer) => layer.visible);
-    hidden.forEach((layer) => {
-      layer.visible = false;
-    });
+    const restore = hideDirectorOnlyLayers(current, "preview");
     try {
-      if (at === readLive().time || gizmoOwnsObjects()) renderFrame();
+      if (at === readLive().time || isStageTransforming(current)) renderFrame();
       else withHeldObjects(source, at, renderFrame);
     } finally {
-      hidden.forEach((layer, index) => {
-        layer.visible = visibility[index];
-      });
+      restore();
     }
   };
   const draw = () => {
-    if (readLive().movementPreviewOpen) return;
+    const live = readLive();
+    if (live.suspended) return;
+    if (t !== live.translate) {
+      t = live.translate;
+      updateLabels();
+    }
     resize();
     pipCanvas.style.display = "none";
     if (!readLive().viewfinder && movementKeys.size) {
@@ -738,9 +629,7 @@ export function mountStageViewportRuntime(
       forward.y = 0;
       if (forward.lengthSq() < 1e-6) forward.set(0, 0, -1);
       forward.normalize();
-      const right = new THREE.Vector3()
-        .crossVectors(forward, camera.up)
-        .normalize();
+      const right = new THREE.Vector3().crossVectors(forward, camera.up).normalize();
       const stride = new THREE.Vector3();
       if (movementKeys.has("w")) stride.addScaledVector(forward, planarSpeed);
       if (movementKeys.has("s")) stride.addScaledVector(forward, -planarSpeed);
@@ -751,8 +640,7 @@ export function mountStageViewportRuntime(
       camera.position.add(stride);
       controls.target.add(stride);
     }
-    const flags = readLive().flags;
-    const environment = projectStageEnvironment(draft.stage);
+    const { flags, environment } = live;
     ground.visible = environment.ground.visible && flags.ground;
     grid.visible = draft.stage.grid && flags.grid;
     if (grid.visible) updateStageInfiniteGridObjects(grid, root);
@@ -770,7 +658,7 @@ export function mountStageViewportRuntime(
     renderer.getSize(renderSize);
     const logicalWidth = renderSize.x;
     const logicalHeight = renderSize.y;
-    if (readLive().viewfinder || readLive().renderProgress !== null)
+    if (readLive().viewfinder || readLive().rendering)
       hideElevation();
     else updateElevation();
     renderer.setViewport(0, 0, logicalWidth, logicalHeight);
@@ -817,9 +705,7 @@ export function mountStageViewportRuntime(
       renderer.setScissorTest(false);
     }
     const offset = camera.position.clone().sub(controls.target);
-    const pitch = THREE.MathUtils.radToDeg(
-      THREE.MathUtils.clamp(offset.y / (offset.length() || 1), -1, 1),
-    );
+    const pitch = THREE.MathUtils.radToDeg(THREE.MathUtils.clamp(offset.y / (offset.length() || 1), -1, 1));
     const yaw = THREE.MathUtils.radToDeg(Math.atan2(offset.x, offset.z));
     const text = `${pitch.toFixed(0)}° / ${yaw.toFixed(0)}° · FOV ${camera.fov.toFixed(0)}°`;
     if (text !== lastReadout) {
@@ -832,49 +718,28 @@ export function mountStageViewportRuntime(
     frame = requestAnimationFrame(render);
   };
   const hideViewport = () => {
-    const gizmos = [translate, rotate, scale].map((gizmo) => {
-      const helper = gizmo.getHelper();
-      const visible = helper.visible;
-      helper.visible = false;
-      return () => {
-        helper.visible = visible;
-      };
-    });
-    const rigsVisible = cameraHelpers.visible;
-    const helpersVisible = helpers.visible;
-    const gridVisible = grid.visible;
+    const restore = hideDirectorOnlyLayers(current);
     const groundVisible = ground.visible;
     const groundRevealed =
       ground.material.transparent &&
       ground.material.opacity === STAGE_UNDERGROUND_GROUND_OPACITY;
-    cameraHelpers.visible = false;
-    helpers.visible = false;
-    grid.visible = false;
     ground.visible = readLive().environment.ground.visible;
     setStageGroundReveal(ground, false);
     tintStageSelection(root, null);
     return () => {
-      for (const restore of gizmos) restore();
-      cameraHelpers.visible = rigsVisible;
-      helpers.visible = helpersVisible;
-      grid.visible = gridVisible;
+      restore();
       ground.visible = groundVisible;
       setStageGroundReveal(ground, groundRevealed);
       tintStageSelection(root, readLive().selectedId);
     };
   };
-  storyboardThumbnail.current = (cameraId, start) => {
-    if (translate.dragging || rotate.dragging || scale.dragging)
+  function photograph(cameraId: string, start: number): StageStoryboardThumbnailShot {
+    if (isStageTransforming(current))
       return { kind: "wait" };
     const stage = draft.stage;
     if (!stage.cameras.some((camera) => camera.id === cameraId))
       return { kind: "failed" };
-    const sample = sampleStagePreview(
-      stage,
-      { kind: "camera", cameraId },
-      start,
-      t,
-    );
+    const sample = sampleStagePreview(stage, { kind: "camera", cameraId }, start, t);
     try {
       return {
         kind: "image",
@@ -896,24 +761,20 @@ export function mountStageViewportRuntime(
     } catch {
       return { kind: "failed" };
     }
-  };
+  }
   render();
   setReady(true);
   return () => {
-    active.current = false;
-    exporting.current?.abort();
+    releaseSession();
     setReady(false);
     cancelAnimationFrame(frame);
     cancelAnimationFrame(resizeFrame);
     observer.disconnect();
     window.removeEventListener("resize", resize);
-    controls.removeEventListener("start", orbitStart);
-    translate.removeEventListener("dragging-changed", translateDragChanged);
-    rotate.removeEventListener("dragging-changed", rotateDragChanged);
-    scale.removeEventListener("dragging-changed", scaleDragChanged);
+    controls.removeEventListener("start", pause);
+    for (const unbind of unbindDrags) unbind();
     indicator.remove();
     elevationLayer.remove();
-    viewHudRef.current = null;
     controls.dispose();
     renderer.domElement.removeEventListener("pointercancel", pointerCancel);
     window.removeEventListener("blur", pointerCancel);
@@ -924,25 +785,17 @@ export function mountStageViewportRuntime(
     window.removeEventListener("blur", clearCameraKeys);
     renderer.domElement.removeEventListener("webglcontextlost", contextLost);
     pipCanvas.remove();
-    translate.detach();
-    translate.dispose();
-    rotate.detach();
-    rotate.dispose();
-    scale.detach();
-    scale.dispose();
+    for (const gizmo of gizmos) {
+      gizmo.detach();
+      gizmo.dispose();
+    }
     disposeObject(scene);
     for (const pending of runtime.current?.assetCache.values() ?? [])
-      void pending.then(
-        (loaded) => disposeObject(loaded.scene),
-        () => undefined,
-      );
-    for (const url of ownedAssetUrls.current) URL.revokeObjectURL(url);
-    ownedAssetUrls.current.clear();
+      void pending.then((loaded) => disposeObject(loaded.scene), () => undefined);
     light.shadow.dispose();
     renderer.forceContextLoss();
     renderer.dispose();
     renderer.domElement.remove();
-    storyboardThumbnail.current = null;
     runtime.current = null;
   };
 }

@@ -62,11 +62,7 @@ export function isAngularMove(presetId: CameraMoveClip["presetId"]) {
 
 export function angularBasis(clip: CameraMoveClip) {
   const p = clip.startingPose;
-  const f = {
-    x: p.target.x - p.position.x,
-    y: p.target.y - p.position.y,
-    z: p.target.z - p.position.z,
-  };
+  const f = { x: p.target.x - p.position.x, y: p.target.y - p.position.y, z: p.target.z - p.position.z };
   const h = Math.hypot(f.x, f.z);
   const axis =
     clip.presetId === "tilt"
@@ -130,11 +126,7 @@ export function sampleCameraMove(
   }
   if (isOrbitMove(clip.presetId)) {
     if (progress <= 0)
-      return {
-        ...pose,
-        position: { ...pose.position },
-        target: { ...pose.target },
-      };
+      return { ...pose, position: { ...pose.position }, target: { ...pose.target } };
     const center = clip.parameters.center!;
     const angle =
       ((Math.max(0, Math.min(1, progress)) * clip.parameters.sweep! * Math.PI) /
@@ -151,11 +143,7 @@ export function sampleCameraMove(
         (point.x - center.x) * Math.sin(angle) +
         (point.z - center.z) * Math.cos(angle),
     });
-    return {
-      ...pose,
-      position: rotate(pose.position),
-      target: rotate(pose.target),
-    };
+    return { ...pose, position: rotate(pose.position), target: rotate(pose.target) };
   }
   const forward = {
     x: pose.target.x - pose.position.x,
@@ -167,11 +155,7 @@ export function sampleCameraMove(
     const horizontal = Math.hypot(forward.x, forward.z);
     const length = horizontal > 1e-6 ? horizontal : NaN;
     const sign = clip.parameters.direction === "left" ? -1 : 1;
-    direction = {
-      x: (-forward.z / length) * sign,
-      y: 0,
-      z: (forward.x / length) * sign,
-    };
+    direction = { x: (-forward.z / length) * sign, y: 0, z: (forward.x / length) * sign };
   } else if (clip.presetId === "rise" || clip.presetId === "descend") {
     direction = { x: 0, y: clip.presetId === "rise" ? 1 : -1, z: 0 };
   } else {
