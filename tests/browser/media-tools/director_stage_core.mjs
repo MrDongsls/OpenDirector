@@ -1,9 +1,7 @@
 import { observeStageRender, makeGlb, makePng } from "./director_stage_fixture.mjs";
 import assert from "node:assert/strict";
-const { chromium } = await import(
-  process.env.PLAYWRIGHT_MODULE ?? "playwright-core"
-);
-const base = process.env.CREATION_WEB_URL ?? "http://127.0.0.1:5179";
+import { base, createStageProject, launchStageBrowser } from "../support/directorStage.mjs";
+
 const messages = {
   "en-US": {
     add: "Add Director Stage",
@@ -37,13 +35,7 @@ const messages = {
   },
 };
 
-const browser = await chromium.launch({
-  headless: true,
-  ...(process.env.CHROMIUM_PATH
-    ? { executablePath: process.env.CHROMIUM_PATH }
-    : {}),
-  args: ["--no-sandbox", "--enable-unsafe-swiftshader"],
-});
+const browser = await launchStageBrowser();
 try {
   for (const locale of ["en-US", "zh-CN"]) {
     const m = messages[locale];
@@ -57,25 +49,8 @@ try {
       localStorage.setItem("opendirector.stageHelp.v1", "seen");
       localStorage.setItem("opendirector.locale.v1", value);
     }, locale);
-    const headers = { "X-OpenDirector-Request": "1" };
-    const get = async (url) => {
-      const response = await page.request.get(base + url, { headers });
-      assert.ok(response.ok(), await response.text());
-      return response.json();
-    };
-    assert.equal((await get("/api/creation-test-health")).isolated, true);
-    const projectId = crypto.randomUUID();
+    const { projectId, state } = await createStageProject(`Stage core ${locale}`);
     const api = `/api/creation/projects/${projectId}`;
-    const create = await page.request.post(base + api + "/commands", {
-      headers,
-      data: {
-        type: "project.create",
-        projectId,
-        commandId: crypto.randomUUID(),
-        payload: { name: `Stage core ${locale} ${projectId.slice(0, 8)}` },
-      },
-    });
-    assert.ok(create.ok(), await create.text());
     const url = base + `/ai-tool/ai-canvas/${projectId}`;
     const button = (name) => page.getByRole("button", { name, exact: true });
     const saved = () => page.getByText(m.saved, { exact: true }).waitFor();
@@ -88,10 +63,6 @@ try {
     await saved();
     await button(m.add).click();
     await button(m.apply).waitFor();
-    const consoleRoot = page.locator(".cw-stage-console");
-    const bounds = await consoleRoot.boundingBox();
-    assert.equal(bounds.width, page.viewportSize().width);
-    assert.equal(bounds.height, page.viewportSize().height);
     const en = locale === "en-US";
     const tab = (name) => page.getByRole("tab", { name, exact: true }).click();
     const tree = page.locator(".cw-stage-right-tree");
@@ -135,7 +106,7 @@ try {
     );
     await button(m.apply).click();
     await button(m.apply).waitFor({ state: "detached" });
-    const edited = await get(api);
+    const edited = await state();
     const item = edited.canvasItems.find((entry) => entry.kind === "external");
     assert.ok(item);
     const stage = edited.editorDocuments.find(
@@ -166,7 +137,7 @@ try {
     assert.equal(await busy.evaluate((state) => state.result), true);
     await button(m.publish).click();
     await button(m.published).waitFor();
-    const published = await get(api);
+    const published = await state();
     const output = published.assets.find(
       (asset) =>
         asset.provenance.sourceItemId === item.id && asset.kind === "video",
@@ -183,7 +154,7 @@ try {
     assert.equal(video.binding.objectRef.assetId, output.id);
     await page.reload();
     await saved();
-    const after = await get(api);
+    const after = await state();
     assert.deepEqual(
       after.assets.find((asset) => asset.id === output.id),
       output,

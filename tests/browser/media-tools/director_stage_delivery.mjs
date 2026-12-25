@@ -1,31 +1,7 @@
 import assert from "node:assert/strict";
-import {
-  base,
-  createStageProject,
-  launchStageBrowser,
-  pollStageState,
-} from "../support/directorStage.mjs";
+import { runStageJourney, stageDoc } from "../support/directorStage.mjs";
 
-const { projectId, state } = await createStageProject("Stage delivery");
-const browser = await launchStageBrowser();
-const page = await browser.newPage({
-  locale: "en-US",
-  viewport: { width: 1700, height: 1100 },
-});
-await page.addInitScript(() =>
-  localStorage.setItem("opendirector.modelSetup.v1", "dismissed"),
-);
-page.setDefaultTimeout(20000);
-const errors = [];
-page.on("pageerror", (error) => errors.push(error.message));
-
-const until = pollStageState(state, { page, includeSnapshot: false });
-
-try {
-  await page.goto(`${base}/ai-tool/ai-canvas/${projectId}?creation=unified`);
-  await page.getByText("Saved on this device", { exact: true }).waitFor();
-  await page.getByRole("button", { name: "Add Director Stage", exact: true }).click();
-  await page.getByRole("button", { name: "Apply edits", exact: true }).waitFor();
+await runStageJourney("Delivery", async ({ page, projectId, itemId, state, until }) => {
   await page.getByRole("button", { name: "Dynamic", exact: true }).click();
   const duration = page.getByLabel("Stage duration", { exact: true });
   await duration.fill("1");
@@ -33,12 +9,7 @@ try {
   await until((snapshot) => snapshot.editorDocuments.some((d) => d.kind === "director" && d.data.duration === 1), "duration saved");
   await page.getByRole("button", { name: "Apply edits", exact: true }).click();
   await page.getByRole("button", { name: "Apply edits", exact: true }).waitFor({ state: "detached" });
-  const applied = await until(
-    (snapshot) => snapshot.editorDocuments.some((d) => d.kind === "director"),
-    "stage saved",
-  );
-  const itemId = applied.canvasItems.find((i) => i.kind === "external").id;
-  const documentId = applied.editorDocuments.find((d) => d.kind === "director").id;
+  const documentId = stageDoc(await state()).id;
   await page.getByRole("button", { name: "Add Director Stage", exact: true }).waitFor();
 
   await page.evaluate(
@@ -113,24 +84,4 @@ try {
     "stage committed after recovery",
   );
 
-  assert.deepEqual(errors, []);
-  console.log(
-    JSON.stringify({
-      passed: true,
-      projectId,
-      itemId,
-      documentId,
-      checks: [
-        "a refused stored delivery costs at most one attempt",
-        "the retry replans instead of replaying the refused operations",
-        "preview MP4 renders and apply recovers",
-        "no page errors",
-      ],
-    }),
-  );
-} catch (error) {
-  console.error((await page.locator("body").innerText()).slice(-2500));
-  throw error;
-} finally {
-  await browser.close();
-}
+});

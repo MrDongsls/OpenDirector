@@ -1,42 +1,8 @@
 import { projectToViewport } from "../support/directorStageProjection.mjs";
 import assert from "node:assert/strict";
-import {
-  buttonNamed,
-  base,
-  createStageProject,
-  launchStageBrowser,
-  pollStageState,
-} from "../support/directorStage.mjs";
+import { buttonNamed, runStageJourney, stageDoc } from "../support/directorStage.mjs";
 
-const { projectId, state } = await createStageProject("Console");
-const browser = await launchStageBrowser();
-const page = await browser.newPage({
-  locale: "en-US",
-  viewport: { width: 1700, height: 1100 },
-});
-await page.addInitScript(() =>
-  localStorage.setItem("opendirector.modelSetup.v1", "dismissed"),
-);
-page.setDefaultTimeout(20000);
-const errors = [];
-page.on("pageerror", (error) => errors.push(error.message));
-
-const until = pollStageState(state);
-const stageDoc = (snapshot) =>
-  snapshot.editorDocuments.find((candidate) => candidate.kind === "director");
-
-let itemId;
-try {
-  await page.goto(`${base}/ai-tool/ai-canvas/${projectId}?creation=unified`);
-  await page.getByText("Saved on this device", { exact: true }).waitFor();
-  await buttonNamed(page, "Add Director Stage").click();
-  await buttonNamed(page, "Apply edits").waitFor();
-  const created = await until(
-    (snapshot) => stageDoc(snapshot)?.kind === "director",
-    "created director document",
-  );
-  itemId = created.canvasItems.find((item) => item.kind === "external").id;
-
+await runStageJourney("Console", async ({ page, itemId, state, until }) => {
   const scene = await page.locator(".cw-stage-scene").boundingBox();
   assert.ok(scene);
   await page
@@ -361,27 +327,4 @@ try {
       .data.objects.some((object) => object.id === movedId),
     "the slider-moved object survives",
   );
-  assert.deepEqual(errors, []);
-} catch (error) {
-  console.error((await page.locator("body").innerText()).slice(-2500));
-  throw error;
-} finally {
-  await browser.close();
-}
-console.log(
-  JSON.stringify({
-    passed: true,
-    projectId,
-    itemId,
-    checks: [
-      "first object add opens the console controls once",
-      "the top-bar shortcuts entry reopens the panel",
-      "Escape closes the help panel without closing the editor",
-      "transform sliders drive the exact inputs and persist",
-      "a tree row selects a camera and the inspector follows",
-      "a preset places a second camera and selects it",
-      "the camera preview shows the placed camera and collapses and expands in place",
-      "no page errors",
-    ],
-  }),
-);
+});
