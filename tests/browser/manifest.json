@@ -34,14 +34,7 @@
         "gate"
       ],
       "previewSafe": true,
-      "note": "Bilingual 1700/1920 shell geometry/computed-style baseline, screenshots, keyboard resize, pointer capture and cancellation. Isolated creation API; no source imports."
-    },
-    {
-      "file": "media-tools/director_stage_layout.mjs",
-      "lanes": [
-        "manual"
-      ],
-      "note": "First-phase Director Stage acceptance: left and right panel separators plus the dynamic timeline top edge resize by pointer and keyboard, with session-only layout state."
+      "note": "Bilingual 1700/1920 shell geometry/computed-style baseline, screenshots, keyboard resize, pointer cancellation, session-only resize and narrow inspector spacing. Isolated creation API; no source imports."
     },
     {
       "file": "media-tools/director_stage_fixture.mjs",

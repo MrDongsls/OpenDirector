@@ -157,3 +157,35 @@ export function countStagePixels(page, screenshot, center, radius, mode) {
     },
   );
 }
+
+export const stageDoc = snapshot => snapshot.editorDocuments.find(doc => doc.kind === "director");
+
+export async function runStageJourney(name, exercise) {
+  const { projectId, state } = await createStageProject(name);
+  const browser = await launchStageBrowser();
+  const page = await browser.newPage({ locale: "en-US", viewport: { width: 1700, height: 1100 } });
+  const errors = [];
+  page.on("pageerror", error => errors.push(error.message));
+  page.setDefaultTimeout(20000);
+  try {
+    await page.addInitScript(() => {
+      localStorage.setItem("opendirector.modelSetup.v1", "dismissed");
+      localStorage.setItem("opendirector.locale.v1", "en-US");
+    });
+    await page.goto(`${base}/ai-tool/ai-canvas/${projectId}?creation=unified`);
+    await page.getByText("Saved on this device", { exact: true }).waitFor();
+    await buttonNamed(page, "Add Director Stage").click();
+    await buttonNamed(page, "Apply edits").waitFor();
+    const until = pollStageState(state, { page });
+    const created = await until(stageDoc, "created director document");
+    const itemId = created.canvasItems.find(item => item.kind === "external").id;
+    await exercise({ page, projectId, itemId, state, until });
+    assert.deepEqual(errors, []);
+    console.log(JSON.stringify({ passed: true, name, projectId, itemId }));
+  } catch (error) {
+    console.error((await page.locator("body").innerText()).slice(-2500));
+    throw error;
+  } finally {
+    await browser.close();
+  }
+}

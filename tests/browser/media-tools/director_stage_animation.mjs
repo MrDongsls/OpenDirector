@@ -1,50 +1,12 @@
 import assert from "node:assert/strict";
 import { makeAnimatedGlb } from "./director_stage_fixture.mjs";
-import {
-  buttonNamed,
-  base,
-  createStageProject,
-  launchStageBrowser,
-  pollStageState,
-} from "../support/directorStage.mjs";
+import { buttonNamed, runStageJourney, stageDoc } from "../support/directorStage.mjs";
 
-const { projectId, state } = await createStageProject("Director animation");
-const browser = await launchStageBrowser();
-const page = await browser.newPage({
-  locale: "en-US",
-  viewport: { width: 1700, height: 1100 },
-});
-await page.addInitScript(() =>
-  localStorage.setItem("opendirector.modelSetup.v1", "dismissed"),
-);
-page.setDefaultTimeout(20000);
-const errors = [];
-page.on("pageerror", (error) => errors.push(error.message));
-
-const until = pollStageState(state, { page });
-
-const directorDocument = (snapshot) =>
-  snapshot.editorDocuments.find(
-    (candidate) => candidate.kind === "director",
-  );
-
-try {
-  await page.goto(`${base}/ai-tool/ai-canvas/${projectId}?creation=unified`);
-  await page.getByText("Saved on this device", { exact: true }).waitFor();
-  await buttonNamed(page, "Add Director Stage").click();
-  await buttonNamed(page, "Apply edits").waitFor();
-  await until(
-    (snapshot) => directorDocument(snapshot)?.kind === "director",
-    "created director document",
-  );
-  const itemId = (await state()).canvasItems.find(
-    (item) => item.kind === "external",
-  ).id;
-
+await runStageJourney("Animation", async ({ page, until }) => {
   await buttonNamed(page, "Dynamic").click();
   await page.getByLabel("Stage duration", { exact: true }).fill("2");
   await page.getByLabel("Stage duration", { exact: true }).press("Enter");
-  await until((snapshot) => directorDocument(snapshot)?.data.duration === 2, "stage duration saved");
+  await until((snapshot) => stageDoc(snapshot)?.data.duration === 2, "stage duration saved");
   await page
     .locator('input[type="file"][accept*=".glb"]')
     .setInputFiles({
@@ -135,7 +97,7 @@ try {
   await buttonNamed(page, "Apply edits").waitFor({ state: "detached" });
 
   const committed = await until((snapshot) => {
-    const document = directorDocument(snapshot);
+    const document = stageDoc(snapshot);
     const imported = document?.data.objects.find(
       (object) => object.kind === "gltf",
     );
@@ -144,7 +106,7 @@ try {
       imported?.motionClips?.length === 1
     );
   }, "committed animated stage document");
-  const document = directorDocument(committed);
+  const document = stageDoc(committed);
   const imported = document.data.objects.find((object) => object.kind === "gltf");
   assert.deepEqual(imported.animationNames, ["Walk"]);
   assert.equal(imported.hasAnimation, true);
@@ -160,27 +122,4 @@ try {
   );
 
   await buttonNamed(page, "Apply edits").waitFor({ state: "detached" });
-  assert.deepEqual(errors, []);
-  console.log(
-    JSON.stringify({
-      passed: true,
-      projectId,
-      itemId,
-      documentId: document.id,
-      checks: [
-        "animated GLB import discovers clips",
-        "motion clip binds the imported model",
-        "playhead scrub animates the preview",
-        "leaving the motion clip restores the authored rest pose",
-        "MP4 renders through the same sampling",
-        "animation metadata and motion clip persist",
-        "no page errors",
-      ],
-    }),
-  );
-} catch (error) {
-  console.error((await page.locator("body").innerText()).slice(-2500));
-  throw error;
-} finally {
-  await browser.close();
-}
+});
