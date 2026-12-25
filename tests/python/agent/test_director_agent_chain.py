@@ -69,21 +69,14 @@ MODEL_SNAPSHOT = ModelSnapshot(modelConfigId=UUID(MODEL['id']), kind='agent', mo
                                url=MODEL['url'], protocol=MODEL['protocol'], connectionType=MODEL['connectionType'])
 
 
-def test_agent_walks_the_director_chain_with_user_rules(chain):
-    business, run, work, projects = chain
+@pytest.mark.parametrize("model", [None, MODEL], ids=["codex", "configured-model"])
+def test_agent_walks_the_director_chain_with_user_rules(chain, model):
+    business, native, work, projects = chain
+    run = replace(native, config=model)
+    written = (run.turn_id, None, MODEL_SNAPSHOT) if model else (run.turn_id, 'codex', None)
     pid = run.project_id
-
-    document_id, item_id = uuid4(), uuid4()
-    created = call(business, run, 'create', 'creation.batch', {'operations': [
-        {'type': 'editor.create', 'payload': {'document': director_document(pid, document_id)}},
-        {'type': 'canvas.show', 'payload': {'item': dict(id=str(item_id), projectId=str(pid), kind='external',
-            title='Agent stage', binding=dict(role='editor', objectRef=dict(id=str(document_id), kind='director')))}},
-    ]})
-    assert created.error is None, created
-    snapshot = projects.snapshot(pid)
-    item = next(i for i in snapshot.canvasItems if i.id == item_id)
-    document = next(d for d in snapshot.editorDocuments if d.id == document_id)
-    assert item.binding.role == 'editor' and document.kind == 'director'
+    item, document = create_stage(business, run, projects)
+    document_id = document.id
 
     edited = call(business, run, 'edit', 'editor.save', {'document': director_document(
         pid, document_id, camera_keyframes=(0, 1))}, versions=versions(('editor_document', document)))
@@ -92,33 +85,24 @@ def test_agent_walks_the_director_chain_with_user_rules(chain):
     saved = next(d for d in snapshot.editorDocuments if d.id == document_id)
     assert [frame.time for frame in saved.data.cameras[0].keyframes] == [0.0, 1.0]
 
-    render = mp4(work / 'preview.mp4')
-    registered = call(business, run, 'register', 'artifact.publish',
-                      {'path': 'preview.mp4', 'name': 'preview.mp4', 'expectedKind': 'video'})
-    assert registered.error is None, registered
-    asset_id = next(entry['id'] for entry in registered.value['changed'] if entry['objectType'] == 'asset')
-    asset = next(a for a in projects.snapshot(pid).assets if str(a.id) == asset_id)
+    asset = register_video(business, run, projects, work, 'preview.mp4')
     assert asset.provenance.source == 'agent_written' and asset.kind == 'video'
-    assert agent_evidence(asset) == (run.turn_id, 'codex', None)
-    reference = dict(assetId=str(asset.id), revision=asset.revision,
-                     fingerprint=asset.fingerprint, kind=asset.kind)
+    assert agent_evidence(asset) == written
+    reference = asset_reference(asset)
     output_id = uuid4()
-    execution = {**director_document(pid, uuid4(), camera_keyframes=(0, 1))}
-    director_plan = dict(
-        cameraSource="camera",
-        cameraId="camera-1",
-        width=1280,
-        height=720,
-        durationSeconds=1,
-        frameRate=24,
-    )
-    published = call(business, run, 'publish', 'canvas.publishMedia', {
-        'itemId': str(item_id), 'source': None, 'sourceEditorId': str(document_id),
-        'document': execution,
-        'directorPlan': director_plan,
-        'outputs': [dict(itemId=str(output_id), asset=reference, title='Agent preview',
-                         position=dict(x=360, y=0), width=320, height=180)],
-    }, versions=versions(('canvas_item', item), ('editor_document', saved), ('asset', asset)))
+    execution = director_document(pid, uuid4(), camera_keyframes=(0, 1))
+    output_spec = dict(itemId=str(output_id), asset=reference, title='Agent preview',
+                       position=dict(x=360, y=0), width=320, height=180)
+    preview = dict(itemId=str(item.id), source=None, sourceEditorId=str(document_id),
+                   document=execution, outputs=[output_spec],
+                   directorPlan=dict(cameraSource='camera', cameraId='camera-1', width=1280,
+                                     height=720, durationSeconds=1, frameRate=24))
+    expected = versions(('canvas_item', item), ('editor_document', saved), ('asset', asset))
+
+    def publish(call_id, payload):
+        return call(business, run, call_id, 'canvas.publishMedia', payload, expected)
+
+    published = publish('publish', preview)
     assert published.error is None, published
     snapshot = projects.snapshot(pid)
     output = next(i for i in snapshot.canvasItems if i.id == output_id)
@@ -129,39 +113,19 @@ def test_agent_walks_the_director_chain_with_user_rules(chain):
     assert published_asset.provenance.source == 'rendered'
     assert agent_evidence(published_asset) == agent_evidence(asset)
 
-    replay = call(business, run, 'publish', 'canvas.publishMedia', {
-        'itemId': str(item_id), 'source': None, 'sourceEditorId': str(document_id),
-        'document': execution,
-        'directorPlan': director_plan,
-        'outputs': [dict(itemId=str(output_id), asset=reference, title='Agent preview',
-                         position=dict(x=360, y=0), width=320, height=180)],
-    }, versions=versions(('canvas_item', item), ('editor_document', saved), ('asset', asset)))
+    replay = publish('publish', preview)
     assert replay.error is None and replay.value['commandId'] == published.value['commandId']
-    conflicting = call(business, run, 'publish', 'canvas.publishMedia', {
-        'itemId': str(item_id), 'source': None, 'sourceEditorId': str(document_id),
-        'document': execution,
-        'directorPlan': director_plan,
-        'outputs': [dict(itemId=str(uuid4()), asset=reference, title='Other',
-                         position=dict(x=0, y=0), width=320, height=180)],
-    }, versions=versions(('canvas_item', item), ('editor_document', saved), ('asset', asset)))
+    other = dict(output_spec, itemId=str(uuid4()), title='Other')
+    conflicting = publish('publish', dict(preview, outputs=[other]))
     assert conflicting.error or conflicting.value['status'] == 'rejected'
 
-    reused = call(business, run, 'publish-used', 'canvas.publishMedia', {
-        'itemId': str(item_id), 'source': None, 'sourceEditorId': str(document_id),
-        'document': {**director_document(pid, uuid4(), camera_keyframes=(0, 1))},
-        'directorPlan': director_plan,
-        'outputs': [dict(itemId=str(uuid4()), asset=reference, title='Again',
-                         position=dict(x=0, y=0), width=320, height=180)],
-    }, versions=versions(('canvas_item', item), ('editor_document', saved), ('asset', asset)))
+    reuse = dict(preview, document=dict(execution, id=str(uuid4())), outputs=[other])
+    reused = publish('publish-used', reuse)
     assert reused.error or reused.value['status'] == 'rejected'
     user_rejection = projects.execute(parse_command(dict(
-        projectId=pid, commandId=uuid4(), type='canvas.publishMedia',
-        expectedVersions=[dict(objectType=v[0], id=str(v[1]), revision=v[2]) for v in versions(('canvas_item', item), ('editor_document', saved), ('asset', asset))],
-        payload=dict(itemId=str(item_id), source=None, sourceEditorId=str(document_id),
-                     document={**director_document(pid, uuid4(), camera_keyframes=(0, 1))},
-                     directorPlan=director_plan,
-                     outputs=[dict(itemId=str(uuid4()), asset=reference, title='User',
-                                   position=dict(x=0, y=0), width=320, height=180)]))), session=run.session)
+        projectId=pid, commandId=uuid4(), type='canvas.publishMedia', payload=reuse,
+        expectedVersions=[dict(objectType=kind, id=str(key), revision=revision)
+                          for kind, key, revision in expected])), session=run.session)
     assert user_rejection.status == 'rejected'
 
     timeline_id, timeline_item = uuid4(), uuid4()
@@ -177,14 +141,9 @@ def test_agent_walks_the_director_chain_with_user_rules(chain):
     ]})
     assert timeline.error is None, timeline
 
-    mp4(work / 'render.mp4')
-    render_asset = call(business, run, 'register-render', 'artifact.publish',
-                        {'path': 'render.mp4', 'name': 'render.mp4', 'expectedKind': 'video'})
-    render_id = next(entry['id'] for entry in render_asset.value['changed'] if entry['objectType'] == 'asset')
-    render = next(a for a in projects.snapshot(pid).assets if str(a.id) == render_id)
-    assert agent_evidence(render) == (run.turn_id, 'codex', None)
-    render_reference = dict(assetId=str(render.id), revision=render.revision,
-                            fingerprint=render.fingerprint, kind=render.kind)
+    render = register_video(business, run, projects, work, 'render.mp4')
+    assert agent_evidence(render) == written
+    render_reference = asset_reference(render)
     timeline_doc = next(d for d in projects.snapshot(pid).editorDocuments if d.id == timeline_id)
     render_output_id = uuid4()
     rendered = call(business, run, 'publish-render', 'timeline.publishRender', {
@@ -208,64 +167,6 @@ def test_agent_walks_the_director_chain_with_user_rules(chain):
     reopened_assets = {a.id: a for a in reopened.assets}
     assert agent_evidence(reopened_assets[asset.id]) == agent_evidence(asset)
     assert agent_evidence(reopened_assets[render.id]) == agent_evidence(render)
-
-
-def test_publication_keeps_the_model_the_agent_wrote_with(chain):
-    business, native, work, projects = chain
-    run = replace(native, config=MODEL)
-    pid = run.project_id
-    written = (run.turn_id, None, MODEL_SNAPSHOT)
-
-    stage_id, stage_item = uuid4(), uuid4()
-    created = call(business, run, 'create-stage', 'creation.batch', {'operations': [
-        {'type': 'editor.create', 'payload': {'document': director_document(pid, stage_id)}},
-        {'type': 'canvas.show', 'payload': {'item': dict(id=str(stage_item), projectId=str(pid), kind='external',
-            title='Agent stage', binding=dict(role='editor', objectRef=dict(id=str(stage_id), kind='director')))}}]})
-    assert created.error is None, created
-    snapshot = projects.snapshot(pid)
-    preview = register_video(business, run, projects, work, 'preview.mp4')
-    assert agent_evidence(preview) == written
-    published = call(business, run, 'publish', 'canvas.publishMedia', {
-        'itemId': str(stage_item), 'source': None, 'sourceEditorId': str(stage_id),
-        'document': director_document(pid, uuid4()),
-        'directorPlan': dict(cameraSource='camera', cameraId='camera-1', width=1280, height=720,
-                             durationSeconds=1, frameRate=24),
-        'outputs': [dict(itemId=str(uuid4()), asset=asset_reference(preview), title='Agent preview',
-                         position=dict(x=360, y=0), width=320, height=180)],
-    }, versions=versions(('canvas_item', next(i for i in snapshot.canvasItems if i.id == stage_item)),
-                         ('editor_document', next(d for d in snapshot.editorDocuments if d.id == stage_id)),
-                         ('asset', preview)))
-    assert published.error is None, published
-    published_preview = next(a for a in projects.snapshot(pid).assets if a.id == preview.id)
-    assert published_preview.provenance.source == 'rendered'
-    assert agent_evidence(published_preview) == written
-
-    timeline_id, timeline_item = uuid4(), uuid4()
-    resource = dict(asset=asset_reference(preview), title='Agent shot', durationSeconds=1)
-    timeline = call(business, run, 'timeline', 'creation.batch', {'operations': [
-        {'type': 'editor.create', 'payload': {'document': dict(
-            id=str(timeline_id), projectId=str(pid), revision=1, kind='timeline', inputConnections=[],
-            data=dict(fps=30, width=1280, height=720, importedAssets=[resource],
-                      tracks=[dict(id='visual', kind='visual', title='Visual',
-                                   clips=[dict(id='shot', resource=resource, inPoint=0, outPoint=1)])]))}},
-        {'type': 'canvas.show', 'payload': {'item': dict(id=str(timeline_item), projectId=str(pid), kind='timeline',
-            title='Agent timeline', binding=dict(role='editor', objectRef=dict(id=str(timeline_id), kind='timeline')))}}]})
-    assert timeline.error is None, timeline
-    render = register_video(business, run, projects, work, 'render.mp4')
-    assert agent_evidence(render) == written
-    snapshot = projects.snapshot(pid)
-    rendered = call(business, run, 'publish-render', 'timeline.publishRender', {
-        'itemId': str(timeline_item), 'editorId': str(timeline_id), 'asset': asset_reference(render),
-        'outputId': str(uuid4()), 'title': 'Timeline render', 'position': dict(x=0, y=360),
-    }, versions=versions(('canvas_item', next(i for i in snapshot.canvasItems if i.id == timeline_item)),
-                         ('editor_document', next(d for d in snapshot.editorDocuments if d.id == timeline_id)),
-                         ('asset', render)))
-    assert rendered.error is None, rendered
-    published_render = next(a for a in projects.snapshot(pid).assets if a.id == render.id)
-    assert published_render.provenance.source == 'rendered'
-    assert agent_evidence(published_render) == written
-    reopened = {a.id: a for a in CreationProjects(LocalProjects(projects.local.repository)).snapshot(pid).assets}
-    assert agent_evidence(reopened[preview.id]) == agent_evidence(reopened[render.id]) == written
 
 
 def test_publish_commands_are_agent_catalog_entries():
@@ -299,8 +200,7 @@ def test_agent_converts_camera_movement_with_shared_receipts_and_same_identity_u
     assert projects.snapshot(run.project_id).editorDocuments[0].data.cameras==before.data.cameras
 
 
-def saved_stage(chain):
-    business, run, _, projects = chain
+def create_stage(business, run, projects):
     document_id, item_id = uuid4(), uuid4()
     created = call(business, run, 'stage', 'creation.batch', {'operations': [
         {'type': 'editor.create', 'payload': {'document': director_document(run.project_id, document_id)}},
@@ -309,8 +209,17 @@ def saved_stage(chain):
     ]})
     assert created.error is None, created
     state = projects.snapshot(run.project_id)
-    return dict(itemId=str(item_id), documentId=str(document_id)), versions(
-        ('canvas_item', state.canvasItems[0]), ('editor_document', state.editorDocuments[0]))
+    item = next(i for i in state.canvasItems if i.id == item_id)
+    document = next(d for d in state.editorDocuments if d.id == document_id)
+    assert item.binding.role == 'editor' and document.kind == 'director'
+    return item, document
+
+
+def saved_stage(chain):
+    business, run, _, projects = chain
+    item, document = create_stage(business, run, projects)
+    return dict(itemId=str(item.id), documentId=str(document.id)), versions(
+        ('canvas_item', item), ('editor_document', document))
 
 
 requires_stage_browser = pytest.mark.skipif(not os.getenv('OPENDIRECTOR_CHROME_BIN'),

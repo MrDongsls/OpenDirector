@@ -1,3 +1,4 @@
+import { projectToViewport } from "../support/directorStageProjection.mjs";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
@@ -26,38 +27,6 @@ const L = stageLabels(locale, {
   moveCameraPreview: ["Move camera preview", "移动机位预览"],
   viewfinder: ["Viewfinder", "取景器"],
 });
-
-const DIRECTOR_VIEW = {
-  eye: { x: 8, y: 6, z: 10 },
-  target: { x: 0, y: 1, z: 0 },
-  fov: 45,
-};
-const DIRECTOR_BASIS = (() => {
-  const sub = (a, b) => ({ x: a.x - b.x, y: a.y - b.y, z: a.z - b.z });
-  const cross = (a, b) => ({
-    x: a.y * b.z - a.z * b.y,
-    y: a.z * b.x - a.x * b.z,
-    z: a.x * b.y - a.y * b.x,
-  });
-  const dot = (a, b) => a.x * b.x + a.y * b.y + a.z * b.z;
-  const unit = (a) => {
-    const length = Math.hypot(a.x, a.y, a.z);
-    return { x: a.x / length, y: a.y / length, z: a.z / length };
-  };
-  const forward = unit(sub(DIRECTOR_VIEW.target, DIRECTOR_VIEW.eye));
-  const right = unit(cross(forward, { x: 0, y: 1, z: 0 }));
-  return { sub, dot, forward, right, up: cross(right, forward) };
-})();
-const directorViewPoint = (point, box) => {
-  const view = DIRECTOR_BASIS.sub(point, DIRECTOR_VIEW.eye);
-  const halfHeight =
-    DIRECTOR_BASIS.dot(view, DIRECTOR_BASIS.forward) *
-    Math.tan((DIRECTOR_VIEW.fov * Math.PI) / 360);
-  return {
-    x: box.x + ((DIRECTOR_BASIS.dot(view, DIRECTOR_BASIS.right) / (halfHeight * (box.width / box.height)) + 1) / 2) * box.width,
-    y: box.y + ((1 - DIRECTOR_BASIS.dot(view, DIRECTOR_BASIS.up) / halfHeight) / 2) * box.height,
-  };
-};
 
 const { projectId } = await createStageProject("Stage visual");
 const browser = await launchStageBrowser();
@@ -318,7 +287,7 @@ try {
   assert.equal(await preset.getAttribute("aria-pressed"), "true");
   const subjectBox = await scene.boundingBox();
   assert.ok(subjectBox);
-  const subjectPoint = directorViewPoint(
+  const subjectPoint = projectToViewport(
     { x: subject.x, y: subject.y + 0.9, z: subject.z },
     subjectBox,
   );

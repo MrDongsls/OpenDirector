@@ -1,45 +1,12 @@
 import assert from "node:assert/strict";
-import {
-  buttonNamed,
-  base,
-  createStageProject,
-  launchStageBrowser,
-  pollStageState,
-} from "../support/directorStage.mjs";
+import { buttonNamed, runStageJourney, stageDoc } from "../support/directorStage.mjs";
 
-const { projectId, state } = await createStageProject("Interact");
-const browser = await launchStageBrowser();
-const page = await browser.newPage({
-  locale: "en-US",
-  viewport: { width: 1700, height: 1100 },
-});
-await page.addInitScript(() =>
-  localStorage.setItem("opendirector.modelSetup.v1", "dismissed"),
-);
-page.setDefaultTimeout(20000);
-const errors = [];
-page.on("pageerror", (error) => errors.push(error.message));
-
-const until = pollStageState(state);
-const stageDoc = (snapshot) =>
-  snapshot.editorDocuments.find((candidate) => candidate.kind === "director");
-const sceneBox = async () => {
-  const box = await page.locator(".cw-stage-scene").boundingBox();
-  assert.ok(box);
-  return box;
-};
-let itemId;
-try {
-  await page.goto(`${base}/ai-tool/ai-canvas/${projectId}?creation=unified`);
-  await page.getByText("Saved on this device", { exact: true }).waitFor();
-  await buttonNamed(page, "Add Director Stage").click();
-  await buttonNamed(page, "Apply edits").waitFor();
-  const created = await until(
-    (snapshot) => stageDoc(snapshot)?.kind === "director",
-    "created director document",
-  );
-  itemId = created.canvasItems.find((item) => item.kind === "external").id;
-
+await runStageJourney("Interaction", async ({ page, itemId, until }) => {
+  const sceneBox = async () => {
+    const box = await page.locator(".cw-stage-scene").boundingBox();
+    assert.ok(box);
+    return box;
+  };
   assert.equal(
     await buttonNamed(page, "+ Person").count(),
     0,
@@ -78,10 +45,6 @@ try {
   await page.mouse.click(
     objectPlacementBox.x + objectPlacementBox.width * 0.38,
     objectPlacementBox.y + objectPlacementBox.height * 0.55,
-  );
-  await until(
-    (snapshot) => stageDoc(snapshot) === undefined || true,
-    "placement pending",
   );
   await buttonNamed(page, "Apply edits").click();
   await buttonNamed(page, "Apply edits").waitFor({ state: "detached" });
@@ -359,31 +322,4 @@ try {
   await page.keyboard.up("d");
   const after = await canvas.evaluate((element) => element.toDataURL());
   assert.notEqual(after, before, "holding D moves the default viewport camera");
-  assert.deepEqual(errors, []);
-} catch (error) {
-  console.error((await page.locator("body").innerText()).slice(-2500));
-  throw error;
-} finally {
-  await browser.close();
-}
-console.log(
-  JSON.stringify({
-    passed: true,
-    projectId,
-    itemId,
-    checks: [
-      "arming a preset shows the hint and Escape disarms",
-      "preview cards place characters and built-in objects",
-      "a viewport click lands the object and opens the first-time help",
-      "the scene tree groups subjects and collapses",
-      "empty viewport selection exposes environment properties",
-      "object selection restores object properties",
-      "tree focus selects without dirtying the camera",
-      "the anchored action bar duplicates and deletes",
-      "camera and object vector drags survive cancellation and undo once",
-      "view settings toggle the indicator and name labels",
-      "WASD/QE move the default viewport camera without a roam toggle",
-      "no page errors",
-    ],
-  }),
-);
+});
