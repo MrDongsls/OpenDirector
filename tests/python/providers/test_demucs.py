@@ -78,21 +78,79 @@ def test_failure_never_publishes(tmp_path, monkeypatch, failure):
     assert list(tmp_path.iterdir()) == [source]
 
 
-def test_cancel_reaps_process(tmp_path):
+@pytest.mark.parametrize('bad', ['codec', 'sampleRate', 'channels', 'symlink', 'directory'])
+def test_invalid_track_never_publishes(tmp_path, monkeypatch, bad):
+    source = tmp_path / 'input.wav'
+    source.touch()
+
+    def run(args, cancel):
+        stage = Path(args[-2]) / 'htdemucs'
+        stage.mkdir()
+        (stage / 'vocals.wav').touch()
+        other = stage / 'no_vocals.wav'
+        if bad == 'symlink':
+            other.symlink_to(source)
+        elif bad == 'directory':
+            other.mkdir()
+        else:
+            other.touch()
+
+    def probe(path, *args, **kwargs):
+        info = dict(codec='pcm_s24le', sampleRate=44100, channels=2, durationSeconds=2)
+        if bad in info:
+            info[bad] = {'codec': 'mp3', 'sampleRate': 48000, 'channels': 1}[bad]
+        return info
+
+    monkeypatch.setattr(demucs, '_run', run)
+    monkeypatch.setattr(demucs, 'probe_file', probe)
+    with pytest.raises(ValueError, match='invalid_demucs_track'):
+        demucs.separate(source, tmp_path / 'out', stems=2)
+    assert list(tmp_path.iterdir()) == [source]
+
+
+def test_cancel_reaps_process_group(tmp_path, monkeypatch):
+    source = tmp_path / 'input.wav'
+    source.touch()
+    cli = tmp_path / 'demucs'
+    cli.write_text(f"""#!{sys.executable}
+import os, subprocess, sys, time
+from pathlib import Path
+child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(10)'])
+Path('pids.tmp').write_text(f'{{os.getpid()}} {{child.pid}}')
+Path('pids.tmp').rename('pids')
+time.sleep(10)
+""")
+    cli.chmod(0o755)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv('PATH', str(tmp_path))
     cancel = Event()
-    pid = tmp_path / 'pid'
+    pids = tmp_path / 'pids'
 
     def stop():
         deadline = time.monotonic() + 5
-        while not pid.exists() and time.monotonic() < deadline:
+        while not pids.exists() and time.monotonic() < deadline:
             time.sleep(0.01)
         cancel.set()
 
     thread = Thread(target=stop)
     thread.start()
-    with pytest.raises(InterruptedError):
-        demucs._run([sys.executable, '-c',
-                     f'import os,time; open({str(pid)!r},"w").write(str(os.getpid())); time.sleep(20)'], cancel)
-    thread.join()
+    try:
+        with pytest.raises(InterruptedError, match='demucs_cancelled'):
+            demucs.separate(source, tmp_path / 'out', cancel=cancel)
+    finally:
+        thread.join()
+    parent, child = pids.read_text().split()
     with pytest.raises(ProcessLookupError):
-        os.kill(int(pid.read_text()), 0)
+        os.kill(int(parent), 0)
+    status = Path('/proc') / child / 'stat'
+    deadline = time.monotonic() + 2
+    while True:
+        try:
+            if status.read_text().rsplit(')', 1)[1].split()[0] == 'Z':
+                break
+        except FileNotFoundError:
+            break
+        assert time.monotonic() < deadline, 'Demucs descendant survived cancellation'
+        time.sleep(0.01)
+    assert not (tmp_path / 'out').exists()
+    assert not list(tmp_path.glob('.demucs-*'))
