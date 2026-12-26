@@ -39,6 +39,22 @@ import {
 import { serviceAudioSettings, backendBlocker, type ModelConfig } from "../../../apps/web/src/backend/rules.ts";
 
 // Tool Tasks
+test("Demucs shows a retryable canvas error until publication succeeds", () => {
+  const task: ToolTask = {
+    id: "task", tool: "audio-separation", status: "succeeded", outputs: [],
+    phase: null, error: null, placement: "pending", placementError: "canvas_publication_failed",
+  };
+  try {
+    setActiveLocale("en-US");
+    assert.match(toolTaskMessage(task)!, /canvas.*Try again/);
+    setActiveLocale("zh-CN");
+    assert.match(toolTaskMessage(task)!, /画布.*重试/);
+    assert.equal(toolTaskMessage({ ...task, placement: "placed", placementError: null }), undefined);
+  } finally {
+    setActiveLocale("zh-CN");
+  }
+});
+
 test("Demucs requires a selected stem and clears options when switching modes", () => {
   const song = [{ nodeId: "song", kind: "audio", src: "song.wav", title: "Song" }] as const;
   const capability = { available: true, parametersConfirmed: true };

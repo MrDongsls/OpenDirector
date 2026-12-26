@@ -86,6 +86,7 @@ export interface ToolTask {
   sourceFingerprint?: string;
   sourceKind?: "image" | "video" | "audio";
   placement?: "pending" | "placed" | "unplaced";
+  placementError?: "canvas_publication_failed" | null;
   parameters?: ToolParameters;
   cancelRequested?: boolean;
   cancelRequestedAt?: string;
@@ -143,6 +144,8 @@ export function toolTaskMessage(task: ToolTask): string | undefined {
           : tNow("errors.tools.taskMessage.interruptedEnded");
     return tNow("errors.tools.taskMessage.interrupted", { detail });
   }
+  if (task.placement === "pending" && task.placementError === "canvas_publication_failed")
+    return tNow("tools.imageEditor.error.applyFailed");
   return toolTaskError(task.error, undefined, task.errorDetails);
 }
 

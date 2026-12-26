@@ -101,7 +101,8 @@ def run(store, configs, transport, project_id, session, value):
     return asyncio.run(go())
 
 
-def test_demucs_selected_outputs_link_to_audio_node(project, monkeypatch):
+@pytest.mark.parametrize('failure', [None, ProjectError('expired', 409), OSError('write failed')])
+def test_demucs_selected_outputs_link_to_audio_node(project, monkeypatch, failure):
     from opendirector.application.creation.creation_canvas import asset_ref
     from opendirector.domain.creation.commands import parse_command
     from opendirector.integrations import demucs
@@ -132,7 +133,26 @@ def test_demucs_selected_outputs_link_to_audio_node(project, monkeypatch):
         with pytest.raises(ProjectError) as error:
             run(store, configs, None, pid, session, {**value, 'parameters': dict(mode='demucs', **invalid)})
         assert error.value.code == 'demucs_input'
-    task = run(store, configs, None, pid, session, value)
+    if failure:
+        def reject(*args, **kwargs):
+            raise failure
+
+        with monkeypatch.context() as patch:
+            patch.setattr('opendirector.application.media_tools.creation_tool_drafts.publish_outputs', reject)
+            task = run(store, configs, None, pid, session, value)
+        assert task['status'] == 'succeeded' and task['placement'] == 'pending'
+        assert task['placementError'] == 'canvas_publication_failed'
+        assert len(store.snapshot(pid).canvasItems) == 1
+        outputs = task['outputs']
+        tools = ToolTasks(store.local, configs, CreationToolAssets(store), projects=store)
+        try:
+            task = tools.placement(pid, value['id'], 'placed', session)
+            assert not tools.get(pid, value['id']).get('placementError')
+            assert task['outputs'] == outputs
+        finally:
+            asyncio.run(tools.close())
+    else:
+        task = run(store, configs, None, pid, session, value)
     assert task['status'] == 'succeeded' and task['placement'] == 'placed', task
     assert [o['title'] for o in task['outputs']] == ['Demucs-drums', 'Demucs-bass']
     assert run(store, configs, None, pid, session, value)['outputs'] == task['outputs']

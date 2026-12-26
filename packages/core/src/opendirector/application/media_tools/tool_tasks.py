@@ -309,8 +309,11 @@ class ToolTasks(ToolTaskLifecycle):
                     _, task = recovered
                 else:
                     state = publish_outputs(self, task, session, policy, operation_id=operation_id)
-                return self._change(project_id, task_id, {'placement': state, 'outputs': task['outputs']})
-            return self._change(project_id, task_id, {'placement': state, 'outputs': task['outputs']}, session=session)
+                session = None
+            changes = {'placement': state, 'outputs': task['outputs']}
+            if task.get('placementError'):
+                changes['placementError'] = None
+            return self._change(project_id, task_id, changes, session=session)
 
     def _settle_terminal(self, project_id, task_id, session=None):
         # An accepted tool's canvas target remains visible as the place where
@@ -729,11 +732,6 @@ class ToolTasks(ToolTaskLifecycle):
                     await self._update(directory, task, status='succeeded', localState='stopped', phase=None, finishedAt=_now())
                     if task.get('cancelRequested'):
                         await self._stopped(task['projectId'], task['id'])
-                    elif demucs and task.get('canvas'):
-                        try:
-                            await blocking(self.placement, task['projectId'], task['id'], 'placed', session)
-                        except (ProjectError, OSError):
-                            return
         except asyncio.CancelledError:
             await self._stopped(task['projectId'], task['id'])
             raise
@@ -752,5 +750,17 @@ class ToolTasks(ToolTaskLifecycle):
             else:
                 await self._update(directory, task, status='failed', localState='stopped', phase=None, error='工具执行出错，请检查素材和参数后重试。', finishedAt=_now())
             raise
+        else:
+            if demucs and task.get('canvas') and not task.get('cancelRequested'):
+                await blocking(self._place_stems, task['projectId'], task['id'], session)
         finally:
             MODEL_JOB_CONTEXT.reset(trace_token)
+
+    def _place_stems(self, project_id, task_id, session):
+        with self.projects._tool_lock(project_id):
+            if self.get(project_id, task_id).get('placement') != 'pending':
+                return
+            try:
+                self.placement(project_id, task_id, 'placed', session)
+            except (ProjectError, OSError):
+                self._change(project_id, task_id, {'placementError': 'canvas_publication_failed'})
