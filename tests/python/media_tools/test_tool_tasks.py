@@ -122,6 +122,7 @@ def test_demucs_selected_outputs_link_to_audio_node(project, monkeypatch):
         return dict.fromkeys(('vocals', 'drums', 'bass', 'other'), path)
 
     monkeypatch.setattr(demucs, 'separate', separate)
+    monkeypatch.setattr('opendirector.application.media_tools.tool_video_recipes.sys', SimpleNamespace(platform='linux'))
     monkeypatch.setattr('opendirector.application.media_tools.tool_video_recipes.shutil.which', lambda name: name)
     value = dict(id=str(uuid4()), tool='audio-separation', sourceAssetIds=[source],
                  parameters=dict(mode='demucs', drums=True, bass=True, device='cpu'),
