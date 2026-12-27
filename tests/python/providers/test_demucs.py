@@ -38,8 +38,9 @@ def test_cli_arguments_and_publication(tmp_path, monkeypatch, count, fmt, device
         assert not output.exists()
 
     monkeypatch.setattr(demucs, '_run', run)
+    monkeypatch.setattr(demucs, '_decoded_frames', lambda path: 88200)
     monkeypatch.setattr(demucs, 'probe_file', lambda *a, **kw: dict(
-        codec='pcm_s24le' if fmt == 'wav' else fmt, channels=2, sampleRate=44100, durationSeconds=2))
+        container=fmt, codec='pcm_s24le' if fmt == 'wav' else fmt, channels=2, sampleRate=44100, durationSeconds=2))
     paths = demucs.separate(source, output, stems=count, format=fmt, device=device, shifts=3)
     assert set(paths) == set(names.split())
     assert set(paths.values()) == set(output.iterdir())
@@ -77,8 +78,9 @@ def test_publication_requires_atomic_no_replace(tmp_path, monkeypatch, collision
             monkeypatch.setattr(ctypes, 'CDLL', lambda *a, **kw: SimpleNamespace(renameat2=unsupported))
 
     monkeypatch.setattr(demucs, '_run', run)
+    monkeypatch.setattr(demucs, '_decoded_frames', lambda path: 88200)
     monkeypatch.setattr(demucs, 'probe_file', lambda *a, **kw: dict(
-        codec='pcm_s24le', sampleRate=44100, channels=2, durationSeconds=2))
+        container='wav', codec='pcm_s24le', sampleRate=44100, channels=2, durationSeconds=2))
     with pytest.raises(FileExistsError if collision else OSError):
         demucs.separate(source, output, stems=2)
     if collision:
@@ -113,7 +115,9 @@ def test_failure_never_publishes(tmp_path, monkeypatch, failure):
                 break
 
     source = tmp_path / 'input.wav'
-    source.touch()
+    with wave.open(str(source), 'wb') as audio:
+        audio.setparams((2, 3, 44100, 0, 'NONE', ''))
+        audio.writeframes(bytes(600))
     monkeypatch.setattr(demucs, '_run', run)
     with pytest.raises((ValueError, RuntimeError)):
         demucs.separate(source, tmp_path / 'out', stems=2)
@@ -138,12 +142,13 @@ def test_invalid_track_never_publishes(tmp_path, monkeypatch, bad):
             other.touch()
 
     def probe(path, *args, **kwargs):
-        info = dict(codec='pcm_s24le', sampleRate=44100, channels=2, durationSeconds=2)
+        info = dict(container='wav', codec='pcm_s24le', sampleRate=44100, channels=2, durationSeconds=2)
         if bad in info:
             info[bad] = {'codec': 'mp3', 'sampleRate': 48000, 'channels': 1}[bad]
         return info
 
     monkeypatch.setattr(demucs, '_run', run)
+    monkeypatch.setattr(demucs, '_decoded_frames', lambda path: 88200)
     monkeypatch.setattr(demucs, 'probe_file', probe)
     with pytest.raises(ValueError, match='invalid_demucs_track'):
         demucs.separate(source, tmp_path / 'out', stems=2)
@@ -196,3 +201,92 @@ time.sleep(10)
         time.sleep(0.01)
     assert not (tmp_path / 'out').exists()
     assert not list(tmp_path.glob('.demucs-*'))
+
+
+@pytest.mark.parametrize('status', [0, 1])
+def test_leader_exit_stops_worker(tmp_path, monkeypatch, status):
+    monkeypatch.chdir(tmp_path)
+    worker = """from pathlib import Path
+import time
+with Path('heartbeat').open('ab', buffering=0) as out:
+    for _ in range(150):
+        out.write(b'.')
+        time.sleep(0.02)
+"""
+    leader = f"""import subprocess, sys, time
+from pathlib import Path
+subprocess.Popen([sys.executable, '-c', {worker!r}])
+while not Path('heartbeat').exists():
+    time.sleep(0.01)
+sys.exit({status})
+"""
+    args = [sys.executable, '-c', leader]
+    if status:
+        with pytest.raises(RuntimeError, match='demucs_failed'):
+            demucs._run(args, Event())
+    else:
+        demucs._run(args, Event())
+    size = Path('heartbeat').stat().st_size
+    time.sleep(0.15)
+    assert Path('heartbeat').stat().st_size == size
+
+
+@pytest.mark.parametrize('case', ['model-link', 'short', 'container', 'cancel'])
+def test_output_validation(tmp_path, monkeypatch, case):
+    import subprocess
+
+    def tone(path, seconds, container='wav'):
+        subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'anullsrc=r=44100:cl=stereo',
+                        '-t', str(seconds), '-c:a', 'pcm_s24le', '-f', container, str(path)], check=True)
+
+    source = tmp_path / 'input.wav'
+    tone(source, 2)
+    external = tmp_path / 'external'
+    external.mkdir()
+    cancel = Event()
+    for name in ['vocals', 'no_vocals']:
+        tone(external / f'{name}.wav', 1 if case == 'short' else 2,
+             'matroska' if case == 'container' else 'wav')
+
+    def run(args, cancel):
+        folder = Path(args[-2]) / 'htdemucs'
+        if case == 'model-link':
+            folder.symlink_to(external, target_is_directory=True)
+        else:
+            external.rename(folder)
+
+    probe = demucs.probe_file
+    calls = []
+
+    def inspect(path, *args, **kwargs):
+        calls.append(path)
+        if case == 'cancel':
+            cancel.set()
+            time.sleep(0.05)
+            raise ValueError('probe error')
+        return probe(path, *args, **kwargs)
+
+    monkeypatch.setattr(demucs, '_run', run)
+    monkeypatch.setattr(demucs, 'probe_file', inspect)
+    start = time.monotonic()
+    with pytest.raises(InterruptedError if case == 'cancel' else ValueError):
+        demucs.separate(source, tmp_path / 'out', stems=2, cancel=cancel)
+    if case == 'cancel':
+        assert len(calls) == 1 and time.monotonic() - start < 3
+    if case == 'model-link':
+        assert not calls and len(list(external.iterdir())) == 2
+    assert not os.path.lexists(tmp_path / 'out')
+    assert not list(tmp_path.glob('.demucs-*'))
+
+
+def test_unconfirmed_shutdown_fails(monkeypatch):
+    monkeypatch.setattr(demucs, '_active_workers', lambda group: True)
+    with pytest.raises(RuntimeError, match='demucs_shutdown_timeout'):
+        demucs._run([sys.executable, '-c', 'pass'], Event())
+
+def test_decoded_frames_includes_partial_final_block(tmp_path):
+    source = tmp_path / 'resampled.wav'
+    with wave.open(str(source), 'wb') as audio:
+        audio.setparams((1, 2, 48000, 0, 'NONE', ''))
+        audio.writeframes(bytes(72000 * 2))
+    assert demucs._decoded_frames(source) == 66150
