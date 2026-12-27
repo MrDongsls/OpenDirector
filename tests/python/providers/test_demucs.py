@@ -47,6 +47,48 @@ def test_cli_arguments_and_publication(tmp_path, monkeypatch, count, fmt, device
         demucs.separate(source, output)
 
 
+@pytest.mark.parametrize('collision', [True, False], ids=['late-directory', 'unsupported-noreplace'])
+def test_publication_requires_atomic_no_replace(tmp_path, monkeypatch, collision):
+    import ctypes
+    import errno
+
+    source = tmp_path / 'input.wav'
+    source.touch()
+    output = tmp_path / 'tracks'
+    original = None
+
+    def run(args, cancel):
+        nonlocal original
+        folder = Path(args[-2]) / 'htdemucs'
+        folder.mkdir()
+        for name in ('vocals', 'no_vocals'):
+            (folder / f'{name}.wav').touch()
+        if collision:
+            output.mkdir()
+            original = output.stat()
+            exists = Path.exists
+            monkeypatch.setattr(Path, 'exists', lambda path: path != output and exists(path))
+        else:
+            def unsupported(*args):
+                ctypes.set_errno(errno.EINVAL)
+                return -1
+
+            from types import SimpleNamespace
+            monkeypatch.setattr(ctypes, 'CDLL', lambda *a, **kw: SimpleNamespace(renameat2=unsupported))
+
+    monkeypatch.setattr(demucs, '_run', run)
+    monkeypatch.setattr(demucs, 'probe_file', lambda *a, **kw: dict(
+        codec='pcm_s24le', sampleRate=44100, channels=2, durationSeconds=2))
+    with pytest.raises(FileExistsError if collision else OSError):
+        demucs.separate(source, output, stems=2)
+    if collision:
+        assert os.path.samestat(original, output.stat())
+        assert not list(output.iterdir())
+    else:
+        assert not os.path.lexists(output)
+    assert not list(tmp_path.glob('.demucs-*'))
+
+
 @pytest.mark.parametrize('options', [dict(shifts=0), dict(shifts=11), dict(stems=3),
                                      dict(device='gpu'), dict(format='ogg')])
 def test_invalid_options_rejected_before_launch(tmp_path, options):

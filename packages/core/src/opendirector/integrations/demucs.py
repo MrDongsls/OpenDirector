@@ -7,6 +7,8 @@ from tempfile import TemporaryDirectory, TemporaryFile
 from threading import Event
 from typing import Literal
 
+from opendirector.domain.projects import ProjectError
+from opendirector.infrastructure.rename import rename_path
 from opendirector.media.probe import probe_file
 
 
@@ -81,7 +83,10 @@ def separate(source: Path, output: Path, *, stems: Literal[2, 4, 6] = 4,
             raise ValueError('misaligned_demucs_tracks')
         if cancel.is_set():
             raise InterruptedError('demucs_cancelled')
-        if output.exists() or output.is_symlink():
-            raise FileExistsError(output)
-        folder.rename(output)
+        try:
+            rename_path(folder, output, allow_fallback=False)
+        except ProjectError as error:
+            if error.status == 409:
+                raise FileExistsError(output) from error
+            raise OSError('demucs_publication_failed') from error
         return paths
