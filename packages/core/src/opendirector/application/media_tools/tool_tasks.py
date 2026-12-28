@@ -298,7 +298,6 @@ class ToolTasks(ToolTaskLifecycle):
                                  and task['status'] in {'failed', 'cancelled', 'interrupted'} and task.get('localState') == 'stopped')
             if explicit_retained and task['tool'] == 'audio-separation' and task['parameters'].get('mode') == 'demucs':
                 from .tool_video_recipes import DEMUCS_STEMS
-                # Preserve registered assets on failure, but never publish a partial selection.
                 explicit_retained = len(task['outputs']) == sum(bool(task['parameters'].get(key)) for key in DEMUCS_STEMS)
             if task['status'] != 'succeeded' and not explicit_retained:
                 raise ToolTaskWriteRejected('工具任务尚未完成。', 409)
