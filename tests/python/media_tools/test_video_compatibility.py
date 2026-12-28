@@ -816,6 +816,7 @@ class FakeFFmpeg:
         self.decodes, self.timeouts = [], []
 
     def __call__(self, arguments, *, stdin, capture_output, timeout):
+        assert stdin == subprocess.DEVNULL
         if arguments[0] == 'ffprobe':
             return self.done(json.dumps({'streams': self.streams}))
         if '-version' in arguments and self.probe_fails:
