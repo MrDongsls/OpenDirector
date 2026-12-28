@@ -815,7 +815,7 @@ class FakeFFmpeg:
         self.streams = streams if streams is not None else [{'codec_name': codec[0], 'pix_fmt': codec[1], 'disposition': {'attached_pic': 0}}]
         self.decodes, self.timeouts = [], []
 
-    def __call__(self, arguments, *, capture_output, timeout):
+    def __call__(self, arguments, *, stdin, capture_output, timeout):
         if arguments[0] == 'ffprobe':
             return self.done(json.dumps({'streams': self.streams}))
         if '-version' in arguments and self.probe_fails:

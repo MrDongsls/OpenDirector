@@ -6,6 +6,12 @@ When implementing or reviewing a change, trace the affected behavior from its en
 
 When work exposes a consequential risk or a recurring problem, add a lesson or update an existing one with the trigger, failure, suggested check, and a verifiable issue, PR, or commit. Add evidence when a problem recurs. Move requirements proven durable in practice into the validation guide, and revise or remove outdated lessons. Do not count distinct defects as repetitions of the same problem, or add a lesson for every routine fix.
 
+## Keep media subprocesses off the parent control pipe
+
+The [API parent watcher](https://github.com/ThinkFlowLab/OpenDirector/blob/727c7c18771ce30d281f6bc82db1fe852fb4796c/apps/api/src/opendirector_api/server.py) reads stdin. On Windows, FFmpeg can block on that same pipe even with a file input. Give noninteractive children an empty stdin and frame encoders their own pipe. [Test audio extraction and frame capture](../../tests/python/media_tools/test_tool_tasks.py) while the control pipe stays open.
+
+API 服务通过标准输入监听父进程。在 Windows 上，即使输入是文件，FFmpeg 也可能因继承这条管道而阻塞。非交互式子进程应使用空输入，接收视频帧的编码器应使用独立管道。测试时保持控制管道打开，验证音轨提取和截帧都能完成。
+
 ## Queued replies share a stream but have separate turn IDs
 
 - [PR #1316](https://github.com/ThinkFlowLab/OpenDirector/pull/1316#discussion_r5049416484) replayed a new chain with the previous chain's cursor. End A, start B in the same chat and reconnect A. Verify B starts at event zero and Stop targets B. Also resume across a queued handoff within one chain. / 同一会话中，A 结束后启动 B，再用 A 的进度重连曾跳过 B 的开头。检查 B 从第零帧恢复且停止按钮指向 B，同时验证同一执行链内的排队回复可以续读。
