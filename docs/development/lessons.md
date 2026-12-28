@@ -8,7 +8,7 @@ When work exposes a consequential risk or a recurring problem, add a lesson or u
 
 ## Keep media subprocesses off the parent control pipe
 
-[Issue #1454](https://github.com/ThinkFlowLab/OpenDirector/issues/1454) documents how FFmpeg blocked on Windows when it inherited the control pipe that the API server was reading. Give noninteractive children an empty stdin and frame encoders their own pipe. Test audio extraction and frame capture while the control pipe stays open. 记录了 Windows 上 FFmpeg 继承 API 服务正在读取的控制管道后发生阻塞的复现过程。非交互式子进程应使用空输入，接收视频帧的编码器应使用独立管道。测试时保持控制管道打开，验证音轨提取和截帧都能完成。
+[Issue #1454](https://github.com/ThinkFlowLab/OpenDirector/issues/1454) documents how FFmpeg blocked on Windows when it inherited the control pipe that the API server was reading. Give noninteractive children an empty stdin and frame encoders their own pipe. Test audio extraction and frame capture while the control pipe stays open. / 问题 #1454 记录了 Windows 上 FFmpeg 继承 API 服务正在读取的控制管道后发生阻塞的复现过程。非交互式子进程应使用空输入，接收视频帧的编码器应使用独立管道。测试时保持控制管道打开，验证音轨提取和截帧都能完成。
 
 ## Queued replies share a stream but have separate turn IDs
 
