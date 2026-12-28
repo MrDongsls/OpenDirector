@@ -356,6 +356,12 @@ export const generation = {
     other: "{count} tasks",
   },
   "generation.activity.preparing": "Preparing references",
+  "generation.media.progress": "{time} / {total} · {percent}%",
+  "generation.media.processed": "Processed {time}",
+  "generation.media.frames": {
+    one: "Processed {count} frame",
+    other: "Processed {count} frames",
+  },
   "generation.activity.submitting": "Submitting to the model service",
   "generation.activity.queued": "Queued",
   "generation.activity.generating": "Waiting for the model service",

@@ -25,7 +25,7 @@ from opendirector.infrastructure.local_projects import LocalProjects, child
 from opendirector.infrastructure.model_configs import ModelConfigs
 from opendirector.integrations.capability_probe import CapabilityProbe
 from opendirector.integrations.model_adapters import OpenAIImages, VllmOmniSegmentation, adapter_for, capabilities_of
-from opendirector.media import processing
+from opendirector.media import ffmpeg_progress, processing
 from opendirector_api.main import create_app
 from PIL import Image
 from test_model_availability import document
@@ -532,7 +532,36 @@ def test_video_prompts_are_translated_only_when_a_chat_model_is_connected():
     assert asyncio.run(context(chat).video_prompt('', 'Keep it.')) == 'Keep it.'
 
 
-def test_audio_separation_is_local(project):
+def test_ffmpeg_reports_distinguish_activity_from_output_advances(monkeypatch):
+    clock = iter([1, 2, 3, 4, 5])
+    monkeypatch.setattr(ffmpeg_progress, 'time_ns', lambda: next(clock) * 1_000_000)
+    progress = ffmpeg_progress.FFmpegProgress(None)
+
+    def report(fields):
+        progress.consume(io.BytesIO(fields + b'\nprogress=continue\n'))
+        return progress.latest
+
+    assert report(b'out_time_us=N/A\nframe=N/A') == {'reportedAt': 1}
+    first = report(b'out_time_us=1234567\nframe=10')
+    assert first == {'processedMs': 1234, 'frame': 10, 'reportedAt': 2, 'advancedAt': 2}
+    assert report(b'out_time_us=1234567\nframe=10') == {**first, 'reportedAt': 3}
+    assert report(b'out_time_us=-100\nframe=4') == {**first, 'reportedAt': 4}
+    assert report(b'frame=11') == {**first, 'frame': 11, 'reportedAt': 5, 'advancedAt': 5}
+    progress.consume(io.BytesIO(b'out_time_us=9000000\n'))
+    assert progress.latest['processedMs'] == 1234
+
+
+def test_audio_separation_is_local(project, monkeypatch):
+    reports = []
+    run_ffmpeg = ffmpeg_progress.FFmpegProgress.run
+
+    def observe(meter, args, timeout):
+        assert meter.latest is None
+        result = run_ffmpeg(meter, args, timeout)
+        reports.append(meter.latest)
+        return result
+
+    monkeypatch.setattr(ffmpeg_progress.FFmpegProgress, 'run', observe)
     store, project_id, session = project
     configs = configure(store)
     clip = upload(store, project_id, session, 'clip.mp4', sound_mp4(2))
@@ -540,6 +569,8 @@ def test_audio_separation_is_local(project):
                {'tool': 'audio-separation', 'sourceAssetIds': [clip], 'parameters': {'mode': 'all'}})
     assert task['status'] == 'succeeded', task['error']
     assert [item['kind'] for item in task['outputs']] == ['audio', 'video']
+    assert len(reports) == 2 and 'mediaProgress' not in task
+    assert all(report['processedMs'] > 0 and 'totalMs' not in report for report in reports)
     task = run(store, configs, None, project_id, session,
                {'tool': 'audio-separation', 'sourceAssetIds': [clip], 'parameters': {'mode': 'voice'}})
     assert task['status'] == 'succeeded' and task['outputs'][0]['kind'] == 'audio'

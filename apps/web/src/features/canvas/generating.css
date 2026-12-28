@@ -115,6 +115,7 @@
   font-size: 10px;
   line-height: 1.4;
   opacity: 0.86;
+  font-variant-numeric: tabular-nums;
 }
 .cw-generating-liveness-stale {
   color: #ffd9a8;
@@ -207,7 +208,6 @@
   }
 }
 
-/* Estimated progress: the outline fills clockwise from the top-left corner. */
 .cw-generating-ring {
   position: absolute;
   inset: 0;

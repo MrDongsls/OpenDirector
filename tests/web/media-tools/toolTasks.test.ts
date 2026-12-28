@@ -11,6 +11,7 @@ import {
 } from "../../../apps/web/src/backend/tools.ts";
 import type { ProjectSnapshot } from "../../../apps/web/src/contracts/generated.ts";
 import { setActiveLocale } from "../../../apps/web/src/i18n/messages.ts";
+import { jobActivities } from "../../../apps/web/src/features/canvas/generationActivity.ts";
 import {
   CANVAS_TOOLS,
   createCanvasToolTask,
@@ -27,7 +28,7 @@ import { deliverTool, pendingToolDelivery } from "../../../apps/web/src/backend/
 import { ApiError } from "../../../apps/web/src/backend/api.ts";
 import { resilientRead } from "../../../apps/web/src/backend/resilientRead.ts";
 import { toolReasonText } from "../../../apps/web/src/features/media-tools/toolReasonText.ts";
-import { toolTaskError, toolTaskPhase } from "../../../apps/web/src/features/media-tools/toolTaskText.ts";
+import { mediaProgressDisplay, toolTaskError, toolTaskPhase } from "../../../apps/web/src/features/media-tools/toolTaskText.ts";
 import {
   audioTaskParameters,
   chosenAudioTask,
@@ -1281,6 +1282,28 @@ test("Tool History Reads — resilientRead", async () => {
   }
 });
 
+test("media history updates the node on new reports and clears progress when saving", async (t) => {
+  browser(t);
+  const project = crypto.randomUUID();
+  const response: ToolTask = {
+    ...task, tool: "video-compress", outputs: [], status: "running",
+    phase: "正在压缩视频", placement: "pending", canvas: { ...task.canvas, targetKind: "video" },
+  };
+  globalThis.fetch = async () => Response.json({ tasks: [response] });
+  const waiting = await toolHistoryJobs(project, [], reads);
+  assert.equal(jobActivities(waiting, project)[0]?.expectedMs, undefined);
+  response.mediaProgress = { reportedAt: 1, processedMs: 12500, totalMs: 50000 };
+  const running = await toolHistoryJobs(project, waiting, reads);
+  assert.equal(jobActivities(running, project)[0]?.media?.fraction, 0.25);
+  response.mediaProgress.reportedAt++;
+  assert.equal((await toolHistoryJobs(project, running, reads))[0], running[0]);
+  response.phase = "正在保存结果";
+  response.mediaProgress = undefined;
+  const [saving] = jobActivities(await toolHistoryJobs(project, running, reads), project);
+  assert.equal(saving?.media?.phase, toolTaskPhase(response.phase));
+  assert.equal(saving?.media?.text, undefined);
+});
+
 test("a queued transcription keeps its text target through polling and only loads the transcript", async (t) => {
   browser(t);
   const projectId = crypto.randomUUID();
@@ -1343,6 +1366,11 @@ test("Tool Task Text — setActiveLocale", () => {
   {
     setActiveLocale("en-US");
     assert.equal(toolTaskPhase("准备素材"), "Preparing media");
+    const report = { reportedAt: 1, processedMs: 12500 };
+    assert.equal(mediaProgressDisplay({ reportedAt: 1 }), undefined);
+    assert.doesNotMatch(mediaProgressDisplay(report)!.text, /%/);
+    assert.match(mediaProgressDisplay({ ...report, totalMs: 50000 })!.text, /25%/);
+    assert.match(mediaProgressDisplay({ reportedAt: 1, frame: 41 })!.text, /41 frames/);
     assert.equal(toolTaskPhase("transcription.running"), "Transcribing speech");
     assert.equal(
       toolTaskPhase("正在增强细节（2/4）"),
@@ -1365,6 +1393,7 @@ test("Tool Task Text — setActiveLocale", () => {
     assert.equal(toolTaskPhase("正在生成产品三视图（1/1）"), "Generating Product three-view (1/1)");
     setActiveLocale("zh-CN");
     assert.equal(toolTaskPhase("准备素材"), "准备素材");
+    assert.match(mediaProgressDisplay(report)!.text, /已处理 00:12\.5/);
     assert.equal(toolTaskPhase("transcription.running"), "正在识别语音");
   }
   // temporary model outages do not prompt a blind retry
