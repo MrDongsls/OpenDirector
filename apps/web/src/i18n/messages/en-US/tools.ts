@@ -26,6 +26,7 @@ export const tools = {
   "tools.nodeTask.generate": "Generate",
   "tools.demucs.input": "Choose one audio file and at least one stem.",
   "tools.demucs.dependency": "Install Demucs 4 CLI and FFmpeg on Linux. Check that demucs, ffmpeg and ffprobe are on PATH.",
+  "tools.demucs.weights": "Demucs may download model weights on first use.",
   "tools.demucs.failed": "Separation failed. Check the Demucs weights and selected device.",
   "tools.nodeTask.save": "Save parameters",
   "tools.nodeTask.saved": "Parameters saved to this node.",

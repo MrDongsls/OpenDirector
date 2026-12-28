@@ -101,7 +101,29 @@ def run(store, configs, transport, project_id, session, value):
     return asyncio.run(go())
 
 
-@pytest.mark.parametrize('failure', [None, ProjectError('expired', 409), OSError('write failed')])
+@pytest.mark.parametrize(('platform', 'missing'), [
+    ('linux', None), ('linux', 'demucs'), ('linux', 'ffmpeg'), ('linux', 'ffprobe'), ('win32', None), ('darwin', None),
+])
+def test_demucs_readiness_is_mode_specific(project, monkeypatch, platform, missing):
+    from opendirector.agent.tools import tools
+    from opendirector.application.media_tools import tool_video_recipes as recipes
+
+    store, _, _ = project
+    monkeypatch.setattr(recipes, 'sys', SimpleNamespace(platform=platform))
+    monkeypatch.setattr(recipes, 'shutil', SimpleNamespace(which=lambda name: None if name == missing else name))
+    catalog = ToolTasks(store.local, configure(store), None, projects=store).catalog()
+    entry = next(item for item in catalog['tools'] if item['id'] == 'audio-separation')
+    ready = platform == 'linux' and not missing
+    assert entry['available'] and entry['demucsReady'] is ready
+    schema = next(item['function'] for item in tools() if item['function']['name'] == 'audio_separate')
+    assert ('Unavailable' in schema['description']) is not ready
+    if not ready:
+        with pytest.raises(ProjectError) as error:
+            recipes.validate_demucs({'bass': True}, ['audio'])
+        assert error.value.code == 'demucs_dependency'
+
+
+@pytest.mark.parametrize('failure', [None, ProjectError('expired', 409), OSError('write failed'), 'partial', 'handoff', 'replace'])
 def test_demucs_selected_outputs_link_to_audio_node(project, monkeypatch, failure):
     from opendirector.application.creation.creation_canvas import asset_ref
     from opendirector.domain.creation.commands import parse_command
@@ -118,7 +140,23 @@ def test_demucs_selected_outputs_link_to_audio_node(project, monkeypatch, failur
                                binding=dict(role='material', objectRef=asset_ref(asset)))))), session=session)
     assert receipt.status == 'applied'
 
+    if failure == 'replace':
+        replacement_id = upload(store, pid, session, 'replacement.wav', data)
+        replacement = asset_ref(CreationToolAssets(store).assets.get(pid, replacement_id))
+    next_session = str(uuid4())
+    calls = []
+
     def separate(path, output, *, device, cancel):
+        calls.append(device)
+        if failure == 'replace':
+            [item] = store.snapshot(pid).canvasItems
+            change = parse_command(dict(commandId=uuid4(), projectId=pid, type='canvas.materialize',
+                expectedVersions=[dict(objectType='canvas_item', id=node, revision=item.revision)],
+                payload=dict(itemId=node, asset=replacement)))
+            assert store.execute(change, session=session).status == 'applied'
+        if failure == 'handoff':
+            store.local.release(session)
+            store.open(UUID(pid), next_session)
         assert path.read_bytes() == data and device == 'cpu' and not cancel.is_set()
         return dict.fromkeys(('vocals', 'drums', 'bass', 'other'), path)
 
@@ -133,12 +171,43 @@ def test_demucs_selected_outputs_link_to_audio_node(project, monkeypatch, failur
         with pytest.raises(ProjectError) as error:
             run(store, configs, None, pid, session, {**value, 'parameters': dict(mode='demucs', **invalid)})
         assert error.value.code == 'demucs_input'
+    if failure == 'replace':
+        task = run(store, configs, None, pid, session, value)
+        assert task['status'] == 'succeeded' and task['placement'] == 'unplaced'
+        [current] = store.snapshot(pid).canvasItems
+        assert current.binding.objectRef == replacement
+        assert task['sourceAssetIds'] == [source] and len(task['outputs']) == 2
+        return
+    if failure == 'partial':
+        register = CreationToolAssets.import_output
+
+        def fail_second(self, task, asset_id, name, *args, **kwargs):
+            if name == 'Demucs-bass.wav':
+                raise ProjectError('registration failed', 409)
+            return register(self, task, asset_id, name, *args, **kwargs)
+
+        monkeypatch.setattr(CreationToolAssets, 'import_output', fail_second)
+        task = run(store, configs, None, pid, session, value)
+        assert task['status'] == 'failed' and task['placement'] == 'unplaced'
+        assert [out['title'] for out in task['outputs']] == ['Demucs-drums']
+        assert len(store.snapshot(pid).assets) == 2
+        assert run(store, configs, None, pid, session, value)['status'] == 'failed'
+        tools = ToolTasks(store.local, configs, CreationToolAssets(store), projects=store)
+        try:
+            for policy in ('if_current', 'explicit'):
+                with pytest.raises(ToolTaskWriteRejected):
+                    tools.placement(pid, value['id'], 'placed', session, policy=policy)
+        finally:
+            asyncio.run(tools.close())
+        assert len(store.snapshot(pid).canvasItems) == 1 and calls == ['cpu']
+        return
     if failure:
         def reject(*args, **kwargs):
             raise failure
 
         with monkeypatch.context() as patch:
-            patch.setattr('opendirector.application.media_tools.creation_tool_drafts.publish_outputs', reject)
+            if failure != 'handoff':
+                patch.setattr('opendirector.application.media_tools.creation_tool_drafts.publish_outputs', reject)
             task = run(store, configs, None, pid, session, value)
         assert task['status'] == 'succeeded' and task['placement'] == 'pending'
         assert task['placementError'] == 'canvas_publication_failed'
@@ -146,6 +215,8 @@ def test_demucs_selected_outputs_link_to_audio_node(project, monkeypatch, failur
         outputs = task['outputs']
         tools = ToolTasks(store.local, configs, CreationToolAssets(store), projects=store)
         try:
+            if failure == 'handoff':
+                session = next_session
             task = tools.placement(pid, value['id'], 'placed', session)
             assert not tools.get(pid, value['id']).get('placementError')
             assert task['outputs'] == outputs
@@ -156,6 +227,7 @@ def test_demucs_selected_outputs_link_to_audio_node(project, monkeypatch, failur
     assert task['status'] == 'succeeded' and task['placement'] == 'placed', task
     assert [o['title'] for o in task['outputs']] == ['Demucs-drums', 'Demucs-bass']
     assert run(store, configs, None, pid, session, value)['outputs'] == task['outputs']
+    assert calls == ['cpu']
     snapshot = store.snapshot(pid)
     assert len(snapshot.canvasItems) == len(snapshot.assets) == 3 and not snapshot.jobs
     original, drums, bass = snapshot.canvasItems

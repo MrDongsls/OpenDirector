@@ -400,12 +400,16 @@ DEMUCS_STEMS = {'vocals': '人声', 'drums': '鼓', 'bass': '贝斯', 'other': '
 DEMUCS_DEVICES = ('auto', 'cpu', 'cuda')
 
 
+def demucs_ready():
+    return sys.platform == 'linux' and all(shutil.which(name) for name in ('demucs', 'ffmpeg', 'ffprobe'))
+
+
 def validate_demucs(parameters, kinds):
     stems = [parameters.get(key, False) for key in DEMUCS_STEMS]
     if (kinds != ['audio'] or not all(isinstance(value, bool) for value in stems)
             or not any(stems) or parameters.get('device', 'auto') not in DEMUCS_DEVICES):
         raise ProjectError('请选择一份音频素材和至少一个声部。', 422, code='demucs_input')
-    if sys.platform != 'linux' or not all(shutil.which(name) for name in ('demucs', 'ffmpeg', 'ffprobe')):
+    if not demucs_ready():
         raise ProjectError('请在 Linux 安装 Demucs 4 CLI 和 FFmpeg，并检查 PATH。', 422, code='demucs_dependency')
 
 

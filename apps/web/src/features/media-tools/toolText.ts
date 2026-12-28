@@ -68,8 +68,6 @@ const EN: Record<string, string> = {
   "近": "Near",
   "标准": "Standard",
   "远": "Far",
-  "未检测到 Demucs，可以请 AI 助手帮你安装。":
-    "Demucs was not detected. You can ask the AI assistant to help install it.",
   "运行设备": "Device",
   "自动": "Auto",
   "人声": "Vocals",

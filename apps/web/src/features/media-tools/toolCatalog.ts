@@ -129,6 +129,7 @@ export interface ToolModelChoice {
   ready?: boolean;
 }
 export interface ToolCapability {
+  demucsReady?: boolean;
   available: boolean;
   reason?: string;
   reasonCode?: string;
@@ -807,6 +808,8 @@ export function validateToolTask(
     )
   )
     errors.push(tNow("errors.tool.sourceMissing"));
+  if (task.tool === "audio-separation" && task.parameters.mode === "demucs" && capability?.demucsReady === false)
+    errors.push(tNow("tools.demucs.dependency"));
   if (task.tool === "audio-separation" && task.parameters.mode === "demucs" &&
       (selected[0]?.kind !== "audio" || !Object.values(task.parameters).includes(true)))
     errors.push(tNow("tools.demucs.input"));

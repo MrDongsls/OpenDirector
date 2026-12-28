@@ -47,6 +47,7 @@ export interface ToolCatalogEntry {
   reasonCode?: string;
   note: string;
   parametersConfirmed: boolean;
+  demucsReady?: boolean;
   fields: ToolField[];
   requires: { capability: string; label: string }[];
   models: Record<string, ToolModelChoice[]>;
@@ -221,6 +222,7 @@ export function useToolCatalog(connected: boolean, revision: unknown, t: Transla
         fields: entry.fields,
         models: entry.models,
         parametersConfirmed: entry.parametersConfirmed,
+        demucsReady: entry.demucsReady,
       },
     ]),
   );

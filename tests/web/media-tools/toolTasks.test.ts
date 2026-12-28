@@ -59,6 +59,17 @@ test("Demucs requires a selected stem and clears options when switching modes", 
   const song = [{ nodeId: "song", kind: "audio", src: "song.wav", title: "Song" }] as const;
   const capability = { available: true, parametersConfirmed: true };
   const task = (values: ToolParameters) => createCanvasToolTask("audio-separation", ["song"], values);
+  const missing = { ...capability, demucsReady: false };
+  try {
+    for (const locale of ["zh-CN", "en-US"] as const) {
+      setActiveLocale(locale);
+      assert.match(validateToolTask(task({ mode: "demucs", drums: true }), song, missing)[0],
+        locale === "zh-CN" ? /安装.*ffprobe/ : /Install.*ffprobe/);
+      assert.deepEqual(validateToolTask(task({ mode: "voice" }), song, missing), []);
+    }
+  } finally {
+    setActiveLocale("zh-CN");
+  }
   assert.equal(validateToolTask(task({ mode: "demucs", drums: false }), song, capability).length, 1);
   assert.deepEqual(validateToolTask(task({ mode: "demucs", drums: true, bass: true }), song, capability), []);
   assert.deepEqual(task({ mode: "voice", drums: true, device: "cpu" }).parameters, { mode: "voice" });

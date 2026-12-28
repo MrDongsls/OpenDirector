@@ -6,8 +6,6 @@ Results are stored as project assets; the canvas places them as linked nodes.
 """
 
 import asyncio
-import shutil
-import sys
 from contextlib import AsyncExitStack, ExitStack
 from opendirector.ports.execution import provider_slot
 import base64
@@ -172,9 +170,9 @@ class ToolTasks(ToolTaskLifecycle):
             if spec.recipe is None or (missing and not local_path):
                 entry['reason'] = f"需要接入具备「{'、'.join(LABELS[item] for item in missing or needs)}」能力的模型。"
                 entry.pop('reasonCode', None)
-            if spec.id == 'audio-separation' and sys.platform == 'linux' and not shutil.which('demucs'):
-                entry['fields'] = [dict(field, hint='未检测到 Demucs，可以请 AI 助手帮你安装。') if field['key'] == 'mode' else field
-                                   for field in spec.fields]
+            if spec.id == 'audio-separation':
+                from .tool_video_recipes import demucs_ready
+                entry['demucsReady'] = demucs_ready()
             tools.append(entry)
         selection = {'available': 'image.segment' in served}
         if not selection['available']:
@@ -298,6 +296,10 @@ class ToolTasks(ToolTaskLifecycle):
                 return self._settle_terminal(project_id, task_id, session)
             explicit_retained = (state == 'placed' and policy == 'explicit' and task.get('outputs')
                                  and task['status'] in {'failed', 'cancelled', 'interrupted'} and task.get('localState') == 'stopped')
+            if explicit_retained and task['tool'] == 'audio-separation' and task['parameters'].get('mode') == 'demucs':
+                from .tool_video_recipes import DEMUCS_STEMS
+                # Preserve registered assets on failure, but never publish a partial selection.
+                explicit_retained = len(task['outputs']) == sum(bool(task['parameters'].get(key)) for key in DEMUCS_STEMS)
             if task['status'] != 'succeeded' and not explicit_retained:
                 raise ToolTaskWriteRejected('工具任务尚未完成。', 409)
             if task.get('placement') == 'placed' and policy != 'explicit':

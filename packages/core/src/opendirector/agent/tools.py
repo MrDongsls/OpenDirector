@@ -29,7 +29,7 @@ from opendirector.application.timeline.creation_timeline_packages import Creatio
 from opendirector.application.providers.model_availability import AvailabilityRefreshInputError, ModelAvailability
 from opendirector.application.media_tools.tool_task_lifecycle import ToolTaskWriteRejected
 from opendirector.application.media_tools.tool_video_compression import compression_preset
-from opendirector.application.media_tools.tool_video_recipes import DEMUCS_DEVICES, DEMUCS_STEMS
+from opendirector.application.media_tools.tool_video_recipes import DEMUCS_DEVICES, DEMUCS_STEMS, demucs_ready
 from opendirector.domain.creation.timeline_packages import TimelinePackageExportFile, TimelinePackageImportFile
 from opendirector.application.creation.creation_canvas import CreationCanvas
 from opendirector.application.prompt_optimization import (
@@ -300,7 +300,9 @@ def tools() -> list[dict]:
          'required': ['taskId', 'action'], 'additionalProperties': False}))
     result.append(tool_schema('audio_separate',
         'Separate a canvas audio asset with local Demucs. Each selected stem becomes an audio node linked to '
-        'the source if it is still current. Inspect the returned task with separation_task.',
+        'the source if it is still current. Inspect the returned task with separation_task. '
+        'Requires Linux with Demucs 4, ffmpeg and ffprobe on PATH. First use may download model weights.'
+        + ('' if demucs_ready() else ' Unavailable on this host.'),
         {'type': 'object', 'properties': {'taskId': {'type': 'string', 'format': 'uuid'},
          'sourceNodeId': {'type': 'string', 'format': 'uuid'},
          'sourceAssetId': {'type': 'string', 'format': 'uuid'},

@@ -73,7 +73,7 @@ export function NodeTaskPanel({
     : undefined;
   if (transcription?.modelId) defaults.transcriptionModelConfigId = transcription.modelId;
   const parameters = { ...defaults, ...edits };
-  const separationHint = parameters.mode === "demucs" ? fields.find((field) => field.key === "mode")?.hint : undefined;
+  const separationHint = parameters.mode === "demucs" ? t("tools.demucs.weights") : undefined;
   const [extraSource, setExtraSource] = useState(saved?.sourceNodeIds[1] ?? "");
   const [notice, setNotice] = useState("");
   const [moreAnchor, setMoreAnchor] = useState<HTMLButtonElement | null>(null);
