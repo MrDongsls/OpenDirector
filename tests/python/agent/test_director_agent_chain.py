@@ -9,6 +9,7 @@ import pytest
 from director_agent import agent_project, call, versions
 from opendirector.agent.tools import COMMANDS, tools
 from opendirector.domain.creation.commands import parse_command
+from opendirector.domain.creation.director_output import DirectorOutputPlan
 from opendirector.domain.creation.models import ModelSnapshot
 from opendirector.infrastructure.creation_projects import CreationProjects
 from opendirector.infrastructure.local_projects import LocalProjects
@@ -258,6 +259,39 @@ def test_agent_renders_saved_stage_and_replays_publication(chain):
     assert (asset.metadata.width, asset.metadata.height) == (1280, 720)
     low, high = first_video_frame(chain, asset).convert('L').getextrema()
     assert high - low > 60
+
+
+def test_agent_publishes_the_accepted_stage_after_a_user_save(chain, monkeypatch):
+    business, run, _, projects = chain
+    item, original = create_stage(business, run, projects)
+    accepted = projects.snapshot(run.project_id).eventCursor
+
+    def render(workspace, stage, files, output, simplify_people):
+        edited = director_document(run.project_id, original.id, camera_keyframes=(0, 1))
+        version = dict(objectType='editor_document', id=original.id, revision=original.revision)
+        save = parse_command(dict(projectId=run.project_id, commandId=uuid4(), type='editor.save',
+                                  payload=dict(document=edited), expectedVersions=[version]))
+        saved = projects.execute(save, session=run.session)
+        assert saved.status == 'applied'
+        mp4(output)
+        return DirectorOutputPlan(cameraSource='camera', cameraId='camera-1', width=1280, height=720,
+                                  durationSeconds=1, frameRate=24)
+
+    monkeypatch.setattr('opendirector.application.director_render._render', render)
+    payload = dict(itemId=str(item.id), documentId=str(original.id))
+    expected = versions(('canvas_item', item), ('editor_document', original))
+    result = call(business, run, 'render', 'director.render', payload, expected)
+    assert result.value['status'] == 'applied', result
+    assert call(business, run, 'render', 'director.render', payload, expected) == result
+    reopened = CreationProjects(LocalProjects(projects.local.repository)).snapshot(run.project_id)
+    asset, = reopened.assets
+    evidence = asset.provenance.directorRender
+    assert evidence.acceptedProjectCursor == accepted
+    assert (evidence.sourceEditorId, evidence.sourceEditorRevision) == (original.id, 1)
+    documents = {doc.id: doc for doc in reopened.editorDocuments}
+    assert documents[asset.provenance.editorDocumentId].data == original.data
+    current = documents[original.id]
+    assert current.revision == 2 and len(current.data.cameras[0].keyframes) == 2
 
 
 def test_agent_director_render_failures_are_replayable_without_partial_output(chain, monkeypatch, tmp_path):
