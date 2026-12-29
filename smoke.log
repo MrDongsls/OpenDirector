@@ -1,0 +1,4 @@
+vocals _wave_params(nchannels=2, sampwidth=3, framerate=44100, nframes=44100, comptype='NONE', compname='not compressed')
+drums _wave_params(nchannels=2, sampwidth=3, framerate=44100, nframes=44100, comptype='NONE', compname='not compressed')
+bass _wave_params(nchannels=2, sampwidth=3, framerate=44100, nframes=44100, comptype='NONE', compname='not compressed')
+other _wave_params(nchannels=2, sampwidth=3, framerate=44100, nframes=44100, comptype='NONE', compname='not compressed')

@@ -1,0 +1,17 @@
+ThinkFlowLab/OpenDirector #1382
+Commit 118f867dbccf6bf2d76127125f7a0871d3ba4036
+Linux CPU, Demucs 4, htdemucs, shifts=1
+Input: synthetic 440 Hz tone, 1 second, mono PCM16, 48000 Hz
+separate(Path("tone.wav"), Path("tracks"), device="cpu")
+
+vocals _wave_params(nchannels=2, sampwidth=3, framerate=44100, nframes=44100, comptype='NONE', compname='not compressed')
+drums _wave_params(nchannels=2, sampwidth=3, framerate=44100, nframes=44100, comptype='NONE', compname='not compressed')
+bass _wave_params(nchannels=2, sampwidth=3, framerate=44100, nframes=44100, comptype='NONE', compname='not compressed')
+other _wave_params(nchannels=2, sampwidth=3, framerate=44100, nframes=44100, comptype='NONE', compname='not compressed')
+
+SHA-256
+a564fccb359a6aa49113b5d784682054d9f7c6a324509a765e03e5d9ca73431f  tone.wav
+29b7bc7faa7f1900fa229f9dccfeba40a3c4633495ec4b1696856ce0ae72a740  tracks/vocals.wav
+433215b36eab0b7f1c7a80d8a165c88d0406acdd54d0a8e3d287e07be2a0bb92  tracks/drums.wav
+de6148cb169e65e2601f44e780c0aadce741c983fa4f061bffbba9f6a1e4d972  tracks/bass.wav
+fdedbd1f6139d178f3b47f0304a15f8da8f9b8fba2891ff4ed9c8fb0ff06719a  tracks/other.wav
