@@ -115,6 +115,8 @@ def test_demucs_readiness_is_mode_specific(project, monkeypatch, platform, missi
     entry = next(item for item in catalog['tools'] if item['id'] == 'audio-separation')
     ready = platform == 'linux' and not missing
     assert entry['available'] and entry['demucsReady'] is ready
+    expected = [missing] if missing else []
+    assert entry['demucsMissing'] == (expected if platform == 'linux' else ['linux'])
     schema = next(item['function'] for item in tools() if item['function']['name'] == 'audio_separate')
     assert ('Unavailable' in schema['description']) is not ready
     if not ready:

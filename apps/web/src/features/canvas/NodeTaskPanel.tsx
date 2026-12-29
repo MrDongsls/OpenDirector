@@ -7,6 +7,7 @@ import type { CanvasNode } from "../providers/model";
 import {
   CANVAS_TOOLS,
   createCanvasToolTask,
+  demucsInstallCommand,
   initialToolParameters,
   toolFields,
   transcriptionSelection,
@@ -34,6 +35,7 @@ export function NodeTaskPanel({
   onClose,
   onEditSelection,
   onTranscriptionSettings,
+  onRecheckDemucs,
   capability,
   modelSetup,
   onGenerate,
@@ -48,6 +50,7 @@ export function NodeTaskPanel({
   onClose: () => void;
   onEditSelection: () => void;
   onTranscriptionSettings: () => void;
+  onRecheckDemucs: () => Promise<boolean | undefined>;
   /** Service availability and options from the local API's tool catalog. */
   capability?: ToolCapability;
   modelSetup?: ToolSetup;
@@ -370,12 +373,16 @@ export function NodeTaskPanel({
             );
           })}
       </div>
-      <p className="cw-node-task-note">
-        {noTranscription ? t("localModels.noTranscription") : runnable
-          ? (errors[0] ?? (tool === "audio-separation" ? separationHint ?? spec.description :
-            tool === "audio-transcribe" ? t("localModels.transcribeDescription") : t("tools.nodeTask.remoteNote")))
-          : `${toolReasonText(capability?.reason, t) ?? t("tools.nodeTask.unavailable")} ${t("tools.nodeTask.saveHint")}`}
-      </p>
+      {parameters.mode === "demucs" && capability?.demucsMissing?.length ? (
+        <DemucsSetup missing={capability.demucsMissing} onRecheck={onRecheckDemucs} />
+      ) : (
+        <p className="cw-node-task-note">
+          {noTranscription ? t("localModels.noTranscription") : runnable
+            ? (errors[0] ?? (tool === "audio-separation" ? separationHint ?? spec.description :
+              tool === "audio-transcribe" ? t("localModels.transcribeDescription") : t("tools.nodeTask.remoteNote")))
+            : `${toolReasonText(capability?.reason, t) ?? t("tools.nodeTask.unavailable")} ${t("tools.nodeTask.saveHint")}`}
+        </p>
+      )}
       <footer>
         <TooltipButton
           className="cw-node-task-more"
@@ -468,5 +475,44 @@ export function NodeTaskPanel({
         </SelectionToolbarMenu>
       )}
     </section>
+  );
+}
+
+function DemucsSetup({ missing, onRecheck }: {
+  missing: NonNullable<ToolCapability["demucsMissing"]>;
+  onRecheck: () => Promise<boolean | undefined>;
+}) {
+  const { t } = useI18n();
+  const [status, setStatus] = useState<"copied" | "copyFailed" | "checking" | "checkFailed" | "stillMissing">();
+  const command = demucsInstallCommand(missing);
+  if (!command) return <p className="cw-node-task-note">{t("tools.demucs.linux")}</p>;
+
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(command);
+      setStatus("copied");
+    } catch {
+      setStatus("copyFailed");
+    }
+  }
+
+  async function recheck() {
+    setStatus("checking");
+    const ready = await onRecheck();
+    setStatus(ready === undefined ? "checkFailed" : ready ? undefined : "stillMissing");
+  }
+
+  return (
+    <div className="cw-node-task-note cw-demucs-setup">
+      <strong>{t("tools.demucs.missing", { names: missing.join(", ") })}</strong>
+      {missing.includes("demucs") && <span>{t("tools.demucs.python")}</span>}
+      {(missing.includes("ffmpeg") || missing.includes("ffprobe")) && <span>{t("tools.demucs.apt")}</span>}
+      <code>{command}</code>
+      <div>
+        <button type="button" disabled={status === "checking"} onClick={copy}>{t("tools.demucs.copy")}</button>
+        <button type="button" disabled={status === "checking"} onClick={recheck}>{t("tools.demucs.recheck")}</button>
+        <span role="status">{status && t(`tools.demucs.${status}`)}</span>
+      </div>
+    </div>
   );
 }

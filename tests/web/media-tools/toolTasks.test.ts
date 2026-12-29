@@ -14,6 +14,7 @@ import { setActiveLocale } from "../../../apps/web/src/i18n/messages.ts";
 import {
   CANVAS_TOOLS,
   createCanvasToolTask,
+  demucsInstallCommand,
   initialToolParameters,
   toolFields,
   toolModelConfigIds,
@@ -53,6 +54,15 @@ test("Demucs shows a retryable canvas error until publication succeeds", () => {
   } finally {
     setActiveLocale("zh-CN");
   }
+});
+
+test("Demucs setup offers only commands for missing Linux tools", () => {
+  const pip = "python -m pip install 'demucs==4.0.1' 'torchaudio==2.8.0' soundfile";
+  assert.equal(demucsInstallCommand([]), "");
+  assert.equal(demucsInstallCommand(["linux"]), "");
+  assert.equal(demucsInstallCommand(["demucs"]), pip);
+  assert.equal(demucsInstallCommand(["ffprobe"]), "sudo apt install ffmpeg");
+  assert.equal(demucsInstallCommand(["demucs", "ffmpeg", "ffprobe"]), `sudo apt install ffmpeg && ${pip}`);
 });
 
 test("Demucs requires a selected stem and clears options when switching modes", () => {

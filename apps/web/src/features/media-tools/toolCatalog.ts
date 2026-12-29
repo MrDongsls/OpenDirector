@@ -130,6 +130,7 @@ export interface ToolModelChoice {
 }
 export interface ToolCapability {
   demucsReady?: boolean;
+  demucsMissing?: readonly ("linux" | "demucs" | "ffmpeg" | "ffprobe")[];
   available: boolean;
   reason?: string;
   reasonCode?: string;
@@ -138,6 +139,16 @@ export interface ToolCapability {
   parametersConfirmed?: boolean;
   models?: Readonly<Record<string, readonly ToolModelChoice[]>>;
 }
+export function demucsInstallCommand(missing: NonNullable<ToolCapability["demucsMissing"]>) {
+  if (missing.includes("linux")) return "";
+  const commands = [];
+  if (missing.includes("ffmpeg") || missing.includes("ffprobe"))
+    commands.push("sudo apt install ffmpeg");
+  if (missing.includes("demucs"))
+    commands.push("python -m pip install 'demucs==4.0.1' 'torchaudio==2.8.0' soundfile");
+  return commands.join(" && ");
+}
+
 export type ToolCapabilities = Partial<Record<CanvasToolId, ToolCapability>>;
 const prompt: ToolField = {
   key: "prompt",

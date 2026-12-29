@@ -171,8 +171,9 @@ class ToolTasks(ToolTaskLifecycle):
                 entry['reason'] = f"需要接入具备「{'、'.join(LABELS[item] for item in missing or needs)}」能力的模型。"
                 entry.pop('reasonCode', None)
             if spec.id == 'audio-separation':
-                from .tool_video_recipes import demucs_ready
-                entry['demucsReady'] = demucs_ready()
+                from .tool_video_recipes import demucs_missing
+                entry['demucsMissing'] = demucs_missing()
+                entry['demucsReady'] = not entry['demucsMissing']
             tools.append(entry)
         selection = {'available': 'image.segment' in served}
         if not selection['available']:

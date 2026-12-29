@@ -5,6 +5,7 @@ import type { ServiceResult } from "../features/canvas/linkedResults.ts";
 import type {
   CanvasToolId,
   ToolCapabilities,
+  ToolCapability,
   ToolField,
   ToolModelChoice,
   ToolParameters,
@@ -48,6 +49,7 @@ export interface ToolCatalogEntry {
   note: string;
   parametersConfirmed: boolean;
   demucsReady?: boolean;
+  demucsMissing?: ToolCapability["demucsMissing"];
   fields: ToolField[];
   requires: { capability: string; label: string }[];
   models: Record<string, ToolModelChoice[]>;
@@ -188,7 +190,7 @@ export function useToolCatalog(connected: boolean, revision: unknown, t: Transla
     selectionPreview?: { available: boolean; reason?: string };
   }>();
   const [error, setError] = useState("");
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async ({ keepOnError = false } = {}) => {
     const query = ++revisionRef.current;
     try {
       const next = await request<NonNullable<typeof catalog>>("/tools");
@@ -198,7 +200,7 @@ export function useToolCatalog(connected: boolean, revision: unknown, t: Transla
       return next.tools;
     } catch (failure) {
       if (query !== revisionRef.current) return;
-      setCatalog(undefined);
+      if (!keepOnError) setCatalog(undefined);
       setError(errorMessage(failure));
     }
   }, []);
@@ -223,6 +225,7 @@ export function useToolCatalog(connected: boolean, revision: unknown, t: Transla
         models: entry.models,
         parametersConfirmed: entry.parametersConfirmed,
         demucsReady: entry.demucsReady,
+        demucsMissing: entry.demucsMissing,
       },
     ]),
   );

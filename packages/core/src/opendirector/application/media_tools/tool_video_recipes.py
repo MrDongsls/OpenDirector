@@ -400,8 +400,14 @@ DEMUCS_STEMS = {'vocals': '人声', 'drums': '鼓', 'bass': '贝斯', 'other': '
 DEMUCS_DEVICES = ('auto', 'cpu', 'cuda')
 
 
+def demucs_missing() -> list[str]:
+    if sys.platform != 'linux':
+        return ['linux']
+    return [name for name in ('demucs', 'ffmpeg', 'ffprobe') if not shutil.which(name)]
+
+
 def demucs_ready():
-    return sys.platform == 'linux' and all(shutil.which(name) for name in ('demucs', 'ffmpeg', 'ffprobe'))
+    return not demucs_missing()
 
 
 def validate_demucs(parameters, kinds):
