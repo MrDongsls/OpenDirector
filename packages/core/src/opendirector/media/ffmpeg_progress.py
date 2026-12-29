@@ -1,8 +1,8 @@
 """Transient progress for a file-producing FFmpeg operation."""
-import os
 import subprocess
-import threading
-from time import time_ns
+import tempfile
+from pathlib import Path
+from time import monotonic, time_ns
 from typing import Required, TypedDict
 
 
@@ -18,10 +18,14 @@ class FFmpegProgress:
     def __init__(self, total_ms: int | None):
         self.total_ms = total_ms
         self.latest: MediaProgress | None = None
+        self._fields = {}
 
     def consume(self, stream):
-        values = {}
+        values = self._fields
         for line in stream:
+            if not line.endswith(b'\n'):
+                stream.seek(-len(line), 1)
+                break
             key, _, value = line.strip().partition(b'=')
             if key in (b'out_time_us', b'frame') and value.isdigit() and len(value) <= 16:
                 values[key] = int(value)
@@ -45,13 +49,23 @@ class FFmpegProgress:
             values.clear()
 
     def run(self, arguments, timeout):
-        read_fd, write_fd = os.pipe()
-        with os.fdopen(read_fd, 'rb') as reports, os.fdopen(write_fd, 'wb') as sink:
-            reader = threading.Thread(target=self.consume, args=(reports,))
-            reader.start()
-            try:
-                return subprocess.run([arguments[0], '-progress', 'pipe:1', '-nostats', *arguments[1:]],
-                                      stdin=subprocess.DEVNULL, stdout=sink, stderr=subprocess.PIPE, timeout=timeout)
-            finally:
-                sink.close()
-                reader.join()
+        with tempfile.TemporaryDirectory() as folder, tempfile.TemporaryFile() as errors:
+            path = Path(folder) / 'progress'
+            command = [arguments[0], '-progress', str(path), '-nostats', *arguments[1:]]
+            with path.open('w+b') as reports, subprocess.Popen(
+                command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=errors,
+            ) as process:
+                deadline = monotonic() + timeout
+                try:
+                    while process.returncode is None:
+                        try:
+                            process.wait(timeout=min(0.2, deadline - monotonic()))
+                        except subprocess.TimeoutExpired:
+                            if monotonic() >= deadline:
+                                raise subprocess.TimeoutExpired(command, timeout) from None
+                        self.consume(reports)
+                finally:
+                    if process.returncode is None:
+                        process.kill()
+                errors.seek(0)
+                return subprocess.CompletedProcess(command, process.returncode, stderr=errors.read())

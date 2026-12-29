@@ -1282,26 +1282,45 @@ test("Tool History Reads — resilientRead", async () => {
   }
 });
 
-test("media history updates the node on new reports and clears progress when saving", async (t) => {
+test("media history and nodes keep concurrent reports separate through saving and cancellation", async (t) => {
   browser(t);
   const project = crypto.randomUUID();
-  const response: ToolTask = {
+  const video: ToolTask = {
     ...task, tool: "video-compress", outputs: [], status: "running",
     phase: "正在压缩视频", placement: "pending", canvas: { ...task.canvas, targetKind: "video" },
   };
-  globalThis.fetch = async () => Response.json({ tasks: [response] });
+  const audio: ToolTask = {
+    ...video, id: "audio", tool: "audio-separation", phase: "正在分离音轨",
+    canvas: { ...task.canvas, targetNodeId: "track", targetKind: "audio" },
+    mediaProgress: { reportedAt: 1, processedMs: 7500 },
+  };
+  globalThis.fetch = async () => Response.json({ tasks: [video, audio] });
   const waiting = await toolHistoryJobs(project, [], reads);
   assert.equal(jobActivities(waiting, project)[0]?.expectedMs, undefined);
-  response.mediaProgress = { reportedAt: 1, processedMs: 12500, totalMs: 50000 };
+  video.mediaProgress = { reportedAt: 1, processedMs: 12500, totalMs: 50000 };
   const running = await toolHistoryJobs(project, waiting, reads);
-  assert.equal(jobActivities(running, project)[0]?.media?.fraction, 0.25);
-  response.mediaProgress.reportedAt++;
+  const [clip, track] = jobActivities(running, project);
+  assert.equal(clip.media?.fraction, 0.25);
+  assert.equal(track.nodeId, "track");
+  assert.match(track.media?.text ?? "", /00:07\.5/);
+  assert.equal(track.media?.fraction, undefined);
+  assert.equal(track.media?.text, running[1].toolTask?.progress?.text);
+  video.mediaProgress.reportedAt++;
   assert.equal((await toolHistoryJobs(project, running, reads))[0], running[0]);
-  response.phase = "正在保存结果";
-  response.mediaProgress = undefined;
-  const [saving] = jobActivities(await toolHistoryJobs(project, running, reads), project);
-  assert.equal(saving?.media?.phase, toolTaskPhase(response.phase));
-  assert.equal(saving?.media?.text, undefined);
+  video.phase = "正在保存结果";
+  video.mediaProgress = undefined;
+  const saving = await toolHistoryJobs(project, running, reads);
+  assert.equal(jobActivities(saving, project)[0].media?.phase, toolTaskPhase(video.phase));
+  assert.equal(saving[0].toolTask?.progress, undefined);
+  assert.equal(saving[1], running[1]);
+  video.status = "succeeded";
+  video.phase = null;
+  audio.status = "cancelled";
+  const placing = await toolHistoryJobs(project, saving, reads);
+  assert.deepEqual(jobActivities(placing, project).map(run => run.phase), ["finishing"]);
+  assert.equal(placing[1].toolTask?.progress, undefined);
+  video.placement = "placed";
+  assert.deepEqual(jobActivities(await toolHistoryJobs(project, placing, reads), project), []);
 });
 
 test("a queued transcription keeps its text target through polling and only loads the transcript", async (t) => {
