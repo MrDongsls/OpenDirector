@@ -367,7 +367,7 @@ Let go and the blocks are arranged in the new order at once. Every block keeps i
 
 ### Ask the assistant to render a saved stage
 
-Save the stage first. The assistant can use `director.render` with the canvas item and document IDs and their current revisions. Local Chrome renders the saved camera or storyboard at the saved frame rate with a 1280-pixel long edge. The resulting MP4 appears next to the stage. If rendering fails or the stage changes before publication, check the receipt and retry with the current revisions and a new operation ID.
+Save the stage first. The assistant can use `director.render` with the canvas item and document IDs and their current revisions. Local Chrome renders the saved camera or storyboard at the saved frame rate with a 1280-pixel long edge. The resulting MP4 appears next to the stage. The video uses the stage as it was when rendering began. You can save later edits without changing that video. If rendering or publication fails, check the receipt and retry with the current revisions and a new operation ID.
 
 The host needs the production web build and a browser with WebGL and H.264 encoding. Set `OPENDIRECTOR_CHROME_BIN` to select the executable. On a trusted test host without a GPU, `OPENDIRECTOR_DIRECTOR_SWIFTSHADER=1` enables software WebGL for this operation.
 

@@ -34,7 +34,7 @@ class BatchPreview(Contract):
     payload: BatchPayload = Field(description='Exact ordered operations for confirmation.')
 
 
-def validate_command(command: Command, project: ProjectSnapshot):
+def validate_command(command: Command, project: ProjectSnapshot, *, publishing_files: bool = False):
     """Validate scope, versions and role intent; C03/C06 execute and persist.
 
     Idempotent replay must be resolved by the command store before applying
@@ -59,6 +59,9 @@ def validate_command(command: Command, project: ProjectSnapshot):
         obj = index.get(key)
         if obj is None:
             raise ContractError('missing_object', 'Expected object does not exist', key[1])
+        if (publishing_files and command.type == 'director.render'
+                and key == ('editor_document', command.payload.documentId) and obj.revision > version):
+            continue
         if obj.revision != version:
             raise ContractError('revision_conflict', contract_text(
                 'revision_conflict', current=obj.revision, expected=version), key[1])

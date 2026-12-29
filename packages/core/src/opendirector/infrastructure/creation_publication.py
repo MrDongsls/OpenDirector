@@ -127,7 +127,7 @@ class CommitPublication:
                         lease_kind = self._lease(lease_db, command.projectId, path, session)
             issue, changed, snapshot, placements = None, [], before, ()
             try:
-                validate_command(command, before)
+                validate_command(command, before, publishing_files=bool(files))
                 # Revalidate the whole graph, even if an internal caller used model_copy.
                 draft = ProjectSnapshot.model_validate(before.model_dump(mode='json'))
                 edited = apply(draft, tuple(records)) if with_history else apply(draft)
