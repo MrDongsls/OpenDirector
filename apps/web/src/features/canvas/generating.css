@@ -99,6 +99,10 @@
   line-height: 1.5;
   text-shadow: 0 1px 6px #000b;
 }
+.cw-node-video .cw-generating-with-asset[data-phase="processing"] .cw-generating-caption {
+  top: 0;
+  bottom: 0;
+}
 .cw-generating-status {
   display: flex;
   flex-wrap: wrap;
