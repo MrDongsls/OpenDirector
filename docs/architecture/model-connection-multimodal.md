@@ -4,7 +4,7 @@
 
 同一 API Key 往往同时提供语言、图片、视频、语音模型，但当前配置流程是「按模态建服务」：语言、图片、视频、音频各填一次地址与密钥、各自发现模型、各自保存。本文设计「连接（connection）」为第一次类对象：一次填写地址与凭据，按模态分别确定协议、发现并分组模型，一次保存为多个 `model-configs`；同一地址的模态共享一个 `providerId`，已知供应商要求不同地址的模态自动另存为独立连接。本文描述设计，并在「Delivered scope」中记录当前已交付的范围。
 
-Status: implemented for the settings entry point; the first-run wizard and the business CLI still use the per-kind form (see “Delivered scope”).
+Status: implemented for the settings entry point and the first-run wizard's model step; the business CLI still uses the per-kind form (see “Delivered scope”).
 
 ## Delivered scope
 
@@ -15,28 +15,49 @@ Implemented in this repository:
   and `ModelConfigs.save_connection` (`packages/core/src/opendirector/infrastructure/model_configs.py`).
 - Per-kind saving now replaces only rows of that kind, so a connection can grow kind by kind without
   dropping its peers (`save_many` filters `previous` by kind).
-- `src/canvas/ModelConnectionForm.tsx`, opened from Settings' per-kind `Add service` form through
-  `Configure other modalities too`; there is no separate multi-modal entry, and the first-run
-  wizard keeps its single-kind form without that step. Each modality's protocol and address are
+- `src/canvas/ModelConnectionForm.tsx`, opened from Settings' per-kind `Add service` form and the
+  first-run wizard's model step (`multiModal`). Each modality's protocol and address are
   preselected by exact match against configurations already saved at the entered address, else by
   the matching provider preset for that address or its host; a modality with a single protocol
-  shows it as text instead of a one-item choice.
+  shows it as text instead of a one-item choice. For Alibaba Cloud Model Studio (Bailian), the
+  unified `bailian-beijing` preset spans agent, image, video and audio, using the native
+  `bailian_image` and `bailian_audio` protocols alongside `openai` and `happywan_video`.
+  Selecting this preset in the multi-modal `Add service` form renders all four modality sections
+  inline in the same form, carrying the workspace or canonical address and key into one save; the
+  former `Configure all modalities with one API key` step is gone. Other provider presets keep
+  `Configure other modalities too`.
+- The Model Studio inline form selects one random default preset model per modality
+  (`randomModelChoice()`) and leaves the other preset models unchecked but manually selectable;
+  `Add manually` accepts a custom model id for any modality in the UI; saving image, video, or
+  speech configs still validates the supported media model ids, while chat accepts out-of-preset
+  agent ids. Its modality selections are marked
+  initialized, so discovery preserves the current checked preset models while adding returned ids
+  as unchecked options. Outside this inline form, multi-modal connection discovery selects one
+  random returned model on a modality's first discovery when `singleDiscoverySelection` is set,
+  otherwise selects every returned model; later discoveries keep explicitly selected ids and drop
+  auto-selected ids that are no longer returned; models explicitly selected before opening the form
+  are preserved.
 - Enabling a modality or switching its protocol fetches that modality's models without pressing
   `Fetch models`. A quiet failure leaves the manual button as the recovery path.
-- Discovery and saving group modalities by their resolved address. The default selection is exactly
-  the models the latest successful discovery returned, whether or not the provider preset also
-  declares them. Models declared by the matching provider preset but not returned by that discovery
-  are still listed for convenience, marked `Unverified`, and never checked for the user. Saving a
-  pass that resolves to several addresses creates one connection (`providerId`) per address, sends
-  the entered key to each, and reports the merged receipt; retrying a failed modality reuses the
-  connection of its own address.
+- Discovery and saving group modalities by their resolved address. Outside the inline form, a
+  successful first discovery selects one random returned model when `singleDiscoverySelection` is
+  set (or all returned models otherwise); models declared by the matching provider preset but not
+  returned by that discovery are still listed for convenience, marked `Unverified`, and are not
+  auto-selected. The inline Model Studio form instead keeps its checked preset defaults. Later
+  discoveries keep explicit selections while they are returned or declared by the preset, and drop
+  auto-selected ids the new result no longer returns. Saving a pass that resolves to several
+  addresses creates one connection (`providerId`) per address, sends the entered key to each, and
+  reports the merged receipt; retrying a failed modality reuses the connection of its own address.
 - Reusing a saved connection from the settings list keeps the single-kind form and hides `Configure other modalities too`, so it does not create a second connection for the same address.
-- Tests: `tests/test_model_catalog.py` (discovery isolation), `tests/test_model_configs.py`
-  (one providerId across kinds, partial failure, retry reusing the connection, rejected input) and the
-  browser workflow `tests/browser/model_connection.mjs`.
+- Tests: `tests/python/providers/test_model_catalog.py` (discovery isolation), `tests/python/providers/test_model_configs.py`
+  (one providerId across kinds, partial failure, retry reusing the connection, rejected input),
+  `tests/python/providers/test_bailian.py` (native Bailian image/audio protocols and unified preset),
+  `tests/web/providers/providerPresets.test.ts` (preset protocols and default model selection), and the
+  browser workflows `tests/browser/model_connection.mjs` and
+  `tests/browser/providers/model_select_all.mjs`.
 
-Not delivered yet: first-run wizard entry, CLI/agent tool parity, and adding a missing kind to an
-existing connection through the multi-modal step.
+Not delivered yet: CLI/agent tool parity and adding a missing kind to an existing connection through
+the multi-modal step.
 
 ## Problem
 
@@ -108,7 +129,7 @@ Server behavior:
 4. Apply the connection fields to every peer carrying that `providerId`, as `save()` already does.
 5. Return `{providerId, saved: [ModelConfig], rejected: [{kind, code, message?}], kinds: [kind]}`. `message` is a diagnostic kept on the receipt and is never rendered.
 
-Failure semantics: entries are independent commits. A rejected entry (invalid model id, missing capability declaration, key rejected for that kind) does not roll back the saved ones; the response reports both sets with its diagnostic `message`, and the UI renders a localized reason from `code` and offers "retry failed kinds". A retry sends the `providerId` of the address that saved only when that address received a receipt; an address that never saved has no connection to reuse, so its retry omits `providerId` instead of sending an empty id. This must not be described as all-or-nothing success. When every entry of one request is rejected the endpoint answers 400 with code `connection_entries_rejected` and no receipt; the client records those modalities as rejected with that code, so the localized reason and the retry action appear. A request-level failure (a network error or any other failed response without a receipt, such as a 503) records the attempted modalities as pending rejections with code `request_failed` and its own localized reason, still without a fabricated server receipt. Receipts, pending rejections, the connection draft fields (address, key, authentication mode, connection type, proxy mode, capability auto-check), and per-modality draft entries are lifted into the parent form state, so leaving and reopening the multi-modal step keeps the saved and rejected modalities and the connection settings for retry; a retried save therefore carries the same connection fields as the partial pass and does not overwrite already-saved peers with defaults. Editing the service form's address, API key, authentication mode, connection type or Next Labs token, or choosing another provider or reusing another saved connection, after going back discards that resumed multi-modal state; editing the multi-modal step's address, API key, authentication mode or connection type also discards its receipts and pending rejections; editing the proxy mode, capability auto-check, model selection or per-model options keeps the retry receipts and pending rejections and the identity fields (address, key, authentication mode, connection type) of the draft that produced them while dropping the stale proxy, auto-check and modality-selection fields, so the reopened step shows the parent's new proxy and auto-check values on the retained modal address and a retry of an address that already saved still sends its `providerId`. The connection type chosen in the multi-modal step is carried into the parent state when going back so it is not lost by such an edit. A pass retains the receipts of the addresses it does not send and drops from them the kinds it resends, and a pass that resends kinds to an address that already has a receipt keeps that receipt's saved rows and rejections for kinds it does not resend while replacing only the resent kinds with the new result, so a retry that fails again keeps the other address's receipt, a partial retry still counts and reports every modality already saved at that address, and a retry whose modality now resolves to another address replaces its stale rejection instead of leaving the form incomplete. A pass that saved nothing prints no saved count.
+Failure semantics: entries are independent commits. A rejected entry (invalid model id, missing capability declaration, key rejected for that kind) does not roll back the saved ones; the response reports both sets with its diagnostic `message`, and the UI renders a localized reason from `code` and offers "retry failed kinds". A retry sends the `providerId` of the address that saved only when that address received a receipt; an address that never saved has no connection to reuse, so its retry omits `providerId` instead of sending an empty id. This must not be described as all-or-nothing success. When every entry of one request is rejected the endpoint answers 400 with code `connection_entries_rejected` and no receipt; the client records those modalities as rejected with that code, so the localized reason and the retry action appear. A request-level failure (a network error or any other failed response without a receipt, such as a 503) records the attempted modalities as pending rejections with code `request_failed` and its own localized reason, still without a fabricated server receipt. Receipts, pending rejections, the connection draft fields (address, key, authentication mode, connection type, proxy mode, capability auto-check), and per-modality draft entries are lifted into the parent form state, so leaving and reopening the multi-modal step keeps the saved and rejected modalities and the connection settings for retry; a retried save therefore carries the same connection fields as the partial pass and does not overwrite already-saved peers with defaults. Editing the service form's address, API key, authentication mode, connection type or Next Labs token, or choosing another provider or reusing another saved connection, after going back discards that resumed multi-modal state; editing the multi-modal step's address, API key, authentication mode or connection type also discards its receipts and pending rejections; editing the proxy mode, capability auto-check, model selection or per-model options keeps the retry receipts and pending rejections and the identity fields (address, key, authentication mode, connection type) of the draft that produced them; the parent form's new proxy and auto-check values override the retained modal draft, while the modal's own per-kind draft selections (protocol, model ids, options) are retained rather than replaced by the parent form's current address models, so the reopened step shows the parent's new proxy and auto-check values on the retained modal address with the modal's own per-kind selections, and a retry of an address that already saved still sends its `providerId`. The connection type chosen in the multi-modal step is carried into the parent state when going back so it is not lost by such an edit. A pass retains the receipts of the addresses it does not send and drops from them the kinds it resends, and a pass that resends kinds to an address that already has a receipt keeps that receipt's saved rows and rejections for kinds it does not resend while replacing only the resent kinds with the new result, so a retry that fails again keeps the other address's receipt, a partial retry still counts and reports every modality already saved at that address, and a retry whose modality now resolves to another address replaces its stale rejection instead of leaving the form incomplete. A pass that saved nothing prints no saved count.
 
 Replay: the request carries no operation id. Replaying a save without `providerId` allocates a new connection; replaying with the returned `providerId` reuses it. The endpoint is not idempotent on its own.
 
@@ -120,9 +141,13 @@ Replay: the request carries no operation id. Replaying a save without `providerI
 
 ## UI flow
 
-1. Settings' per-kind `Add service` form remains the only entry. It covers address, provider, key
-   and the current modality's models, as before. The first-run wizard keeps the single-kind form
-   and does not offer the multi-modal step.
+1. Settings' per-kind `Add service` form remains the entry, and the first-run wizard's model step
+   uses the same form. For Alibaba Cloud Model Studio (Beijing), all four modality sections appear
+   inline with one preset model selected each and `Save service` / `Save and continue` saves them
+   together; other presets offer `Configure other modalities too`. After fetching models a
+   non-inline form offers a per-selected-row `Current` / `当前` choice; saving the chosen model
+   continues directly to harness setup, and for the inline Model Studio form the first saved chat
+   model becomes primary.
 2. `Configure other modalities too` carries the address, key, connection type and the current
    modality's protocol and model selection into the multi-modal step. Nothing has to be re-entered.
 3. Each enabled kind in that step shows a protocol. It is preselected from an exact match with
@@ -135,13 +160,15 @@ Replay: the request carries no operation id. Replaying a save without `providerI
    one-item dropdown.
 4. Enabling a kind, switching its protocol, or pressing `Fetch models` discovers models. The first
    two happen quietly in the background; `Fetch models` fetches all enabled kinds and reports
-   failures in place. Each section shows its own models, selection count and error. A successful
-   discovery selects exactly the ids it returned, so the default reflects what the account can
-   actually list. Models declared by the matching provider preset but absent from that result are
-   merged into the list marked `Unverified` and stay unchecked; the user may select them
-   deliberately. Later discoveries keep explicitly selected ids and retain an auto-selected
-   id only when the new result still returns it; a dropped auto-selected preset stays listed,
-   unchecked, and marked `Unverified`.
+   failures in place. Each section shows its own models, selection count and error. If the form
+   did not initialize its selections, a successful first discovery selects one random returned id
+   when `singleDiscoverySelection` is set, or every returned id otherwise; initialized forms such
+   as the inline Model Studio form keep their checked preset defaults. Models declared by the
+   matching provider preset but absent from that result are merged into the list marked
+   `Unverified` and stay unchecked unless already selected; the user may select them deliberately.
+   Later discoveries keep explicitly selected ids and retain an auto-selected id only when the new
+   result still returns it; a dropped auto-selected preset stays listed, unchecked, and marked
+   `Unverified`.
 5. Selecting models across sections enables one `Save connection` action; the footer reports
    `Will enable N models` (pluralized) for the current selection. Saving groups the selection by
    resolved address.
@@ -166,7 +193,7 @@ and for self-hosted servers.
 - Application tests: connection save creates one `providerId` across kinds; credential edit propagates to peers; duplicate model ids within a kind rejected; partially failing entries report saved/rejected sets and stay retryable.
 - Preset tests: `tests/providerPresets.test.ts` covers saved-configuration precedence, exact provider addresses, unique same-host protocols, ambiguous hosts and the default fallback.
 - Discovery tests: one kind returning HTTP 401 while another succeeds; built-in declaration protocols skip the network; oversized responses rejected.
-- Browser workflow: `tests/browser/model_connection.mjs` configures several kinds through one connection against the isolated fixture and asserts they share one `providerId`, including a per-kind failure and a retry. It also covers editing the parent service form after going back and reopening the multi-modal step, asserting the edited address, authentication, proxy, auto-check and model selection replace the stale draft and its modality selections. It also enables modalities without pressing `Fetch models`, checks a MiniMax `/v1` account resolves video to `/v2` with the model returned by discovery selected, and asserts one save pass at different addresses yields separate connections. Enabling chat, image and audio at the MiniMax `/v1` address selects the ids the mocked discovery returned while every preset model it did not return (`MiniMax-M4`, `MiniMax-M3.1-Flash`, both `MiniMax-H3-Image` variants and both `speech-2.8` variants) stays listed, unchecked and marked `Unverified`. A fully rejected address keeps its retry action, its retry sends no `providerId`, and a corrected model saves on that retry. In the split-address pass a retry that fails again keeps the other address's saved receipt, and a retry that resolves to the saved address closes the form with both modalities on one connection. Assertions and cleanup use the configuration ids present before the script starts, so it can run after the provider-settings workflow on one fixture; the final sweep removes only rows at the script's own addresses that appeared after that snapshot.
+- Browser workflow: `tests/browser/model_connection.mjs` configures several kinds through one connection against the isolated fixture and asserts they share one `providerId`, including a per-kind failure and a retry. It also covers editing the parent service form after going back and reopening the multi-modal step, asserting the edited address, authentication, proxy, auto-check and model selection replace the stale draft and its modality selections, and that non-identity parent edits after either a saved partial receipt (a rejected entry alongside saved rows) or a pending request-level rejection retain the modal's own per-kind selections on the retained modal address instead of substituting parent-address models. `tests/browser/providers/model_select_all.mjs` covers the first-run wizard current-model choice, harness landing, persisted assistant selection and bilingual labels. It also enables modalities without pressing `Fetch models`, checks a MiniMax `/v1` account resolves video to `/v2` with the model returned by discovery selected, and asserts one save pass at different addresses yields separate connections. Enabling chat, image and audio at the MiniMax `/v1` address selects the ids the mocked discovery returned while every preset model it did not return (`MiniMax-M4`, `MiniMax-M3.1-Flash`, both `MiniMax-H3-Image` variants and both `speech-2.8` variants) stays listed, unchecked and marked `Unverified`. A fully rejected address keeps its retry action, its retry sends no `providerId`, and a corrected model saves on that retry. In the split-address pass a retry that fails again keeps the other address's saved receipt, and a retry that resolves to the saved address closes the form with both modalities on one connection. Assertions and cleanup use the configuration ids present before the script starts, so it can run after the provider-settings workflow on one fixture; the final sweep removes only rows at the script's own addresses that appeared after that snapshot.
 
 ## Compatibility and rollout
 

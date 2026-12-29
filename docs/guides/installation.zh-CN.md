@@ -43,6 +43,10 @@
 
 桌面版、从桌面版安装的终端命令和 pip 安装版默认共用 `~/.opendirector/`。工程保存在 `~/.opendirector/projects/`。
 
+在 **设置 → 通用** 修改工程数据目录和本地模型目录。点击「选择文件夹」，进入目标目录后点击「选择此文件夹」。点击顶部路径中的文件夹名可返回上级，或点击路径上方的独立按钮切换位置：Windows 有盘符时显示「切换磁盘」，Linux 和 macOS 列出个人文件夹、`/`、`/Volumes` 等位置时显示「位置」。取消不会更改设置。例如选择 `D:\OpenDirector` 作为工程数据目录，工程会保存在 `D:\OpenDirector\projects`。远程使用时，路径属于服务所在机器。
+
+同一系统账户下，桌面版和网页版共用目录偏好。手动选择优先于环境变量，未配置时使用默认值。设置里显示当前路径及来源，展开后可查看变量名、权重缓存路径或点击「清除选择」。更改后重启桌面应用或后端服务，刷新浏览器不会切换目录。已有文件保留在原处。若重启时所选目录已失效，可重新连接磁盘后重启，或在恢复页清除失效的选择后重启。恢复前不会打开替代工程库。设置 `OPENDIRECTOR_DESKTOP_DATA` 启动的隔离实例使用自己的偏好。
+
 桌面版发现旧工程后，选择「立即迁移」即可复制和校验。选择「稍后再说」会把工程留在旧目录。macOS 和 Linux 可从应用菜单选择「迁移旧版工程」，macOS 和 Windows 也可从工作台的「更多」菜单打开。暂停或意外退出后可从剩余工程继续。如果只剩旧版设置，重新打开向导后选择「迁移设置」。已迁移工程及其后续编辑会保留。同一工程 ID 存在不同版本时，目标版本仍可使用，原始工程留在旧目录。
 
 向导会显示源路径、目标路径、文件总大小和可用空间。迁移会保留原始目录。两处均有同一项模型配置或偏好时，以统一目录中的值为准。首次确认迁移时会补齐缺少的模型配置和凭据。桌面日志与语言偏好继续保存在 Electron 用户数据目录。
@@ -55,7 +59,7 @@
 
 打包版默认每天检查 GitHub 公开发布的正式版。启动一分钟后首次判断，此后每小时判断一次，距上次成功检查满 24 小时才再次自动请求。在关于页关闭「自动检查更新」后，仍可手动检查。开发模式只支持手动检查。偏好和发布缓存保存在工程之外。检查请求不携带工程数据或账号凭据。
 
-当 macOS arm64 或 Windows x64 有适用的新版安装包时，点击提醒标记即可查看按 Markdown 排版的更新说明。应用隐藏远程图片，正文链接只显示文字。要访问链接，请打开官方发布页。若最新正式版缺少当前平台的安装包，应用会提供仍比当前版本新的可用安装包。没有适用升级时，关于页提供发布页链接，隐藏下载按钮。
+当 macOS arm64、Windows x64 或 Windows arm64 有适用的新版安装包时，点击提醒标记即可查看按 Markdown 排版的更新说明。应用隐藏远程图片，正文链接只显示文字。要访问链接，请打开官方发布页。若最新正式版缺少当前平台的安装包，应用会提供仍比当前版本新的可用安装包。没有适用升级时，关于页提供发布页链接，隐藏下载按钮。
 
 - 「下载新版」用系统浏览器打开官方安装包链接。由你决定何时安装和重启。Mac 应用使用临时签名，Windows 安装包未签名。
 - 「稍后提醒」关闭详情并保留标记。
@@ -162,30 +166,37 @@ Windows PowerShell：
 ```powershell
 git clone https://github.com/ThinkFlowLab/OpenDirector.git
 cd OpenDirector
-py -3.12 -m venv .venv
-.\.venv\Scripts\Activate.ps1
-python -m pip install -e .
-opendirector serve
+py -3.12 scripts/install_source.py
+if ($LASTEXITCODE -ne 0) { throw "install_source.py ($LASTEXITCODE)" }
+& .\.venv\Scripts\opendirector.exe serve
 ```
 
-Windows 示例使用 Python 3.12；如果安装了其他受支持版本，请将 `py -3.12` 替换为对应版本。使用虚拟环境时，安装和启动前请先激活对应环境；wheel 安装也推荐使用虚拟环境。
+可将 `py -3.12` 换成已安装的 Python 3.11+ 解释器。脚本会创建或复用项目的 `.venv`，无需激活。缺少 pip 时先运行 `ensurepip`，失败后尝试用基础解释器的 pip 22.3+ 联网安装到项目环境。如果两种方式都失败，请修复 Python 安装后重试。若现有环境无效，先将它移到备份目录。
 
-安装过程会明确执行 `npm ci`、前端构建和内置 OpenCode 校验，无需手动重复这些步骤。源码构建需要 Node.js 24.22.1+、npm 和网络；使用 `python -m pip install -v -e .` 查看完整构建日志。`serve` 仅启动服务，不在启动时下载依赖或构建。
+安装过程会明确执行 `npm ci`、前端构建和内置 OpenCode 校验，无需手动重复这些步骤。源码构建需要 Node.js 24.22.1+、npm 和网络；Windows 脚本已启用详细日志，macOS/Linux 可在激活环境后使用 `python -m pip install -v -e .`。`serve` 仅启动服务，不在启动时下载依赖或构建。
 
 同一个 Python 包支持 wheel 安装，wheel 已包含前端、技能和当前平台的内置 OpenCode，无需 Node.js。发布后可使用 `python -m pip install opendirector`；发布前从项目可信发布渠道取得匹配系统及架构的 wheel，再用 `python -m pip install <wheel路径>` 安装。此说明不表示该版本已上传 PyPI。
 
 ### 3. 打开与更新
 
-打开 <http://127.0.0.1:8000>；按 `Ctrl+C` 停止，再次运行 `opendirector serve` 启动。更换端口使用 `opendirector serve --port 8001`，排查问题使用 `--log-level debug`。
+打开 <http://127.0.0.1:8000>；按 `Ctrl+C` 停止，再次执行对应平台的启动命令即可重启。更换端口时追加 `--port 8001`，排查问题使用 `--log-level debug`。
 
-新开终端后，先进入仓库目录并重新激活虚拟环境：macOS/Linux 执行 `source .venv/bin/activate`，Windows PowerShell 执行 `.\.venv\Scripts\Activate.ps1`，然后运行 `opendirector serve`。已有虚拟环境无需每次重新创建。
+新开终端后进入仓库目录。Windows PowerShell 直接运行 `& .\.venv\Scripts\opendirector.exe serve`。macOS/Linux 运行 `source .venv/bin/activate` 后执行 `opendirector serve`。
 
 源码安装和 wheel 安装默认使用 `~/.opendirector/`。可通过 `OPENDIRECTOR_ROOT` 指定其他数据目录，例如已保存源码版工程的检出目录。应用资源仍从安装位置读取。
 
 抽帧默认使用软件解码。通过源码或 wheel 安装时，在 Apple Silicon Mac 上可以用 `OPENDIRECTOR_HWACCEL=auto` 启动 `opendirector serve` 来试用硬件解码；不设置或设为 `off` 即恢复软件解码。目前仅适用于只含一条视频流、格式为有限范围 8-bit 4:2:0（`yuv420p`）H.264、且不带旋转等流附加数据的素材，且要求 `PATH` 中的 FFmpeg 在 `ffmpeg -hwaccels` 里列出 `videotoolbox`；其他平台、格式和构建仍走软件解码。在已验证的样片（B 帧、变帧率）中，FFmpeg 6.1 和 9.1 抽出的帧都与软件结果逐像素一致；带旋转的素材仍走软件解码。VideoToolbox 不可用时，由 FFmpeg 自身回退，操作照常完成；硬解报错或解码格式在中途变化时，在原时限内用软件重试一次并替换其结果。服务日志会记录 FFmpeg 路径和版本、请求的解码器、实际确认的后端（`videotoolbox`、`software` 或 `unknown`）以及回退原因。
 
-更新源码后重新运行 `python -m pip install -e .`，再启动服务。修改 Python 源码即时生效；修改前端时使用 `opendirector dev`，或重新安装以构建供 `serve` 使用的产物。开发检查见[验证指南](../development/validation.md)。
+更新源码后在 Windows 重新运行 `py -3.12 scripts/install_source.py`，在 macOS/Linux 的虚拟环境中运行 `python -m pip install -e .`，再启动服务。修改 Python 源码即时生效；修改前端时使用 `opendirector dev`，或重新安装以构建供 `serve` 使用的产物。开发检查见[验证指南](../development/validation.md)。
 
 ### 保存大尺寸生成视频
 
 在 **设置 → 通用 → 生成视频保存上限** 调整 vLLM-Omni 和 FastH3-Omni 的 MP4 成片上限。默认 256 MiB，最高 1 GiB。超限后可从生成历史打开限额设置，修改后恢复原任务，不必重新生成。其他供应商和媒体的限制不变。下载缓存、入库暂存和最终文件可能短暂并存，建议预留约三倍文件大小。自托管管理员可在 Host 上设置 `OPENDIRECTOR_GENERATED_VIDEO_MAX_MIB`（1–1024 的整数），作为未保存用户偏好时的默认值。
+
+### 上传暂存保留期
+
+Creation 上传暂存句柄及其锁文件自最后活动起保留 7 天。已导入句柄的内容会立即从暂存中移除，其句柄元数据保留到保留期结束，以维持 `GET/DELETE /uploads/{handle}` 与取消上传后的重试恢复。该清扫不会删除已导入的工程素材。删除工程时会立即清理其未被占用的暂存句柄和锁文件，启动时清扫过期项。待恢复工程提交引用的暂存内容会保留到恢复完成。自托管管理员可在启动 Host 前设置 `OPENDIRECTOR_CREATION_UPLOAD_RETENTION_DAYS`（1–3650 的整数）。
+
+### 时间线包暂存清理
+
+时间线包导入失败后，暂存包与回执会保留 7 天以支持重试和回执重放。后端会在启动时以及工程级维护中清理过期的暂存操作目录，且仅在成功获取操作锁时才删除；正在进行的操作会被跳过。已应用或已拒绝的操作在保留期内保留回执以支持重放，遗留的归档副本会更早删除。自托管管理员可设置 `OPENDIRECTOR_TIMELINE_PACKAGE_IMPORT_TTL_DAYS`（1–3650 的整数）调整保留期。该清理不会删除已导入的工程素材或时间线内容。

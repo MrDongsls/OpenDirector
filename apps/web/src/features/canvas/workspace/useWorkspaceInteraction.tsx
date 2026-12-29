@@ -1,6 +1,7 @@
 import { type Connection, type Edge, type NodeChange, type OnConnectEnd } from "@xyflow/react";
 import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
 import { creationClient } from "../../../backend/creationClient.ts";
+import { workspaceProjection } from "../../../backend/workspace.ts";
 import { errorMessage } from "../../../backend/api.ts";
 
 import { CanvasContextMenu } from "../CanvasContextMenu";
@@ -18,7 +19,8 @@ import {
   planReferenceBatch,
   sourceReferencePreviews,
 } from "../selectionReferences";
-import { toolProvenanceEdges } from "../generationHistory";
+import { toolProvenanceEdges, type GenerationJob } from "../generationHistory";
+import { videoIssuesByNode } from "../generationActivity";
 import { absolutePosition, boundsOfNodes } from "../geometry";
 import { executeCommand } from "../history";
 import { createNode, nextNodeTitle, type CanvasCommand, type CanvasNode, type CanvasNodeData, type CanvasNodeKind, type Point } from "../../providers/model";
@@ -38,6 +40,7 @@ import { portPoint, useCanvasReferences } from "../useCanvasReferences";
 
 import { useCanvasWheelBoundary } from "../useCanvasWheelBoundary";
 import { canvasFitPadding, useSelectionPresentation } from "../useSelectionPresentation";
+import { supportsGenerationComposer } from "./composerKinds.ts";
 import type { WorkspaceRuntime } from "./runtimeTypes.ts";
 import { nodeKindKeys } from "./workspaceChrome.tsx";
 import type { FlowNode } from "./workspaceChrome.tsx";
@@ -47,11 +50,14 @@ export function useWorkspaceInteraction(
   readOnly: boolean,
 ) {
   const {
+    firstEdit,
     actionNode,
     activeAction,
     arrivingNodes,
     assistantLayout,
+    assistantModels,
     assistantOpen,
+    backendCatalog,
     canvasRegion,
     canvasVisible,
     workspaceMode,
@@ -65,7 +71,6 @@ export function useWorkspaceInteraction(
     composerElement,
     composerNode,
     connectionStarted,
-    duplicate,
     dismissedComposer,
     doc,
     dragging,
@@ -76,7 +81,6 @@ export function useWorkspaceInteraction(
     flowSurface,
     focusSelection,
     generationByNode,
-    group,
     hand,
     help,
     historyRef,
@@ -97,9 +101,7 @@ export function useWorkspaceInteraction(
     preview,
     ready,
     referenceTarget,
-    removeSelected,
     rename,
-    replayHistory,
     revealCreatedNodes,
     root,
     saveError,
@@ -108,6 +110,8 @@ export function useWorkspaceInteraction(
     selectedRef,
     selectionAtPointerDown,
     setAssistantSelectionRequest,
+    setAssistantSelectionSuppressed,
+    setComposerPromptFocusRequest,
     setDismissedComposer,
     setEditing,
     setHand,
@@ -136,7 +140,6 @@ export function useWorkspaceInteraction(
     t,
     textEditingId,
     toolbarElement,
-    ungroup,
     versionCounts,
     versionHistory,
     viewportMoving,
@@ -206,6 +209,12 @@ export function useWorkspaceInteraction(
     position?: Point,
     extra: Partial<CanvasNodeData> = {},
   ) => {
+    if (kind === "image" && assistantModels.image && backendCatalog.harnessChecking &&
+        !backendCatalog.generationModels.some(model => model.id === assistantModels.image)) {
+      setMenu(null);
+      notify(t("models.harness.checking"));
+      return;
+    }
     const connected = position ? menu?.connected : undefined;
     const sourceIds =
       connected?.direction === "source"
@@ -425,6 +434,10 @@ export function useWorkspaceInteraction(
       parentId: drop.parentId,
     });
   };
+  const userCommand = useCallback((ids: string[], value: CanvasCommand) => {
+    if (firstEdit) firstEdit(ids, current => current.command(value));
+    else command(value);
+  }, [firstEdit, command]);
   const onNodesChange = useCallback(
     (changes: NodeChange<FlowNode>[]) => {
       const dimensionChanges = changes.flatMap((c) =>
@@ -452,8 +465,11 @@ export function useWorkspaceInteraction(
           ? [{ id: change.id, selected: change.selected }]
           : [],
       );
-      if (selections.length)
+      if (selections.length) {
+        setAssistantSelectionSuppressed(null);
+        setComposerPromptFocusRequest(null);
         setSelected((ids) => mergeFlowSelection(ids, selections));
+      }
       // XYFlow may still deliver a final move/resize after cancellation.
       // Capture the grab offset immediately, but do not author a move inside
       // click tolerance (or let that jitter snap a node to a nearby guide).
@@ -463,9 +479,12 @@ export function useWorkspaceInteraction(
         dragging: dragging.current,
         moved: pointerGesture.current.moved,
       });
-      if (authored) command(authored);
+      if (authored) {
+        const ids = changes.flatMap(change => change.type === "position" || change.type === "dimensions" ? [change.id] : []);
+        if (!firstEdit || dragging.current) userCommand(ids, authored);
+      }
     },
-    [command, flow],
+    [userCommand, firstEdit, flow],
   );
   const selectionNodes = doc.nodes.filter((node) => selected.includes(node.id));
   const selectionGeometry = multiSelectionGeometry(
@@ -513,7 +532,7 @@ export function useWorkspaceInteraction(
         notify(referenceIssueText("duplicate_relation"));
         return;
       }
-      command({
+      userCommand([...sources, target], {
         type: "batch",
         commands: plan.edges.map((edge) => ({ type: "add-edge", edge })),
       });
@@ -544,14 +563,14 @@ export function useWorkspaceInteraction(
       });
     },
   });
-  const clearToolInteraction = useCallback(() => {
+  const clearToolInteraction = useCallback((remount = true) => {
     cancelDrag();
     references.cancel();
     setMenu(null);
     setZoomMenu(false);
     end();
     setTextEditingId(null);
-    setToolRevision((value) => value + 1);
+    if (remount) setToolRevision((value) => value + 1);
   }, [cancelDrag, references.cancel, end]);
   const previousTool = useRef({ hand, spacePressed });
   const changeTool = (nextHand: boolean) => {
@@ -561,13 +580,11 @@ export function useWorkspaceInteraction(
     root.current?.focus({ preventScroll: true });
   };
   useEffect(() => {
-    if (
-      previousTool.current.hand === hand &&
-      previousTool.current.spacePressed === spacePressed
-    )
+    const previous = previousTool.current;
+    if (previous.hand === hand && previous.spacePressed === spacePressed)
       return;
     previousTool.current = { hand, spacePressed };
-    clearToolInteraction();
+    clearToolInteraction(previous.hand !== hand);
   }, [hand, spacePressed, clearToolInteraction]);
   const selectionControls = Boolean(single && !editing && !preview);
   const hasComposer = Boolean(
@@ -575,7 +592,7 @@ export function useWorkspaceInteraction(
     !activeAction &&
     composerNode &&
     single?.id === composerNode.id &&
-    ["text", "image", "video", "audio"].includes(composerNode.type) &&
+    supportsGenerationComposer(composerNode.type) &&
     (composerNode.type === "text" || composerNode.data.mediaRole !== "asset") &&
     !(
       composerNode.type === "text" &&
@@ -710,14 +727,14 @@ export function useWorkspaceInteraction(
         measured: measurements[n.id],
         selected: selected.includes(n.id),
         draggable:
-          !readOnly &&
+          (!readOnly || !!firstEdit) &&
           !lockedIds.has(n.id) &&
           !n.autoLayout &&
           !(n.parentId && managedRunIds.has(n.parentId)) &&
           !spacePressed &&
           activeAction?.nodeId !== n.id,
         connectable:
-          !readOnly &&
+          (!readOnly || !!firstEdit) &&
           !lockedIds.has(n.id) &&
           !spacePressed &&
           activeAction?.nodeId !== n.id,
@@ -741,6 +758,7 @@ export function useWorkspaceInteraction(
     [
       doc.nodes,
       readOnly,
+      firstEdit,
       selected,
       spacePressed,
       measurements,
@@ -946,7 +964,7 @@ export function useWorkspaceInteraction(
       setSelectedEdges([]);
       setMenu(null);
       setPreview(null);
-      setEditing(null);
+      if (editing) void rt.requestCloseEditor();
       cancelResultImport();
       setRename(null);
       setHelp(false);
@@ -1003,38 +1021,46 @@ export function useWorkspaceInteraction(
       event.preventDefault();
     if (action.type === "edit-text" || action.type === "nudge")
       event.stopPropagation();
-    if (action.type === "edit-text") {
-      if (
-        single?.type === "text" &&
-        (!single.data.backendAssetId || single.data.assetState === "ready")
-      )
-        setTextEditingId(single.id);
-    } else if (action.type === "history") replayHistory(action.forward);
-    else if (action.type === "select-all")
-      setSelected(canvasSelectAllIds(doc.nodes));
-    else if (action.type === "reorder")
-      command({
-        type: "reorder-nodes",
-        ids: selectedRef.current,
-        direction: action.direction,
-      });
-    else if (action.type === "duplicate") duplicate();
-    else if (action.type === "group") {
-      if (action.ungroup) ungroup();
-      else group();
-    } else if (action.type === "save") void persist(doc);
-    else if (action.type === "import") openFilePicker();
-    else if (action.type === "delete") removeSelected();
+    if (action.type === "select-all") setSelected(canvasSelectAllIds(doc.nodes));
     else if (action.type === "fit") fit(action.selection);
-    else if (action.type === "add-text") addNode("text");
     else if (action.type === "preview" && single) setPreview(single);
     else if (action.type === "help") setHelp(true);
-    else if (action.type === "nudge")
-      command({
-        type: "move-nodes",
-        ids: selectedRef.current,
-        delta: action.delta,
+    else if (action.type === "save") { if (!readOnly) void persist(doc); }
+    else if (action.type === "import") { if (!readOnly) openFilePicker(); }
+    else {
+      const ids = [...selectedRef.current];
+      const needsCursor = action.type === "history" || action.type === "delete" ||
+        action.type === "duplicate" || action.type === "group" || action.type === "reorder";
+      const cursor = firstEdit && needsCursor ? workspaceProjection(doc.id).basis?.eventCursor : undefined;
+      const apply = (current: WorkspaceRuntime) => {
+        switch (action.type) {
+          case "edit-text":
+            if (single?.type === "text" && (!single.data.backendAssetId || single.data.assetState === "ready"))
+              current.setTextEditingId(single.id);
+            break;
+          case "history": current.replayHistory(action.forward, cursor); break;
+          case "duplicate": current.duplicate(); break;
+          case "group": if (action.ungroup) current.ungroup(); else current.group(); break;
+          case "delete": current.removeSelected(); break;
+          case "add-text": current.addNode("text"); break;
+          case "nudge": current.command({ type: "move-nodes", ids, delta: action.delta }); break;
+          case "reorder": current.command({ type: "reorder-nodes", ids, direction: action.direction }); break;
+        }
+      };
+      if (!firstEdit) return apply(rt);
+      if (event.repeat || ids.some(id => lockedIds.has(id))) return;
+      if (!ids.length && !selectedEdges.length && action.type !== "add-text" && action.type !== "history") return;
+      const targets = doc.edges.filter(edge => selectedEdges.includes(edge.id)).flatMap(edge => [edge.source, edge.target]);
+      firstEdit([...ids, ...targets], current => {
+        if (current.selectedRef.current.join() !== ids.join() || current.selectedEdges.join() !== selectedEdges.join() ||
+            current.editing || current.switching) return;
+        if (needsCursor && (cursor === undefined || client.snapshot.eventCursor !== cursor)) {
+          notify(t("canvas.workspace.handoff.changed"));
+          return;
+        }
+        apply(current);
       });
+    }
   };
 
   const resizeSubjectDescription = useCallback(
@@ -1060,6 +1086,7 @@ export function useWorkspaceInteraction(
     [],
   );
 
+  const videoIssues = useMemo(() => videoIssuesByNode(jobs), [jobs]);
   const actions = {
     readOnly,
     resizeSubjectDescription: readOnly ? undefined : resizeSubjectDescription,
@@ -1133,6 +1160,8 @@ export function useWorkspaceInteraction(
     },
     select: (id: string, event: React.MouseEvent) => {
       if (pointerGesture.current.blocksClick(event.detail)) return;
+      setAssistantSelectionSuppressed(null);
+      setComposerPromptFocusRequest(null);
       if (assistantOpen) setAssistantSelectionRequest((n) => n + 1);
       setMenu(null);
       setDismissedComposer(null);
@@ -1164,7 +1193,7 @@ export function useWorkspaceInteraction(
         title !== node.data.title &&
         !lockedIds.has(node.id)
       )
-        command({
+        userCommand([node.id], {
           type: "update-node",
           id: node.id,
           patch: { data: { title } },
@@ -1172,7 +1201,7 @@ export function useWorkspaceInteraction(
       setRename(null);
     },
     rename: (id: string) => {
-      if (readOnly) return;
+      if (readOnly && !firstEdit) return;
       const n = doc.nodes.find((n) => n.id === id);
       if (lockedIds.has(id)) notify(t("canvas.workspace.toast.unlockFirst"));
       else if (n) setRename({ id, value: n.data.title });
@@ -1266,6 +1295,15 @@ export function useWorkspaceInteraction(
     isLocked: (id: string) => lockedIds.has(id),
     getNode: (id: string) => doc.nodes.find((node) => node.id === id),
     generationActivity: (id: string) => generationByNode.get(id),
+    videoIssue: (id: string) => videoIssues.get(id),
+    recoverVideo: readOnly || !rt.backendCatalog.connected ? undefined : async (job: GenerationJob) => {
+      if (lockedIds.has(job.nodeId) || historyRef.current.present.id !== doc.id) return;
+      try {
+        await rt.recoverServiceTask(job);
+      } catch (error) {
+        notify(errorMessage(error));
+      }
+    },
     pipelineStep: (id: string) => rt.pipelineStepByNode?.get(id),
     isArriving: (id: string) => arrivingNodes.has(id),
     cycleStack: (id: string, delta: number) => {

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from "react";
+import { useCallback, useEffect, useMemo, useRef } from "react";
 
 import { currentAsset, objectVersion } from "../../../backend/creationClient";
 import { assertEditorReadback, creationClient, CreationCommandError } from "../../../backend/creationClient.ts";
@@ -57,13 +57,8 @@ import { getNodeGenerationSettings } from "../NodeComposer";
 import { resourceFromNode } from "../operations";
 
 import { persistCurrentDocument } from "../projectManagement";
-import {
-  createCanvasToolTask,
-  type CanvasToolId,
-  type CanvasToolTask,
-  type ToolParameters,
-} from "../../media-tools/toolCatalog";
-
+import { createCanvasToolTask, type CanvasToolId, type CanvasToolTask, type ToolParameters } from "../../media-tools/toolCatalog";
+import { createEditorGuardController, type EditorGuardHandle } from "./editorGuard.ts";
 import type { WorkspaceRuntime } from "./runtimeTypes.ts";
 import type { EditorMode } from "./workspaceChrome.tsx";
 import { commitWorkspaceEditorData, installWorkspaceEditorReadback } from "./editorTransaction.ts";
@@ -190,6 +185,9 @@ export function useWorkspaceEditor(rt: WorkspaceRuntime, readOnly: boolean) {
       return;
     }
     const projectId = historyRef.current.present.id;
+    if (node.type === "motion") {
+      await motionWriteQueueRef.current.catch(() => undefined);
+    }
     if (
       ["image", "timeline", "stack", "tool", "external", "motion", "character_workshop"].includes(node.type)
     ) {
@@ -258,12 +256,27 @@ export function useWorkspaceEditor(rt: WorkspaceRuntime, readOnly: boolean) {
     }
   };
 
-  const closeEditor = () => {
-    if (editorSaving.current && !backgroundMotionCommitRef.current) return;
+  const closeEditorRef = useRef<() => boolean>(() => true);
+  const editorGuardController = useRef(
+    createEditorGuardController(() => closeEditorRef.current()),
+  );
+  const registerEditorGuard = useCallback((guard: EditorGuardHandle | null) => {
+    editorGuardController.current.register(guard);
+  }, []);
+
+  const closeEditor = (): boolean => {
+    if (editorSaving.current && !backgroundMotionCommitRef.current) return false;
+    editorGuardController.current.clear();
     setEditing(null);
     editorSession.current = null;
     editorOrigin.current = null;
+    return true;
   };
+  closeEditorRef.current = closeEditor;
+  const requestCloseEditor = (): boolean | Promise<boolean> =>
+    editorGuardController.current.requestClose();
+  const prepareActiveEditorForAssistant = (): Promise<boolean> =>
+    editorGuardController.current.prepareForAssistant();
   const publishPresent = (present: CanvasDocument) => {
     historyRef.current = { ...historyRef.current, present };
     setHistory((history) => ({ ...history, present }));
@@ -578,9 +591,14 @@ export function useWorkspaceEditor(rt: WorkspaceRuntime, readOnly: boolean) {
     opts?: { silent?: boolean },
   ): Promise<boolean> =>
     enqueueMotionWrite(async () => {
-      const nodeSession = editorSession.current;
-      if (!nodeSession || nodeSession.itemId !== nodeId ||
-        nodeSession.projection.client.id !== projectId || historyRef.current.present.id !== projectId) return false;
+      if (readOnly || getEditingState(projectId)?.mode === "preview") return false;
+      if (historyRef.current.present.id !== projectId) return false;
+      const existingSession =
+        editorSession.current &&
+        editorSession.current.itemId === nodeId &&
+        editorSession.current.projection.client.id === projectId
+          ? editorSession.current
+          : null;
       invalidateScheduledAutosave();
       const isBg = Boolean(opts?.silent);
       editorSaving.current = true;
@@ -590,18 +608,25 @@ export function useWorkspaceEditor(rt: WorkspaceRuntime, readOnly: boolean) {
         await saveQueue.current!.wait();
         const current = historyRef.current.present;
         if (current.id !== projectId) return false;
-        if (!current.nodes.some((item) => item.id === nodeId)) return false;
+        const currentNode = current.nodes.find((item) => item.id === nodeId);
+        if (currentNode?.type !== "motion") return false;
+        if (!existingSession && lockedNodeIds(current.nodes).has(nodeId)) return false;
         if (!(await persist(current))) {
           throw new Error(t("canvas.workspace.error.editorDraftSaveFailed"));
         }
         const latestDoc = historyRef.current.present;
         if (latestDoc.id !== projectId) return false;
-        if (!latestDoc.nodes.some((item) => item.id === nodeId)) return false;
+        const latestNode = latestDoc.nodes.find((item) => item.id === nodeId);
+        if (latestNode?.type !== "motion") return false;
+        if (!existingSession && lockedNodeIds(latestDoc.nodes).has(nodeId)) return false;
         const projection = workspaceProjection(projectId);
+        const nodeSession =
+          existingSession ??
+          new CreationEditorSession(client, latestDoc, nodeId, projection.basis);
         try {
           await nodeSession.apply({ motion });
         } catch (error) {
-          if (isBg || !(error instanceof CreationCommandError) ||
+          if (isBg || !existingSession || !(error instanceof CreationCommandError) ||
             !error.receipt.issues.some((issue) => issue.code === "revision_conflict")) throw error;
           await client.refresh();
           const latest = client.snapshot;
@@ -803,6 +828,9 @@ export function useWorkspaceEditor(rt: WorkspaceRuntime, readOnly: boolean) {
   rt.openEditor = openEditor;
   rt.openProjectEditor = openProjectEditor;
   rt.closeEditor = closeEditor;
+  rt.registerEditorGuard = registerEditorGuard;
+  rt.requestCloseEditor = requestCloseEditor;
+  rt.prepareActiveEditorForAssistant = prepareActiveEditorForAssistant;
   rt.commitEditorData = commitEditorData;
   rt.editStageStoryboard = editStageStoryboard;
   rt.commitNodeMotion = commitNodeMotion;

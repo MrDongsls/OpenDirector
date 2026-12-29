@@ -42,10 +42,14 @@ def png():
     return stream.getvalue()
 
 
-@pytest.fixture
-def context(tmp_path):
+def make_context_case(tmp_path):
     store, pid, session = new_project(tmp_path, '恢复核对')
     return store, session, {'id': str(pid)}, ModelConfigs(tmp_path)
+
+
+@pytest.fixture
+def context(tmp_path):
+    return make_context_case(tmp_path)
 
 
 @pytest.fixture
@@ -62,8 +66,14 @@ def prepared(generation, project, session, config, kind='image'):
     return prepare_command(generation, (generation.projects, project['id'], session), config, kind=kind, prompt='制作测试素材')
 
 
-@pytest.mark.parametrize('kind', ['image', 'video', 'audio', 'text'])
-def test_unknown_submission_is_never_reposted_on_restart_or_manual_recovery(context, kind):
+def test_unknown_submission_is_never_reposted_on_restart_or_manual_recovery(tmp_path_factory):
+    for kind in ['image', 'video', 'audio', 'text']:
+        tmp_path = tmp_path_factory.mktemp('case')
+        context = make_context_case(tmp_path)
+        check_unknown_submission_is_never_reposted_on_restart_or_manual_recovery(context, kind)
+
+
+def check_unknown_submission_is_never_reposted_on_restart_or_manual_recovery(context, kind):
     store, session, project, configs = context
     config = configs.save('agent' if kind == 'text' else kind, 'https://ark.test', 'seed-tts-2.0' if kind == 'audio' else kind, 'private')
     requests = []
@@ -130,13 +140,21 @@ def test_known_video_requeries_same_id_after_exhausted_poll_retries(context, vid
     asyncio.run(run())
 
 
-@pytest.mark.parametrize('failure', ['empty', 'truncated', 'faststart', 'short', 'partial', 'image'])
-def test_invalid_video_stream_recovers_original_job_without_resubmission(context, video, failure, tmp_path):
+def test_invalid_video_stream_recovers_original_job_without_resubmission(tmp_path_factory, video):
+    for failure in ['empty', 'truncated', 'faststart', 'short', 'partial', 'image', 'timeout']:
+        tmp_path = tmp_path_factory.mktemp('case')
+        context = make_context_case(tmp_path)
+        check_invalid_video_stream_recovers_original_job_without_resubmission(context, video, failure, tmp_path)
+
+
+def check_invalid_video_stream_recovers_original_job_without_resubmission(context, video, failure, tmp_path):
     store, session, project, configs = context
     config = configs.save('video', 'https://ark.test', 'video', 'private')
     if failure == 'faststart':
         path = tmp_path / 'faststart.mp4'
-        subprocess.run(['ffmpeg', '-v', 'error', '-i', str(tmp_path / 'fixture.mp4'),
+        source = tmp_path / 'source.mp4'
+        source.write_bytes(video)
+        subprocess.run(['ffmpeg', '-v', 'error', '-i', str(source),
                         '-c', 'copy', '-movflags', '+faststart', str(path)], check=True)
         video = path.read_bytes()
     url = 'https://cdn.test/result?signature=private'
@@ -152,6 +170,8 @@ def test_invalid_video_stream_recovers_original_job_without_resubmission(context
             return httpx.Response(200, json={'status': 'succeeded', 'content': {'video_url': url}})
         calls.append('download')
         if calls.count('download') == 1:
+            if failure == 'timeout':
+                raise TimeoutError
             if failure == 'short':
                 return httpx.Response(200, content=video, headers={'Content-Length': str(len(video) + 1)})
             if failure == 'partial':
@@ -175,6 +195,8 @@ def test_invalid_video_stream_recovers_original_job_without_resubmission(context
         snapshot = store.snapshot(project['id'])
         job, = snapshot.jobs
         assert job.recovery == 'remote' and job.resumeAllowed and job.errorDetails.stage == 'download'
+        if failure == 'timeout':
+            assert job.status == 'interrupted' and job.errorDetails.message == '下载生成结果时，等待超过允许时长。'
         assert not snapshot.assets and not snapshot.results and url not in job.model_dump_json()
         restarted = CreationGeneration(store, configs, provider)
         await restarted.start()
@@ -279,8 +301,14 @@ def test_a_download_retry_resumes_recorded_sibling_artifacts(context):
     asyncio.run(run())
 
 
-@pytest.mark.parametrize('configuration_change', ['changed', 'deleted'])
-def test_image_download_recovers_from_private_locator_without_resubmitting(context, configuration_change):
+def test_image_download_recovers_from_private_locator_without_resubmitting(tmp_path_factory):
+    for configuration_change in ['changed', 'deleted']:
+        tmp_path = tmp_path_factory.mktemp('case')
+        context = make_context_case(tmp_path)
+        check_image_download_recovers_from_private_locator_without_resubmitting(context, configuration_change)
+
+
+def check_image_download_recovers_from_private_locator_without_resubmitting(context, configuration_change):
     store, session, project, configs = context
     config = configs.save('image', 'https://ark.test', 'image', 'private')
     calls, healthy = [], False
@@ -322,9 +350,15 @@ def test_image_download_recovers_from_private_locator_without_resubmitting(conte
     asyncio.run(run())
 
 
-@pytest.mark.parametrize('configuration_change', ['changed', 'deleted'])
-@pytest.mark.parametrize('redirect', [False, True])
-def test_self_hosted_download_recovery_keeps_origin_without_credentials_or_redirects(context, configuration_change, redirect):
+def test_self_hosted_download_recovery_keeps_origin_without_credentials_or_redirects(tmp_path_factory):
+    for redirect in [False, True]:
+        for configuration_change in ['changed', 'deleted']:
+            tmp_path = tmp_path_factory.mktemp('case')
+            context = make_context_case(tmp_path)
+            check_self_hosted_download_recovery_keeps_origin_without_credentials_or_redirects(context, configuration_change, redirect)
+
+
+def check_self_hosted_download_recovery_keeps_origin_without_credentials_or_redirects(context, configuration_change, redirect):
     store, session, project, configs = context
     config = configs.save('image', 'http://127.0.0.1:9000/v1', 'custom-image', 'original-key',
                           connection_type='self_hosted', protocol='openai')
@@ -370,8 +404,15 @@ def test_self_hosted_download_recovery_keeps_origin_without_credentials_or_redir
     asyncio.run(run())
 
 
-@pytest.mark.parametrize('failure', ['before_publish', 'after_publish', 'receipt'])
-def test_saved_results_recover_locally_without_duplicate_assets_or_adoption(context, monkeypatch, failure):
+def test_saved_results_recover_locally_without_duplicate_assets_or_adoption(tmp_path_factory):
+    for failure in ['before_publish', 'after_publish', 'receipt']:
+        tmp_path = tmp_path_factory.mktemp('case')
+        context = make_context_case(tmp_path)
+        with pytest.MonkeyPatch.context() as monkeypatch:
+            check_saved_results_recover_locally_without_duplicate_assets_or_adoption(context, monkeypatch, failure)
+
+
+def check_saved_results_recover_locally_without_duplicate_assets_or_adoption(context, monkeypatch, failure):
     store, session, project, configs = context
     config = configs.save('image', 'https://unused.test', 'image', 'private')
     class Provider:
@@ -620,6 +661,140 @@ def test_video_releases_provider_during_stream_and_never_persists_transient_phas
         assert checked_download == [(0, 'download', 'poll')]
         assert 'save' in phases and phases[-1] is None and not store.execution.phases
 
+def test_blocked_submission_never_confirms_live_activity_before_provider_response(context):
+    store, session, project, configs = context
+    config = configs.save('image', 'https://ark.test', 'image', 'private')
+    published = []
+
+    async def run():
+        started, release = asyncio.Event(), asyncio.Event()
+
+        async def handle(request):
+            started.set()
+            await release.wait()
+            return httpx.Response(200, json={'data': [{'b64_json': base64.b64encode(png()).decode()}]})
+
+        provider = VolcengineGeneration(store, httpx.MockTransport(handle))
+        generation = CreationGeneration(store, configs, provider)
+        generation.publish_activity = lambda pid, jid, activity: published.append(activity)
+        task, pinned, private = prepared(generation, project, session, config)
+        try:
+            generation._launch(task, pinned, private)
+            await asyncio.wait_for(started.wait(), 5)
+            await asyncio.sleep(0.05)
+            live_job = live_snapshot(store, store.snapshot(project['id'])).jobs[0]
+            assert live_job.status == 'running' and live_job.phase == 'submit'
+            assert live_job.liveStage is None and live_job.liveConfirmedAt is None
+            assert all(activity is None or 'confirmedAt' not in activity for activity in published)
+        finally:
+            release.set()
+            await asyncio.gather(*(job.future for job in list(generation.jobs.values())), return_exceptions=True)
+            await generation.close()
+
+    asyncio.run(run())
+    assert any(activity and isinstance(activity.get('confirmedAt'), int) for activity in published)
+    snapshot = store.snapshot(project['id'])
+    job, = snapshot.jobs
+    assert job.status == 'succeeded' and job.liveConfirmedAt is None
+
+
+def test_local_only_save_and_recovery_never_fabricate_confirmation(context, tmp_path_factory):
+    store, session, project, configs = context
+    config = configs.save('image', 'https://unused.test', 'image', 'private')
+    published = []
+
+    class Provider:
+        def validate(self, kind, config): pass
+        async def generate(self, config, task, submitted):
+            return 'png', png()
+
+    async def run():
+        generation = CreationGeneration(store, configs, Provider())
+        generation.publish_activity = lambda pid, jid, activity: published.append(activity)
+        task, pinned, private = prepared(generation, project, session, config)
+        store.execution.activity[(str(project['id']), str(task['id']))] = {'confirmedAt': 1234}
+        generation._launch(task, pinned, private)
+        await settled(generation)
+        await generation.close()
+
+    asyncio.run(run())
+    assert {'confirmedAt': 1234} in published
+    assert all(activity is None or activity.get('confirmedAt') == 1234 for activity in published)
+    assert not store.execution.activity
+    assert store.snapshot(project['id']).jobs[0].status == 'succeeded'
+
+    published.clear()
+    stores = make_context_case(tmp_path_factory.mktemp('local-recovery'))
+    local_store, local_session, local_project, local_configs = stores
+    local_config = local_configs.save('image', 'https://unused.test', 'image', 'private')
+
+    class BlockedProvider:
+        def validate(self, kind, config): pass
+        async def generate(self, config, task, submitted):
+            raise AssertionError('local recovery must not call the provider')
+
+    async def recover():
+        generation = CreationGeneration(local_store, local_configs, BlockedProvider())
+        generation.publish_activity = lambda pid, jid, activity: published.append(activity)
+        task, pinned, private = prepared(generation, local_project, local_session, local_config)
+        GenerationResults(pinned, task['id']).save('png', png())
+        generation._launch(task, pinned, private, mode='local')
+        await settled(generation)
+        await generation.close()
+
+    asyncio.run(recover())
+    assert all(activity is None or 'confirmedAt' not in activity for activity in published)
+    assert not local_store.execution.activity
+    assert local_store.snapshot(local_project['id']).jobs[0].status == 'succeeded'
+
+
+def test_generic_video_reports_confirmed_stages_and_liveness(context, video):
+    store, session, project, configs = context
+    config = configs.save('video', 'https://ark.test', 'video', 'private')
+    polls, published, checked = 0, [], []
+
+    def handle(request):
+        nonlocal polls
+        if request.method == 'POST':
+            return httpx.Response(200, json={'id': 'known-task'})
+        if request.url.host == 'cdn.test':
+            snapshot = store.snapshot(project['id'])
+            live = live_snapshot(store, snapshot).jobs[0]
+            checked.append((live.liveStage, live.liveConfirmedAt, snapshot.jobs[0].liveStage, snapshot.jobs[0].liveConfirmedAt))
+            return httpx.Response(200, content=video)
+        polls += 1
+        status = {1: 'queued', 2: 'running'}.get(polls, 'succeeded')
+        return httpx.Response(200, json={'status': status, 'content': {'video_url': 'https://cdn.test/result'}})
+
+    async def run():
+        provider = VolcengineGeneration(store, httpx.MockTransport(handle), poll_interval=0)
+        generation = CreationGeneration(store, configs, provider)
+        generation.publish_activity = lambda pid, jid, activity: published.append(activity)
+        task, pinned, private = prepared(generation, project, session, config, 'video')
+        generation._launch(task, pinned, private)
+        await settled(generation)
+        await generation.close()
+
+    asyncio.run(run())
+    snapshot = store.snapshot(project['id'])
+    job = snapshot.jobs[0]
+    assert job.status == 'succeeded' and polls == 3, (job.status, polls, job.errorDetails)
+    stages = []
+    for activity in published:
+        stage = activity.get('stage') if activity else None
+        if stage and (not stages or stages[-1] != stage):
+            stages.append(stage)
+    assert stages == ['queued', 'running']
+    assert all(isinstance(activity['confirmedAt'], int) for activity in published if activity)
+    assert published[-1] is None
+    assert len(checked) == 1 and checked[0][0] is None and isinstance(checked[0][1], int)
+    assert checked[0][2] is None and checked[0][3] is None
+    persisted = job.model_dump(mode='json')
+    assert job.liveStage is None and job.liveConfirmedAt is None
+    assert 'liveStage' not in persisted and 'liveConfirmedAt' not in persisted
+    assert not store.execution.activity and not store.execution.phases
+
+
 @pytest.mark.parametrize("model,size_mib", [
     ("MiniMaxAI/MiniMax-H3", 1), ("FastH3-Omni", 1),
     pytest.param("MiniMaxAI/MiniMax-H3", 80, marks=pytest.mark.skipif(
@@ -740,8 +915,13 @@ def test_saved_omni_video_recovers_without_resubmitting(context, video, model, s
     asyncio.run(run())
 
 
-@pytest.mark.parametrize("result", ["equal", "early_over", "interrupted", "cancelled"])
-def test_generated_video_stream_checkpoint(tmp_path, video, result):
+def test_generated_video_stream_checkpoint(tmp_path_factory, video):
+    for result in ["equal", "early_over", "interrupted", "cancelled"]:
+        tmp_path = tmp_path_factory.mktemp('case')
+        check_generated_video_stream_checkpoint(tmp_path, video, result)
+
+
+def check_generated_video_stream_checkpoint(tmp_path, video, result):
     from opendirector.domain.projects import ProjectError
 
     cache = GenerationResults(tmp_path, str(uuid4()), video_limit_mib=lambda: 1)
