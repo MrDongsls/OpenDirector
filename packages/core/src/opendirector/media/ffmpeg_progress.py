@@ -1,7 +1,7 @@
 """Transient progress for a file-producing FFmpeg operation."""
+import os
 import subprocess
 import tempfile
-from pathlib import Path
 from time import monotonic, time_ns
 from typing import Required, TypedDict
 
@@ -49,11 +49,13 @@ class FFmpegProgress:
             values.clear()
 
     def run(self, arguments, timeout):
-        with tempfile.TemporaryDirectory() as folder, tempfile.TemporaryFile() as errors:
-            path = Path(folder) / 'progress'
-            command = [arguments[0], '-progress', str(path), '-nostats', *arguments[1:]]
-            with path.open('w+b') as reports, subprocess.Popen(
-                command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=errors,
+        def open_reader(path, flags):
+            return os.open(path, flags | getattr(os, 'O_TEMPORARY', 0))
+
+        command = [arguments[0], '-progress', 'pipe:1', '-nostats', *arguments[1:]]
+        with tempfile.NamedTemporaryFile() as output, tempfile.TemporaryFile() as errors:
+            with open(output.name, 'rb', opener=open_reader) as reports, subprocess.Popen(
+                command, stdin=subprocess.DEVNULL, stdout=output, stderr=errors,
             ) as process:
                 deadline = monotonic() + timeout
                 try:

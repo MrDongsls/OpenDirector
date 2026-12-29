@@ -537,18 +537,23 @@ def test_video_prompts_are_translated_only_when_a_chat_model_is_connected():
 @pytest.mark.parametrize('stall, status', [(False, 422), (True, 504)])
 def test_ffmpeg_progress_does_not_wait_for_inherited_handles(monkeypatch, stall, status):
     popen = subprocess.Popen
+    child = r"import time; print('frame=1\nprogress=continue', flush=True); time.sleep(4)"
     wrapper = f"""
-import subprocess, sys, time
-subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(4)'], stdout=sys.stdout, stderr=sys.stderr)
+import os, subprocess, sys, time
+subprocess.Popen([sys.executable, '-c', {child!r}], stdout=sys.stdout, stderr=sys.stderr)
+while not os.fstat(1).st_size:
+    time.sleep(0.01)
 print('encoder failed', file=sys.stderr, flush=True)
 time.sleep({4 if stall else 0})
 sys.exit(1)
 """
     monkeypatch.setattr(subprocess, 'Popen', lambda args, **kw: popen([sys.executable, '-c', wrapper], **kw))
+    meter = ffmpeg_progress.FFmpegProgress(None)
     started = time.monotonic()
     with pytest.raises(ProjectError) as error:
-        processing._run(['ffmpeg'], timeout=1, progress=ffmpeg_progress.FFmpegProgress(None))
+        processing._run(['ffmpeg'], timeout=1, progress=meter)
     assert time.monotonic() - started < 3
+    assert meter.latest['frame'] == 1
     assert error.value.status == status
     if not stall:
         assert 'encoder failed' in str(error.value)
