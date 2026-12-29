@@ -48,6 +48,7 @@ const SETTINGS_KEYS = [
   "videoMode",
   "videoAutoDuration",
   "dynamicRange",
+  "seedance",
   "videoOutputFormat",
   "returnLastFrame",
   "firstFrameNodeId",
@@ -63,6 +64,7 @@ const SETTINGS_KEYS = [
   "sourceLanguage",
   "generateSubtitles",
   "videoUrl",
+  "speechSubjectId",
   "voiceName",
   "voiceSelection",
   "lyrics",
@@ -104,6 +106,20 @@ export function isGenerationProvenance(
   );
 }
 
+function validVoiceSelection(value: unknown): boolean {
+  return (
+    record(value) &&
+    nonempty(value.connectionId) &&
+    nonempty(value.voiceId) &&
+    ["builtin", "uploaded"].includes(String(value.source)) &&
+    nonempty(value.name) &&
+    typeof value.hasReferenceAudio === "boolean" &&
+    (value.embeddingDim === null ||
+      (Number.isSafeInteger(value.embeddingDim) && Number(value.embeddingDim) > 0)) &&
+    (value.refText === null || typeof value.refText === "string")
+  );
+}
+
 export function isGenerationSettings(
   value: unknown,
 ): value is GenerationSettings {
@@ -132,6 +148,19 @@ export function isGenerationSettings(
       value.videoMode === "extend") &&
     (value.videoAutoDuration === undefined || typeof value.videoAutoDuration === "boolean") &&
     (value.dynamicRange === undefined || value.dynamicRange === "sdr" || value.dynamicRange === "hdr") &&
+    (value.seedance === undefined ||
+      (record(value.seedance) &&
+        ["auto", "reference", "edit", "extend"].includes(String(value.seedance.taskType)) &&
+        typeof value.seedance.webSearch === "boolean" &&
+        Number.isInteger(value.seedance.priority) &&
+        Number(value.seedance.priority) >= 0 && Number(value.seedance.priority) <= 9 &&
+        Array.isArray(value.seedance.arkMedia) && value.seedance.arkMedia.length <= 50 &&
+        value.seedance.arkMedia.every((item) => record(item) &&
+          ["first_frame", "last_frame", "reference_image", "reference_audio", "reference_video"].includes(String(item.role)) &&
+          typeof item.uri === "string" && /^asset:\/\/[A-Za-z0-9_-]+$/.test(item.uri)) &&
+        Number.isInteger(value.seedance.expiresAfter) &&
+        Number(value.seedance.expiresAfter) >= 3600 &&
+        Number(value.seedance.expiresAfter) <= 259200)) &&
     (value.videoOutputFormat === undefined || value.videoOutputFormat === "mp4" || value.videoOutputFormat === "mov") &&
     (value.returnLastFrame === undefined || typeof value.returnLastFrame === "boolean") &&
     (value.firstFrameNodeId === undefined ||
@@ -180,19 +209,9 @@ export function isGenerationSettings(
     (value.generateSubtitles === undefined ||
       typeof value.generateSubtitles === "boolean") &&
     (value.videoUrl === undefined || nonempty(value.videoUrl)) &&
+    optionalString(value.speechSubjectId) &&
     optionalString(value.voiceName) &&
-    (value.voiceSelection === undefined ||
-      (record(value.voiceSelection) &&
-        nonempty(value.voiceSelection.connectionId) &&
-        nonempty(value.voiceSelection.voiceId) &&
-        ["builtin", "uploaded"].includes(String(value.voiceSelection.source)) &&
-        nonempty(value.voiceSelection.name) &&
-        typeof value.voiceSelection.hasReferenceAudio === "boolean" &&
-        (value.voiceSelection.embeddingDim === null ||
-          (Number.isSafeInteger(value.voiceSelection.embeddingDim) &&
-            Number(value.voiceSelection.embeddingDim) > 0)) &&
-        (value.voiceSelection.refText === null ||
-          typeof value.voiceSelection.refText === "string"))) &&
+    (value.voiceSelection === undefined || validVoiceSelection(value.voiceSelection)) &&
     (value.lyrics === undefined || typeof value.lyrics === "string") &&
     (value.scoreMode === undefined ||
       value.scoreMode === "melody" ||
@@ -223,6 +242,7 @@ export function copyGenerationSettings(
     ]),
   ) as unknown as GenerationSettings;
   if (next.referenceMediaUrls) next.referenceMediaUrls = next.referenceMediaUrls.map((link) => ({ ...link }));
+  if (next.seedance) next.seedance = { ...next.seedance, arkMedia: [...next.seedance.arkMedia] };
   if (next.voiceSelection) next.voiceSelection = { ...next.voiceSelection };
   // Documents written before the locale split stored the rendered "自动" label.
   if (next.aspectRatio === "自动") next.aspectRatio = "auto";
@@ -471,6 +491,14 @@ export function subjectError(value: unknown): string | null {
     )
   )
     return tNow("errors.data.subjectAuxiliary");
+  const speech = value.defaultSpeechVoice;
+  if (speech !== undefined && (
+    !record(speech) || !nonempty(speech.modelConfigId) || !nonempty(speech.voiceName) ||
+    (speech.voiceSelection != null && (
+      !record(speech.voiceSelection) || !validVoiceSelection(speech.voiceSelection) ||
+      speech.voiceSelection.voiceId !== speech.voiceName
+    ))
+  )) return tNow("errors.data.subject");
   if (!value.main && (value.voice || value.auxiliaries.length))
     return tNow("errors.data.subjectOrder");
   if (
@@ -517,6 +545,11 @@ export function copySubject(value: SubjectData): SubjectData {
   return {
     description: value.description,
     category: value.category,
+    ...(value.defaultSpeechVoice ? { defaultSpeechVoice: {
+      ...value.defaultSpeechVoice,
+      voiceSelection: value.defaultSpeechVoice.voiceSelection
+        ? { ...value.defaultSpeechVoice.voiceSelection } : null,
+    } } : {}),
     auxiliaries: value.auxiliaries.map(copyResource),
     ...(value.main ? { main: copyResource(value.main) } : {}),
     ...(value.voice ? { voice: copyResource(value.voice) } : {}),
@@ -1068,6 +1101,7 @@ export const sameGenerationSettings = (
   b: GenerationSettings | undefined,
 ) =>
   sameOptional(a, b, (a, b) => SETTINGS_KEYS.every((key) =>
+    key === "seedance" ? JSON.stringify(a[key]) === JSON.stringify(b[key]) :
     key === "referenceMediaUrls"
       ? a[key] === b[key] || Boolean(a[key] && b[key] && a[key].length === b[key].length &&
           a[key].every((link, index) => link.kind === b[key]?.[index].kind && link.url === b[key]?.[index].url))
@@ -1212,6 +1246,11 @@ export function sameNodeData(a: CanvasNodeData, b: CanvasNodeData): boolean {
         (a, b) =>
           a.description === b.description &&
           a.category === b.category &&
+          sameOptional(a.defaultSpeechVoice, b.defaultSpeechVoice, (a, b) =>
+            a.modelConfigId === b.modelConfigId &&
+            a.voiceName === b.voiceName &&
+            JSON.stringify(a.voiceSelection ?? null) === JSON.stringify(b.voiceSelection ?? null),
+          ) &&
           sameOptional(
             a.librarySource,
             b.librarySource,

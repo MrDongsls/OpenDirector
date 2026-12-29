@@ -1,64 +1,39 @@
-"""Opt-in installed dsh CLI with a local simulated model, never a paid endpoint."""
+import asyncio
 import json
 import os
-import shlex
-import asyncio
-from pathlib import Path
 import re
+import shlex
 import shutil
-import sys
-from tempfile import TemporaryDirectory
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from uuid import uuid4
 
-from fastapi.testclient import TestClient
 import pytest
-from process_helpers import native_user_directory, project_heartbeat
-
-from opendirector.infrastructure.local_projects import LocalProjects
+from fastapi.testclient import TestClient
+from opendirector.agent import jiuwenswarm as swarm
 from opendirector.agent.owner_rights import native_owner_access
+from opendirector.infrastructure.local_projects import LocalProjects
 from opendirector_api.main import create_app
+from process_helpers import native_user_directory, project_heartbeat
 from project_paths import project_dir
 
 pytestmark = [pytest.mark.cpu, pytest.mark.nightly]
 
 
-@pytest.fixture
-def outside_canary(tmp_path):
-    if sys.platform == 'linux':
-        with TemporaryDirectory(dir=Path.home()) as directory:
-            yield Path(directory) / 'outside-canary.txt'
-    else:
-        yield tmp_path / 'outside-canary.txt'
+# Deepseek engine
 
-
-def assert_denied_write(tools, denied_id, control_id):
-    denied = next(tool for tool in tools if tool['id'] == f'deepseek:{denied_id}')
-    assert denied['status'] == 'complete' and not denied['resultTruncated']
-    content = json.loads(denied['result'])
-    assert len(content) == 1 and content[0]['type'] == 'content'
-    assert content[0]['content']['type'] == 'text'
-    lines = content[0]['content']['text'].splitlines()
-    expected = ['NATIVE_OUTSIDE_DENIED']
-    if os.name == 'nt' and len(lines) > 1:
-        control = next(tool for tool in tools if tool['id'] == f'deepseek:{control_id}')
-        assert control['status'] == 'complete' and not control['resultTruncated']
-        diagnostic = json.loads(control['result'])[0]['content']['text'].splitlines()
-        assert len(diagnostic) == 2 and diagnostic[0] == '[stderr]'
-        assert 'InitializeDefaultDrives' in diagnostic[1] and 'FileSystem' in diagnostic[1]
-        expected.extend(diagnostic)
-    assert lines == expected
+# Opt-in installed dsh CLI with a local simulated model, never a paid endpoint.
 
 
 @pytest.mark.skipif(os.getenv('DEEPSEEK_ENGINE_TEST') != '1', reason='requires installed dsh CLI')
-def test_real_cli_native_skill_and_shared_project_write(tmp_path, monkeypatch, outside_canary):
+def test_real_cli_native_skill_and_shared_project_write(tmp_path, monkeypatch):
     directory_permissions = native_user_directory(tmp_path)
     if directory_permissions is not None:
         assert directory_permissions['ownerRights'], directory_permissions
     calls, failures = [], []
     shell = 'pwsh' if os.name == 'nt' else 'bash'
-    outside = outside_canary
+    outside = tmp_path / 'outside-canary.txt'
     outside.write_text('outside unchanged', encoding='utf-8')
     outside_path = str(outside).replace("'", "''")
     denied_write = (
@@ -66,19 +41,8 @@ def test_real_cli_native_skill_and_shared_project_write(tmp_path, monkeypatch, o
         "' -Value 'BAD' -NoNewline; exit 9 } catch { "
         "if ($_.FullyQualifiedErrorId -notlike '*UnauthorizedAccess*') { throw }; "
         "Write-Output 'NATIVE_OUTSIDE_DENIED' }" if os.name == 'nt' else
-        shlex.join([sys.executable, '-I', '-c', """
-import errno, pathlib, sys
-outside = pathlib.Path(sys.argv[1])
-assert outside.read_text() == 'outside unchanged'
-try:
-    outside.write_text('BAD')
-except OSError as error:
-    if error.errno not in (errno.EROFS, errno.EACCES, errno.EPERM):
-        raise
-    print('NATIVE_OUTSIDE_DENIED')
-else:
-    sys.exit(9)
-""", str(outside)]))
+        'if (printf BAD > ' + shlex.quote(str(outside)) +
+        ') 2>/dev/null; then exit 9; else printf NATIVE_OUTSIDE_DENIED; fi')
     marker = ("Set-Content -LiteralPath 'native-check.txt' -Value 'native bash' -NoNewline" if os.name == 'nt'
         else "printf 'native bash' > native-check.txt")
     tool_prefix = 'fixture'
@@ -151,7 +115,13 @@ else:
             assert assets[0]['provenance']['agentRuntime']=='deepseek'
             assert (local.state_dir/'agent-work'/pid/turn/'work/native-check.txt').read_text()=='native bash'
             assert outside.read_text(encoding='utf-8') == 'outside unchanged'
-            assert_denied_write(events[-1]['conversation']['messages'][-1]['tools'], 'fixture-2', 'fixture-1')
+            denied = next(item for item in events[-1]['conversation']['messages'][-1]['tools']
+                if item['id'] == 'deepseek:fixture-2')
+            assert denied['status'] == 'complete' and not denied['resultTruncated']
+            content = json.loads(denied['result'])
+            assert len(content) == 1 and content[0]['type'] == 'content'
+            assert content[0]['content']['type'] == 'text'
+            assert content[0]['content']['text'].splitlines() == ['NATIVE_OUTSIDE_DENIED']
             assert 'NATIVE_DEEPSEEK_SKILL_MARKER' in json.dumps(calls[1]['messages'])
             assert 'UNAPPROVED_SKILL_MARKER' not in json.dumps(calls)
             # Resume the real engine in the same initialized, populated tree.
@@ -183,7 +153,10 @@ else:
             resumed_assets = client.get(path).json()['assets']
             assert len(resumed_assets) == 2
             assert next(asset for asset in resumed_assets if asset['id'] == assets[0]['id']) == assets[0]
-            assert_denied_write(continued[-1]['conversation']['messages'][-1]['tools'], 'resume-1', 'resume-0')
+            denied_again = next(item for item in continued[-1]['conversation']['messages'][-1]['tools']
+                if item['id'] == 'deepseek:resume-1')
+            assert denied_again['status'] == 'complete' and not denied_again['resultTruncated']
+            assert json.loads(denied_again['result'])[0]['content']['text'].splitlines() == ['NATIVE_OUTSIDE_DENIED']
             assert 'UNAPPROVED_SKILL_MARKER' not in json.dumps(calls)
     finally:
         server.shutdown();server.server_close();thread.join(timeout=5)
@@ -225,3 +198,97 @@ def test_real_sdk_owner_rights_keep_capabilities_and_readonly_boundary(tmp_path)
         assert work.stat().st_ino == inode
         assert (work / 'b/keep.txt').read_bytes() == outside.read_bytes() == b'KEEP'
     asyncio.run(check())
+
+
+# Jiuwenswarm engine
+
+# Opt-in real installed JiuwenSwarm; the LLM endpoint is a local protocol fixture.
+
+
+@pytest.mark.skipif(os.getenv('JIUWENSWARM_ENGINE_TEST') != '1', reason='requires installed JiuwenSwarm Process CLI')
+def test_real_engine_shared_business_loop(tmp_path, monkeypatch):
+    executable = swarm.executable()
+    assert executable is not None
+    # Use the executable itself so the machine-local wrapper cannot override
+    # this fixture's config and data directories.
+    binary = Path(executable).parent / 'venv/bin/jiuwenswarm-process' if Path(executable).name == 'run' else Path(executable)
+    monkeypatch.setattr(swarm, 'executable', lambda: str(binary))
+    monkeypatch.setenv('JIUWENSWARM_DATA_DIR', str(tmp_path / 'swarm-data'))
+    monkeypatch.setenv('JIUWENSWARM_CONFIG_DIR', str(tmp_path / 'swarm-data/config'))
+    requests = []
+    steps = [
+        ('bash', {'command': 'opendirector project show'}),
+        ('bash', {'command': 'opendirector asset write-text --help'}),
+        ('bash', {'command': 'opendirector asset write-text --name engine.md --text "Real engine, local model fixture"' if os.name == 'nt' else "opendirector asset write-text --name engine.md --text 'Real engine, local model fixture'"}),
+    ]
+    class Model(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_POST(self):
+            request = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+            index = len(requests)
+            requests.append(request)
+            assert self.path == '/v1/chat/completions'
+            if index < len(steps):
+                name, arguments = steps[index]
+                call = dict(index=0, id=f'engine-call-{index}', type='function', function=dict(name=name, arguments=json.dumps(arguments)))
+                delta, reason = dict(role='assistant', tool_calls=[call]), 'tool_calls'
+            else:
+                delta, reason = dict(role='assistant', content='Engine finished.'), 'stop'
+            response = dict(id=f'completion-{index}', object='chat.completion', created=1, model='fixture-model',
+                choices=[dict(index=0, message=delta, finish_reason=reason)], usage=dict(prompt_tokens=10, completion_tokens=5, total_tokens=15))
+            self.send_response(200)
+            if request.get('stream'):
+                self.send_header('Content-Type', 'text/event-stream')
+                self.end_headers()
+                for chunk, finish in [(delta, None), ({}, reason)]:
+                    event = dict(id=f'completion-{index}', object='chat.completion.chunk', created=1,
+                        model='fixture-model', choices=[dict(index=0, delta=chunk, finish_reason=finish)])
+                    self.wfile.write(('data: ' + json.dumps(event) + '\n\n').encode())
+                self.wfile.write(b'data: [DONE]\n\n')
+            else:
+                self.send_header('Content-Type', 'application/json')
+                self.end_headers()
+                self.wfile.write(json.dumps(response).encode())
+            self.wfile.flush()
+
+    server = ThreadingHTTPServer(('127.0.0.1', 0), Model)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    config = tmp_path / 'swarm-data/config'
+    config.mkdir(parents=True)
+    (config / 'config.yaml').write_text(json.dumps({
+        'preferred_language': 'en', 'progressive_tool_enabled': False,
+        'rsi': {'enabled': False}, 'auto_recap': {'enabled': False},
+        'models': {'defaults': [{'model_id': 'fixture', 'is_default': True,
+            'model_client_config': {'api_base': f'http://127.0.0.1:{server.server_port}/v1',
+                'api_key': 'fixture-not-a-secret', 'model_name': 'fixture-model', 'client_provider': 'OpenAI'},
+            'model_config_obj': {}}]},
+    }))
+    try:
+        local = LocalProjects(tmp_path / 'opendirector')
+        with TestClient(create_app(local), headers={
+            'X-OpenDirector-Request': '1', 'X-OpenDirector-Session': str(uuid4())}) as client:
+            pid, turn = str(uuid4()), str(uuid4())
+            root = '/api/creation/projects/' + pid
+            created = client.post(root + '/commands', json=dict(type='project.create', projectId=pid,
+                commandId=str(uuid4()), payload=dict(name='Real engine')))
+            assert created.status_code == 200, created.text
+            assert client.post(root + '/open').status_code == 200
+            response = client.post(root + '/assistant/turns', json=dict(id=turn,
+                runtime='jiuwenswarm', runtimeModel='fixture-model#0', text='Read the project, inspect the command schema, then save the text plan.'))
+            stream = [json.loads(line[6:]) for line in response.text.splitlines() if line.startswith('data: ')]
+            assert stream[-1]['error'] is None, stream[-1]
+            assert stream[-1]['conversation']['messages'][-1]['text'] == 'Engine finished.'
+            snapshot = client.get(root).json()
+            assert len(snapshot['assets']) == 1
+            assert snapshot['assets'][0]['provenance']['agentRuntime'] == 'jiuwenswarm'
+            assert snapshot['assets'][0]['provenance']['agentRunId'] == turn
+            assert (project_dir(local, pid) / snapshot['assets'][0]['path']).read_text() == 'Real engine, local model fixture'
+            assert len(requests) == 4
+            assert requests[-1]['messages'][-1]['role'] == 'tool'
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)

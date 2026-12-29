@@ -164,7 +164,7 @@ def publish_media(service, data, payload, *, staged=frozenset()):
         if asset.kind not in allowed or asset.provenance.source not in {'upload', 'agent_written'} or asset.id in used:
             raise ContractError('role_restricted', 'The output must be a real, type-matching asset that has not been published yet. 输出必须是尚未发布且类型匹配的真实素材。', asset.id)
         if asset.id not in staged:
-            service._available(asset)
+            service.assets.require_managed_output(snapshot, asset)
         if doc.kind == 'director' and asset.kind == 'video':
             plan = payload.directorPlan
             if plan is None or director_duration is None:
