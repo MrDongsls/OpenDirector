@@ -8,8 +8,9 @@ from uuid import UUID
 
 from pydantic import JsonValue
 
+from opendirector.agent.attachments import ImageAttachment
 from opendirector.agent.references import TurnReference
-from opendirector.domain.agent_runtime import RuntimeId
+from opendirector.domain.agent_runtime import RuntimeId, StructuredImageCapability
 from opendirector.infrastructure.local_projects import write_json
 
 AgentEvent = dict[str, JsonValue]
@@ -26,9 +27,15 @@ class RunContext:
     messages: list[dict[str, JsonValue]]
     selected_skills: list[str]
     model_selections: dict[str, str | None] = field(default_factory=dict)
+    automatic_image_selection: bool = False
     turn_references: tuple[TurnReference, ...] = ()
     earlier_references: tuple[TurnReference, ...] = ()
     conversation_id: UUID | None = None
+    config_fingerprint: str | None = None
+    memory_fingerprint: str | None = None
+    image_capability: StructuredImageCapability | None = None
+    image_attachments: tuple[ImageAttachment, ...] = ()
+    observation_audit: list[dict] = field(default_factory=list)
     runtime_root: Path | None = None
     thinking: str = 'auto'
     runtime_model: str | None = None
@@ -63,7 +70,12 @@ class RunContext:
         if directory is None or not (directory / 'session.json').is_file():
             return None
         saved = json.loads((directory / 'session.json').read_text(encoding='utf-8'))
-        if saved['selection'] == selection and saved['messages'] == len(self.messages) - 1:
+        if (
+            saved['selection'] == selection
+            and saved['messages'] == len(self.messages) - 1
+            and 'memoryFingerprint' in saved
+            and saved['memoryFingerprint'] == self.memory_fingerprint
+        ):
             return saved
         return None
 
@@ -112,5 +124,6 @@ class RunContext:
             directory.mkdir(parents=True, exist_ok=True)
             write_json(directory / 'session.json', {'sessionId': session_id, 'selection': selection,
                 'messages': len(self.messages) + 1,
+                'memoryFingerprint': self.memory_fingerprint,
                 'workTurnId': str(work_turn_id) if work_turn_id else None,
                 **({'directory': str(engine_directory)} if engine_directory is not None else {})})

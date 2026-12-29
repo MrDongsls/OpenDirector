@@ -15,6 +15,8 @@ const EN_MINIMAX_DESCRIPTIONS: Record<string, string> = {
 };
 
 export function modelDescription(model: { protocol?: string | null; modelId: string }) {
+  if (model.protocol === "higgsfield_open" && model.modelId === "meta/muse-video-2.0")
+    return tNow("models.service.museSummary");
   if (model.protocol === "happywan_video") {
     if (model.modelId === "happywan") return tNow("models.service.happywanDescription");
     if (model.modelId === "happywan-prime") return tNow("models.service.happywanPrimeDescription");
@@ -24,8 +26,9 @@ export function modelDescription(model: { protocol?: string | null; modelId: str
     return tNow("models.description.openrouterMuseImage");
   if (model.protocol === "openrouter" && model.modelId === "meta/muse-video-2")
     return tNow("models.description.openrouterMuseVideo");
-  if ((model.protocol === "kling_video" && model.modelId === "kling-4.5-preview") ||
-      (model.protocol === "runninghub" && model.modelId === "kling-v4.5-preview") ||
+  if (model.protocol === "kling_video" && model.modelId === "kling-4.5-preview")
+    return tNow("models.service.klingOfficialPreviewSummary");
+  if ((model.protocol === "runninghub" && model.modelId === "kling-v4.5-preview") ||
       (model.protocol === "higgsfield_open" && model.modelId === "kling-video/v4.5-preview"))
     return getActiveLocale() === "en-US"
       ? "Kling 4.5 Preview · Text or frames, 480p drafts and 1080p finals"

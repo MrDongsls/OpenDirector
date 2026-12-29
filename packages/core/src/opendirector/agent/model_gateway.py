@@ -1,16 +1,22 @@
 import asyncio
+import base64
+import binascii
 import codecs
 from contextlib import suppress
+import hashlib
 import json
 import logging
 import os
+import re
 import secrets
 from pathlib import Path
 from time import monotonic, time
 
 import httpx
 
+from opendirector.agent.attachments import attach_openai_images
 from opendirector.domain.projects import ProjectError
+from opendirector.domain.providers import bailian
 from opendirector.integrations.chat_completions import gateway_chat_payload
 from opendirector.integrations.http_settings import (
     MODEL_HTTP_HOOKS,
@@ -23,6 +29,28 @@ logger = logging.getLogger(__name__)
 GATEWAY_REQUEST_LIMIT_BYTES = 48 * 1024 * 1024
 COMPACTION_MAX_TOKENS = 4096
 MAX_JSON_USAGE_BYTES = 2 * 1024 * 1024
+
+
+_DATA_URI = re.compile(r"data:([A-Za-z0-9.+-]+/[A-Za-z0-9.+-]+|);base64,([A-Za-z0-9+/]+={0,2})", re.IGNORECASE | re.ASCII)
+
+
+def _media_summary(match: re.Match[str]) -> str:
+    mime, encoded = match.group(1) or "application/octet-stream", match.group(2)
+    try:
+        raw = base64.b64decode(encoded + "=" * (-len(encoded) % 4))
+    except (binascii.Error, ValueError):
+        raw = encoded.encode("ascii")
+    return f"[omitted inline media: mime={mime} bytes={len(raw)} sha256={hashlib.sha256(raw).hexdigest()}]"
+
+
+def trace_safe_payload(value: object) -> object:
+    if isinstance(value, str):
+        return _DATA_URI.sub(_media_summary, value)
+    if isinstance(value, list):
+        return [trace_safe_payload(item) for item in value]
+    if isinstance(value, dict):
+        return {key: trace_safe_payload(item) for key, item in value.items()}
+    return value
 
 
 def _token_count(value: object) -> int | None:
@@ -145,8 +173,9 @@ class ModelGateway:
 
     def __init__(self, config: dict, thinking: str, token: str, project_id: str,
                  turn_id: str, transport: httpx.AsyncBaseTransport | None = None,
-                 *, trace_path: Path | None = None):
+                 *, trace_path: Path | None = None, attachments=()):
         self.config, self.thinking, self.token = config, thinking, token
+        self.attachments = tuple(attachments or ())
         self.project_id, self.turn_id, self.transport = project_id, turn_id, transport
         self.trace_path = trace_path
         self.active: set[asyncio.Task] = set()
@@ -195,6 +224,13 @@ class ModelGateway:
             self._cache_reported = True
         for key in self._totals:
             self._totals[key] += usage.get(key, 0)
+
+    def _traced_payload(self, payload: object) -> object:
+        try:
+            return trace_safe_payload(payload)
+        except Exception:
+            logger.exception("Cannot summarise model request for turn %s", self.turn_id)
+            return {"omitted": "request body could not be summarised for the trace"}
 
     def trace(self, event: str, request_id: str, **details: object) -> None:
         if self.trace_path is None:
@@ -278,7 +314,10 @@ class ModelGateway:
                 payload.pop("max_tokens", None)
                 payload.pop("max_completion_tokens", None)
                 thinking = "off" if compaction else self.thinking
-                updated = gateway_chat_payload(self.config, payload["messages"], thinking)
+                messages = payload["messages"]
+                if self.attachments and not compaction:
+                    messages = attach_openai_images(messages, self.attachments)
+                updated = gateway_chat_payload(self.config, messages, thinking)
                 if compaction:
                     requested = (
                         requested_limit
@@ -293,10 +332,11 @@ class ModelGateway:
                     )
                 payload.update(updated)
                 payload["model"] = self.config["modelId"]
-                url = self.config["url"].rstrip("/") + "/chat/completions"
+                url = bailian.compatible_api_base(self.config["url"]).rstrip("/") + "/chat/completions"
                 request_id = secrets.token_hex(8)
                 self.request_count += 1
-                self.trace("model.request", request_id, payload=payload)
+                if self.trace_path is not None:
+                    self.trace("model.request", request_id, payload=self._traced_payload(payload))
                 usage: dict[str, int] | None = None
                 response_status = 0
                 async with httpx.AsyncClient(

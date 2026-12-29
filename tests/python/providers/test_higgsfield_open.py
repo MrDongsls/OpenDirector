@@ -16,7 +16,7 @@ from opendirector.application.creation.creation_generation import CreationGenera
 from opendirector.application.media_tools.creation_tool_assets import CreationToolAssets
 from opendirector.domain.creation.commands import parse_command
 from opendirector.domain.generation import GenerationError
-from opendirector.domain.providers.higgsfield import BASE, KLING, MODEL, parameters
+from opendirector.domain.providers.higgsfield import BASE, KLING, MUSE, MODEL, parameters
 from opendirector.domain.projects import ProjectError
 from opendirector.infrastructure.generation_results import GenerationResults
 from opendirector.infrastructure.model_configs import ModelConfigs
@@ -108,7 +108,7 @@ class Cloud:
             return httpx.Response(200, json=dict(upload_url=f'https://upload.example.test/{self.uploads}?signature=private',
                 public_url=f'https://cdn.example.test/input-{self.uploads}', upload_headers={'x-amz-tagging': 'source=fixture'}))
         if request.method == 'POST':
-            assert request.url.path.startswith(('/sand/magi-2/', '/kling-video/v4.5-preview/'))
+            assert request.url.path.startswith(('/meta/muse-video-2.0/', '/sand/magi-2/', '/kling-video/v4.5-preview/'))
             return httpx.Response(202, json=accepted())
         assert str(request.url) == accepted()['status_url']
         return httpx.Response(200, json=complete())
@@ -142,29 +142,34 @@ async def test_catalog_does_not_claim_to_validate_credentials():
     def unexpected(request):
         pytest.fail('Higgsfield has no model-discovery endpoint in this integration')
     rows = await read_service_models(config(), httpx.MockTransport(unexpected))
-    assert [row['id'] for row in rows] == [MODEL, KLING]
+    assert [row['id'] for row in rows] == [MODEL, KLING, MUSE]
     assert rows[1]['videoCapabilities']['defaultDuration'] == 10
 
 
-@pytest.mark.parametrize('intent', [
-    {'durationSeconds': 3}, {'durationSeconds': 31}, {'durationSeconds': 4.5},
-    {'resolution': '720P'}, {'aspectRatio': 'adaptive'}, {'generateAudio': 'false'},
-])
-def test_native_output_rejects_unsupported_parameters(intent):
-    with pytest.raises(ProjectError):
-        parameters(config(), intent, 'first_frame', False)
+def test_native_output_rejects_unsupported_parameters():
+    for intent in [
+        {'durationSeconds': 3}, {'durationSeconds': 31}, {'durationSeconds': 4.5},
+        {'resolution': '720P'}, {'aspectRatio': 'adaptive'}, {'generateAudio': 'false'},
+    ]:
+        with pytest.raises(ProjectError):
+            parameters(config(), intent, 'first_frame', False)
 
 
-@pytest.mark.parametrize(('mode', 'kinds', 'roles', 'route'), [
-    ('first_frame', [], [], 'text-to-video'),
-    ('first_frame', ['image'], ['first_frame'], 'image-to-video'),
-    ('first_frame', ['image', 'image'], ['first_frame', 'last_frame'], 'image-to-video'),
-    ('reference', ['image'], ['reference'], 'reference-to-video'),
-    ('reference', ['image', 'video', 'audio'], ['reference'] * 3, 'reference-to-video'),
-    ('reference', ['audio'], ['reference'], 'reference-to-video'),
-])
 @pytest.mark.anyio
-async def test_exact_routes_upload_bytes_and_audio_choice(tmp_path, mode, kinds, roles, route):
+async def test_exact_routes_upload_bytes_and_audio_choice(tmp_path_factory):
+    for mode, kinds, roles, route in [
+        ('first_frame', [], [], 'text-to-video'),
+        ('first_frame', ['image'], ['first_frame'], 'image-to-video'),
+        ('first_frame', ['image', 'image'], ['first_frame', 'last_frame'], 'image-to-video'),
+        ('reference', ['image'], ['reference'], 'reference-to-video'),
+        ('reference', ['image', 'video', 'audio'], ['reference'] * 3, 'reference-to-video'),
+        ('reference', ['audio'], ['reference'], 'reference-to-video'),
+    ]:
+        tmp_path = tmp_path_factory.mktemp('case')
+        await check_exact_routes_upload_bytes_and_audio_choice(tmp_path, mode, kinds, roles, route)
+
+
+async def check_exact_routes_upload_bytes_and_audio_choice(tmp_path, mode, kinds, roles, route):
     media, cloud = Media(), Cloud()
     ids = [media.add(kind) for kind in kinds]
     value = task(videoMode=mode, referenceIds=ids, prompt='Animate' if not ids else '',
@@ -194,18 +199,18 @@ async def test_exact_routes_upload_bytes_and_audio_choice(tmp_path, mode, kinds,
     assert config()['apiKey'] not in json.dumps(saved)
 
 
-@pytest.mark.parametrize(('kind', 'mime', 'seconds', 'code'), [
-    ('audio', 'audio/mpeg', 3, 'higgsfield_format'),
-    ('video', 'video/quicktime', 3, 'higgsfield_format'),
-    ('audio', 'audio/wav', 1.99, 'higgsfield_duration'),
-    ('video', 'video/mp4', 30.01, 'higgsfield_duration'),
-])
-def test_formats_and_clip_limits_reject_before_upload(kind, mime, seconds, code):
-    media = Media()
-    value = task(videoMode='reference', referenceIds=[media.add(kind, mime=mime, seconds=seconds)])
-    with pytest.raises(ProjectError) as failure:
-        HiggsfieldOpenGeneration(media).prepare_inputs(value['projectId'], value, config())
-    assert failure.value.code == code
+def test_formats_and_clip_limits_reject_before_upload():
+    for kind, mime, seconds, code in [
+        ('audio', 'audio/mpeg', 3, 'higgsfield_format'),
+        ('video', 'video/quicktime', 3, 'higgsfield_format'),
+        ('audio', 'audio/wav', 1.99, 'higgsfield_duration'),
+        ('video', 'video/mp4', 30.01, 'higgsfield_duration'),
+    ]:
+        media = Media()
+        value = task(videoMode='reference', referenceIds=[media.add(kind, mime=mime, seconds=seconds)])
+        with pytest.raises(ProjectError) as failure:
+            HiggsfieldOpenGeneration(media).prepare_inputs(value['projectId'], value, config())
+        assert failure.value.code == code
 
 
 def test_aggregate_durations_are_separate_and_prompt_is_not_truncated():
@@ -236,7 +241,14 @@ def test_repeated_asset_references_keep_valid_roles():
 
 
 @pytest.mark.anyio
-async def test_unknown_submission_reuses_exact_body_and_uploaded_urls_after_restart(tmp_path):
+async def test_unknown_submission_reuses_exact_body_and_uploaded_urls_after_restart(tmp_path_factory):
+    tmp_path = tmp_path_factory.mktemp('case')
+    await check_unknown_submission_reuses_exact_body_and_uploaded_urls_after_restart(tmp_path)
+    tmp_path = tmp_path_factory.mktemp('case')
+    await check_unknown_submission_cannot_be_replayed_under_a_different_account(tmp_path)
+
+
+async def check_unknown_submission_reuses_exact_body_and_uploaded_urls_after_restart(tmp_path):
     media, cloud = Media(), Cloud()
     value = task(videoMode='reference', referenceIds=[media.add()])
     submissions = []
@@ -263,8 +275,7 @@ async def test_unknown_submission_reuses_exact_body_and_uploaded_urls_after_rest
     assert cloud.uploads == 1
 
 
-@pytest.mark.anyio
-async def test_unknown_submission_cannot_be_replayed_under_a_different_account(tmp_path):
+async def check_unknown_submission_cannot_be_replayed_under_a_different_account(tmp_path):
     value, calls = task(), []
     cache = GenerationResults(tmp_path, value['id'])
     def lost(request):
@@ -313,8 +324,13 @@ async def test_download_diagnostics_redact_each_credential_component(caplog):
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize('state', ['failed', 'nsfw', 'canceled'])
-async def test_terminal_statuses_preserve_remote_identity(tmp_path, state):
+async def test_terminal_statuses_preserve_remote_identity(tmp_path_factory):
+    for state in ['failed', 'nsfw', 'canceled']:
+        tmp_path = tmp_path_factory.mktemp('case')
+        await check_terminal_statuses_preserve_remote_identity(tmp_path, state)
+
+
+async def check_terminal_statuses_preserve_remote_identity(tmp_path, state):
     value, cloud = task(), Cloud()
     def handle(request):
         if request.method == 'GET':
@@ -357,8 +373,13 @@ async def test_poll_recovery_download_failure_and_cancellation_use_returned_urls
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize('url', ['https://attacker.example/status', 'http://api.higgsfield.ai/status', 'https://api.higgsfield.ai@attacker.example/status'])
-async def test_provider_locators_never_forward_credentials_to_other_origins(tmp_path, url):
+async def test_provider_locators_never_forward_credentials_to_other_origins(tmp_path_factory):
+    for url in ['https://attacker.example/status', 'http://api.higgsfield.ai/status', 'https://api.higgsfield.ai@attacker.example/status']:
+        tmp_path = tmp_path_factory.mktemp('case')
+        await check_provider_locators_never_forward_credentials_to_other_origins(tmp_path, url)
+
+
+async def check_provider_locators_never_forward_credentials_to_other_origins(tmp_path, url):
     value, calls = task(), []
     def handle(request):
         calls.append(request)
@@ -378,13 +399,20 @@ def video_bytes(tmp_path_factory):
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize('source', ['ui', 'agent'])
-@pytest.mark.parametrize(('model_id', 'mode', 'roles'), [
-    (MODEL, 'first_frame', []), (MODEL, 'first_frame', ['first_frame', 'last_frame']),
-    (MODEL, 'reference', ['reference']), (KLING, 'first_frame', []),
-    (KLING, 'first_frame', ['first_frame']), (KLING, 'first_frame', ['first_frame', 'last_frame']),
-])
-async def test_shared_commands_adopt_results_and_reopen_project(tmp_path, video_bytes, source, model_id, mode, roles):
+async def test_shared_commands_adopt_results_and_reopen_project(tmp_path_factory, video_bytes):
+    for model_id, mode, roles in [
+        (MUSE, 'first_frame', []), (MUSE, 'reference', []), (MUSE, 'reference', ['reference']),
+        (MUSE, 'edit', ['reference', 'reference']), (MUSE, 'extend', ['reference']),
+        (MODEL, 'first_frame', []), (MODEL, 'first_frame', ['first_frame', 'last_frame']),
+        (MODEL, 'reference', ['reference']), (KLING, 'first_frame', []),
+        (KLING, 'first_frame', ['first_frame']), (KLING, 'first_frame', ['first_frame', 'last_frame']),
+    ]:
+        for source in ['ui', 'agent']:
+            tmp_path = tmp_path_factory.mktemp('case')
+            await check_shared_commands_adopt_results_and_reopen_project(tmp_path, video_bytes, source, model_id, mode, roles)
+
+
+async def check_shared_commands_adopt_results_and_reopen_project(tmp_path, video_bytes, source, model_id, mode, roles):
     project = new_project(tmp_path)
     projects, pid, session = project
     configs = ModelConfigs(tmp_path)
@@ -392,13 +420,16 @@ async def test_shared_commands_adopt_results_and_reopen_project(tmp_path, video_
     assets = CreationToolAssets(projects)
     media = Media()
     refs = [assets.import_file(str(pid), str(uuid4()), 'frame.png', media.asset(pid, media.add())[0], session) for _ in roles]
+    if model_id == MUSE and mode in ('edit', 'extend'):
+        refs[0] = assets.import_file(str(pid), str(uuid4()), 'source.mp4', video_bytes, session)
     spec_id, item_id = uuid4(), uuid4()
     receipt = send(projects, pid, 'canvas.createGeneration', session=session,
         spec=dict(id=spec_id, projectId=pid, kind='video', purpose='generation', modelConfigId=model['id'],
-                  prompt='Animate', parameters=dict(videoMode=mode, durationSeconds=4, resolution='1080P', generateAudio=model_id == KLING)),
+                  prompt='Animate', parameters=dict(videoMode=mode, durationSeconds=4,
+                      resolution='720P' if model_id == MUSE else '1080P', generateAudio=model_id != MODEL)),
         item=dict(id=item_id, projectId=pid, kind='video', binding=dict(role='generation', objectRef=dict(id=spec_id))),
         references=[dict(id=uuid4(), projectId=pid, targetSpecId=spec_id, binding='pinned', role=role, order=index,
-                        source=dict(assetId=asset['id'], revision=1, fingerprint=asset['fingerprint'], kind='image'))
+                        source=dict(assetId=asset['id'], revision=1, fingerprint=asset['fingerprint'], kind=asset['kind']))
                     for index, (asset, role) in enumerate(zip(refs, roles, strict=True))])
     assert receipt.status == 'applied', receipt
     before = projects.snapshot(pid)
@@ -429,7 +460,21 @@ async def test_shared_commands_adopt_results_and_reopen_project(tmp_path, video_
         if source == 'agent':
             assert job.agentRunId == turn and job.agentCallId == call_id
         assert job.adopted is True
-        if model_id == KLING:
+        if model_id == MUSE:
+            route = 'text-to-video' if not roles else 'reference-to-video' if mode == 'reference' else mode
+            request, = [r for r in cloud.requests if r.url.path == '/meta/muse-video-2.0/' + route]
+            assert request.headers['Idempotency-Key'] == str(job.id)
+            body = dict(duration=4, resolution='720p', prompt='Animate')
+            if mode != 'extend':
+                body['aspect_ratio'] = '16:9'
+            if mode in ('edit', 'extend'):
+                body['video_url'] = 'https://cdn.example.test/input-1'
+            if mode == 'edit':
+                body['image_urls'] = ['https://cdn.example.test/input-2']
+            if mode == 'reference' and roles:
+                body['image_urls'] = ['https://cdn.example.test/input-1']
+            assert json.loads(request.content) == body
+        elif model_id == KLING:
             request, = [r for r in cloud.requests if r.url.path.startswith('/kling-video/')]
             assert request.headers['Idempotency-Key'] == str(job.id)
             assert request.url.path == f'/{KLING}/' + ('image-to-video' if roles else 'text-to-video')
@@ -453,23 +498,31 @@ async def test_shared_commands_adopt_results_and_reopen_project(tmp_path, video_
         await runner.close()
 
 
-@pytest.mark.parametrize('source', ['ui', 'agent'])
-def test_shared_rejection_has_translatable_code_and_never_creates_job(tmp_path, video_bytes, source):
-    project = new_project(tmp_path)
-    projects, pid, session = project
-    configs = ModelConfigs(tmp_path)
-    model = configs.save('video', BASE, MODEL, config()['apiKey'], protocol='higgsfield_open')
-    asset = CreationToolAssets(projects).import_file(str(pid), str(uuid4()), 'clip.mp4', video_bytes, session)
-    runner = CreationGeneration(projects, configs)
-    command = generation_command(project, model, prompt='x' * 15001,
-        parameters={'videoMode': 'reference'}, references=[asset['id']])
-    receipt = runner.prepare(command, session=session, source=source)
-    assert receipt.status == 'rejected'
-    assert receipt.issues[0].code == 'higgsfield_prompt'
-    assert not projects.snapshot(pid).jobs
-    from opendirector_api.localization import localized_error_for_language
-    translated = localized_error_for_language('en-US', chinese=receipt.issues[0].message, status=422, code=receipt.issues[0].code)
-    assert '15,000' in translated and 'Text-to-video' in translated
+def test_shared_rejection_has_translatable_code_and_never_creates_job(tmp_path_factory, video_bytes):
+    for source in ['ui', 'agent']:
+        tmp_path = tmp_path_factory.mktemp('case')
+        project = new_project(tmp_path)
+        projects, pid, session = project
+        configs = ModelConfigs(tmp_path)
+        model = configs.save('video', BASE, MODEL, config()['apiKey'], protocol='higgsfield_open')
+        asset = CreationToolAssets(projects).import_file(str(pid), str(uuid4()), 'clip.mp4', video_bytes, session)
+        runner = CreationGeneration(projects, configs)
+        command = generation_command(project, model, prompt='x' * 15001,
+            parameters={'videoMode': 'reference'}, references=[asset['id']])
+        receipt = runner.prepare(command, session=session, source=source)
+        assert receipt.status == 'rejected'
+        assert receipt.issues[0].code == 'higgsfield_prompt'
+        assert not projects.snapshot(pid).jobs
+        from opendirector_api.localization import localized_error_for_language
+        translated = localized_error_for_language('en-US', chinese=receipt.issues[0].message, status=422, code=receipt.issues[0].code)
+        assert '15,000' in translated and 'Text-to-video' in translated
+        muse = configs.save('video', BASE, MUSE, config()['apiKey'], protocol='higgsfield_open')
+        command = generation_command(project, muse, prompt='A paper boat',
+            parameters={'videoMode': 'first_frame'}, references=[asset['id']])
+        receipt = runner.prepare(command, session=session, source=source)
+        assert receipt.status == 'rejected'
+        assert receipt.issues[0].code == 'higgsfield_muse_media'
+        assert not projects.snapshot(pid).jobs
 
 
 @pytest.mark.anyio
@@ -489,8 +542,14 @@ async def test_corrupt_submission_cache_stops_before_network(tmp_path):
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize('failed_stage', ['download', 'save'])
-async def test_restart_recovers_original_result_without_generation(tmp_path, video_bytes, monkeypatch, failed_stage):
+async def test_restart_recovers_original_result_without_generation(tmp_path_factory, video_bytes):
+    for failed_stage in ['download', 'save']:
+        with pytest.MonkeyPatch.context() as monkeypatch:
+            tmp_path = tmp_path_factory.mktemp('case')
+            await check_restart_recovers_original_result_without_generation(tmp_path, video_bytes, monkeypatch, failed_stage)
+
+
+async def check_restart_recovers_original_result_without_generation(tmp_path, video_bytes, monkeypatch, failed_stage):
     project = new_project(tmp_path)
     projects, pid, session = project
     configs = ModelConfigs(tmp_path)
@@ -531,8 +590,13 @@ async def test_restart_recovers_original_result_without_generation(tmp_path, vid
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize('cancel_status', [202, 400])
-async def test_cancel_distinguishes_request_from_remote_confirmation(tmp_path, cancel_status):
+async def test_cancel_distinguishes_request_from_remote_confirmation(tmp_path_factory):
+    for cancel_status in [202, 400]:
+        tmp_path = tmp_path_factory.mktemp('case')
+        await check_cancel_distinguishes_request_from_remote_confirmation(tmp_path, cancel_status)
+
+
+async def check_cancel_distinguishes_request_from_remote_confirmation(tmp_path, cancel_status):
     project = new_project(tmp_path)
     projects, pid, session = project
     configs = ModelConfigs(tmp_path)
@@ -569,7 +633,67 @@ async def test_cancel_distinguishes_request_from_remote_confirmation(tmp_path, c
         await runner.close()
 
 
+def test_muse_text_and_native_limits():
+    cfg = dict(config(), modelId=MUSE)
+    assert parameters(cfg, {}, 'first_frame', False) == dict(
+        operation='text-to-video', ratio='16:9', resolution='720P', duration=10)
+    assert parameters(cfg, {'aspectRatio': '3:4', 'durationSeconds': 30}, 'first_frame', False)['ratio'] == '3:4'
+    for intent in ({'durationSeconds': 3}, {'durationSeconds': 31}, {'durationSeconds': 4.5},
+                   {'resolution': '1080P'}, {'generateAudio': False}, {'aspectRatio': '2:1'}):
+        with pytest.raises(ProjectError):
+            parameters(cfg, intent, 'first_frame', False)
+    media = Media()
+    adapter = HiggsfieldOpenGeneration(media)
+    value = task(prompt='船' * 32000)
+    assert adapter.prepare_inputs(value['projectId'], value, cfg)['prompt'] == value['prompt']
+    for changes in (dict(prompt=' '), dict(prompt='船' * 32001), dict(referenceIds=[media.add()])):
+        with pytest.raises(ProjectError) as exc:
+            adapter.prepare_inputs(value['projectId'], dict(value, **changes), cfg)
+        assert exc.value.code == ('higgsfield_muse_media' if 'referenceIds' in changes else 'higgsfield_muse')
+
+
+def test_muse_primary_video_and_ordered_guides():
+    cfg = dict(config(), modelId=MUSE)
+    media = Media()
+    ids = [media.add(kind, seconds=4) for kind in ('image', 'video', 'audio', 'video', 'video')]
+    urls = {key: f'https://cdn.example.test/{index}' for index, key in enumerate(ids)}
+    adapter = HiggsfieldOpenGeneration(media)
+    for mode in ('reference', 'extend'):
+        args = parameters(cfg, dict(aspectRatio='3:4'), mode, True)
+        value = dict(task(), videoMode=mode, referenceIds=ids, parameters=args)
+        prepared = adapter.prepare_inputs(value['projectId'], value, cfg)
+        path, body = adapter.payload(cfg, value, prepared, urls)
+        expected = dict(prompt=value['prompt'], resolution='720p', duration=10, image_urls=[urls[ids[0]]],
+                        audio_urls=[urls[ids[2]]], video_urls=[urls[ids[3]], urls[ids[4]]])
+        if mode == 'extend':
+            assert path == '/meta/muse-video-2.0/extend'
+            expected['video_url'] = urls[ids[1]]
+        else:
+            assert path == '/meta/muse-video-2.0/reference-to-video'
+            expected['aspect_ratio'] = '3:4'
+            expected['video_urls'].insert(0, urls[ids[1]])
+        assert body == expected
+    mentions = [dict(type='reference', assetId=key, name='guide') for key in reversed(ids)]
+    mentions.append(dict(type='reference', assetId=str(uuid4()), name='private', transmission='context_only'))
+    prompt = adapter.prepare_inputs(value['projectId'], dict(value, promptContent=mentions), cfg)['prompt']
+    assert prompt == '@Video2@Video1@Audio1the source video@Image1'
+    for seconds in (3.99, 27):
+        clips = [ids[1], media.add('video', seconds=seconds)]
+        with pytest.raises(ProjectError) as exc:
+            adapter.prepare_inputs(value['projectId'], dict(value, referenceIds=clips), cfg)
+        assert exc.value.code == 'higgsfield_muse_duration'
+    for mode, refs in [('edit', ids[:3]), ('edit', ids[3:]), ('extend', ids[:1])]:
+        with pytest.raises(ProjectError) as exc:
+            adapter.prepare_inputs(value['projectId'], dict(value, videoMode=mode, referenceIds=refs), cfg)
+        assert exc.value.code == 'higgsfield_muse_' + mode
+
+
 def test_preview_auto_filters_by_duration():
+    check_preview_auto_filters_by_duration()
+    check_preview_limits()
+
+
+def check_preview_auto_filters_by_duration():
     caps = dict(defaultResolution='480P', defaultDuration=4, outputs=[
         dict(resolution='480P', durations=[4]), dict(resolution='1080P', durations=[4, 10])])
     cfg = dict(config(), modelId=KLING, videoCapabilities=caps)
@@ -577,7 +701,7 @@ def test_preview_auto_filters_by_duration():
     assert parameters(cfg, {}, 'first_frame', False)['resolution'] == '480P'
 
 
-def test_preview_limits():
+def check_preview_limits():
     cfg = dict(config(), modelId=KLING)
     for seconds in (3, 45):
         assert parameters(cfg, {'durationSeconds': seconds}, 'first_frame', False)['duration'] == seconds
@@ -596,18 +720,23 @@ def test_preview_limits():
     assert error.value.code == 'higgsfield_kling_prompt'
 
 
-@pytest.mark.parametrize('kinds', [('audio',), ('video',), ('image',) * 3])
-def test_preview_rejects_unsupported_media_before_upload(kinds):
-    media = Media()
-    value = task(referenceIds=[media.add(kind) for kind in kinds])
-    with pytest.raises(ProjectError) as error:
-        HiggsfieldOpenGeneration(media).prepare_inputs(value['projectId'], value, dict(config(), modelId=KLING))
-    assert error.value.code in {'higgsfield_kling_mode', 'higgsfield_frames'}
+def test_preview_rejects_unsupported_media_before_upload():
+    for kinds in [('audio',), ('video',), ('image',) * 3]:
+        media = Media()
+        value = task(referenceIds=[media.add(kind) for kind in kinds])
+        with pytest.raises(ProjectError) as error:
+            HiggsfieldOpenGeneration(media).prepare_inputs(value['projectId'], value, dict(config(), modelId=KLING))
+        assert error.value.code in {'higgsfield_kling_mode', 'higgsfield_frames'}
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize('outcome', ['success', 'expired', 'timeout'])
-async def test_preview_finalize_agent_historical_inputs_account_and_duplicate_guard(tmp_path, video_bytes, outcome):
+async def test_preview_finalize_agent_historical_inputs_account_and_duplicate_guard(tmp_path_factory, video_bytes):
+    for outcome in ['success', 'expired', 'timeout']:
+        tmp_path = tmp_path_factory.mktemp('case')
+        await check_preview_finalize_agent_historical_inputs_account_and_duplicate_guard(tmp_path, video_bytes, outcome)
+
+
+async def check_preview_finalize_agent_historical_inputs_account_and_duplicate_guard(tmp_path, video_bytes, outcome):
     expired = outcome == 'expired'
     project = new_project(tmp_path)
     projects, pid, session = project

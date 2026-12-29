@@ -1,6 +1,6 @@
 /** React Flow is a projection. These adapters translate typed editor/media
  * values; no browser URL is ever put into the authoritative project. */
-import { dataUrlToBlob } from "../features/library/downloadAssets.ts";
+import { dataUrlToBlob, downloadFilename } from "../features/library/downloadAssets.ts";
 import type {
   Asset,
   AssetRef,
@@ -39,6 +39,8 @@ import { generationContentPatch } from "../features/canvas/generationReferenceCo
 import { audioTaskParameters } from "../features/media-tools/audioTask.ts";
 import { assemblyResource, staleAssembly } from "../features/media-tools/editorAssembly.ts";
 import { RULE_FACTS } from "../contracts/ruleFacts.generated.ts";
+import { ApiError, sessionId } from "./api.ts";
+import { hasCanvasDraft } from "./workspaceDrafts.ts";
 import { canvasReferenceFrameTime, canvasReferenceRole, MUSIC_SECONDS } from "./rules.ts";
 import {
   assetReference,
@@ -57,7 +59,7 @@ import {
   classifyImportFile,
   readEditorResource,
 } from "../features/media-tools/editorMedia.ts";
-import { copyMotionWebDoc, type MotionWebDoc } from "../features/motion/motionWebDoc.ts";
+import { copyMotionWebDoc, rewriteMotionMedia, type MotionWebDoc } from "../features/motion/motionWebDoc.ts";
 import { sanitizeMotionChatHistory } from "../features/motion/motionPresets.ts";
 
 export function stageUploadTitle(name: string, format: string): string {
@@ -140,12 +142,19 @@ function targetSubtitle(
   return undefined;
 }
 
+type StagedUpload = Awaited<ReturnType<CreationClient["stageBlob"]>>;
+
+function importKey(kind: Asset["kind"], content: string, identity = "", previous = "") {
+  return `${identity}:${previous}:${kind}:${content}`;
+}
+
 export class CreationProjection {
   baseline!: CanvasDocument;
   basis!: ProjectSnapshot;
   private hydrated?: { snapshot: ProjectSnapshot; document: CanvasDocument };
-  private imported = new Map<string, Promise<AssetRef>>();
+  private imported = new Map<string, Promise<AssetRef> | StagedUpload>();
   private importHandles = new Map<string, string>();
+  private stagedRetries = new Map<string, string>();
   private timelineImportSources = new Map<string, string>();
   private masks = new Map<string, Promise<string>>();
   private pendingSpecIds = new Map<string, string>();
@@ -166,6 +175,66 @@ export class CreationProjection {
     // Failed previews must not be saved as empty generation nodes.
     await this.client.mediaUrl(ref.assetId, { signal });
     return this.resource(ref);
+  }
+
+  async stageCanvasFile(file: File, resource: CanvasResource, signal: AbortSignal) {
+    if (resource.assetId || !resource.src || (resource.kind !== "image" && resource.kind !== "file")) return;
+    const key = importKey(resource.kind, resource.src);
+    if (this.imported.has(key) || this.client.assetForSource(resource.src)) return;
+    const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", await file.arrayBuffer()));
+    signal.throwIfAborted();
+    if (this.imported.has(key) || this.client.assetForSource(resource.src)) return;
+    const owner = sessionId;
+    const fingerprint = Array.from(digest, (byte) => byte.toString(16).padStart(2, "0")).join("");
+    const retryKey = `opendirector.canvas.staging:${JSON.stringify([this.client.id, owner, resource.kind, file.name, fingerprint])}`;
+    const handle = this.stagedRetry(retryKey) ?? crypto.randomUUID();
+    this.saveStagedRetry(retryKey, handle);
+    const retire = () => {
+      if (this.stagedRetry(retryKey) === handle) this.saveStagedRetry(retryKey);
+    };
+    signal.addEventListener("abort", retire, { once: true });
+    let upload: StagedUpload;
+    try {
+      upload = await this.client.stageBlob(file, file.name, resource.kind, signal, handle);
+    } catch (error) {
+      const rejected = error instanceof ApiError && error.status != null && error.status < 500 &&
+        error.code !== "storage_busy" && error.code !== "session_expired";
+      if (signal.aborted || owner !== sessionId || rejected) retire();
+      throw error;
+    } finally {
+      signal.removeEventListener("abort", retire);
+    }
+    retire();
+    if (signal.aborted || this.imported.has(key)) {
+      await upload.cancel();
+      signal.throwIfAborted();
+      return;
+    }
+    this.imported.set(key, upload);
+    const discard = () => {
+      if (this.imported.get(key) !== upload) return;
+      this.imported.delete(key);
+      void upload.cancel();
+    };
+    signal.addEventListener("abort", discard, { once: true });
+  }
+
+  private stagedRetry(key: string) {
+    try {
+      const stored = sessionStorage.getItem(key);
+      return stored && /^[0-9a-f-]{36}$/i.test(stored) ? stored : this.stagedRetries.get(key);
+    } catch {
+      return this.stagedRetries.get(key);
+    }
+  }
+
+  private saveStagedRetry(key: string, handle?: string) {
+    if (handle) this.stagedRetries.set(key, handle);
+    else this.stagedRetries.delete(key);
+    try {
+      if (handle) sessionStorage.setItem(key, handle);
+      else sessionStorage.removeItem(key);
+    } catch {}
   }
 
   async resource(ref: AssetRef, title?: string): Promise<CanvasResource> {
@@ -196,25 +265,46 @@ export class CreationProjection {
      * treating the upload as a plain user file. */
     importedFrom?: "generated" | "edited";
   }) {
-    const existing = resource.src && this.client.assetForSource(resource.src);
+    const inline = /^data:/i.test(resource.src ?? "");
+    const staged = /^opendirector-archive:\/\/([a-f0-9-]{36})\/([a-f0-9-]{36})\/([^/]+)$/.exec(resource.src ?? "");
+    const stagedMime = staged ? decodeURIComponent(staged[3]!) : undefined;
+    const archiveOrigin = (inline || staged) ? resource.importedFrom : undefined;
+    const archiveId = (inline || staged) ? resource.assetId : undefined;
+    const existing = !archiveOrigin && !archiveId && !staged && resource.src && this.client.assetForSource(resource.src);
     if (existing && !resource.fresh) return assetReference(existing);
-    const retainedId = resource.assetId ?? resource.id;
+    const retainedId = resource.src ? undefined : resource.assetId ?? resource.id;
     const retained =
       retainedId &&
       this.client.snapshot.assets.find(
         (asset) => asset.id === retainedId && asset.kind === resource.kind,
       );
-    if (retained && !resource.src && !resource.fresh)
-      return assetReference(retained);
+    if (retained && !resource.fresh) return assetReference(retained);
+    const retainedVideo =
+      archiveOrigin === "generated" && resource.kind === "audio" &&
+      (inline ? /^data:video\//i.test(resource.src ?? "") : /^video\//i.test(stagedMime ?? ""));
+    const kind = retainedVideo ? "video" : resource.kind;
+    const identity = resource.identity ?? archiveId;
     // The archive source only widens the key when set: `editorData` seeds this
     // cache with `::<kind>:<src>`, so the plain form must stay byte-identical.
-    const base = `${resource.identity ?? ""}:${resource.previous?.assetId ?? ""}:${resource.kind}:${resource.motionRenderJobId ?? resource.src ?? resource.text ?? ""}`;
+    const base = importKey(
+      kind,
+      resource.motionRenderJobId ?? resource.src ?? resource.text ?? "",
+      identity,
+      resource.previous?.assetId,
+    );
     const key = resource.importedFrom
       ? `${base}:${resource.importedFrom}`
       : base;
     let pending = this.imported.get(key);
-    if (!pending) {
+    if (!pending || "register" in pending) {
+      let upload = pending;
       pending = (async () => {
+        if (upload && !upload.isCurrent() && resource.src) {
+          const recovered = await upload.recover();
+          if (recovered) return recovered;
+          upload = await this.client.stageBlob(dataUrlToBlob(resource.src), upload.name, resource.kind);
+        }
+        if (upload) return upload.register();
         if (resource.motionRenderJobId) {
           const name = /\.mp4$/i.test(resource.title)
             ? resource.title
@@ -234,6 +324,21 @@ export class CreationProjection {
             resource.previous,
           );
         if (!resource.src) throw new Error(tNow("errors.backend.mediaEmpty"));
+        if (staged) {
+          const mime = stagedMime!;
+          const suffix = extension[mime] ?? mime.split("/")[1] ?? "bin";
+          const name = /\.[\w]+$/.test(resource.title) ? resource.title : resource.title + "." + suffix;
+          const handle = this.importHandles.get(key) ?? crypto.randomUUID();
+          this.importHandles.set(key, handle);
+          return this.client.importArchiveEntry(
+            staged[1]!,
+            staged[2]!,
+            handle,
+            retainedVideo ? downloadFilename(resource.title, mime) : name,
+            kind,
+            resource.importedFrom,
+          );
+        }
         let blob: Blob;
         if (existing) blob = await this.client.blob(existing.id);
         else if (/^data:/i.test(resource.src)) blob = dataUrlToBlob(resource.src);
@@ -251,19 +356,20 @@ export class CreationProjection {
         this.importHandles.set(key, handle);
         return this.client.importBlob(
           blob,
-          name,
-          resource.kind,
+          retainedVideo ? downloadFilename(resource.title, blob.type) : name,
+          kind,
           handle,
           resource.importedFrom,
         );
       })().catch((error) => {
-        this.imported.delete(key);
+        if (upload) this.imported.set(key, upload);
+        else this.imported.delete(key);
         throw error;
       });
       this.imported.set(key, pending);
     }
     const imported = await pending;
-    if (resource.src && !resource.identity)
+    if (resource.src && !identity && !archiveOrigin)
       this.client.rememberSource(resource.src, imported.assetId);
     return imported;
   }
@@ -432,6 +538,7 @@ export class CreationProjection {
           subject: {
             description: doc.data.description,
             category: doc.data.category,
+            ...(doc.data.defaultSpeechVoice ? { defaultSpeechVoice: doc.data.defaultSpeechVoice } : {}),
             ...(doc.data.librarySource
               ? { librarySource: { ...doc.data.librarySource } }
               : {}),
@@ -571,7 +678,7 @@ export class CreationProjection {
           : undefined;
         if (selection?.mask && maskDataUrl)
           this.imported.set(
-            `::image:${maskDataUrl}`,
+            importKey("image", maskDataUrl),
             Promise.resolve(selection.mask),
           );
         return {
@@ -668,9 +775,10 @@ export class CreationProjection {
     const update = (nodes: CanvasNode[]) => {
       let changed = false;
       const next = nodes.map((node) => {
-        if (node.type === "text" && node.data.assetState === "loading" && node.data.backendAssetId) {
+        if (node.type === "text" && node.data.backendAssetId &&
+            (node.data.assetState === "loading" || node.data.assetState === "missing")) {
           const body = this.client.projectedText(node.data.backendAssetId);
-          if (!body || body.state === "loading") return node;
+          if (!body || body.state === "loading" || body.state === node.data.assetState) return node;
           changed = true;
           return { ...node, data: { ...node.data, text: body.text, assetState: body.state } };
         }
@@ -773,7 +881,7 @@ export class CreationProjection {
           // with real provenance instead of a fabricated one.
           const evidence = asset.provenance;
           node.data.generationProvenance = {
-            source: evidence.source,
+            source: evidence.importedFrom ?? evidence.source,
             ...(evidence.jobId ? { jobId: evidence.jobId } : {}),
             ...(evidence.inputFingerprint
               ? { inputFingerprint: evidence.inputFingerprint }
@@ -940,6 +1048,7 @@ export class CreationProjection {
                     ...(spec.parameters.referenceMediaUrls?.length
                       ? { referenceMediaUrls: spec.parameters.referenceMediaUrls }
                       : {}),
+                    seedance: spec.parameters.seedance ?? undefined,
                     videoAutoDuration: spec.parameters.autoDuration,
                     dynamicRange: spec.parameters.dynamicRange ?? undefined,
                     videoOutputFormat: spec.parameters.outputFormat ?? undefined,
@@ -953,6 +1062,7 @@ export class CreationProjection {
                 : {}),
               ...(spec.kind === "audio"
                 ? {
+                    speechSubjectId: spec.parameters.speechSubjectId ?? undefined,
                     voiceName: spec.parameters.voice ?? undefined,
                     voiceSelection: spec.parameters.voiceSelection ?? undefined,
                     audioCreationType: spec.parameters.creationType,
@@ -1134,8 +1244,32 @@ export class CreationProjection {
   }
   async open() {
     await this.client.open();
-    this.baseline = await this.read();
-    this.basis = this.client.snapshot;
+    if (hasCanvasDraft(this.client.id)) {
+      while (this.client.hasPendingDeferredTexts()) await this.client.whenTextsReady();
+    }
+    return this.readBaseline();
+  }
+
+  async startWithText(entry: { id: string; title: string; writeId: string }, text: string) {
+    if (!this.client.snapshot.canvasItems.length) {
+      const node = createNode("text");
+      const asset = await this.client.writeText(entry.title, text, undefined, entry.writeId);
+      if (await this.client.textContent(asset.assetId) !== text)
+        throw new Error(tNow("home.canvasConflict"));
+      await this.client.command("canvas.show", { item: {
+        id: entry.id, projectId: this.client.id, kind: "text", title: entry.title,
+        position: node.position, width: node.width, height: node.height,
+        binding: { role: "material", objectRef: asset },
+      } }, [], undefined, entry.id);
+    }
+    await this.client.whenTextsReady();
+    return this.readBaseline();
+  }
+
+  private async readBaseline() {
+    const snapshot = this.client.snapshot;
+    this.baseline = await this.read(snapshot);
+    this.basis = snapshot;
     return this.baseline;
   }
 
@@ -1208,6 +1342,9 @@ export class CreationProjection {
           kind: "audio",
           parameters: {
             voice: node.data.settings?.voiceName ?? null,
+            ...(node.data.settings?.speechSubjectId
+              ? { speechSubjectId: node.data.settings.speechSubjectId }
+              : {}),
             ...(node.data.settings?.voiceSelection
               ? { voiceSelection: node.data.settings.voiceSelection }
               : {}),
@@ -1242,9 +1379,10 @@ export class CreationProjection {
               settings?.videoMode === "first-last"
                 ? "first_frame"
                 : (settings?.videoMode ?? "reference"),
-            durationSeconds: settings?.videoAutoDuration || settings?.videoMode === "edit"
+            durationSeconds: settings?.videoAutoDuration
               ? null
               : (settings?.durationSeconds ?? null),
+            ...(settings?.seedance ? { seedance: settings.seedance } : {}),
             ...(settings?.videoAutoDuration ? { autoDuration: true } : {}),
             ...(settings?.dynamicRange ? { dynamicRange: settings.dynamicRange } : {}),
             ...(settings?.videoOutputFormat ? { outputFormat: settings.videoOutputFormat } : {}),
@@ -1283,7 +1421,7 @@ export class CreationProjection {
       (current?.inputConnections ?? []).map((value) => [value.id, value]),
     );
     const inputConnections: EditorInputConnectionInput[] = [];
-    const slotAssets = new Map<string, AssetRef>();
+    const slotAssets = new Map<string, { src?: string; asset: AssetRef }>();
     for (const edge of edges) {
       if (edge.target !== node.id || edge.intent !== "assembly_input") continue;
       const published = node.type === "character_workshop"
@@ -1327,7 +1465,7 @@ export class CreationProjection {
         if (staleAssembly(sourceNode, resource)) continue;
       }
       inputConnections.push(connection);
-      slotAssets.set(connection.slotId, asset);
+      slotAssets.set(resource.id, { src: resource.src, asset });
     }
     const common = {
       id: current?.id ?? crypto.randomUUID(),
@@ -1335,7 +1473,21 @@ export class CreationProjection {
       revision: current?.revision ?? 1,
       inputConnections,
     };
-    const ref = (resource: CanvasResource) => this.importResource(resource);
+    const archivedAssets = new Map<string, { src: string; asset: AssetRef }>();
+    if (!current && materializedAssets?.size) {
+      for (const { id, data } of nodes) {
+        const asset = materializedAssets.get(id);
+        if (asset && data.backendAssetId && data.src && (/^data:/i.test(data.src) || data.src.startsWith("opendirector-archive://")))
+          archivedAssets.set(data.backendAssetId, { src: data.src, asset });
+      }
+    }
+    const ref = (resource: CanvasResource) => {
+      const slot = slotAssets.get(resource.id) ??
+        (resource.assetId ? archivedAssets.get(resource.assetId) : undefined);
+      return slot && slot.src === resource.src && slot.asset.kind === resource.kind
+        ? slot.asset
+        : this.importResource(resource);
+    };
     switch (kind) {
       case "character_workshop": {
         const data = node.data.workshop ?? {
@@ -1406,11 +1558,14 @@ export class CreationProjection {
       case "media_edit": {
         const task = node.data.taskDraft!;
         const sources = task.sourceNodeIds.map((id) => {
-          const source = nodes.find((item) => item.id === id);
-          const asset =
-            source?.data.src && this.client.assetForSource(source.data.src);
-          if (!asset) throw new Error(tNow("errors.backend.toolSourceMissing"));
-          return assetReference(asset);
+          const src = nodes.find((item) => item.id === id)?.data.src;
+          if (src) {
+            const pending = materializedAssets?.get(id);
+            if (pending) return pending;
+            const asset = this.client.assetForSource(src);
+            if (asset) return assetReference(asset);
+          }
+          throw new Error(tNow("errors.backend.toolSourceMissing"));
         });
         const selection = task.selection;
         return {
@@ -1454,6 +1609,7 @@ export class CreationProjection {
             description: data.description,
             category: data.category,
             librarySource: data.librarySource ?? null,
+            defaultSpeechVoice: data.defaultSpeechVoice ?? null,
             main: data.main ? await ref(data.main) : null,
             auxiliaries: await Promise.all(data.auxiliaries.map(ref)),
             voice: data.voice ? await ref(data.voice) : null,
@@ -1535,6 +1691,25 @@ export class CreationProjection {
         return { ...common, kind, data: node.data.stack! };
       case "motion": {
         const data = node.data.motion!;
+        const sources = new Map<string, string>();
+        const qualified = new Map<string, string>();
+        const inputs = await Promise.all((data.inputs ?? []).map(async (entry) => {
+          const asset = await ref(entry.resource);
+          const src = entry.resource.src;
+          if (src?.startsWith("opendirector-archive://")) {
+            const target = assetSource(this.client.id, asset.assetId);
+            if (entry.resource.assetId) qualified.set(`${src}#asset=${entry.resource.assetId}`, target);
+            sources.set(src, target);
+          }
+          return { id: entry.id, title: entry.resource.title, asset };
+        }));
+        const web = data.web && copyMotionWebDoc(data.web);
+        if (web) {
+          rewriteMotionMedia(web, qualified);
+          rewriteMotionMedia(web, sources);
+          if ([web.html, web.css, web.script].some((text) => text?.includes("opendirector-archive://")))
+            throw new Error(tNow("errors.archive.transientMedia"));
+        }
         return {
           ...common,
           kind,
@@ -1544,19 +1719,8 @@ export class CreationProjection {
             fps: data.fps,
             duration: data.duration,
             presetId: data.presetId ?? null,
-            ...(data.web ? { web: copyMotionWebDoc(data.web) } : {}),
-            ...(data.inputs?.length
-              ? {
-                  inputs: await Promise.all(
-                    data.inputs.map(async (entry) => ({
-                      id: entry.id,
-                      title: entry.resource.title,
-                      asset:
-                        slotAssets.get(entry.id) ?? (await ref(entry.resource)),
-                    })),
-                  ),
-                }
-              : {}),
+            ...(web ? { web } : {}),
+            ...(inputs.length ? { inputs } : {}),
             ...(data.audioVolume !== undefined && data.audioVolume !== 1
               ? { audioVolume: data.audioVolume }
               : {}),
@@ -1846,6 +2010,7 @@ export class CreationProjection {
             : await this.importResource({
                 kind: node.type as Asset["kind"],
                 title: node.data.title,
+                assetId: node.data.src ? node.data.backendAssetId : undefined,
                 src: node.data.src,
                 text: node.data.text,
                 identity: layerEdit
@@ -2114,6 +2279,7 @@ export class CreationProjection {
             current,
             [],
             [...document.nodes, ...(document.hiddenNodes ?? [])],
+            materializedAssets,
           );
           if (current) expect("editor_document", current);
           if (item) expect("canvas_item", item);
