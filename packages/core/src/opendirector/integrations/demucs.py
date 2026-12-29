@@ -10,7 +10,7 @@ from typing import Literal
 
 from opendirector.domain.projects import ProjectError
 from opendirector.infrastructure.rename import rename_path
-from opendirector.media.probe import probe_file
+from opendirector.media.probe import media_output, probe_file
 
 
 _FOUR = ('vocals', 'drums', 'bass', 'other')
@@ -65,13 +65,13 @@ def _run(args, cancel):
             raise RuntimeError('demucs_failed', log.read().decode(errors='replace'))
 
 
-def _decoded_frames(path):
+def _decoded_frames(path, *, cancel=None):
     try:
-        report = subprocess.check_output([
+        report = media_output([
             'ffmpeg', '-nostdin', '-v', 'error', '-xerror', '-protocol_whitelist', 'file,pipe',
             '-i', str(path.absolute()), '-map', '0:a:0', '-af', 'aresample=44100,asetnsamples=n=44100:p=0',
             '-ac', '1', '-c:a', 'pcm_s16le', '-f', 'framecrc', '-',
-        ], stderr=subprocess.DEVNULL, timeout=15)
+        ], cancel=cancel)
         frames = sum(int(line.split(b',')[3]) for line in report.splitlines() if line.startswith(b'0,'))
         if frames <= 0:
             raise ValueError('invalid_demucs_duration')
@@ -84,7 +84,7 @@ def _validate(path, cancel, operation, *args, **kwargs):
     if cancel.is_set():
         raise InterruptedError('demucs_cancelled')
     try:
-        return operation(path, *args, **kwargs)
+        return operation(path, *args, cancel=cancel, **kwargs)
     finally:
         if cancel.is_set():
             raise InterruptedError('demucs_cancelled')

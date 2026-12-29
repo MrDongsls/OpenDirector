@@ -38,7 +38,7 @@ def test_cli_arguments_and_publication(tmp_path, monkeypatch, count, fmt, device
         assert not output.exists()
 
     monkeypatch.setattr(demucs, '_run', run)
-    monkeypatch.setattr(demucs, '_decoded_frames', lambda path: 88200)
+    monkeypatch.setattr(demucs, '_decoded_frames', lambda path, **kwargs: 88200)
     monkeypatch.setattr(demucs, 'probe_file', lambda *a, **kw: dict(
         container=fmt, codec='pcm_s24le' if fmt == 'wav' else fmt, channels=2, sampleRate=44100, durationSeconds=2))
     paths = demucs.separate(source, output, stems=count, format=fmt, device=device, shifts=3)
@@ -78,7 +78,7 @@ def test_publication_requires_atomic_no_replace(tmp_path, monkeypatch, collision
             monkeypatch.setattr(ctypes, 'CDLL', lambda *a, **kw: SimpleNamespace(renameat2=unsupported))
 
     monkeypatch.setattr(demucs, '_run', run)
-    monkeypatch.setattr(demucs, '_decoded_frames', lambda path: 88200)
+    monkeypatch.setattr(demucs, '_decoded_frames', lambda path, **kwargs: 88200)
     monkeypatch.setattr(demucs, 'probe_file', lambda *a, **kw: dict(
         container='wav', codec='pcm_s24le', sampleRate=44100, channels=2, durationSeconds=2))
     with pytest.raises(FileExistsError if collision else OSError):
@@ -148,7 +148,7 @@ def test_invalid_track_never_publishes(tmp_path, monkeypatch, bad):
         return info
 
     monkeypatch.setattr(demucs, '_run', run)
-    monkeypatch.setattr(demucs, '_decoded_frames', lambda path: 88200)
+    monkeypatch.setattr(demucs, '_decoded_frames', lambda path, **kwargs: 88200)
     monkeypatch.setattr(demucs, 'probe_file', probe)
     with pytest.raises(ValueError, match='invalid_demucs_track'):
         demucs.separate(source, tmp_path / 'out', stems=2)
@@ -276,6 +276,56 @@ def test_output_validation(tmp_path, monkeypatch, case):
     if case == 'model-link':
         assert not calls and len(list(external.iterdir())) == 2
     assert not os.path.lexists(tmp_path / 'out')
+    assert not list(tmp_path.glob('.demucs-*'))
+
+
+@pytest.mark.parametrize('stage', ['probe', 'packets', 'decode'])
+def test_cancel_blocked_validation(tmp_path, monkeypatch, stage):
+    source = tmp_path / 'input.wav'
+    source.touch()
+    marker = tmp_path / 'running'
+    cancel = Event()
+
+    def run(args, cancel):
+        folder = Path(args[-2]) / 'htdemucs'
+        folder.mkdir()
+        for name in ('vocals', 'no_vocals'):
+            (folder / f'{name}.wav').touch()
+
+    monkeypatch.setattr(demucs, '_run', run)
+    monkeypatch.setenv('PATH', str(tmp_path) + os.pathsep + os.environ['PATH'])
+    for name in ('ffprobe', 'ffmpeg'):
+        tool = tmp_path / name
+        tool.write_text(f"""#!{sys.executable}
+import json, os, sys, time
+from pathlib import Path
+if {name!r} == 'ffprobe' and {stage!r} != 'probe' and '-show_format' in sys.argv:
+    stream = dict(codec_type='audio', codec_name='pcm_s24le', sample_rate='44100', channels=2, nb_read_packets=1)
+    print(json.dumps(dict(streams=[stream], format=dict(format_name='wav', duration=int({stage!r} == 'decode')))))
+else:
+    Path({str(marker)!r}).write_text(str(os.getpid()))
+    time.sleep(6)
+""")
+        tool.chmod(0o755)
+
+    def stop():
+        deadline = time.monotonic() + 5
+        while not (marker.exists() and marker.stat().st_size) and time.monotonic() < deadline:
+            time.sleep(0.01)
+        cancel.set()
+
+    worker = Thread(target=stop)
+    worker.start()
+    start = time.monotonic()
+    try:
+        with pytest.raises(InterruptedError, match='demucs_cancelled'):
+            demucs.separate(source, tmp_path / 'out', stems=2, cancel=cancel)
+    finally:
+        worker.join()
+    assert time.monotonic() - start < 3
+    with pytest.raises(ProcessLookupError):
+        os.kill(int(marker.read_text()), 0)
+    assert not (tmp_path / 'out').exists()
     assert not list(tmp_path.glob('.demucs-*'))
 
 
