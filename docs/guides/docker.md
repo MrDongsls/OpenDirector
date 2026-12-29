@@ -1,12 +1,12 @@
-# Docker on Linux x86-64
+# Docker on Linux (amd64 and arm64)
 
-Install Docker Engine 28+ and Compose v2+ on a trusted single-user host. Download `docker-compose.yml` from a GitHub Release with a completed Docker publication into an empty directory. Run the following command there. First startup needs network access to GHCR. No registry login, checkout, manual volume creation or .env is required.
+Install Docker Engine 28+ and Compose v2+ on a trusted single-user Linux host (`amd64` or `arm64`). Download `docker-compose.yml` from a GitHub Release with a completed Docker publication into an empty directory. Run the following command there. First startup needs network access to GHCR. No registry login, checkout, manual volume creation or .env is required. Local `docker build` from source supports both `linux/amd64` and `linux/arm64`; GHCR multi-arch manifests (`linux/amd64` and `linux/arm64`) are published starting with the next official release after `v0.1.10` (earlier tags provide `linux/amd64` only).
 
 ```sh
 docker compose up -d
 ```
 
-Check health with `docker compose ps`. Open http://127.0.0.1:18080 in Chrome or Edge on the host. For a remote host use `ssh -N -L 18080:127.0.0.1:18080 user@host`. Keep the browser open during MP4 export. Keep the service off public and untrusted container networks. Override OPENDIRECTOR_PORT for port conflicts.
+Check health with `docker compose ps`. Open http://127.0.0.1:8000 in Chrome or Edge on the host. For a remote host use `ssh -N -L 8000:127.0.0.1:8000 user@host`. Keep the browser open during MP4 export. Keep the service off public and untrusted container networks. Set `OPENDIRECTOR_PORT` to resolve port conflicts. For older templates or custom ports, run `docker compose port opendirector 8000` to find the host address and use that port in your browser and SSH tunnel.
 
 Release assets pin a version tag and trust the registry to keep it unchanged. For content pinning, set `OPENDIRECTOR_IMAGE=ghcr.io/thinkflowlab/opendirector@sha256:<digest>` in .env using the hexadecimal digest from the release notes. The repository template follows the latest stable release. Set OPENDIRECTOR_IMAGE to select an image or digest. Developers can run `docker build -t opendirector:local .` in the checkout and then `OPENDIRECTOR_IMAGE=opendirector:local docker compose up -d`. For offline installs use docker save and docker load and specify the local tag.
 
