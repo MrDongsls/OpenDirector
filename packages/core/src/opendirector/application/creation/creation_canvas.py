@@ -768,7 +768,7 @@ class CreationCanvas:
         snapshot = ProjectSnapshot.model_validate(data)
         doc = next((d for d in snapshot.editorDocuments if d.id == payload.editorId), None)
         if doc is None or doc.kind != 'timeline':
-            raise ContractError('reference_invalid', '合成来源不是当前时间线。', payload.itemId)
+            raise ContractError('reference_invalid', 'The composite source is not the current timeline. 合成来源不是当前时间线。', payload.itemId)
         if getattr(self, 'render', None) is not None:
             self.render.validate(self.projects, snapshot)
         self._validate_timeline(doc, snapshot, staged=staged)
